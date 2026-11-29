@@ -665,6 +665,8 @@ impl Workspace {
                     joined = paper.notes.clone();
                 });
                 if !saved { return }
+                // What was kept is at the end of the notes: they stay open for the paper, not folded over it (#413).
+                if let Some(lib) = self.lib.as_mut() { lib.keep_open(&paper_id, crate::app::Fold::Notes) }
                 if let Some(lib) = self.lib.as_ref().filter(|lib| lib.selected.as_deref() == Some(paper_id.as_str())) { lib.notes.update(cx, |input, cx| input.set_text(&joined, cx)) }
                 self.run(Cmd::CloseModal, window, cx);
                 self.say(t("已记到这篇文献的「我的笔记」里。"), cx);

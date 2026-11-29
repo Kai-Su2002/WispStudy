@@ -59,6 +59,10 @@ const PHRASES: &[(&str, &str)] = &[
     ("{n} 处", "{0} {0|edit|edits}"),
     ("{n} 条", "{0} {0|comment|comments}"),
     ("{n} 节", "{0} {0|section|sections}"),
+    ("{}译稿", "{0:t} version"),
+    ("第 {n} 段", "paragraph {0}"),
+    ("译文 {n} 字", "{0} {0|character|characters} of translation"),
+    ("译文 {n} 词", "{0} {0|word|words} of translation"),
     // What came back (`tools::describe_result`).
     ("{n} 条结果", "{0} {0|result|results}"),
     ("{}：{n} 个网页", "{0}: {1} {1|web page|web pages}"),
@@ -66,6 +70,10 @@ const PHRASES: &[(&str, &str)] = &[
     ("改了 {n} 篇", "Changed {0} {0|paper|papers}"),
     ("在「{}」留了 {n} 条批注，{n} 条的原文没有找到", "Left {1} {1|comment|comments} in “{0}”; the words of {2} were not found"),
     ("在「{}」留了 {n} 条批注", "Left {1} {1|comment|comments} in “{0}”"),
+    ("「{}」的{}译文不用改", "The {1:t} translation of “{0}” needs no change"),
+    ("「{}」的{}译文有 {n} 处没有对上，没有改", "{2} {2|edit|edits} to the {1:t} translation of “{0}” did not match; nothing changed"),
+    ("已改「{}」的{}译文：{n} 段，另有 {n} 处没有对上", "Changed the {1:t} translation of “{0}”: {2} {2|paragraph|paragraphs}; {3} more {3|edit|edits} did not match"),
+    ("已改「{}」的{}译文：{n} 段", "Changed the {1:t} translation of “{0}”: {2} {2|paragraph|paragraphs}"),
     ("「{}」的 {n} 处没有对上原文，没有改", "{1} {1|edit|edits} to “{0}” did not match its text; nothing changed"),
     ("已写入「{}」，另有 {n} 处没有对上原文", "Wrote “{0}”; {1} more {1|edit|edits} did not match its text"),
     ("已写入「{}」，{n} 句和所引文献的原文大段相同", "Wrote “{0}”; {1} {1|sentence repeats|sentences repeat} the paper cited"),
@@ -91,6 +99,10 @@ const PHRASES: &[(&str, &str)] = &[
     // What a call would change, for the card that asks (`tools::preview_call`).
     ("{}（最多取最新的 {n} 条）", "{0} (the latest {1} at most)"),
     ("{}（取回全部命中的记录）", "{0} (every one of its hits)"),
+    ("《{}》的{}译稿「{}」：改 {n} 处", "“{2}” in the {1:t} version of “{0}”: {3} {3|edit|edits}"),
+    ("《{}》的{}译稿「{}」：节名的译文写成「{}」", "“{2}” in the {1:t} version of “{0}”: the name’s translation becomes “{3}”"),
+    ("《{}》的{}译稿「{}」：第 {n} 段的译文换成新写的 {n} 字", "“{2}” in the {1:t} version of “{0}”: the translation of paragraph {3} replaced by {4} newly written {4|character|characters}"),
+    ("《{}》的{}译稿「{}」：第 {n} 段的译文换成新写的 {n} 词", "“{2}” in the {1:t} version of “{0}”: the translation of paragraph {3} replaced by {4} newly written {4|word|words}"),
     ("《{}》的「{}」：整节 {n} 字换成新写的 {n} 字", "“{1}” of “{0}”: the whole section, {2} {2|character|characters}, replaced by {3} newly written"),
     ("《{}》的「{}」：整节 {n} 词换成新写的 {n} 词", "“{1}” of “{0}”: the whole section, {2} {2|word|words}, replaced by {3} newly written"),
     ("《{}》的「{}」：整节写成新的 {n} 字", "“{1}” of “{0}”: the whole section written anew, {2} {2|character|characters}"),
@@ -406,6 +418,15 @@ mod tests {
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "根尖"}))), "Write manuscript: Methods · 2 characters in all");
         assert_eq!(english_call(&describe_call("edit_section", &json!({"section": "Methods", "edits": [{"old": "a", "new": "b"}]}))), "Edit manuscript: Methods · 1 edit");
         assert_eq!(english_call(&describe_call("organise_papers", &json!({"changes": [{"id": "a"}, {"id": "b"}]}))), "Organise papers: 2 papers");
+        // A version of a manuscript (`facing`): its language by name, the paragraph by its number.
+        assert_eq!(english_call(&describe_call("read_translation", &json!({"section": "Methods", "language": "en"}))), "Read translation: English version · Methods");
+        assert_eq!(english_call(&describe_call("edit_translation", &json!({"section": "Methods", "edits": [{"old": "a", "new": "b"}, {"old": "c", "new": "d"}]}))), "Edit translation: Methods · 2 edits");
+        assert_eq!(english_call(&describe_call("write_translation", &json!({"section": "Methods", "paragraph": 3, "text": "Roots adapt to soil."}))), "Write translation: Methods · paragraph 3 · 4 words of translation");
+        assert_eq!(english_call(&describe_call("write_translation", &json!({"section": "Methods", "paragraph": 0, "text": "方法"}))), "Write translation: Methods · section name · 2 characters of translation");
+        assert_eq!(english_of("已改「Methods」的英文译文：2 段，另有 1 处没有对上").as_deref(), Some("Changed the English translation of “Methods”: 2 paragraphs; 1 more edit did not match"));
+        assert_eq!(english_of("「Methods」的英文译文不用改").as_deref(), Some("The English translation of “Methods” needs no change"));
+        assert_eq!(english_of("《Roots》的英文译稿「Methods」：第 2 段的译文换成新写的 45 词").as_deref(), Some("“Methods” in the English version of “Roots”: the translation of paragraph 2 replaced by 45 newly written words"));
+        assert_eq!(english_of("《Roots》的英文译稿「Methods」：改 1 处").as_deref(), Some("“Methods” in the English version of “Roots”: 1 edit"));
         // A connector's tool and a skill are named as they are.
         assert_eq!((english_call("Notion · search：roots"), english_call("使用技能：review")), ("Notion · search: roots".to_string(), "Using skill: review".to_string()));
         // Every shape of `describe_result`, with names that are not Chinese: no Chinese is left.
@@ -417,6 +438,7 @@ mod tests {
             json!({"file": "Roots.docx", "manuscript": {"title": "Roots", "sections": [1, 2]}}), json!({"file": "Roots.docx", "already": true, "manuscript": {"title": "Roots", "sections": [1]}}),
             json!({"sections": [1, 2, 3], "added": []}), json!({"manuscripts": [1]}), json!({"sections": [1]}), json!({"files": [{"outcome": "read"}, {"outcome": "failed"}], "remaining": 0}), json!({"files": [{"outcome": "read"}], "remaining": 0}),
             json!({"pages": [1, 2]}), json!({"sentences": [1]}), json!({}),
+            json!({"paragraphs": 0, "translation": "en", "section": section}), json!({"paragraphs": 2, "translation": "en", "section": section}), json!({"paragraphs": 0, "translation": "ja", "missed": ["x"], "section": section}), json!({"paragraphs": 1, "translation": "en", "missed": ["x"], "section": section}),
         ];
         for result in results {
             let said = describe_result(&Ok(result));

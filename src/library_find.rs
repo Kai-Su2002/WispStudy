@@ -202,8 +202,9 @@ impl Workspace {
                 if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.show_mark(hit.page, top, lines, cx)) }
             }
             Place::Notes => {
+                // The words in the notes selected, with the keyboard there, and the notes kept open after it (#413).
+                if let Some(lib) = self.lib.as_mut() { lib.keep_open(&id, crate::app::Fold::Notes) }
                 self.run(Cmd::OpenPaper(id, Tab::Info), window, cx);
-                // The words in the notes selected, with the keyboard there.
                 if let Some(lib) = self.lib.as_ref() {
                     let notes = lib.notes.clone();
                     notes.update(cx, |input, cx| {

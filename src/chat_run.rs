@@ -1117,7 +1117,8 @@ impl Workspace {
             }
             let tool = catalog.iter().find(|t| t.name == call.name);
             // The model may name a paper by its label; one read in another library brings that library along.
-            let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", COMMENT].contains(&call.name.as_str());
+            let versed = wisp_core::facing::WRITES.contains(&call.name.as_str());
+            let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", COMMENT].contains(&call.name.as_str()) || wisp_core::facing::TOOLS.contains(&call.name.as_str());
             // The person reads a section by its name, not by the id the model calls it by.
             let named = call.args.as_ref().ok().filter(|_| composes).and_then(|args| {
                 let manuscript = wisp_core::compose::find_manuscript(store, args["manuscript"].as_str().map(str::trim).filter(|named| !named.is_empty()).or(about.as_deref()).unwrap_or("")).ok()?;
@@ -1146,7 +1147,8 @@ impl Workspace {
                 args
             });
             // In the conversation that writes a manuscript the pen was handed over: writing that manuscript is not asked about again.
-            let handed = about.as_ref().is_some_and(|about| tools::MANUSCRIPT.contains(&call.name.as_str()) && args.as_ref().is_ok_and(|args| args["manuscript"].as_str() == Some(about)));
+            // So was the pen of its versions (`facing`): what is written there is marked in the version and taken back there.
+            let handed = about.as_ref().is_some_and(|about| (tools::MANUSCRIPT.contains(&call.name.as_str()) || versed) && args.as_ref().is_ok_and(|args| args["manuscript"].as_str() == Some(about)));
             // But for a section written anew that would lose most of its words (`compose::Replacing::drops`): the pen is for writing, and a
             // section is not cut to a few words on a model's word alone (one model put a note to itself where 7,400 characters stood).
             let offered = args.as_ref().ok().filter(|_| handed && call.name == "write_section").and_then(|args| wisp_core::compose::proposed(store, args, chat.sources())).filter(|proposed| proposed.replacing.drops);
@@ -1259,6 +1261,8 @@ impl Workspace {
         chat.running = calls.iter().map(|call| (call.id.clone(), call.unanswered(allowed))).collect();
         let wrote = calls.iter().any(|call| call.writes && (allowed || !call.confirm));
         let composed = calls.iter().any(|call| tools::MANUSCRIPT.contains(&call.name.as_str()) && (allowed || !call.confirm));
+        // A version of a manuscript is about to be written: what the versions keep now, to tell afterwards what changed.
+        let versed = calls.iter().any(|call| wisp_core::facing::WRITES.contains(&call.name.as_str()) && call.outside.is_none() && (allowed || !call.confirm)).then(|| self.versions_read());
         let commented = calls.iter().any(|call| call.name == COMMENT);
         let taken_in = calls.iter().any(|call| call.name == TAKE_IN && call.outside.is_none() && (allowed || !call.confirm));
         // The last card offered in this step; arguments that are no card are the tool's to refuse.
@@ -1287,6 +1291,8 @@ impl Workspace {
                 let reloaded = if wrote { lib.reload() } else { Ok(()) };
                 // And the manuscripts, when one was written: the editor follows, and what changed is shown.
                 if composed { this.manuscripts_synced(cx) }
+                // And the versions, when one was written: what changed is marked there, to be read over or taken back.
+                if let Some(before) = versed { this.versions_synced(before, cx) }
                 // Comments left on a manuscript: they are shown on it, the section on show first.
                 // A file taken in as a manuscript: it is listed in 写作 and shown there.
                 if taken_in { this.manuscript_arrived(cx) }

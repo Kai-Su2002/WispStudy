@@ -584,6 +584,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("resources", "note", "TEXT NOT NULL DEFAULT ''"),
     // The face of 筛选 a write was made on where `kind` cannot say it (`screening_record::FACES`).
     ("screening_writes", "face", "TEXT NOT NULL DEFAULT ''"),
+    // A translation an assistant changed last, at the person's asking (`follow::Kept::assisted`).
+    ("version_blocks", "assisted", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// Add the columns added to a table after it was first made: `CREATE TABLE IF NOT

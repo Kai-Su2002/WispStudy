@@ -44,6 +44,7 @@ mod facing;
 mod figures;
 mod filing;
 mod floating;
+mod folds;
 mod glossary;
 mod dialogs;
 mod draft;

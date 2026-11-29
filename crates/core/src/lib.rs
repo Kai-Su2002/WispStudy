@@ -77,6 +77,7 @@ pub mod docx;
 pub mod export;
 pub mod excerpt;
 pub mod extract;
+pub mod facing;
 pub mod figref;
 pub mod follow;
 pub mod figure;

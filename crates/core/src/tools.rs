@@ -42,16 +42,17 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 34] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const WRITING: [&str; 36] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
 /// run as asked. The three that write a manuscript (`MANUSCRIPT`) are asked
 /// about everywhere but in the conversation that writes that manuscript,
 /// where the person has handed the pen over; there only a section that would
-/// lose most of its words is asked about (`compose::Replacing::drops`). `comment_manuscript` is not among them: a comment changes no
+/// lose most of its words is asked about (`compose::Replacing::drops`). So are the two that write a version of a
+/// manuscript (`facing::WRITES`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 27] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 29] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -742,6 +743,53 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped(
+            "read_translation",
+            "读取译稿",
+            "读取稿件的译稿：主稿和它另一种语言的译稿逐段对照。稿件有译稿时才可用（译稿由用户在写作页打开）。每一节给出节名的译文（nameTranslation）和各段：paragraph 是这一段在这一节里的编号，source 是主稿的原文，translation 是译文（还没译时为空），state 是两者的关系：translated 是翻译模型译的，edited 是用户改过或审校过的，changed 是原文在译文之后又改过（sourceWas 是译文当时依据的原文），untranslated 是还没译。glossary 是这些段落用到的术语表条目，requirement 是用户对这份稿件译文的要求，改译文时都要遵守。只读；改译文用 edit_translation，写出一整段的译文用 write_translation。主稿用 read_manuscript 读、edit_section 改。",
+            json!({
+                "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
+                "language": {"type": "string", "description": "译稿的语言：en、zh、de、fr、es、ja 之一；稿件只有一种译稿时可以省略。"},
+                "section": {"type": "string", "description": "只读这一节：节的 ID 或名称。省略时返回所有写了内容的节。"},
+            }),
+            &[],
+        ),
+        scoped(
+            "edit_translation",
+            "改译稿",
+            "逐处修改稿件译稿里一节的译文，主稿不动。只在用户要求改译文（某一段对应的另一种语言）时使用。edits 的每项：old 是从这一节某一段的译文里逐字摘出的文字（先用 read_translation 读），new 是改成的文字，留空表示删去；一项只改一段里的一处，没有提到的译文一字不动。译文跟着主稿的段落走：加段、删段、调换顺序在主稿里做，不在这里。引用照原文的写法 [@Key] 留在对应的位置。改过的段落算用户改过的，翻译模型不会再覆盖，用户可以在译稿里撤销。返回改了几段（paragraphs）；missed 是没有改的地方和原因，citationsOff、lacks 是改后和原文对不上的引用、术语和数字。",
+            json!({
+                "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
+                "language": {"type": "string", "description": "译稿的语言：en、zh、de、fr、es、ja 之一；稿件只有一种译稿时可以省略。"},
+                "section": {"type": "string", "description": "译文所在的一节：节的 ID 或名称。"},
+                "edits": {
+                    "type": "array",
+                    "description": "逐处修改，每项改一段译文里的一处。",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old": {"type": "string", "description": "从这一节的译文里逐字摘出的文字，尽量短但只对上一处。"},
+                            "new": {"type": "string", "description": "改成的文字；留空表示删去。"},
+                        },
+                        "required": ["old", "new"],
+                    },
+                },
+            }),
+            &["section", "edits"],
+        ),
+        scoped(
+            "write_translation",
+            "写译文",
+            "写出稿件译稿里一段的完整译文：这一段现有的译文整段换成 text，主稿不动。用于还没译的一段，或用户要整段重译的一段；只改其中几处时用 edit_translation。section 和 paragraph 用 read_translation 读到的节和段落编号，paragraph 为 0 是这一节的名称。text 用译稿的语言写：Markdown 记号、公式、数字照原文保留，引用照原文的写法 [@Key] 留在对应的位置，遵守 read_translation 给出的 glossary 和 requirement。写下的段落算用户改过的，翻译模型不会再覆盖，用户可以在译稿里撤销。返回的 paragraph.source 是这一段原文的开头，用来核对没有写错段。",
+            json!({
+                "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
+                "language": {"type": "string", "description": "译稿的语言：en、zh、de、fr、es、ja 之一；稿件只有一种译稿时可以省略。"},
+                "section": {"type": "string", "description": "这一段所在的一节：节的 ID 或名称。"},
+                "paragraph": {"type": "integer", "minimum": 0, "description": "第几段：read_translation 里这一段的 paragraph；0 是这一节的名称。"},
+                "text": {"type": "string", "description": "这一段完整的译文。"},
+            }),
+            &["section", "paragraph", "text"],
+        ),
+        scoped(
             "offer_action",
             "请用户决定",
             "在这条回答的下面放一张卡片：一句话和 1 到 3 个按钮，用户按下才执行，现在什么都不做。用在一件事做完、下一步该由用户决定的时候，例如收进文献后请用户把对话建成文献库，或给出几个可选的下一步（reply）。不要每条回答都用；同样的意思不要在回答里再问一遍。按钮只能是固定的几种（见 actions）。",
@@ -872,6 +920,10 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             }
             // The words written are for the manuscript, not for the line that says a section is being written.
             ("text", Value::String(text)) if MANUSCRIPT.contains(&name) => numbers.push((key, format!("全文 {}", crate::manuscript::length_said(text)))),
+            // A version of a manuscript: its language by name, the paragraph by its number, the translation by its length.
+            ("language", Value::String(code)) if crate::facing::TOOLS.contains(&name) && !code.trim().is_empty() => words.push((key, format!("{}译稿", crate::ai::language_name(code)))),
+            ("paragraph", Value::Number(n)) if name == "write_translation" => numbers.push((key, if n.as_u64() == Some(0) { "节名".to_string() } else { format!("第 {n} 段") })),
+            ("text", Value::String(text)) if name == "write_translation" => numbers.push((key, format!("译文 {}", crate::manuscript::length_said(text)))),
             (_, Value::String(text)) if !text.trim().is_empty() => words.push((key, text.split_whitespace().collect::<Vec<_>>().join(" "))),
             (_, Value::Number(n)) => numbers.push((key, format!("{key} {n}"))),
             ("changes", Value::Array(items)) => numbers.push((key, format!("{} 篇", items.len()))),
@@ -903,6 +955,16 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
                 let missed = value["missed"].as_array().map_or(0, Vec::len);
                 let name = value["section"]["name"].as_str().unwrap_or("");
                 if missed == 0 { format!("在「{name}」留了 {commented} 条批注") } else { format!("在「{name}」留了 {commented} 条批注，{missed} 条的原文没有找到") }
+            } else if let (Some(paragraphs), Some(language)) = (value["paragraphs"].as_u64(), value["translation"].as_str()) {
+                // A version of a manuscript written (`facing`): how many paragraphs of which section read otherwise now.
+                let missed = value["missed"].as_array().map_or(0, Vec::len);
+                let (name, language) = (value["section"]["name"].as_str().unwrap_or(""), crate::ai::language_name(language));
+                match (paragraphs, missed) {
+                    (0, 0) => format!("「{name}」的{language}译文不用改"),
+                    (0, _) => format!("「{name}」的{language}译文有 {missed} 处没有对上，没有改"),
+                    (_, 0) => format!("已改「{name}」的{language}译文：{paragraphs} 段"),
+                    _ => format!("已改「{name}」的{language}译文：{paragraphs} 段，另有 {missed} 处没有对上"),
+                }
             } else if let Some(edited) = value["edited"].as_u64() {
                 let missed = value["missed"].as_array().map_or(0, Vec::len);
                 let name = value["section"]["name"].as_str().unwrap_or("");
@@ -1203,6 +1265,9 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "edit_section" => crate::compose::edit(store, args),
         "write_section" => crate::compose::write(store, args),
         "set_outline" => crate::compose::outline(store, args),
+        "read_translation" => crate::facing::read(store, args),
+        "edit_translation" => crate::facing::edit(store, args),
+        "write_translation" => crate::facing::write(store, args),
         "library_status" => library_status(store, info),
         "offer_action" => crate::offer::offered(args),
         "list_papers" => list_papers(store, info, args),
@@ -2341,6 +2406,7 @@ pub fn preview_call(store: &Store, name: &str, args: &Value) -> Result<Vec<Strin
         }
         "resolve_note_save" => Ok(vec![format!("仅在已手动核对 Notion 后确认：{}。", if args["saved"] == true { "笔记已成功写入" } else { "完全没有写入（不是部分写入）" }), format!("记录：{}；页面：{}", args["id"].as_str().unwrap_or(""), args["page"].as_str().unwrap_or(""))]),
         "edit_section" | "write_section" | "set_outline" => crate::compose::preview(store, name, args).map_err(|e| format!("{e:#}")),
+        "edit_translation" | "write_translation" => crate::facing::preview(store, name, args).map_err(|e| format!("{e:#}")),
         "import_manuscript" => local::preview_manuscript(store, args).map_err(|e| format!("{e:#}")),
         _ => Ok(vec![]),
     }
@@ -3799,9 +3865,10 @@ pub(crate) mod tests {
             // Only a tool that changes the library has anything to ask the person about.
             assert!(tool.writes || !tool.confirm, "{}", tool.name);
         }
-        assert_eq!(library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>().len(), 22);
-        // The tools that write a manuscript are asked about outside the conversation that writes it.
-        assert!(MANUSCRIPT.iter().all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));
+        assert_eq!(library_catalog().iter().filter(|tool| tool.confirm).map(|tool| tool.name).collect::<Vec<_>>().len(), 24);
+        // The tools that write a manuscript, or a version of one, are asked about outside the conversation that writes it.
+        assert!(MANUSCRIPT.iter().chain(&crate::facing::WRITES).all(|name| catalog().iter().any(|tool| tool.name == *name && tool.writes && tool.confirm)));
+        assert!(catalog().iter().any(|tool| tool.name == "read_translation" && !tool.writes));
         std::fs::remove_dir_all(root).ok();
     }
 

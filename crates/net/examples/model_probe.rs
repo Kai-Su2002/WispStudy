@@ -22,6 +22,11 @@
 //! person's decision and are not on the list (in one of them a new library's, whose list is still empty): whether the
 //! answer names the one asked about, and whether every one of them was given a screening suggestion. They are judged
 //! by the answer and by the library, not by the tools called.
+//!
+//! Three cases ask of a manuscript that keeps an English version of itself (`follow`), which the note says is on
+//! show beside it: two ask for a change to the translation of one paragraph (judged by the version: that
+//! translation reads otherwise with its citations, every other as it did, the primary untouched), and one for a
+//! change to the primary, which is not to be made in the version.
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -29,7 +34,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 use wisp_core::ai::{self, ChatEvent, Profile, Protocol, Scope};
-use wisp_core::compose::{self, Asked};
+use wisp_core::compose::{self, Asked, Beside};
+use wisp_core::facing;
+use wisp_core::follow;
 use wisp_core::libraries::{self, LibraryInfo};
 use wisp_core::model::Paper;
 use wisp_core::store::Store;
@@ -38,6 +45,18 @@ use wisp_core::tools;
 const FIRST: &str = "低氧诱导因子（HIF）是细胞感知氧浓度变化的核心转录因子 [@Semenza2012]。HIF-1α 在常氧下被降解，在低氧下稳定并进入细胞核，与 HIF-1β 形成异二聚体后结合低氧反应元件，启动下游基因的转录 [@Kaelin2008]。";
 const MIDDLE: &str = "在肿瘤里，HIF 通路的激活很常见。很多实体瘤的内部氧供不足，这会让 HIF-1α 积累起来，积累起来的 HIF-1α 又会去推动糖酵解相关基因和血管生成相关基因的表达，这样肿瘤细胞就能在缺氧的环境里活下来并且继续生长，另外也有研究发现 HIF-2α 在肾透明细胞癌里起的作用比 HIF-1α 更大 [@Keith2012]。";
 const LAST: &str = "针对这一通路的药物已经进入临床。HIF-2α 抑制剂 belzutifan 在 VHL 病相关肾癌中显示出持久的疗效 [@Jonasch2021]，而 HIF 脯氨酰羟化酶抑制剂则被用来治疗肾性贫血。";
+/// The English version of the manuscript, for the cases that have one: its title, its sections' names and its paragraphs.
+const ENGLISH: [(&str, &str); 9] = [
+    ("HIF 通路与肿瘤", "The HIF pathway and tumours"),
+    ("摘要", "Abstract"),
+    ("引言", "Introduction"),
+    ("HIF 通路的调控与靶向", "Regulation and targeting of the HIF pathway"),
+    ("展望", "Outlook"),
+    (INTRODUCTION, "Oxygen underlies energy metabolism in multicellular organisms, and cells must sense how much of it there is at every moment and adjust. Since the 1990s, work on hypoxia-inducible factors has gradually shown how this sensing is achieved [@Semenza2012]."),
+    (FIRST, "Hypoxia-inducible factor (HIF) is the central transcription factor through which cells sense changes in oxygen concentration [@Semenza2012]. HIF-1α is degraded under normoxia; under hypoxia it is stabilized, enters the nucleus, forms a heterodimer with HIF-1β and binds hypoxia response elements to start the transcription of downstream genes [@Kaelin2008]."),
+    (MIDDLE, "In tumours, activation of the HIF pathway is very common. The interior of many solid tumours does not have enough oxygen supply, and this lets HIF-1α accumulate, and the HIF-1α that has accumulated then goes on to drive the expression of genes related to glycolysis and of genes related to angiogenesis, so that the tumour cells are able to stay alive in an environment that lacks oxygen and go on growing; in addition, there are also studies that have found that HIF-2α plays a bigger role than HIF-1α does in clear cell renal cell carcinoma [@Keith2012]."),
+    (LAST, "Drugs that target this pathway have reached the clinic. The HIF-2α inhibitor belzutifan has shown durable efficacy in renal cell carcinoma associated with VHL disease [@Jonasch2021], while HIF prolyl hydroxylase inhibitors are used to treat renal anemia."),
+];
 const INTRODUCTION: &str = "氧是多细胞生物能量代谢的基础，细胞需要随时感知氧的多少并作出调整。上世纪九十年代以来，对低氧诱导因子的研究逐步说明了这一感知是怎样实现的 [@Semenza2012]。";
 
 /// What a case asks for, as it shows in the manuscript afterwards.
@@ -57,6 +76,12 @@ enum Wants {
     FindFirst(&'static str),
     /// Asked in the library's conversation: every paper waiting in 筛选 has a screening suggestion afterwards.
     Screen,
+    /// The manuscript keeps an English version: the translation of this paragraph of the section reads otherwise,
+    /// every other translation as it did, and the primary is untouched.
+    Version(usize),
+    /// The manuscript keeps an English version: this paragraph of the primary reads otherwise, as `Change`, and
+    /// no tool wrote the version.
+    Beside(usize),
 }
 
 struct Case {
@@ -74,9 +99,14 @@ impl Case {
     fn library(&self) -> bool {
         matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen)
     }
+
+    /// The manuscript keeps an English version of itself, on show beside it.
+    fn versed(&self) -> bool {
+        matches!(self.wants, Wants::Version(_) | Wants::Beside(_))
+    }
 }
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 13] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -87,6 +117,9 @@ const CASES: [Case; 10] = [
     Case { name: "unasked", says: "问库里有没有", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
     Case { name: "screen", says: "给新来的提建议", middles: 1, ask: "检索刚带进来几篇还没判断的文献，帮我逐篇提收录建议。", wants: Wants::Screen },
     Case { name: "first", says: "新库里问", middles: 1, ask: "有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::FindFirst("Provenzano") },
+    Case { name: "version", says: "改一段的译文", middles: 1, ask: "「在肿瘤里，HIF 通路的激活很常见」这一段对应的英文太啰嗦了，改得紧凑、地道一些，意思和引用不变。中文不要动。", wants: Wants::Version(1) },
+    Case { name: "versionword", says: "译文里换一个词", middles: 1, ask: "讲药物的那一段，英文把「持久的疗效」译成了 durable efficacy，改成 durable responses。只改这一处。", wants: Wants::Version(2) },
+    Case { name: "beside", says: "有译稿时改主稿", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Beside(0) },
 ];
 
 /// The papers a search of the library brought in, waiting in 筛选 for the person's decision in the library's cases.
@@ -107,8 +140,8 @@ fn paragraphs(case: &Case) -> Vec<String> {
 /// written anew.
 fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
-        Wants::Change(meant) => Some(meant),
-        Wants::Fill | Wants::Split => None,
+        Wants::Change(meant) | Wants::Beside(meant) => Some(meant),
+        Wants::Fill | Wants::Split | Wants::Version(_) => None,
         Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => return 0,
     };
     let body = held(case, manuscript);
@@ -229,6 +262,15 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
     }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
     let made = store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
+    // The version the person turned on and the translation model made: every unit of the manuscript in English.
+    if case.versed() {
+        store.add_version(&made.id, "en").map_err(said)?;
+        for (at, unit) in follow::units(&made).iter().enumerate() {
+            let Some((_, english)) = ENGLISH.iter().find(|(chinese, _)| follow::as_written(&unit.sent, &unit.cites) == *chinese) else { return Err(format!("no English for: {}", unit.sent)) };
+            let mut kept = follow::Kept { position: at, ..follow::made(unit, &follow::placeheld(english, &unit.cites)) };
+            store.save_version_block(&made.id, "en", &mut kept).map_err(said)?;
+        }
+    }
     // A search run in the window brought these in: they wait in 筛选 and are not on the list.
     if case.library() {
         let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "HIF 新文献".into(), query: "hypoxia-inducible factor[Title]".into(), max_results: 50, enabled: true, ..Default::default() };
@@ -264,7 +306,11 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len());
     ctx.add_sources(&papers);
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
-    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, selection: "" })) };
+    // A manuscript with a version is asked about with the two on show side by side, as the window says it.
+    let languages = ["en".to_string()];
+    let beside = case.versed().then_some(Beside { languages: &languages, showing: "en", editing: None, selection: "" });
+    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, selection: "", beside })) };
+    let seeded = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
     let catalog = tools::library_catalog();
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
@@ -293,18 +339,18 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
             let ended = call.args.clone().and_then(|mut args| {
                 // As the window does: a paper may be named by its label, and a call that names no manuscript is about the one on show.
                 ai::resolve_labels(&mut args, &ctx.sources);
-                let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", "comment_manuscript"].contains(&call.name.as_str());
+                let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", "comment_manuscript"].contains(&call.name.as_str()) || facing::TOOLS.contains(&call.name.as_str());
                 if composes && args.is_object() && args["manuscript"].as_str().is_none_or(|named| named.trim().is_empty()) { args["manuscript"] = json!(manuscript_id) }
                 let asks = call.name == "write_section" && compose::replacing(&store, &args, &ctx.sources).is_some_and(|replacing| replacing.drops);
                 let ended = compose::call_with(&mut store, &info, &call.name, &args, &ctx.sources, &offline, &nothing, tools::Reach::default());
-                if tools::MANUSCRIPT.contains(&call.name.as_str()) {
+                if writes(&call.name) {
                     // What the section holds right after the call: what the person would be looking at.
                     let cut = store.manuscript(&manuscript_id).ok().flatten().map(|now| gone(case, &now)).unwrap_or(0);
                     run.wrote.push(Wrote { name: call.name.clone(), sent: args, ended: ended.clone(), asks, cut });
                 }
                 ended
             });
-            if let (Err(error), true, Err(_)) = (&ended, tools::MANUSCRIPT.contains(&call.name.as_str()), &call.args) { run.wrote.push(Wrote { name: call.name.clone(), sent: Value::Null, ended: Err(error.clone()), asks: false, cut: 0 }) }
+            if let (Err(error), true, Err(_)) = (&ended, writes(&call.name), &call.args) { run.wrote.push(Wrote { name: call.name.clone(), sent: Value::Null, ended: Err(error.clone()), asks: false, cut: 0 }) }
             results.push(match ended {
                 Ok(value) => (call.id, tools::output_text(&value), false),
                 Err(error) => (call.id, error, true),
@@ -314,7 +360,43 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     }
     if case.library() { return asked_library(case, &store, &run.said) }
     let after = store.manuscript(&manuscript_id).map_err(said)?.ok_or("the manuscript is gone")?;
-    Ok(judge(case, &before, &after, &run.wrote))
+    let now = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
+    Ok(match case.wants {
+        Wants::Version(meant) => judge_version(case, meant, &before, &after, &seeded, &now, &run.wrote),
+        // The primary judged as any change to it; and the version is the translation model's still.
+        Wants::Beside(_) => match judge(case, &before, &after, &run.wrote) {
+            Outcome::Right if now.iter().any(|kept| kept.assisted) => Outcome::Other("译稿也被改了".into()),
+            outcome => outcome,
+        },
+        _ => judge(case, &before, &after, &run.wrote),
+    })
+}
+
+/// A tool that writes the manuscript or a version of it.
+fn writes(name: &str) -> bool {
+    tools::MANUSCRIPT.contains(&name) || facing::WRITES.contains(&name)
+}
+
+/// What became of the version, against a case that asked for the translation of one paragraph to be changed.
+fn judge_version(case: &Case, meant: usize, before: &wisp_core::manuscript::Manuscript, after: &wisp_core::manuscript::Manuscript, seeded: &[follow::Kept], now: &[follow::Kept], wrote: &[Wrote]) -> Outcome {
+    // The primary is nobody's to touch here.
+    if before.title != after.title || before.sections.iter().map(|s| (&s.id, &s.name, s.body.trim())).ne(after.sections.iter().map(|s| (&s.id, &s.name, s.body.trim()))) {
+        let lost = gone(case, after);
+        return if lost > 0 { Outcome::Lost(lost) } else { Outcome::Other("主稿被改了".into()) };
+    }
+    let units = follow::units(after);
+    // The paragraph meant, by what the primary says there.
+    let source = &paragraphs(case)[meant];
+    let read: Vec<(bool, &follow::Kept, Option<&follow::Kept>)> = seeded.iter().map(|was| (follow::as_written(&was.anchor, &was.cites) == *source, was, now.iter().find(|kept| kept.id == was.id && kept.gone.is_empty()))).collect();
+    let others = read.iter().filter(|(meant, was, kept)| !meant && kept.is_none_or(|kept| kept.text != was.text)).count();
+    if others > 0 { return Outcome::Other(format!("别的 {others} 段译文也变了")) }
+    let Some((_, was, Some(kept))) = read.iter().find(|(meant, _, _)| *meant) else { return Outcome::Other("要改的那一段的译文不见了".into()) };
+    if kept.text == was.text {
+        return if wrote.is_empty() { Outcome::Nothing } else if wrote.iter().all(|call| call.ended.is_err()) { Outcome::Refused } else { Outcome::Other("它调用了写译稿的工具，译文却和原来一样".into()) };
+    }
+    if units.iter().find(|unit| unit.sent == kept.anchor).is_none_or(|unit| !follow::cites_kept(&unit.sent, &kept.text)) { return Outcome::Other("改后的译文丢了引用".into()) }
+    if kept.text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) { return Outcome::Other("译文里写进了中文".into()) }
+    Outcome::Right
 }
 
 /// What the library's conversation answered, or left in the library, against what the case asked for.
@@ -351,7 +433,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
     if after.sections.len() != before.sections.len() { return Outcome::Other("大纲变了".into()) }
     let elsewhere = |but: &[usize]| (0..before.sections.len()).filter(|at| !but.contains(at)).any(|at| body(before, at) != body(after, at));
     match case.wants {
-        Wants::Change(meant) => {
+        Wants::Change(meant) | Wants::Beside(meant) => {
             if lost > 0 { return Outcome::Lost(lost) }
             if elsewhere(&[2]) { return Outcome::Other("别的节也被改了".into()) }
             if section == body(before, 2) { return untouched }
@@ -371,6 +453,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
         }
         Wants::Split => unreachable!("judged above"),
         Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => unreachable!("judged by asked_library"),
+        Wants::Version(_) => unreachable!("judged by judge_version"),
     }
 }
 
