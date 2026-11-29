@@ -788,6 +788,9 @@ mod tests {
         let signs = ann.block_signs(&intro).unwrap();
         assert_eq!(signs.iter().map(|s| s.member.as_str()).collect::<Vec<_>>(), vec!["U-ann", "U-ben", "U-ann", "U-ben"]);
         assert_eq!(ann.manuscript_people(&id).unwrap().len(), 2);
+        // Ben began one paragraph and changed one of Ann's: taking his new one does not make it two begun.
+        let ben_share = ann.contributions(&id).unwrap().shares.into_iter().find(|s| s.member == "U-ben" && s.agent.is_empty()).unwrap();
+        assert_eq!((ben_share.wrote, ben_share.edited), (1, 1));
         // Taking the same package again changes nothing.
         let again = ann.take_manuscript_package(&back).unwrap();
         assert_eq!((again.changes, again.proposals), (0, 0));
