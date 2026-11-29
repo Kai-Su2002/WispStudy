@@ -831,6 +831,8 @@ impl Library {
         self.glossary.terms = self.store.glossary()?;
         // A paper's record may have changed: how its citations read is worked out again.
         self.citing.read.made_from = 0;
+        // Keys can come from outside the window (a co-author's package, a shared folder's round, `wisp`).
+        self.citing.kept = self.store.cite_keys()?;
         self.origins = self.store.file_origins()?;
         self.shrunk = self.store.shrunk_files()?;
         self.gallery.items = self.store.list_figures()?;

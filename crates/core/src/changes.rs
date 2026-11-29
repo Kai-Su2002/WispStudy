@@ -492,7 +492,7 @@ pub fn ai_statement(contributions: &Contributions, language: &str) -> Option<Str
     Some(if zh {
         format!("写作过程中，{} 请 Wisp Study 的写作助手（{}）起草或修改了 {blocks} 段文字；现稿中约 {percent}% 的文字最后由助手写成。作者审阅并修改了这些内容，并对全文负责。", askers.join("、"), models.join("、"))
     } else {
-        format!("During the preparation of this manuscript, {} asked the writing assistant of Wisp Study ({}) to draft or revise {blocks} passages; about {percent}% of the text as it now stands was last written by the assistant. The authors reviewed and edited this content and take full responsibility for it.", askers.join(", "), models.join(", "))
+        format!("During the preparation of this manuscript, {} asked the writing assistant of Wisp Study ({}) to draft or revise {blocks} {}; about {percent}% of the text as it now stands was last written by the assistant. The authors reviewed and edited this content and take full responsibility for it.", askers.join(", "), models.join(", "), if blocks == 1 { "passage" } else { "passages" })
     })
 }
 
@@ -1168,8 +1168,10 @@ impl Store {
         for change in self.manuscript_changes(manuscript)? {
             match (change.entity.as_str(), change.op.as_str()) {
                 (BLOCK, ADD) => {
-                    writers.insert(change.entity_id.clone(), (change.member.clone(), change.agent.clone()));
-                    share(&mut shares, &change.member, &change.agent).wrote += 1;
+                    // A block is begun once: taking another's new paragraph records its add again, credited to them.
+                    if writers.insert(change.entity_id.clone(), (change.member.clone(), change.agent.clone())).is_none() {
+                        share(&mut shares, &change.member, &change.agent).wrote += 1;
+                    }
                 }
                 (BLOCK, SET) => {
                     let by = (change.member.clone(), change.agent.clone());

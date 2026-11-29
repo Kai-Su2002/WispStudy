@@ -305,8 +305,11 @@ impl Workspace {
                 let Some(lib) = self.lib.as_mut() else { return };
                 // Another member's change left as it was: recorded, so they are asked about the words kept here.
                 let member = lib.writing.comments.list.iter().find(|comment| comment.id == id && comment.origin == comment::MEMBER && comment.proposes()).cloned();
+                let left = member.is_some();
                 let removed = match member { Some(proposal) => lib.store.keep_mine(&proposal), None => lib.store.remove_comment(&id) };
                 if let Err(err) = removed { return self.fail(format!("{err:#}"), cx) }
+                // The words kept are recorded as this person's again: the margin reads whose they are anew.
+                if left { lib.writing.signing.stale = true }
                 lib.writing.comments.list.retain(|comment| comment.id != id);
                 self.read_forget(&id);
             }
