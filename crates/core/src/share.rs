@@ -805,6 +805,37 @@ mod tests {
     }
 
     #[test]
+    fn a_paper_waiting_in_an_inbox_is_not_sent_until_it_is_decided() {
+        let (mut ann, mut ben, _, _, _) = shared();
+        let found = crate::sources::Found { papers: vec![Paper { title: "Roots in salt".into(), doi: "10.1000/salt".into(), ..Default::default() }, Paper { title: "Roots in sand".into(), doi: "10.1000/sand".into(), ..Default::default() }], ..Default::default() };
+        let (_, result) = ann.import_batch("S-roots", "PubMed：roots", found, 50, true).unwrap();
+        let (salt, sand) = (result.added[0].id.clone(), result.added[1].id.clone());
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        // What Ann's search brought waits in her inbox: nobody else is sent it.
+        assert!(ben.get_paper(&salt).is_err() && ben.get_paper(&sand).is_err());
+        // Decided by her, one goes out; given a file, the other is let in and goes out before its file.
+        let mut record = ann.get_paper(&salt).unwrap();
+        record.decide("included", "");
+        ann.save_paper(&mut record).unwrap();
+        let pdf = folder("sand").join("sand.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 roots in sand").unwrap();
+        ann.import_file(&sand, &pdf, "fulltext").unwrap();
+        ann.sync_share().unwrap();
+        let synced = ben.sync_share().unwrap();
+        assert_eq!(synced.waiting, 0, "{synced:?}");
+        // For Ben they are new: they wait in his inbox for his own decision.
+        assert!(ben.in_inbox(&salt).unwrap() && ben.in_inbox(&sand).unwrap());
+        assert_eq!(ben.paper_files(&sand).unwrap().len(), 1);
+        // Taken back to waiting on her side, a paper already sent stays sent.
+        record.decide("pending", "");
+        ann.save_paper(&mut record).unwrap();
+        ann.sync_share().unwrap();
+        assert_eq!(ben.sync_share().unwrap().waiting, 0);
+        assert!(ben.get_paper(&salt).is_ok());
+    }
+
+    #[test]
     fn a_library_comes_whole_through_the_folder() {
         let (ann, ben, place, paper, intro) = shared();
         let theirs = ben.get_paper(&paper).unwrap();

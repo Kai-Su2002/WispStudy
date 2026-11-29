@@ -153,9 +153,10 @@ const WATCHED: [(&str, &str, &str, &[&str]); 6] = [
     ("glossary_terms", TERM, "ROW.zh || '|' || ROW.language", &["zh", "other", "language", "created_at"]),
 ];
 
-/// The tables whose writes make a paper's record change: its row, its identifiers, the trash. A trigger only says
-/// which paper was touched; settling compares what is shared of it with what was last recorded (`paper_views`).
-const TOUCHING: [(&str, &str); 3] = [("papers", "ROW.id"), ("paper_identifiers", "ROW.paper_id"), ("trashed_papers", "ROW.paper_id")];
+/// The tables whose writes make a paper's record change: its row, its identifiers, the trash, and the inbox (a paper
+/// let out of it is recorded then, see `settle_changes`). A trigger only says which paper was touched; settling
+/// compares what is shared of it with what was last recorded (`paper_views`).
+const TOUCHING: [(&str, &str); 4] = [("papers", "ROW.id"), ("paper_identifiers", "ROW.paper_id"), ("trashed_papers", "ROW.paper_id"), ("inbox_papers", "ROW.paper_id")];
 
 /// What of a paper is shared: its record, tags, notes and whether it is in the trash. Screening, reading and the
 /// star are each person's own.
@@ -1034,6 +1035,9 @@ impl Store {
         for (paper, actor) in std::mem::take(&mut settling.touched) {
             let now = paper_view(&tx, &paper)?;
             let stored: Option<Value> = tx.query_row("SELECT view FROM paper_views WHERE paper_id = ?1", [&paper], |r| r.get::<_, String>(0)).optional()?.and_then(|text| serde_json::from_str(&text).ok());
+            // A paper never recorded that waits in this person's inbox (a search brought it, nobody has decided it)
+            // is not the others' yet: it is recorded when it leaves the inbox, a decision or `let_in` touching it.
+            if stored.is_none() && tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM papers WHERE id = ?1 AND {})", crate::store::INBOX), [&paper], |r| r.get::<_, bool>(0))? { continue }
             let base = Change { entity: PAPER.into(), entity_id: paper.clone(), ..Default::default() };
             match (&stored, &now) {
                 (None, Some(now)) => settling.push(&actor, Change { op: ADD.into(), after: Some(now.to_string()), ..base }),
