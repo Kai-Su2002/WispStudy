@@ -191,6 +191,9 @@ pub struct TextInput {
     /// The text and selection before each change, to go back to; what was undone, to go forward to.
     undo: Vec<(String, Range<usize>)>,
     redo: Vec<(String, Range<usize>)>,
+    /// The text as its owner last gave it (`set_text`) or kept it (`set_saved`): what the owner's store and this
+    /// field last agreed on, which a change made to the store elsewhere meanwhile is put together with (`absorb`).
+    saved: String,
     /// The last change was a character typed: the next one joins its step.
     typing: bool,
     /// Stretches of the text drawn on a tint (bytes, and the tint): the words a comment is about.
@@ -267,6 +270,7 @@ impl TextInput {
             scroll_x: px(0.),
             undo: vec![],
             redo: vec![],
+            saved: String::new(),
             typing: false,
             marks: vec![],
             mark_tops: vec![],
@@ -305,6 +309,7 @@ impl TextInput {
     pub fn with_text(mut self, text: &str) -> Self {
         self.text = if self.multiline { text.replace("\r\n", "\n") } else { text.replace(['\n', '\r'], " ") };
         self.sel = self.text.len()..self.text.len();
+        self.saved = self.text.clone();
         self
     }
 
@@ -324,6 +329,40 @@ impl TextInput {
         self.revision += 1;
         // Another text altogether (a draft of another part): its changes are not this one's.
         (self.undo, self.redo, self.typing) = (vec![], vec![], false);
+        self.saved = self.text.clone();
+        cx.notify();
+    }
+
+    /// The text as the owner last gave it or kept it (`saved`).
+    pub fn saved(&self) -> &str {
+        &self.saved
+    }
+
+    /// The owner kept this text in its store: it is what a change made there elsewhere is put together with.
+    pub fn set_saved(&mut self, text: &str) {
+        self.saved = text.to_string();
+    }
+
+    /// The owner's store holds `text` now, a change made elsewhere (another person's words, come in with a round)
+    /// put together with what was typed here (`wisp_core::threeway`). Only what differs is put in: the caret, the
+    /// selection and what is being composed stay with their words, the view where it is. It is not a step of Undo,
+    /// which goes on taking back this person's own changes: each text it would go back to is made again by `rebase`,
+    /// so going back never takes the other's words out.
+    pub fn absorb(&mut self, text: &str, rebase: impl Fn(&str) -> String, cx: &mut Context<Self>) {
+        let text = if self.multiline { text.replace("\r\n", "\n") } else { text.replace(['\n', '\r'], " ") };
+        if text != self.text {
+            let edits = wisp_core::threeway::edits(&self.text, &text);
+            let at = |o: usize| wisp_core::threeway::moved(o, &edits);
+            self.sel = at(self.sel.start)..at(self.sel.end);
+            self.marked = self.marked.take().map(|marked| at(marked.start)..at(marked.end));
+            self.text = text.clone();
+            (self.hovered, self.grain) = (None, None);
+            self.revision += 1;
+        }
+        rebase_kept(&mut self.undo, &rebase);
+        rebase_kept(&mut self.redo, &rebase);
+        self.typing = false;
+        self.saved = text;
         cx.notify();
     }
 
@@ -1299,6 +1338,18 @@ fn widened(cites: impl Iterator<Item = Range<usize>>, mut sel: Range<usize>) -> 
     sel
 }
 
+/// The texts Undo or Redo would go to, each made again by `rebase` (`TextInput::absorb`), its selection staying with its words.
+fn rebase_kept(kept: &mut [(String, Range<usize>)], rebase: &impl Fn(&str) -> String) {
+    for (text, sel) in kept.iter_mut() {
+        let now = rebase(text);
+        if now == *text { continue }
+        let edits = wisp_core::threeway::edits(text, &now);
+        let at = |o: usize| wisp_core::threeway::moved(o, &edits);
+        *sel = at(sel.start)..at(sel.end);
+        *text = now;
+    }
+}
+
 /// Markdown drawn as it says, a paragraph at a time: headings larger,
 /// emphasis, code and links in their style, a bullet for `-`, quotes set in
 /// behind a bar. The syntax is hidden but on the lines the selection or the
@@ -1612,7 +1663,24 @@ impl Element for InputElement {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{DisplayMap, Seg, opens, stepped, widened};
+    use super::{DisplayMap, Seg, opens, rebase_kept, stepped, widened};
+
+    #[test]
+    fn undo_after_another_change_came_in_takes_back_only_ones_own() {
+        // Ann typed twice in the first paragraph, each saved: Undo holds the text before each. Then a round put Ben's
+        // third paragraph into what she last saved.
+        let (base, now) = ("Roots sense water.\n\nDrought.\n\nOpen.", "Roots sense water and salt.\n\nDrought.\n\nOpen.");
+        let theirs = "Roots sense water and salt.\n\nDrought.\n\nSettled, says Ben.";
+        let mut kept = vec![(base.to_string(), 17..17), ("Roots sense water and.\n\nDrought.\n\nOpen.".to_string(), 21..21)];
+        rebase_kept(&mut kept, &|text: &str| wisp_core::threeway::merge(now, text, theirs));
+        // Going back takes out her words, never his; each caret stays where her words were.
+        assert_eq!(kept[0], ("Roots sense water.\n\nDrought.\n\nSettled, says Ben.".to_string(), 17..17));
+        assert_eq!(kept[1], ("Roots sense water and.\n\nDrought.\n\nSettled, says Ben.".to_string(), 21..21));
+        // A round that brought nothing for this text leaves Undo as it was.
+        let mut same = kept.clone();
+        rebase_kept(&mut same, &|text: &str| text.to_string());
+        assert_eq!(same, kept);
+    }
 
     /// `a **b**` drawn as `a b`, then a line break and `- c` drawn as `• c`.
     fn map() -> DisplayMap {

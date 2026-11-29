@@ -134,7 +134,7 @@ impl Workspace {
     fn share_took(&mut self, synced: &Synced, quiet: bool, cx: &mut Context<Self>) -> Option<String> {
         if synced.received > 0 {
             if let Some(lib) = self.lib.as_mut() && let Err(error) = lib.reload() { self.fail(format!("{error:#}"), cx); return None }
-            self.write_reload(None, cx);
+            self.share_into_writing(cx);
             self.comments_load();
             if let Some(lib) = self.lib.as_mut() { lib.writing.signing.stale = true }
         }
@@ -161,6 +161,29 @@ impl Workspace {
             (Some(came), Some(kept)) => Some(format!("{came}{}{kept}", if crate::i18n::is_english() { " " } else { "" })),
             (came, kept) => came.or(kept),
         }
+    }
+
+    /// What a round brought, in 写作: the manuscripts are read again (the outline, the other sections, a title), and
+    /// the section being written takes only what came into it (`write_keep`). One that nothing came into stays as it
+    /// is, and one that changed keeps its caret, selection, Undo and view; a comment being written and the
+    /// assistant's work on it stay either way. Only when another took the section or its manuscript away is what
+    /// stands shown, as after any change of shape.
+    fn share_into_writing(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let list = match lib.store.manuscripts() {
+            Ok(list) => list,
+            Err(error) => return self.fail(format!("{error:#}"), cx),
+        };
+        let writing = &mut lib.writing;
+        let (manuscript, section) = (writing.manuscript.clone(), writing.section_id.clone());
+        let titled = writing.current().map(|m| m.title.clone());
+        let there = list.iter().find(|m| m.id == manuscript).is_some_and(|m| m.section(&section).is_some());
+        writing.manuscripts = list;
+        if !there { return self.write_show(manuscript, section, cx) }
+        // A title another changed; the one being typed here otherwise stays as typed.
+        if let Some(title) = writing.current().map(|m| m.title.clone()).filter(|now| Some(now) != titled.as_ref()) { writing.title.update(cx, |input, cx| input.set_text(&title, cx)) }
+        let text = writing.editor.read(cx).text().to_string();
+        self.write_keep(&text, cx);
     }
 
     /// 共享到文件夹…: an empty folder becomes a share of this library, one already shared is joined.

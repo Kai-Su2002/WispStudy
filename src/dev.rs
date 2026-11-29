@@ -769,6 +769,14 @@ impl Workspace {
                     }
                     return;
                 }
+                // `editor` prints the section being written as its editor holds it: the selection, how far it is scrolled, the text.
+                "editor" => {
+                    if let Some(lib) = self.lib.as_ref() {
+                        let input = lib.writing.editor.read(cx);
+                        eprintln!("editor: selection {:?}, scrolled {:?}, text {:?}", input.selection(), lib.writing.editor_scroll.offset().y, input.text());
+                    }
+                    return;
+                }
                 "read" => Some(Cmd::WriteRun(true)),
                 // `guide:new` is what a new library shows; `guide:search` goes straight to composing, `guide:go` also generates.
                 "guide" => {

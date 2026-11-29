@@ -402,11 +402,9 @@ impl Workspace {
     pub(crate) fn write_typed(&mut self, text: String, cx: &mut Context<Self>) {
         // Writing on, the person keeps the merge: 撤销 would put back the text before what is typed now.
         if matches!(self.toast.as_ref().and_then(|toast| toast.action.as_ref()), Some((_, Cmd::Unmerge(_)))) { self.toast = None }
+        if !self.write_keep(&text, cx) { return }
         let Some(lib) = self.lib.as_mut() else { return };
         let section = lib.writing.section_id.clone();
-        if section.is_empty() { return }
-        if let Err(err) = lib.store.save_section_body(&section, &text) { return self.fail(tf!("草稿没有保存：{err:#}", "Draft not saved: {err:#}"), cx) }
-        if let Some(kept) = lib.writing.section_mut() { kept.body = text }
         lib.writing.typed += 1;
         let (typed, library) = (lib.writing.typed, lib.info.id.clone());
         cx.spawn(async move |this, cx| {
@@ -418,6 +416,31 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Keep `text` as the section being written: saved as the editor has it, put together first with what another's
+    /// round (or any other connection) put into the section since the editor last agreed with the library
+    /// (`Store::save_typed`), so that is not undone. The editor then takes what was put together, its caret, its
+    /// selection and its Undo staying with their words (`TextInput::absorb`). False when nothing could be saved.
+    pub(crate) fn write_keep(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        let section = lib.writing.section_id.clone();
+        if section.is_empty() { return false }
+        let base = lib.writing.editor.read(cx).saved().to_string();
+        let kept = match lib.store.save_typed(&section, &base, text) {
+            Ok(kept) => kept,
+            Err(err) => {
+                self.fail(tf!("草稿没有保存：{err:#}", "Draft not saved: {err:#}"), cx);
+                return false;
+            }
+        };
+        let writing = &mut lib.writing;
+        match &kept.came {
+            Some(came) => writing.editor.update(cx, |input, cx| input.absorb(&kept.text, |held| wisp_core::threeway::merge(&base, held, came), cx)),
+            None => writing.editor.update(cx, |input, _| input.set_saved(&kept.text)),
+        }
+        if let Some(shown) = writing.section_mut() { shown.body = kept.text }
+        true
     }
 
     pub(crate) fn write_title_typed(&mut self, title: String, cx: &mut Context<Self>) {
