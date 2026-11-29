@@ -38,7 +38,7 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 03 · Collect</p>
     <h1>Bring in the papers you already have: Zotero, PDFs and records</h1>
-    <p class="lead">The worst part of switching tools is that everything is scattered. Some of it is in Zotero, some is PDFs you saved over the years, and some is a .bib from your advisor and a few DOIs noted in a report. This tutorial moves all of it into one library, keeps one copy of each duplicate, completes the records that were not recognized and finds the missing full texts. Last, it shrinks a 90 MB PDF, gets the text out of a scan and files a supplement that took a row of its own under its paper.</p>
+    <p class="lead">The worst part of switching tools is that everything is scattered. Some of it is in Zotero, some is PDFs you saved over the years, and some is a .bib from your advisor and a few DOIs noted in a report. This tutorial moves all of it into one library, keeps one copy of each duplicate, completes the records that were not recognized and finds the missing full texts. Then it shrinks a 90 MB PDF, gets the text out of a scan and files a supplement that took a row of its own under its paper. Last, it puts the tags in order: a tag the library has, added to several papers at once, and an import made with a tag chosen, so that what comes in is under that tag.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>The project has been running for a while. The papers are spread over Zotero, a PDF folder with subfolders by species, a .bib and a few DOIs.</dd></div>
       <div><dt>Needs</dt><dd>A library (it can be empty) and a computer that is online. No model is needed: apart from the text recognition in step 8 (DeepSeek OCR in this example; with the system's own text recognition that step goes through no service either), no step here goes through a model provider.</dd></div>
@@ -59,6 +59,8 @@
         <li><a href="#s7">A PDF that is too big: compress it</a></li>
         <li><a href="#s8">A scan with no text: text recognition</a></li>
         <li><a href="#s9">A supplement on a row of its own: file it under its paper</a></li>
+        <li><a href="#s10">Tag several papers at once</a></li>
+        <li><a href="#s11">Import with a tag chosen</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -293,6 +295,47 @@
         <aside class="note"><b>Tip</b>Filed under the wrong paper, or want it apart again later? Restore the old row from “Trash” and the file goes back to it. This was tried in the run for the Chinese version of this page: after the restore “All papers” was 41, the supplement was a row of its own again, and the arrow of the ligular region paper was gone, leaving only its main text.</aside>
       </section>
 
+      <section id="s10">
+        <h2><i>10</i>Tag several papers at once</h2>
+        <p>With everything moved in, put the tags in order. The subfolders of step 3 tagged only the PDFs inside them with “rice”; the rice papers that came from Zotero, the .bib and the DOIs are not under that tag yet. Type <code>rice</code> in the search box above the list. In this run 8 papers remain (those whose abstract mentions rice included), and 3 of them have <code>#rice</code>.</p>
+        <p>Click the first row, NRTPredictor, to choose it, then hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows) and click the last row, the rice callus atlas. Both rows take the color of a selection, the details on the right fold away, and the foot of the list reads “2 selected · Right-click for batch actions · Esc to cancel”. <kbd>⌘</kbd>-click a row again to drop it, <kbd>Shift</kbd>-click to choose a range, and <kbd>⌘</kbd> + <kbd>A</kbd> (<kbd>Ctrl</kbd> + <kbd>A</kbd>) chooses every paper the list shows. Right-click one of the rows, and every item of the menu is for these 2 papers:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-21-marked.jpg" width="1372" height="870" loading="lazy" alt="After a search for rice the list has 8 papers; the first row, NRTPredictor, and the last, the rice callus atlas, are in the color of a selection. The menu opened on the last row: Ask about these 2 papers, Favorites, Mark as Unread (ticked), Mark as Skimmed, Mark as Read closely, Add tags…, File under another paper…, Batch translate titles, Batch translate abstracts, Fill fields with assistant…, Copy title, Copy BibTeX, Move 2 papers to trash…. The foot of the list reads 2 selected · Right-click for batch actions · Esc to cancel.">
+          <figcaption><b>Figure 21.</b> Click one row, <kbd>⌘</kbd>-click another, and the right-click menu is for those 2 papers.</figcaption>
+        </figure>
+
+        <p>When some of the chosen papers have tags, “Remove tags…” follows “Add tags…” in the menu. Click “Add tags…” and “Add tags to 2 papers” opens. Under the box is a row of the tags the library has, the most used first; a tag all of these papers already have is not offered:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-22-tag-dialog.jpg" width="1372" height="870" loading="lazy" alt="The dialog Add tags to 2 papers: Click a tag the library has, or type a new one; separate several with commas or semicolons. Tags a paper already has are kept; only missing ones are added. An empty box reading For example, Review or Methods, and under it the tags + Maize, + arabidopsis, + rice, + methods, + Close reading, + Databases; the buttons Cancel and Add.">
+          <figcaption><b>Figure 22.</b> “Add tags” picks from the tags the library has, so you do not type them each time, and one topic does not end up written two ways.</figcaption>
+        </figure>
+
+        <p>Click “+ rice” and it goes into the box, followed by a comma, so you can click another or type a new one. When the box holds a name the library does not have yet, a line under it says so, for example “「review」 will be a new tag.”, before you press Enter. With many tags, type a few letters and only the tags whose names hold them stay, the first marked <kbd>Tab</kbd>: press <kbd>Tab</kbd> to take it. Here “rice” is all that is needed; click “Add”:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-23-tagged.jpg" width="1372" height="870" loading="lazy" alt="At the top of the window: Added 「rice」 to 2 papers. with a green Undo. In the list, NRTPredictor and the rice callus atlas now have #rice after their authors; in the sidebar, rice has moved to the top of the tags with 5.">
+          <figcaption><b>Figure 23.</b> “Added 「rice」 to 2 papers.” Both rows have <code>#rice</code> now; “Undo” puts things back while the message is up.</figcaption>
+        </figure>
+
+        <p>For one paper, click the “+” after its tags in the “Tags” field on the “Info” page of the details (“Add tags” when it has none yet), which opens the same dialog; “Tag these N papers…” at the right end of the filter bar tags every paper the list shows. Click a tag in the details and its menu has “Filter by this tag” and “Remove from this paper”.</p>
+      </section>
+
+      <section id="s11">
+        <h2><i>11</i>Import with a tag chosen</h2>
+        <p>A few days later the advisor sends <code>rice-stress.bib</code>, two entries, both about how rice copes with drought and salt. To have them under “rice” the moment they come in, rather than tagging them one by one afterwards, clear the search and click “rice” in the sidebar: the list holds the 5 papers with that tag, and the filter bar reads “Tags: rice”. On this list, drag the .bib into the window (or use “Add papers › Import BibTeX / RIS…”). A few seconds later:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-24-import-under-tag.jpg" width="1372" height="870" loading="lazy" alt="The tag rice is chosen in the sidebar, with 7, and the filter bar reads Tags: rice. At the top of the window: Imported 1 paper, skipped 1 existing. All 2 now have the tag 「rice」. The first row of the list is the paper just added, Drought and salinity stress remodel Asian rice (Oryza sativa) leaf development…, The New phytologist, 2026, Linked, with #rice; the third row is Single-Cell and Spatial Omics Technologies in Rice Abiotic Stress Biology, which the library had, also with #rice.">
+          <figcaption><b>Figure 24.</b> Imported with “rice” chosen: the new paper and the one the library already had both have the tag, and both are on the list in front of you.</figcaption>
+        </figure>
+
+        <p>The message reads “Imported 1 paper, skipped 1 existing. All 2 now have the tag 「rice」.” The new paper is the single-nucleus study of rice leaf development in The New Phytologist (2026), “Linked” in the full-text column. The one skipped is the methods review on rice abiotic stress: the library had it, so there is no second row, but it has “rice” now as well, and so both are on this list, which holds 7 papers.</p>
+        <p>PDFs and folders dragged in or chosen, and “Add by DOI / PMID / web address…”, work the same way. Opened under “rice”, the dialog “Add by DOI / PMID / web address” says before anything is looked up: “The sidebar has the tag 「rice」 chosen: papers added will have it.”</p>
+        <aside class="note"><b>Tip</b>The tags chosen when the import starts are the ones that count. As the feature description has it, a batch of PDFs still being read keeps the tag it began with when you choose another; papers in the trash and those that fail to import get no tag; an excluded tag does not count; an import from Zotero adds none, since it brings its own tags and collections; and away from the paper list (Assistant, Search, Writing) nothing is added. With no tag chosen, imports work as in the steps above.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -303,6 +346,7 @@
           <li>Ticking three collections moved 10 items from Zotero. The 90.9 MB Nature PDF that came with them was compressed to 12.6 MB, and the original is in <code>removed/</code>.</li>
           <li>DeepSeek OCR read the text of 27 of the 35 pages of a scan, which can now be used to ask questions.</li>
           <li>A supplement on a row of its own became attachment S1 of the maize ligular region paper with “File under another paper…”. Its old row is in the trash, and restoring it takes the file back. Unfold the paper in the list and a click opens the supplement.</li>
+          <li>Click one row, <kbd>⌘</kbd>-click another, right-click and choose “Add tags…”, then click “rice” among the tags the library has: both papers have it at once. With “rice” chosen in the sidebar, a .bib was imported, and the paper it brought in and the one the library already had both have “rice” now.</li>
           <li>Apart from text recognition, no model was used anywhere. Next you can <a href="read.html">read one of these papers closely</a>, or go back to <a href="start.html">start from a topic</a> and fill out the library with a search.</li>
         </ul>
       </section>
@@ -327,7 +371,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface; Figures 2 and 3 still show the Chinese interface and the earlier run (Figure 2 comes from a small database made for the demo). Figures 4, 5 and 12–16 come from another run with v0.18.0, also with the English interface, on a library of 40 papers: the Zotero database was made for the demo (its items are real papers), the scan was made by drawing a preprint page by page into pictures, and text recognition used DeepSeek OCR (straight to DeepSeek, not through a model provider). Figures 17–20 come from a run on November 24, 2026 with v0.19.0, with the English interface, on the same library of 40 papers (renamed “Plant single-cell transcriptomics” for the English run); no model was used. The numbers in the text come from those runs and will differ with your own papers, but the steps are the same. The text uses the labels of the English interface (Settings › General › Interface language). Figure 15 shows “Settings › AI › Tasks” of v0.22.0: text recognition has been there since v0.20.0, and system text recognition came with v0.22.0.</p>
+      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface; Figures 2 and 3 still show the Chinese interface and the earlier run (Figure 2 comes from a small database made for the demo). Figures 4, 5 and 12–16 come from another run with v0.18.0, also with the English interface, on a library of 40 papers: the Zotero database was made for the demo (its items are real papers), the scan was made by drawing a preprint page by page into pictures, and text recognition used DeepSeek OCR (straight to DeepSeek, not through a model provider). Figures 17–20 come from a run on November 24, 2026 with v0.19.0, with the English interface, on the same library of 40 papers (renamed “Plant single-cell transcriptomics” for the English run); no model was used. The numbers in the text come from those runs and will differ with your own papers, but the steps are the same. The text uses the labels of the English interface (Settings › General › Interface language). Figure 15 shows “Settings › AI › Tasks” of v0.22.0: text recognition has been there since v0.20.0, and system text recognition came with v0.22.0. Figures 21–24 come from yet another run, on November 29, 2026 with v0.24.0 and the English interface, on another library of the same name with 29 papers in the list, the tags rice, arabidopsis, methods and the others set beforehand as the earlier steps would have left them; the two entries of <code>rice-stress.bib</code> are real papers. No model was used.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>
