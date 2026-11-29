@@ -11,6 +11,8 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# A server's tokens come from the operating system's randomness (`serve::make_token`); the version wisp_net already uses.
+getrandom = "0.3"
 dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 pdf-extract = "0.9"
