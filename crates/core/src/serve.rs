@@ -400,6 +400,9 @@ impl Store {
         };
         let readers = carrier.get("/v1/hello")?;
         let writes = readers["role"].as_str().is_some_and(|role| role == OWNER || role == WRITER);
+        synced.role = readers["role"].as_str().unwrap_or_default().to_string();
+        // A reader's own changes stay on this computer: said, so nobody takes them for sent.
+        if !writes { synced.kept = going.len() }
         if writes && !going.is_empty() {
             for change in going.iter().filter(|c| (c.entity == FILE || c.entity == FIGURE) && c.op == changes::ADD) {
                 let row: Value = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
@@ -454,7 +457,7 @@ impl Store {
         let replayed = self.replay(records, &devices, &cache, &names)?;
         // What waits is taken again next time: the order is kept from the first that waits.
         if replayed.waiting == 0 { self.db.execute("UPDATE serve_link SET pulled = ?2 WHERE url = ?1", params![url, pulled])?; }
-        (synced.received, synced.waiting, synced.proposals, synced.refused, synced.from) = (replayed.received, replayed.waiting, replayed.proposals, replayed.refused, replayed.from);
+        (synced.received, synced.theirs, synced.waiting, synced.proposals, synced.refused, synced.from) = (replayed.received, replayed.theirs, replayed.waiting, replayed.proposals, replayed.refused, replayed.from);
         let (manuscript, section) = writing.unwrap_or_default();
         let present = carrier.post("/v1/presence", &json!({ "member": member, "manuscript": manuscript, "section": section }))?;
         let present: Vec<Presence> = serde_json::from_value(present["present"].clone()).unwrap_or_default();
@@ -586,7 +589,10 @@ mod tests {
         assert_eq!(body(&cy, &intro), "Roots sense water.\n\nDrought changes branching.");
         // A reader's change stays on their copy: the server takes nothing from them.
         cy.save_section_body(&intro, "Cy changed it.").unwrap();
-        cy.sync_server(&reader, None).unwrap();
+        // And the round says so: who Cy is there, and what stayed.
+        let round = cy.sync_server(&reader, None).unwrap();
+        assert_eq!((round.synced.role.as_str(), round.synced.sent), (READER, 0));
+        assert!(round.synced.kept > 0, "{round:?}");
         assert!(reader.post("/v1/push", &json!({"member": {"id": "U-cy"}, "records": []})).unwrap_err().to_string().contains("只能读"));
         assert_eq!(body(&Store::open(&server.library).unwrap(), &intro), "Roots sense water.\n\nDrought changes branching.");
         // No token, a wrong one, one taken back.

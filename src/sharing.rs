@@ -25,6 +25,20 @@ pub struct Sharing {
     pub server: Option<(String, String)>,
     /// Who else is writing in which section, as the server said in the last round.
     pub present: Vec<wisp_core::serve::Presence>,
+    /// This person's role on that server, as it said in the last round (`serve::OWNER`, `WRITER`, `READER`).
+    pub role: String,
+    /// A reader was told their changes stay here: said once while the library is open, and whenever they sync by hand.
+    kept_said: bool,
+}
+
+/// A role on a group server, as the window names it.
+fn role_said(role: &str) -> String {
+    match role {
+        wisp_core::serve::OWNER => t("主人").to_string(),
+        // 「只读」 elsewhere is a label of its own ("Read only"); a role is said in the middle of a sentence.
+        wisp_core::serve::READER => tf!("只读", "read only"),
+        _ => t("可写").to_string(),
+    }
 }
 
 impl Workspace {
@@ -33,7 +47,16 @@ impl Workspace {
         let item = |label: String, cmd: Cmd| MenuItem { label: label.into(), checked: false, note: None, cmd };
         match (&self.sharing.name, &self.sharing.server) {
             (Some(name), _) => vec![item(tf!("立即同步共享文件夹「{name}」", "Sync the shared folder “{name}” now"), Cmd::ShareSync), item(t("停止共享…").to_string(), Cmd::ShareLeave)],
-            (None, Some((url, _))) => vec![item(tf!("立即和服务器 {url} 同步", "Sync with the server {url} now"), Cmd::ShareSync), item(t("断开服务器").to_string(), Cmd::ServerLeave)],
+            (None, Some((url, _))) => {
+                // Where the connection is shown, so is what it lets this person do.
+                let mut sync = item(tf!("立即和服务器 {url} 同步", "Sync with the server {url} now"), Cmd::ShareSync);
+                sync.note = match self.sharing.role.as_str() {
+                    "" => None,
+                    wisp_core::serve::READER => Some(t("只读：改动不发出").into()),
+                    role => Some(role_said(role).into()),
+                };
+                vec![sync, item(t("断开服务器").to_string(), Cmd::ServerLeave)]
+            }
             (None, None) => vec![item(t("共享到文件夹（和别人合用）…").to_string(), Cmd::ShareTo), item(t("连接小组的服务器…").to_string(), Cmd::ServerAsk)],
         }
     }
@@ -45,6 +68,7 @@ impl Workspace {
         self.sharing.name = lib.store.share().ok().flatten().map(|(info, _)| info.name);
         self.sharing.server = lib.store.server().ok().flatten().and_then(|url| self.settings.server_of(&id).filter(|held| held.url == url).map(|held| (held.url.clone(), held.token.clone())));
         self.sharing.present.clear();
+        if self.sharing.watching.as_deref() != Some(id.as_str()) { (self.sharing.role, self.sharing.kept_said) = (String::new(), false) }
         if (self.sharing.name.is_none() && self.sharing.server.is_none()) || self.sharing.watching.as_deref() == Some(id.as_str()) { return }
         self.sharing.watching = Some(id.clone());
         self.share_round(true, cx);
@@ -102,27 +126,41 @@ impl Workspace {
     }
 
     fn share_synced(&mut self, synced: Synced, quiet: bool, cx: &mut Context<Self>) {
+        if let Some(said) = self.share_took(&synced, quiet, cx) { self.say(said, cx) }
+    }
+
+    /// What a round brought read in, and what is to be said of it: only others' changes are news (your own words,
+    /// applied by another, come back too); a reader whose changes stay here is told so.
+    fn share_took(&mut self, synced: &Synced, quiet: bool, cx: &mut Context<Self>) -> Option<String> {
         if synced.received > 0 {
-            if let Some(lib) = self.lib.as_mut() && let Err(error) = lib.reload() { return self.fail(format!("{error:#}"), cx) }
+            if let Some(lib) = self.lib.as_mut() && let Err(error) = lib.reload() { self.fail(format!("{error:#}"), cx); return None }
             self.write_reload(None, cx);
             self.comments_load();
             if let Some(lib) = self.lib.as_mut() { lib.writing.signing.stale = true }
         }
+        if !synced.role.is_empty() { self.sharing.role = synced.role.clone() }
         let who = synced.from.join(if crate::i18n::is_english() { ", " } else { "、" });
-        let said = if let Some(refused) = synced.refused.clone() {
+        let came = if let Some(refused) = synced.refused.clone() {
             Some(refused)
-        } else if synced.proposals > 0 {
-            Some(tf!("已同步 {who} 的 {} 处改动；其中 {} 段你们都改过，你的还在原处，对方的在批注里等你决定。", "Synced {} changes from {who}; you both changed {} paragraphs: yours stay, theirs wait in Comments.", synced.received, synced.proposals))
-        } else if synced.received > 0 {
-            Some(tf!("已同步 {who} 的 {} 处改动。", "Synced {} changes from {who}.", synced.received))
+        } else if synced.proposals > 0 && synced.theirs > 0 {
+            Some(tf!("已同步 {who} 的 {} 处改动；其中 {} 段你们都改过，你的还在原处，对方的在批注里等你决定。", "Synced {} changes from {who}; you both changed {} paragraphs: yours stay, theirs wait in Comments.", synced.theirs, synced.proposals))
+        } else if synced.theirs > 0 {
+            Some(tf!("已同步 {who} 的 {} 处改动。", "Synced {} changes from {who}.", synced.theirs))
         } else if !quiet && synced.waiting > 0 {
             Some(tf!("已同步。还有 {} 处改动要等别的文件同步到这台电脑。", "Synced. {} more changes wait for files still on their way to this computer.", synced.waiting))
-        } else if !quiet {
+        } else if !quiet && synced.kept == 0 {
             Some(tf!("已同步：发出 {} 处改动，没有新的改动进来。", "Synced: {} changes sent, nothing new came in.", synced.sent))
         } else {
             None
         };
-        if let Some(said) = said { self.say(said, cx) }
+        let kept = (synced.kept > 0 && (!quiet || !self.sharing.kept_said)).then(|| {
+            self.sharing.kept_said = true;
+            tn!("你在这个服务器上是只读成员：这里的 {n} 处改动只留在这台电脑上，没有发给小组。", "You can only read on this server: {n} made here stayed on this computer; nothing is sent to the group.", synced.kept, "change")
+        });
+        match (came, kept) {
+            (Some(came), Some(kept)) => Some(format!("{came}{}{kept}", if crate::i18n::is_english() { " " } else { "" })),
+            (came, kept) => came.or(kept),
+        }
     }
 
     /// 共享到文件夹…: an empty folder becomes a share of this library, one already shared is joined.
@@ -146,9 +184,11 @@ impl Workspace {
                 if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return }
                 match done {
                     Ok((info, synced)) => {
-                        this.say(tf!("已和共享文件夹「{}」同步：发出 {} 处改动、{} 个文件。合写的人在他们的 Wisp Study 首页「加入共享文件夹」选同一个文件夹。", "Shared through “{}”: {} changes and {} files sent. Co-authors choose the same folder with Join a shared folder on their home page.", info.name, synced.sent, synced.files_sent), cx);
                         this.share_watch(cx);
-                        if synced.received > 0 { this.share_synced(synced, true, cx) }
+                        // One sentence with what came in too: a second toast would replace this one before it is read.
+                        let mut said = tf!("已和共享文件夹「{}」同步：发出 {} 处改动、{} 个文件。合写的人在他们的 Wisp Study 首页「加入共享文件夹」选同一个文件夹。", "Shared through “{}”: {} changes and {} files sent. Co-authors choose the same folder with Join a shared folder on their home page.", info.name, synced.sent, synced.files_sent);
+                        if let Some(came) = this.share_took(&synced, true, cx) { said.push_str(if crate::i18n::is_english() { " " } else { "" }); said.push_str(&came) }
+                        this.say(said, cx);
                     }
                     Err(error) => this.fail(tf!("没有共享：{error}", "Not shared: {error}"), cx),
                 }
@@ -234,8 +274,16 @@ impl Workspace {
                     this.save_settings(cx);
                     this.sharing.watching = None;
                     this.share_watch(cx);
-                    this.say(tf!("已连上服务器：你是 {}（{}）。收到 {} 处改动。", "Connected: you are {} ({}). {} changes came in.", hello["name"].as_str().unwrap_or_default(), crate::i18n::t(match hello["role"].as_str().unwrap_or_default() { "owner" => "主人", "reader" => "只读", _ => "可写" }), round.synced.received), cx);
-                    if round.synced.received > 0 { this.share_synced(round.synced, true, cx) }
+                    // Who you are there and what came, in one message: a second toast would replace the role before it is read.
+                    let (name, role) = (hello["name"].as_str().unwrap_or_default().to_string(), hello["role"].as_str().unwrap_or_default().to_string());
+                    let mut said = tf!("已连上服务器：你是 {name}（{}）。", "Connected: you are {name} ({}).", role_said(&role));
+                    if role == wisp_core::serve::READER {
+                        said.push_str(&tf!("你在这里做的改动只留在这台电脑上，不会发给小组。", " What you change here stays on this computer and is not sent to the group."));
+                        this.sharing.kept_said = true;
+                    }
+                    this.sharing.role = role;
+                    if let Some(came) = this.share_took(&round.synced, true, cx) { said.push_str(if crate::i18n::is_english() { " " } else { "" }); said.push_str(&came) }
+                    this.say(said, cx);
                 }
                 Err(error) => { this.modal_error = error; cx.notify() }
             })

@@ -19,7 +19,8 @@
 //! read.
 //!
 //! Signing has three layers: each change is somebody's (`Change::member`, `Change::agent`); each block as it now
-//! stands is somebody's (`Store::block_signs`: the last who wrote in it, and who first wrote it); and a manuscript's
+//! stands is somebody's (`Store::block_signs`: the last who wrote in it, and who first wrote it, by the records that
+//! count: another's change counts once it is taken, not while it waits); and a manuscript's
 //! contributions are summed per member (`Store::contributions`), from which an author-contribution statement
 //! (`credit_statement`, CRediT) and a statement of the assistant's use (`ai_statement`) are written.
 
@@ -95,6 +96,11 @@ CREATE TABLE IF NOT EXISTS changes (
     -- Its place among the records (`ORDER`): one more than the highest this library held when it was written,
     -- whoever wrote that. `at` is only when, by the writer's clock, which can be wrong.
     clock INTEGER NOT NULL DEFAULT 0,
+    -- This copy's own matter, never sent: 1 when its words never stood here or stand no longer, so it counts for
+    -- nobody (another's change waiting as a proposal, dismissed, or taken and then taken back). Kept all the same.
+    aside INTEGER NOT NULL DEFAULT 0,
+    -- The proposal (`manuscript_comments.id`) whose taking wrote it, so taking that back sets it aside.
+    proposal TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (device, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_changes_entity ON changes(entity, entity_id, clock);
@@ -118,7 +124,9 @@ CREATE TABLE IF NOT EXISTS change_credits (
     agent TEXT NOT NULL DEFAULT '',
     -- The id an added block is to have: the one it has in the copy it came from.
     block TEXT NOT NULL DEFAULT '',
-    made_at TEXT NOT NULL
+    made_at TEXT NOT NULL,
+    -- The proposal being taken, when it is one (`Store::credit_proposal`).
+    proposal TEXT NOT NULL DEFAULT ''
 );
 -- What of each paper the records last said (`PAPER_FIELDS` as JSON): what a paper's next change is measured by.
 CREATE TABLE IF NOT EXISTS paper_views (
@@ -573,6 +581,8 @@ struct Pending {
     /// A block removal that a block of the same words added elsewhere in the same writes may turn into a move;
     /// `silent` when the block went with its section, which says so itself.
     silent: bool,
+    /// The proposal whose taking this is (`credited`).
+    proposal: String,
 }
 
 /// What of a paper is shared, as it now stands (`PAPER_FIELDS`); none when the paper is gone for good.
@@ -623,7 +633,7 @@ struct Settling<'a> {
 
 impl Settling<'_> {
     fn push(&mut self, actor: &Actor, change: Change) {
-        self.out.push(Pending { actor: actor.clone(), change, silent: false });
+        self.out.push(Pending { actor: actor.clone(), change, silent: false, proposal: String::new() });
     }
 
     /// The blocks of a section as the records last left them, found again in `body` (the text before this write).
@@ -693,7 +703,7 @@ impl Settling<'_> {
                 let body = text_of(old, "body").unwrap_or_default();
                 let list = self.blocks_of(id, &body)?;
                 for (block, text) in list {
-                    self.out.push(Pending { actor: actor.clone(), change: Change { entity: BLOCK.into(), entity_id: block, op: REMOVE.into(), field: "text".into(), parent: id.into(), manuscript: manuscript.clone(), before: Some(text), ..Default::default() }, silent: true });
+                    self.out.push(Pending { actor: actor.clone(), change: Change { entity: BLOCK.into(), entity_id: block, op: REMOVE.into(), field: "text".into(), parent: id.into(), manuscript: manuscript.clone(), before: Some(text), ..Default::default() }, silent: true, proposal: String::new() });
                 }
                 let shape = json!({ "name": text_of(old, "name"), "kind": text_of(old, "kind"), "level": old.get("level"), "bare": old.get("bare"), "body": body });
                 self.push(actor, Change { op: REMOVE.into(), before: Some(shape.to_string()), ..base });
@@ -790,14 +800,15 @@ impl Settling<'_> {
 
 /// Whose a block's change is when it was said beforehand (`Store::credit`): the words it brings, or takes away,
 /// in that section.
-fn credited(tx: &Connection, change: &Change) -> Result<Option<(String, String, String)>> {
+/// The member, the agent, the block id it is to have, and the proposal being taken.
+fn credited(tx: &Connection, change: &Change) -> Result<Option<(String, String, String, String)>> {
     if change.entity != BLOCK { return Ok(None) }
     let words = if change.op == REMOVE { change.before.as_deref() } else { change.after.as_deref() }.map(key).unwrap_or_default();
     if words.is_empty() { return Ok(None) }
-    let found: Option<(i64, String, String, String)> = tx.query_row("SELECT rowid, member, agent, block FROM change_credits WHERE section = ?1 AND words = ?2 ORDER BY rowid LIMIT 1", params![change.parent, words], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
-    let Some((row, member, agent, block)) = found else { return Ok(None) };
+    let found: Option<(i64, String, String, String, String)> = tx.query_row("SELECT rowid, member, agent, block, proposal FROM change_credits WHERE section = ?1 AND words = ?2 ORDER BY rowid LIMIT 1", params![change.parent, words], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
+    let Some((row, member, agent, block, proposal)) = found else { return Ok(None) };
     tx.execute("DELETE FROM change_credits WHERE rowid = ?1", [row])?;
-    Ok(Some((member, agent, block)))
+    Ok(Some((member, agent, block, proposal)))
 }
 
 /// The outline a manuscript's records last gave it.
@@ -806,16 +817,17 @@ fn recorded_outline(db: &Connection, manuscript: &str) -> Result<Option<String>>
 }
 
 /// Write a record, or fold it into the last record of the same thing when that is the same person's on this
-/// device, still on it, and not long ago.
-fn write(tx: &Connection, actor: &Actor, change: &Change) -> Result<()> {
-    if change.op == SET {
+/// device, still on it, and not long ago. One that takes a proposal (`proposal`) stands alone, so taking that
+/// back finds it whole.
+fn write(tx: &Connection, actor: &Actor, change: &Change, proposal: &str) -> Result<()> {
+    if change.op == SET && proposal.is_empty() {
         let last = tx.query_row(
-            &format!("SELECT {CHANGE_COLUMNS}, sealed FROM changes WHERE entity = ?1 AND entity_id = ?2 ORDER BY {ORDER_LAST} LIMIT 1"),
+            &format!("SELECT {CHANGE_COLUMNS}, sealed, aside, proposal FROM changes WHERE entity = ?1 AND entity_id = ?2 ORDER BY {ORDER_LAST} LIMIT 1"),
             params![change.entity, change.entity_id],
-            |r| Ok((read_change(r)?, r.get::<_, i64>(16)?)),
+            |r| Ok((read_change(r)?, r.get::<_, i64>(16)?, r.get::<_, i64>(17)?, r.get::<_, String>(18)?)),
         ).optional()?;
-        if let Some((last, sealed)) = last {
-            let same = last.member == actor.member && last.device == actor.device && last.agent == actor.agent && sealed == 0 && last.field == change.field && (last.op == SET || last.op == ADD);
+        if let Some((last, sealed, aside, taking)) = last {
+            let same = last.member == actor.member && last.device == actor.device && last.agent == actor.agent && sealed == 0 && aside == 0 && taking.is_empty() && last.field == change.field && (last.op == SET || last.op == ADD);
             if same && seconds_between(&last.at, &actor.at).is_some_and(|gap| gap < FOLD_SECS) {
                 // Folded, it is as late as the write it now holds: after everything held.
                 tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, next_clock(tx)?])?;
@@ -825,8 +837,8 @@ fn write(tx: &Connection, actor: &Actor, change: &Change) -> Result<()> {
     }
     let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&actor.device], |r| r.get(0))?;
     tx.execute(
-        &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
-        params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(tx)?],
+        &format!("INSERT INTO changes({CHANGE_COLUMNS}, proposal) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"),
+        params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(tx)?, proposal],
     )?;
     Ok(())
 }
@@ -871,13 +883,18 @@ impl Store {
 
     /// The same, and a block these words add is to have the id `block` (the one it has where it came from).
     pub fn credit_block(&self, section: &str, words: &str, member: &str, agent: &str, block: &str) -> Result<()> {
+        self.credit_for(section, words, member, agent, block, "")
+    }
+
+    fn credit_for(&self, section: &str, words: &str, member: &str, agent: &str, block: &str, proposal: &str) -> Result<()> {
         let words = key(words);
         if words.is_empty() || member.is_empty() { return Ok(()) }
-        self.db.execute("INSERT INTO change_credits(section, words, member, agent, block, made_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![section, words, member, agent, block, now_iso()])?;
+        self.db.execute("INSERT INTO change_credits(section, words, member, agent, block, made_at, proposal) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![section, words, member, agent, block, now_iso(), proposal])?;
         Ok(())
     }
 
-    /// What taking a proposal brings and takes away, each block credited to the member it came from.
+    /// What taking a proposal brings and takes away, each block credited to the member it came from. Their words
+    /// count for them from now on, and no longer once the proposal is taken back (`Store::proposal_taken_back`).
     pub fn credit_proposal(&self, comment: &crate::comment::Comment) -> Result<()> {
         if comment.member.is_empty() { return Ok(()) }
         let blocks = |text: &str| -> Vec<String> { pieces(text).into_iter().map(|range| key(&text[range]).to_string()).filter(|words| !words.is_empty()).collect() };
@@ -885,11 +902,11 @@ impl Store {
         let ids: Vec<(String, String)> = serde_json::from_str(&comment.blocks).unwrap_or_default();
         for words in now.iter().filter(|words| !was.contains(words)) {
             let block = ids.iter().find(|(said, _)| key(said) == words.as_str()).map(|(_, id)| id.as_str()).unwrap_or_default();
-            self.credit_block(&comment.section_id, words, &comment.member, "", block)?;
+            self.credit_for(&comment.section_id, words, &comment.member, "", block, &comment.id)?;
         }
         // Words a removal takes away are its; those an edit replaced are only changed, and the edit says so.
         if comment.proposal == crate::roundtrip::REMOVE {
-            for words in was.iter().filter(|words| !now.contains(words)) { self.credit(&comment.section_id, words, &comment.member, "")? }
+            for words in was.iter().filter(|words| !now.contains(words)) { self.credit_for(&comment.section_id, words, &comment.member, "", "", &comment.id)? }
         }
         Ok(())
     }
@@ -1070,8 +1087,8 @@ impl Store {
         }
         let mut renamed: HashMap<String, String> = HashMap::new();
         for pending in &mut settling.out {
-            let Some((member, agent, block)) = credited(&tx, &pending.change)? else { continue };
-            (pending.actor.member, pending.actor.agent) = (member, agent);
+            let Some((member, agent, block, proposal)) = credited(&tx, &pending.change)? else { continue };
+            (pending.actor.member, pending.actor.agent, pending.proposal) = (member, agent, proposal);
             // An added block of another's keeps the id it has in their copy, unless this section has that id already.
             let taken = settling.blocks.get(&pending.change.parent).is_some_and(|list| list.iter().any(|(id, _)| *id == block));
             if pending.change.op == ADD && !block.is_empty() && !taken {
@@ -1089,11 +1106,11 @@ impl Store {
                 }
             }
         }
-        for pending in &settling.out { write(&tx, &pending.actor, &pending.change)? }
+        for pending in &settling.out { write(&tx, &pending.actor, &pending.change, &pending.proposal)? }
         // A credit no change came for within a day was for words never written: it names nobody's.
         let day_ago = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         tx.execute("DELETE FROM change_credits WHERE made_at < ?1", [day_ago])?;
-        for (actor, change) in &outlines { write(&tx, actor, change)? }
+        for (actor, change) in &outlines { write(&tx, actor, change, "")? }
         for (section, list) in &settling.blocks {
             tx.execute("DELETE FROM section_blocks WHERE section_id = ?1", [section])?;
             if settling.gone.contains(section) { continue }
@@ -1108,20 +1125,37 @@ impl Store {
 
     /// The records of a manuscript (its own, its sections', blocks' and comments'), oldest first, the empty ones left out.
     pub fn manuscript_changes(&self, manuscript: &str) -> Result<Vec<Change>> {
+        self.changes_of(manuscript, true)
+    }
+
+    /// The records of a manuscript, the empty ones left out; without `aside_too`, also those set aside
+    /// (`changes.aside`: another's change that waits, was dismissed or was taken back), which count for nobody.
+    fn changes_of(&self, manuscript: &str, aside_too: bool) -> Result<Vec<Change>> {
         self.settle_changes()?;
-        let mut stmt = self.db.prepare(&format!("SELECT {CHANGE_COLUMNS} FROM changes WHERE manuscript = ?1 ORDER BY {ORDER}"))?;
+        let only = if aside_too { "" } else { "AND aside = 0" };
+        let mut stmt = self.db.prepare(&format!("SELECT {CHANGE_COLUMNS} FROM changes WHERE manuscript = ?1 {only} ORDER BY {ORDER}"))?;
         let list: Vec<Change> = stmt.query_map([manuscript], read_change)?.collect::<rusqlite::Result<_>>()?;
         Ok(list.into_iter().filter(|change| !change.empty()).collect())
     }
 
-    /// The people whose records a manuscript holds; the margin names whose each block is only when there are two or more.
+    /// A proposal of another's taken back (its comment waits again): what its taking wrote counts for nobody now,
+    /// and what it had yet to write never will. The records stay.
+    pub(crate) fn proposal_taken_back(&self, proposal: &str) -> Result<()> {
+        self.settle_changes()?;
+        self.db.execute("UPDATE changes SET aside = 1 WHERE proposal = ?1", [proposal])?;
+        self.db.execute("DELETE FROM change_credits WHERE proposal = ?1", [proposal])?;
+        Ok(())
+    }
+
+    /// The people whose words a manuscript holds, or held; the margin names whose each block is only when there are two or more.
     pub fn manuscript_people(&self, manuscript: &str) -> Result<Vec<String>> {
         self.settle_changes()?;
-        let mut stmt = self.db.prepare("SELECT DISTINCT member FROM changes WHERE manuscript = ?1 AND member != '' AND NOT (op = 'set' AND before IS after) ORDER BY member")?;
+        let mut stmt = self.db.prepare("SELECT DISTINCT member FROM changes WHERE manuscript = ?1 AND member != '' AND aside = 0 AND NOT (op = 'set' AND before IS after) ORDER BY member")?;
         Ok(stmt.query_map([manuscript], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Whose each block of a section is, as its text now stands.
+    /// Whose each block of a section is, as its text now stands: by the records that count (not another's change
+    /// waiting, dismissed or taken back), so a block is signed by whoever wrote the words that stand.
     pub fn block_signs(&self, section: &str) -> Result<Vec<Sign>> {
         self.settle_changes()?;
         let body: Option<String> = self.db.query_row("SELECT body FROM manuscript_sections WHERE id = ?1", [section], |r| r.get(0)).optional()?;
@@ -1130,7 +1164,7 @@ impl Store {
         let mut stmt = self.db.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
         let ids: Vec<String> = stmt.query_map([section], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         if ids.len() != ranges.len() { return Ok(vec![]) }
-        let mut records = self.db.prepare(&format!("SELECT member, agent, at, op FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'set') AND NOT (op = 'set' AND before IS after) ORDER BY {ORDER}"))?;
+        let mut records = self.db.prepare(&format!("SELECT member, agent, at, op FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'set') AND aside = 0 AND NOT (op = 'set' AND before IS after) ORDER BY {ORDER}"))?;
         let mut signs = vec![];
         for (block, range) in ids.into_iter().zip(ranges) {
             let rows: Vec<(String, String, String, String)> = records.query_map([&block], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -1169,7 +1203,7 @@ impl Store {
         // Who began each block, and who changed one another began.
         let mut writers: HashMap<String, (String, String)> = HashMap::new();
         let mut edits: BTreeSet<(String, (String, String))> = BTreeSet::new();
-        for change in self.manuscript_changes(manuscript)? {
+        for change in self.changes_of(manuscript, false)? {
             match (change.entity.as_str(), change.op.as_str()) {
                 (BLOCK, ADD) => {
                     // A block is begun once: taking another's new paragraph records its add again, credited to them.

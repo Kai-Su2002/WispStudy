@@ -88,6 +88,7 @@ pub struct DeviceInfo {
 /// What replaying others' records did.
 pub(crate) struct Replayed {
     pub received: usize,
+    pub theirs: usize,
     pub proposals: usize,
     pub waiting: usize,
     pub refused: Option<String>,
@@ -101,12 +102,18 @@ pub struct Synced {
     pub sent: usize,
     pub files_sent: usize,
     pub received: usize,
+    /// Of those, the ones of other members: what this person's own words, applied elsewhere, are not.
+    pub theirs: usize,
     /// Records that came but wait: for earlier ones of their device, or for what they are about.
     pub waiting: usize,
     /// Blocks both sides changed: the other's words wait as proposals.
     pub proposals: usize,
-    /// The names of those whose records came.
+    /// The names of the other members whose records came; never this person's own.
     pub from: Vec<String>,
+    /// With a group server: this person's role there (`serve::OWNER`, `WRITER`, `READER`).
+    pub role: String,
+    /// With a group server that lets this person only read: how many of their changes stayed here, not sent.
+    pub kept: usize,
     /// Why a device's records were not read (a newer Wisp Study wrote them).
     pub refused: Option<String>,
 }
@@ -421,7 +428,7 @@ impl Store {
         let records = self.folder_records(folder);
         let replayed = self.replay(records, &homes, folder, &names)?;
         synced.refused = synced.refused.take().or(replayed.refused);
-        (synced.received, synced.waiting, synced.proposals, synced.from) = (replayed.received, replayed.waiting, replayed.proposals, replayed.from);
+        (synced.received, synced.theirs, synced.waiting, synced.proposals, synced.from) = (replayed.received, replayed.theirs, replayed.waiting, replayed.proposals, replayed.from);
         Ok(())
     }
 
@@ -442,7 +449,7 @@ impl Store {
         let mut known: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
         for (device, seq) in &held { known.entry(device.clone()).or_default().insert(*seq); }
         let mut from: BTreeSet<String> = BTreeSet::new();
-        let (mut refused, mut proposals, mut received) = (None, 0, 0);
+        let (mut refused, mut proposals, mut received, mut theirs) = (None, 0, 0, 0);
         let root = self.root().to_path_buf();
         // The round that joins the library: what comes is the library as it was, not something new to decide on.
         let joining = !self.db.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE device != ?1)", [&me.device], |r| r.get::<_, bool>(0))?;
@@ -462,11 +469,17 @@ impl Store {
                         let tx = store.db.transaction()?;
                         let applied = apply(&tx, &root, files, change, names, joining)?;
                         if matches!(applied, Applied::Waits) { drop(tx); break }
-                        tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock])?;
+                        // One that waits as a proposal counts for nobody here until it is taken (`changes.aside`).
+                        let aside = matches!(applied, Applied::Proposed) as i64;
+                        tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed, aside) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock, aside])?;
                         tx.commit()?;
                         if matches!(applied, Applied::Proposed) { proposals += 1 }
                         received += 1;
-                        if !change.member.is_empty() { from.insert(names.get(&change.member).cloned().unwrap_or_default()); }
+                        // This person's own words that another applied come back as theirs (their member): not news.
+                        if !change.member.is_empty() && change.member != me.member {
+                            theirs += 1;
+                            from.insert(names.get(&change.member).cloned().unwrap_or_default());
+                        }
                         seen.insert(seq);
                         records.remove(&seq);
                         moved = true;
@@ -476,7 +489,7 @@ impl Store {
             }
             Ok(())
         })?;
-        Ok(Replayed { received, proposals, waiting: coming.values().map(|records| records.len()).sum(), refused, from: from.into_iter().filter(|name| !name.is_empty()).collect() })
+        Ok(Replayed { received, theirs, proposals, waiting: coming.values().map(|records| records.len()).sum(), refused, from: from.into_iter().filter(|name| !name.is_empty()).collect() })
     }
 }
 
@@ -939,7 +952,42 @@ mod tests {
         for (store, theirs, member) in [(&ann, "says Ben", "U-ben"), (&ben, "says Ann", "U-ann")] {
             let proposal = store.comments(&store.manuscripts().unwrap()[0].id).unwrap().into_iter().find(|c| c.origin == comment::MEMBER).unwrap();
             assert!(proposal.suggestion.contains(theirs) && proposal.member == member && proposal.proposal == roundtrip::BOTH);
+            // While it waits, the paragraph is signed by whose words stand in it, and the other's change counts for nothing.
+            let own = if member == "U-ben" { "U-ann" } else { "U-ben" };
+            assert_eq!(store.block_signs(&intro).unwrap()[1].member, own);
+            let other = store.contributions(&proposal.manuscript_id).unwrap().shares.into_iter().find(|s| s.member == member).unwrap_or_default();
+            assert_eq!(other.edited, 0, "{other:?}");
         }
+    }
+
+    #[test]
+    fn your_own_words_taken_by_another_are_not_news_to_you() {
+        let (mut ann, mut ben, _, _, intro) = shared();
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, says Ann.\n\nThe question is open.").unwrap();
+        ben.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, says Ben.\n\nThe question is open.").unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        // Ben takes Ann's version of the paragraph they both changed: the words are recorded as hers.
+        let hers = ben.comments(&ben.manuscripts().unwrap()[0].id).unwrap().into_iter().find(|c| c.origin == comment::MEMBER).unwrap();
+        let text = body(&ben, &intro);
+        let range = comment::locate(&text, &hers.quote, None).unwrap();
+        let mut now = text.clone();
+        now.replace_range(range, &hers.suggestion);
+        ben.credit_proposal(&hers).unwrap();
+        ben.save_section_body(&intro, &now).unwrap();
+        ben.save_comment(&hers.taken()).unwrap();
+        ben.sync_share().unwrap();
+        // What comes to Ann is her own words: put in, but nobody's news, so no name and nothing counted.
+        let synced = ann.sync_share().unwrap();
+        assert!(synced.received > 0, "{synced:?}");
+        assert_eq!((synced.theirs, synced.from.clone()), (0, Vec::<String>::new()), "{synced:?}");
+        assert_eq!(ann.block_signs(&intro).unwrap()[1].member, "U-ann");
+        // Ben's own change afterwards is his, counted and named.
+        ben.save_section_body(&intro, &format!("{now}\n\nBen adds one.")).unwrap();
+        ben.sync_share().unwrap();
+        let synced = ann.sync_share().unwrap();
+        assert_eq!((synced.theirs, synced.from.clone()), (1, vec!["Ben".to_string()]), "{synced:?}");
     }
 
     #[test]

@@ -400,6 +400,8 @@ impl Workspace {
         if let Err(err) = lib.store.save_comment(&back) { return self.fail(format!("{err:#}"), cx) }
         writing.editor.update(cx, |input, cx| input.replace_range(range, &found.replaced, cx));
         if let Some(kept) = writing.comments.list.iter_mut().find(|comment| comment.id == id) { *kept = back }
+        // Another member's words taken back are no longer theirs: the margin reads whose they are anew.
+        if found.origin == comment::MEMBER { writing.signing.stale = true }
     }
 
     /// Select the words a comment is about and bring them into view, with its card beside them.
@@ -954,10 +956,13 @@ impl Workspace {
         // What kind of change of theirs it is says what it is: their own words are in the proposal.
         let said = if comment.origin == comment::MEMBER { crate::roundtrip::proposal_said(&comment.proposal, &comment.body) } else { comment.body.clone() };
         if !when.is_empty() { about.push(when) }
+        // Citations as the manuscript reads them, not as keys (read before the frame, `cite::Read::beside`).
+        let read = |text: &str| -> String { self.lib.as_ref().and_then(|lib| lib.citing.read.beside.get(text).cloned()).unwrap_or_else(|| text.to_string()) };
+        let (quote, suggestion, replaced) = (read(&comment.quote), read(&comment.suggestion), read(&comment.replaced));
         // What a proposal would change, word by word; what a taken one replaced.
-        let change = comment.proposes().then(|| match ai::word_diff(&comment.quote, &comment.suggestion) {
+        let change = comment.proposes().then(|| match ai::word_diff(&quote, &suggestion) {
             Some((_, after)) => crate::write_assist::marked(&after),
-            None => StyledText::new(comment.suggestion.clone()),
+            None => StyledText::new(suggestion.clone()),
         });
         let card = div()
             .flex()
@@ -983,11 +988,11 @@ impl Workspace {
                     .child(div().flex_1().min_w_0().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(about.join(" · ")))
                     .when(comment.origin != comment::FILE, |d| d.child(ui::ghost_button(id("drop"), Some("x"), None).size(px(22.)).min_w(px(22.)).on_click(self.on(Cmd::Comment(Do::Drop(comment.id.clone())), cx)))),
             )
-            .when(!comment.quote.is_empty(), |d| d.child(div().id(id("quote")).cursor_pointer().on_click(self.on(Cmd::Comment(Do::Show(comment.id.clone())), cx)).child(quoted(&comment.quote, anchored))))
+            .when(!comment.quote.is_empty(), |d| d.child(div().id(id("quote")).cursor_pointer().on_click(self.on(Cmd::Comment(Do::Show(comment.id.clone())), cx)).child(quoted(&quote, anchored))))
             .when(!anchored && !comment.quote.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::warning()).child(t("这段文字已经改动，批注不再指向稿件里的位置。"))))
             .when(!said.is_empty(), |d| d.child(div().text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()).child(said)))
             .when_some(change, |d, change| d.child(div().flex().flex_col().gap(px(3.)).child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("建议改为"))).child(div().px(px(10.)).py(px(7.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text()).child(change))))
-            .when(comment.state == comment::APPLIED && !comment.replaced.is_empty(), |d| d.child(div().flex().flex_col().gap(px(3.)).child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("已修改，原文是"))).child(div().px(px(10.)).py(px(7.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary()).child(clipped(&comment.replaced, 260)))))
+            .when(comment.state == comment::APPLIED && !comment.replaced.is_empty(), |d| d.child(div().flex().flex_col().gap(px(3.)).child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("已修改，原文是"))).child(div().px(px(10.)).py(px(7.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary()).child(clipped(&replaced, 260)))))
             .child(
                 div()
                     .flex()

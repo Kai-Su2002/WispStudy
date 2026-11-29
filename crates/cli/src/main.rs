@@ -73,7 +73,7 @@ fn server_command(root: &Path, words: &[String]) -> Result<String, String> {
             let mut settings = Settings::load(&settings_file()).map_err(|e| format!("{e:#}"))?;
             settings.keep_server(&info.id, &client.url, &token);
             settings.save(&settings_file()).map_err(|e| format!("{e:#}"))?;
-            Ok(pretty(&serde_json::json!({ "server": hello, "round": round })))
+            Ok(pretty(&kept_note(serde_json::json!({ "server": hello, "round": round }), &round.synced)))
         }
         _ => {
             let info = library_of(root, words)?;
@@ -81,9 +81,18 @@ fn server_command(root: &Path, words: &[String]) -> Result<String, String> {
             let server = settings.server_of(&info.id).ok_or("这个文献库没有连服务器：先用 wisp connect。")?;
             let client = wisp_net::serve::Client::new(&server.url, &server.token);
             let mut store = wisp_core::store::Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
-            store.sync_server(&client, None).map(|round| pretty(&serde_json::json!(round))).map_err(|e| format!("{e:#}"))
+            store.sync_server(&client, None).map(|round| pretty(&kept_note(serde_json::json!(round), &round.synced))).map_err(|e| format!("{e:#}"))
         }
     }
+}
+
+/// A reader is told in words that what they change stays on this computer: `sent: 0` alone reads as nothing to send.
+fn kept_note(mut answer: serde_json::Value, synced: &wisp_core::share::Synced) -> serde_json::Value {
+    if synced.role == wisp_core::serve::READER {
+        let held = if synced.kept > 0 { format!("（这次有 {} 处）", synced.kept) } else { String::new() };
+        answer["note"] = serde_json::json!(format!("你在这个服务器上是只读成员：在这里做的改动{held}只留在这台电脑上，不会发给小组。"));
+    }
+    answer
 }
 
 /// `wisp serve`: answer the group until the process is stopped.
