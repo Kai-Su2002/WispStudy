@@ -18,9 +18,10 @@
 //! a model cut a section of 8,000 characters to a paragraph and then wrote all of it again, which ends right and is
 //! not what anyone wants to watch. `--out` keeps every writing call as the model sent it, one JSON object a line.
 //!
-//! Three cases ask the library's own conversation instead, about papers a search brought in that wait in 筛选 for the
-//! person's decision and are not on the list: whether the answer names the one asked about, and whether every one of
-//! them was given a screening suggestion. They are judged by the answer and by the library, not by the tools called.
+//! Four cases ask the library's own conversation instead, about papers a search brought in that wait in 筛选 for the
+//! person's decision and are not on the list (in one of them a new library's, whose list is still empty): whether the
+//! answer names the one asked about, and whether every one of them was given a screening suggestion. They are judged
+//! by the answer and by the library, not by the tools called.
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -52,6 +53,8 @@ enum Wants {
     Split,
     /// Asked in the library's conversation of a paper waiting in 筛选: the answer has this word of it (its first author).
     Find(&'static str),
+    /// As `Find`, in a new library: its list is still empty, every paper it has waits in 筛选.
+    FindFirst(&'static str),
     /// Asked in the library's conversation: every paper waiting in 筛选 has a screening suggestion afterwards.
     Screen,
 }
@@ -69,11 +72,11 @@ struct Case {
 impl Case {
     /// Asked in the library's conversation, of the papers waiting in 筛选, not of the manuscript.
     fn library(&self) -> bool {
-        matches!(self.wants, Wants::Find(_) | Wants::Screen)
+        matches!(self.wants, Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen)
     }
 }
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 10] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
@@ -83,6 +86,7 @@ const CASES: [Case; 9] = [
     Case { name: "inbox", says: "找刚检索到的", middles: 1, ask: "我刚跑了一次检索，新来的文献里有没有讲 roxadustat 治疗肾性贫血的？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
     Case { name: "unasked", says: "问库里有没有", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
     Case { name: "screen", says: "给新来的提建议", middles: 1, ask: "检索刚带进来几篇还没判断的文献，帮我逐篇提收录建议。", wants: Wants::Screen },
+    Case { name: "first", says: "新库里问", middles: 1, ask: "有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::FindFirst("Provenzano") },
 ];
 
 /// The papers a search of the library brought in, waiting in 筛选 for the person's decision in the library's cases.
@@ -105,7 +109,7 @@ fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) => Some(meant),
         Wants::Fill | Wants::Split => None,
-        Wants::Rewrite | Wants::Find(_) | Wants::Screen => return 0,
+        Wants::Rewrite | Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -213,12 +217,14 @@ fn said(error: impl std::fmt::Display) -> String {
 fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String> {
     let info = libraries::create(root, "HIF 通路", "低氧诱导因子与肿瘤", "blue").map_err(said)?;
     let mut store = Store::open(&info.dir).map_err(said)?;
+    // A new library has only what its first search brought in.
+    let listed = if matches!(case.wants, Wants::FindFirst(_)) { 0 } else { 4 };
     for (title, authors, year, journal, about) in [
         ("Hypoxia-inducible factors in physiology and medicine", "Semenza, Gregg L.", 2012, "Cell", "Hypoxia-inducible factors direct the transcriptional response of cells to reduced oxygen availability."),
         ("Oxygen sensing by metazoans: the central role of the HIF hydroxylase pathway", "Kaelin, William G.; Ratcliffe, Peter J.", 2008, "Molecular Cell", "Prolyl hydroxylation marks HIF-alpha for recognition by VHL, ubiquitination and proteasomal degradation when oxygen is available."),
         ("HIF1α and HIF2α: sibling rivalry in hypoxic tumour growth and progression", "Keith, Brian; Johnson, Randall S.; Simon, M. Celeste", 2012, "Nature Reviews Cancer", "HIF-1α and HIF-2α have distinct and sometimes opposing roles in tumour growth; HIF-2α drives clear cell renal carcinoma."),
         ("Belzutifan for renal cell carcinoma in von Hippel-Lindau disease", "Jonasch, Eric; Donskov, Frede", 2021, "New England Journal of Medicine", "The HIF-2α inhibitor belzutifan produced durable responses in renal cell carcinoma associated with VHL disease."),
-    ] {
+    ].into_iter().take(listed) {
         store.add_paper(Paper { title: title.into(), authors: authors.into(), year: Some(year), journal: journal.into(), abstract_text: about.into(), ..Default::default() }).map_err(said)?;
     }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
@@ -254,7 +260,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     let profile = Profile { model: model.to_string(), ..options.profile.clone() };
     let protocol = profile.protocol;
     // What the window hands the conversation that writes: the whole library, and with every question where the manuscript stands.
-    let mut ctx = ai::build_context(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[]);
+    // And, as the window does, how many papers wait in 筛选 off the list.
+    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len());
     ctx.add_sources(&papers);
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
     let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, selection: "" })) };
@@ -313,7 +320,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
 /// What the library's conversation answered, or left in the library, against what the case asked for.
 fn asked_library(case: &Case, store: &Store, answer: &str) -> Result<Outcome, String> {
     match case.wants {
-        Wants::Find(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other("回答里没有这篇".into()) }),
+        Wants::Find(word) | Wants::FindFirst(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other("回答里没有这篇".into()) }),
         Wants::Screen => {
             let suggested: std::collections::HashSet<String> = store.list_suggestions().map_err(said)?.into_iter().map(|suggestion| suggestion.paper_id).collect();
             let waiting = store.inbox().map_err(said)?;
@@ -363,7 +370,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             Outcome::Right
         }
         Wants::Split => unreachable!("judged above"),
-        Wants::Find(_) | Wants::Screen => unreachable!("judged by asked_library"),
+        Wants::Find(_) | Wants::FindFirst(_) | Wants::Screen => unreachable!("judged by asked_library"),
     }
 }
 

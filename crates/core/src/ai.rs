@@ -389,6 +389,15 @@ pub fn manuscript_writing_note(manuscript: &crate::manuscript::Manuscript) -> St
 /// `attachments` are the PDF attachments of the paper in `Scope::Paper`, in their order (`S1`, `S2`, …), each with
 /// its pages (none when no text came of it); the library's scope reads only main texts.
 pub fn build_context(library_name: &str, topic: &str, papers: &[&Paper], fields: &[FieldDef], fulltext: &BTreeMap<String, (PaperFile, Vec<String>)>, attachments: &[(PaperFile, Vec<String>)], scope: &Scope, question: &str, known: &[Source]) -> Context {
+    build_context_with(library_name, topic, papers, fields, fulltext, attachments, scope, question, known, 0)
+}
+
+/// As `build_context`, with how many papers wait in 筛选 (`Store::inbox`): brought in by a search or by sharing,
+/// waiting for the person's decision, off the list and so never among `papers`. A conversation about the library
+/// is told of them, so that a question about what a search just found is not answered from the list alone, and a
+/// new library whose papers all wait there is not taken for an empty one. The count is the one of when the context
+/// is built, and stays so through the conversation: a decision does not build it again.
+pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fields: &[FieldDef], fulltext: &BTreeMap<String, (PaperFile, Vec<String>)>, attachments: &[(PaperFile, Vec<String>)], scope: &Scope, question: &str, known: &[Source], waiting: usize) -> Context {
     let mut ctx = Context::default();
     let words = terms(question);
     let mut next = known.iter().filter_map(|s| s.label.get(1..).and_then(|n| n.parse::<usize>().ok())).max().unwrap_or(0);
@@ -570,6 +579,7 @@ pub fn build_context(library_name: &str, topic: &str, papers: &[&Paper], fields:
             format!("用户正在并排阅读其中 {} 篇文献（{}），下面是每一篇的记录和全文，页面标为带文献标签的页码，例如 [{} p.3]。问题多半是在这几篇之间比较：逐篇给出依据，说清每句话出自哪一篇，不要把一篇的方法或结论安到另一篇上；两篇说法不同或互相矛盾时直接指出来；只问到其中一篇时，就只答那一篇。", tags.len(), tags.join("、"), tags.first().copied().unwrap_or("P1"))
         }
         // The window asks about an empty list only when the library itself has no paper yet (#192).
+        Scope::Library if papers.is_empty() && waiting > 0 => format!("文献库的列表里还没有文献：检索或共享带来的 {waiting} 篇都还在「筛选」里等用户判断。"),
         Scope::Library if papers.is_empty() => "文献库里还没有文献。".to_string(),
         Scope::Library => {
             let mut line = format!("下面是文献库中 {} 篇文献的记录", ctx.full);
@@ -577,12 +587,18 @@ pub fn build_context(library_name: &str, topic: &str, papers: &[&Paper], fields:
             if ctx.omitted > 0 { line.push_str(&format!("，还有 {} 篇因篇幅未提供", ctx.omitted)) }
             if ctx.pages > 0 { line.push_str(&format!("，以及 {} 页与问题相关的全文", ctx.pages)) }
             line.push('。');
+            if waiting > 0 { line.push_str(&format!("另有 {waiting} 篇检索或共享新带来的文献在「筛选」里等用户判断，不在这些记录里：用户问到刚检索到的、新来的文献时，用 list_papers 并把 screening 设为 pending 查它们（inbox 为 true）。")) }
             line
         }
     };
     ctx.instructions = format!("你是 Wisp Study 里的文献助手，帮助用户理解和整理文献库「{library_name}」。\n{about}{scope_line}\n\n{RULES}");
     // An empty library is where a library starts: the databases are where its papers are found, and only the person brings them in.
-    if matches!(scope, Scope::Library) && papers.is_empty() {
+    // A new library whose first search brought papers in: they are where its answers are, before the databases.
+    if matches!(scope, Scope::Library) && papers.is_empty() && waiting > 0 {
+        ctx.instructions.push_str("\n\n列表还是空的，上面的规则按下面的理解：\n\
+- 问题与文献有关时，先用 list_papers 并把 screening 设为 pending 读在「筛选」里等判断的文献（inbox 为 true），依据它们的题目和摘要回答，提到一篇文献时写出第一作者、年份；它们回答不了的，再用 search_online 在 PubMed、Europe PMC、Crossref、arXiv 里检索\n\
+- 收录判断由用户在「筛选」里做出，判断之后文献才进入列表；你可以用 suggest_screening 提出建议。");
+    } else if matches!(scope, Scope::Library) && papers.is_empty() {
         ctx.instructions.push_str("\n\n文献库还是空的，上面的规则按下面的理解：\n\
 - 不要只说「文献库里没有相关信息」就停下：需要文献时用 search_online 在 PubMed、Europe PMC、Crossref、arXiv 里检索（检索式写得具体些，先试一两个来源），依据检索结果里的题目和摘要回答，提到一篇文献时写出第一作者、年份和题目（有 DOI 时附上）；没有检索到的文献不要凭印象列出。\n\
 - 用户要把文献收进文献库时，用 save_search 保存检索式，再用 run_search 导入，导入前用户会在窗口里确认；也可以提醒用户用「检索」或「添加文献」。");
@@ -2363,6 +2379,21 @@ mod tests {
         let a = paper("a", "Root hairs", "Ethylene.");
         let kept = build_context("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[]);
         assert!(!kept.instructions.contains("文献库还是空的") && kept.instructions.contains("1 篇文献的记录"));
+    }
+
+    #[test]
+    fn papers_waiting_in_screening_are_told_of() {
+        // A new library whose search brought papers in: not an empty one, and they are read before the databases.
+        let first = build_context_with("L", "", &[], &[], &BTreeMap::new(), &[], &Scope::Library, "根毛", &[], 30);
+        assert!(first.instructions.contains("30 篇都还在「筛选」里") && first.instructions.contains("pending") && !first.instructions.contains("文献库还是空的") && !first.instructions.contains("文献库里还没有文献"));
+        // Beside the list, one sentence says how many more wait and where.
+        let a = paper("a", "Root hairs", "Ethylene.");
+        let beside = build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[], 3);
+        assert!(beside.instructions.contains("1 篇文献的记录。另有 3 篇") && beside.instructions.contains("pending"));
+        // None waiting, the context is what it was: byte for byte.
+        assert_eq!(build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[], 0), build_context("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[]));
+        // A paper read alone is not told of them.
+        assert!(!build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Paper("a".into()), "q", &[], 3).instructions.contains("另有 3 篇"));
     }
 
     #[test]
