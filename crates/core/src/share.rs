@@ -81,9 +81,12 @@ CREATE TABLE IF NOT EXISTS share_refused (
     PRIMARY KEY (device, seq)
 );
 -- A file or a figure whose record is in and whose bytes have not come: put in when they do (`Store::put_due`).
+-- `tries` and `after`: a fetch that found nothing, or bytes that were not whole, is tried again ever more rarely.
 CREATE TABLE IF NOT EXISTS share_due (
     device TEXT NOT NULL,
     seq INTEGER NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
+    after TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (device, seq)
 );
 "#;
@@ -315,23 +318,207 @@ fn settled(db: &Connection, entity: &str, id: &str) -> Result<bool> {
     )?)
 }
 
-/// Where a block that `change` puts after `place` lands among `pieces`: after `place`, past the blocks put there by a
-/// record later than this one in the records' order (`changes::ORDER`), with whatever was put after those. The
-/// later stands nearer its place, as one typed there now does, so two copies that put in the same blocks in either
-/// order stand them alike. A block no record put where it is counts as older than any. A place not here: the end.
-fn landing(db: &Connection, pieces: &[(String, String)], place: &str, change: &Change) -> Result<usize> {
-    let mut at = if place.is_empty() { 0 } else {
-        match pieces.iter().position(|(id, _)| id == place) { Some(n) => n + 1, None => return Ok(pieces.len()) }
+/// Any record of the block is held, or was refused: it is not on its way.
+fn known(db: &Connection, block: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE entity = 'block' AND entity_id = ?1) OR EXISTS(SELECT 1 FROM share_refused WHERE entity = 'block' AND entity_id = ?1)", [block], |r| r.get(0))?)
+}
+
+/// A block put into a section by a record (its `add`, or a `move` into it): what it was put after, and where the
+/// record stands among the records.
+struct Put {
+    block: String,
+    place: String,
+    order: (i64, String, i64),
+}
+
+/// The puts into `section` the records hold, oldest first. A record stands by the clock it was written with: a later
+/// edit of a block folded into its `add` moves that record's clock on (`changes::write`), so a record counts as no
+/// later than any later one of its device (the least clock from it on). The records a device folds into are sent in
+/// one round, so every copy that has them counts them alike.
+fn puts(db: &Connection, section: &str) -> Result<Vec<Put>> {
+    let mut stmt = db.prepare("SELECT entity_id, place, device, seq FROM changes WHERE entity = 'block' AND op IN ('add', 'move') AND parent = ?1")?;
+    let rows: Vec<(String, String, String, i64)> = stmt.query_map([section], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut first: BTreeMap<String, i64> = BTreeMap::new();
+    for (_, _, device, seq) in &rows { let at = first.entry(device.clone()).or_insert(*seq); *at = (*at).min(*seq); }
+    let mut least: HashMap<(String, i64), i64> = HashMap::new();
+    for (device, from) in first {
+        let mut stmt = db.prepare("SELECT seq, clock FROM changes WHERE device = ?1 AND seq >= ?2 ORDER BY seq DESC")?;
+        let later: Vec<(i64, i64)> = stmt.query_map(params![device, from], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut low = i64::MAX;
+        for (seq, clock) in later { low = low.min(clock); least.insert((device.clone(), seq), low); }
+    }
+    let mut out: Vec<Put> = rows.into_iter().map(|(block, place, device, seq)| Put { block, place, order: (least.get(&(device.clone(), seq)).copied().unwrap_or(0), device, seq) }).collect();
+    out.sort_by(|a, b| a.order.cmp(&b.order));
+    Ok(out)
+}
+
+/// The puts in the order RGA gives them: each right after the latest put of its place before it (one whose place
+/// was never put here before it: at the start), the later of two put after the same one first, as a paragraph typed
+/// there now is, and after each what was put after it. A put of a block since taken out or moved away keeps its
+/// spot, so what was put after it lands where it would have.
+fn ranked(puts: &[Put]) -> Vec<usize> {
+    let n = puts.len();
+    let mut latest: HashMap<&str, usize> = HashMap::new();
+    let mut children: Vec<Vec<usize>> = vec![vec![]; n + 1];
+    for (i, put) in puts.iter().enumerate() {
+        let parent = if put.place.is_empty() { n } else { latest.get(put.place.as_str()).copied().unwrap_or(n) };
+        children[parent].push(i);
+        latest.insert(put.block.as_str(), i);
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut stack = children[n].clone();
+    while let Some(i) = stack.pop() {
+        out.push(i);
+        stack.extend(children[i].iter().copied());
+    }
+    out
+}
+
+/// Of each block, its last put here: where it stands.
+fn last_puts(puts: &[Put]) -> HashMap<&str, usize> {
+    puts.iter().enumerate().map(|(i, put)| (put.block.as_str(), i)).collect()
+}
+
+/// The section's blocks in the order their last puts stand in (`ranked`), so every copy that holds the same records
+/// has them in one order, whichever came first; a block no record put here keeps to the block before it. The last
+/// one ends with its words, as a text written straight through does.
+fn arrange(db: &Connection, section: &str, pieces: Vec<(String, String)>) -> Result<Vec<(String, String)>> {
+    let puts = puts(db, section)?;
+    let last = last_puts(&puts);
+    let ranks: Vec<String> = {
+        let standing: BTreeSet<&str> = pieces.iter().map(|(id, _)| id.as_str()).collect();
+        ranked(&puts).into_iter().filter(|&i| last.get(puts[i].block.as_str()) == Some(&i) && standing.contains(puts[i].block.as_str())).map(|i| puts[i].block.clone()).collect()
     };
-    let this = (change.clock, change.device.as_str(), change.seq);
-    while let Some((id, _)) = pieces.get(at) {
-        let put: Option<(i64, String, i64)> = db.query_row(&format!("SELECT clock, device, seq FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'move') AND aside = 0 ORDER BY {} LIMIT 1", changes::ORDER_LAST), [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-        match put {
-            Some((clock, device, seq)) if (clock, device.as_str(), seq) > this => at += 1,
-            _ => break,
+    let recorded: BTreeSet<&str> = ranks.iter().map(String::as_str).collect();
+    let (mut out, mut groups, mut owner): (Vec<(String, String)>, HashMap<String, Vec<(String, String)>>, Option<String>) = (vec![], HashMap::new(), None);
+    for (id, words) in pieces {
+        if recorded.contains(id.as_str()) {
+            owner = Some(id.clone());
+            groups.entry(id.clone()).or_default().push((id, words));
+        } else if let Some(owner) = &owner {
+            groups.entry(owner.clone()).or_default().push((id, words));
+        } else {
+            out.push((id, words));
         }
     }
-    Ok(at)
+    for id in &ranks { out.extend(groups.remove(id).unwrap_or_default()) }
+    if let Some((_, words)) = out.last_mut() { words.truncate(words.trim_end().len()) }
+    Ok(out)
+}
+
+/// Where a block taken out of `section` stood, as the records order it: the standing block before it (true), or
+/// at the start the one after it (false).
+fn neighbour(db: &Connection, section: &str, pieces: &[(String, String)], block: &str) -> Result<Option<(String, bool)>> {
+    let puts = puts(db, section)?;
+    let last = last_puts(&puts);
+    let standing: BTreeSet<&str> = pieces.iter().map(|(id, _)| id.as_str()).collect();
+    let live = |i: usize| last.get(puts[i].block.as_str()) == Some(&i) && standing.contains(puts[i].block.as_str());
+    let order = ranked(&puts);
+    let Some(at) = order.iter().position(|&i| puts[i].block == block && last.get(block) == Some(&i)) else { return Ok(None) };
+    if let Some(&i) = order[..at].iter().rev().find(|&&i| live(i)) { return Ok(Some((puts[i].block.clone(), true))) }
+    Ok(order[at + 1..].iter().find(|&&i| live(i)).map(|&i| (puts[i].block.clone(), false)))
+}
+
+/// Another's words of a block this side took out: a proposal to put them back where it stood (`roundtrip::ADD`, as a
+/// 稿件往返包 does), one however often they write on; the person decides.
+fn propose_back(db: &Connection, change: &Change, names: &HashMap<String, String>) -> Result<Applied> {
+    let Some(pieces) = section_pieces(db, &change.parent)? else { return Ok(Applied::Done) };
+    let words = changes::key(change.after.as_deref().unwrap_or_default()).to_string();
+    let waiting = proposed_back(db, &change.member, &change.entity_id)?;
+    if words.is_empty() { forget(db, &waiting)?; return Ok(Applied::Done) }
+    let near = neighbour(db, &change.parent, &pieces, &change.entity_id)?.and_then(|(id, before)| pieces.iter().find(|(held, _)| *held == id).map(|(_, text)| (text.clone(), before)));
+    let (quote, suggestion) = match near {
+        Some((text, true)) => (text.trim().to_string(), format!("{}\n\n{words}", changes::key(&text))),
+        Some((text, false)) => (text.trim().to_string(), format!("{words}\n\n{}", changes::key(&text))),
+        None => (String::new(), words.clone()),
+    };
+    let blocks = serde_json::to_string(&[(words, change.entity_id.clone())])?;
+    match waiting.split_first() {
+        Some((kept, rest)) => {
+            db.execute("UPDATE manuscript_comments SET section_id = ?2, quote = ?3, suggestion = ?4, blocks = ?5, created_at = ?6 WHERE id = ?1", params![kept, change.parent, quote, suggestion, blocks, now_iso()])?;
+            forget(db, rest)?;
+        }
+        None => {
+            let made = Comment { id: new_id("C"), manuscript_id: change.manuscript.clone(), section_id: change.parent.clone(), quote, author: names.get(&change.member).cloned().unwrap_or_default(), origin: comment::MEMBER.into(), suggestion, state: comment::OPEN.into(), created_at: now_iso(), member: change.member.clone(), proposal: roundtrip::ADD.into(), blocks, ..Default::default() };
+            comment::insert_comment(db, &made)?;
+        }
+    }
+    Ok(Applied::Proposed)
+}
+
+/// Their proposals, still waiting, to put back a block this side took out.
+fn proposed_back(db: &Connection, member: &str, block: &str) -> Result<Vec<String>> {
+    let mut stmt = db.prepare("SELECT id FROM manuscript_comments WHERE member = ?1 AND origin = ?2 AND proposal = ?3 AND state = ?4 AND instr(blocks, ?5) > 0 ORDER BY created_at, id")?;
+    Ok(stmt.query_map(params![member, comment::MEMBER, roundtrip::ADD, comment::OPEN, format!("\"{block}\"")], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The latest outline of a manuscript the records hold, put in again: after a section came back.
+fn refit_outline(db: &Connection, manuscript: &str) -> Result<()> {
+    let latest: Option<Option<String>> = db.query_row(&format!("SELECT after FROM changes WHERE entity = 'manuscript' AND entity_id = ?1 AND field = ?2 ORDER BY {} LIMIT 1", changes::ORDER_LAST), params![manuscript, changes::OUTLINE], |r| r.get(0)).optional()?;
+    let Some(order) = latest.flatten().and_then(|after| serde_json::from_str::<Vec<(String, i64)>>(&after).ok()) else { return Ok(()) };
+    put_outline(db, manuscript, &order)
+}
+
+/// The sections of a manuscript in the order of an outline, with its levels; those it does not name after them in
+/// the order their records put them in (one with no record first, then by id), so every copy stands them alike.
+fn put_outline(db: &Connection, manuscript: &str, order: &[(String, i64)]) -> Result<()> {
+    let here: Vec<String> = {
+        let mut stmt = db.prepare("SELECT id FROM manuscript_sections WHERE manuscript_id = ?1 ORDER BY position, id")?;
+        stmt.query_map([manuscript], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    let mut position = 0i64;
+    for (id, level) in order.iter().filter(|(id, _)| here.contains(id)) {
+        db.execute("UPDATE manuscript_sections SET position = ?2, level = ?3 WHERE id = ?1", params![id, position, level])?;
+        position += 1;
+    }
+    let mut rest: Vec<(Option<(i64, String, i64)>, String)> = vec![];
+    for id in here.into_iter().filter(|id| !order.iter().any(|(o, _)| o == id)) {
+        let first: Option<(i64, String, i64)> = db.query_row(&format!("SELECT clock, device, seq FROM changes WHERE entity = 'section' AND entity_id = ?1 AND op = 'add' ORDER BY {} LIMIT 1", changes::ORDER), [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        rest.push((first, id));
+    }
+    rest.sort();
+    for (_, id) in rest {
+        db.execute("UPDATE manuscript_sections SET position = ?2 WHERE id = ?1", params![id, position])?;
+        position += 1;
+    }
+    Ok(())
+}
+
+/// A name for a file or a picture here, made where nothing is (`create_new`): on a disk that does not tell `R-x` from
+/// `r-x` another's id never lands on a file already here. False when one is there.
+fn reserve(path: &Path) -> std::io::Result<bool> {
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)? }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The local path of a new file or picture under `folder`: `id` (or, taken, a fresh one of `prefix`) reserved.
+fn reserved(root: &Path, folder: &str, id: &str, ext: &str, prefix: &str) -> std::io::Result<(String, String)> {
+    let mut id = id.to_string();
+    for _ in 0..8 {
+        let relative = if ext.is_empty() { format!("{folder}/{id}") } else { format!("{folder}/{id}.{ext}") };
+        if reserve(&root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)))? { return Ok((id, relative)) }
+        id = new_id(prefix);
+    }
+    Err(std::io::Error::other("no free name"))
+}
+
+/// An error that may pass (the database busy with another program, a disk that failed for a moment): the record is
+/// tried again, not set aside.
+fn passing(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.downcast_ref::<std::io::Error>().is_some()
+            || cause.downcast_ref::<rusqlite::Error>().is_some_and(|e| matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)))
+    })
+}
+
+/// When a file not fetched, or not whole, is tried next: a minute, then twice as long each time, at most a day.
+fn later(tries: i64) -> String {
+    let wait = 60i64.saturating_mul(1i64 << tries.clamp(0, 11)).min(86_400);
+    (chrono::Utc::now() + chrono::Duration::seconds(wait)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// A section this side took out, made again as it stood when it went: its words from the record of its removal,
@@ -375,6 +562,8 @@ fn restore_section(db: &Connection, section: &str) -> Result<Option<String>> {
 /// of whose change brought it (`roundtrip::SECTION_ADDED`), as a 稿件往返包 does, so nothing they wrote is lost.
 fn bring_back(db: &Connection, section: &str, change: &Change, names: &HashMap<String, String>) -> Result<bool> {
     let Some(manuscript) = restore_section(db, section)? else { return Ok(false) };
+    // Where the outline that stands puts it, as on the copy that kept it.
+    refit_outline(db, &manuscript)?;
     proposal(db, &Change { parent: section.into(), manuscript, ..change.clone() }, names, roundtrip::SECTION_ADDED, "", "")?;
     Ok(true)
 }
@@ -401,14 +590,22 @@ fn due(db: &Connection, change: &Change) -> Result<Applied> {
     Ok(Applied::Done)
 }
 
+/// A file or a figure taken out: its bytes are waited for no more.
+fn undue(db: &Connection, entity: &str, id: &str) -> Result<()> {
+    db.execute("DELETE FROM share_due WHERE (device, seq) IN (SELECT device, seq FROM changes WHERE entity = ?1 AND entity_id = ?2 AND op = 'add')", params![entity, id])?;
+    Ok(())
+}
+
 fn sha256_of(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn due_records(db: &Connection) -> Result<Vec<Change>> {
-    let mut stmt = db.prepare(&format!("SELECT {} FROM changes WHERE (device, seq) IN (SELECT device, seq FROM share_due)", changes::CHANGE_COLUMNS))?;
-    Ok(stmt.query_map([], read_change)?.collect::<rusqlite::Result<_>>()?)
+/// The records whose files are due, each with when it is to be tried next (empty: now).
+fn due_records(db: &Connection) -> Result<Vec<(Change, String)>> {
+    let columns = changes::CHANGE_COLUMNS.split(", ").map(|c| format!("c.{c}")).collect::<Vec<_>>().join(", ");
+    let mut stmt = db.prepare(&format!("SELECT {columns}, d.after FROM changes c JOIN share_due d ON d.device = c.device AND d.seq = c.seq"))?;
+    Ok(stmt.query_map([], |r| Ok((read_change(r)?, r.get(16)?)))?.collect::<rusqlite::Result<_>>()?)
 }
 
 fn text(value: &Value, field: &str) -> String {
@@ -622,8 +819,10 @@ impl Store {
     /// Put others' records into this library (see the module's note): those of `ordered` devices in the order of
     /// their numbers, waiting at a gap; each applied once, in rounds until none moves. Past a gap a record waits only
     /// behind an earlier one of its device that waits for what it needs (`needs`), and what still waits is kept
-    /// (`share_waiting`) for the next time. A record `sound` refuses is never put in nor waited for, and said in
-    /// `refused`. `files` is the folder whose `files/` holds the files and pictures the records name.
+    /// (`share_waiting`) for the next time. A record `sound` refuses, or one this library cannot take, is never put
+    /// in nor waited for, and said in `refused`; each record goes in in a transaction of its own, so none fails the
+    /// round. The sections blocks came into are put in their records' order at the end (`arrange`). `files` is the
+    /// folder whose `files/` holds the files and pictures the records name.
     pub(crate) fn replay(&mut self, records: Vec<Change>, ordered: &BTreeSet<String>, files: &Path, names: &HashMap<String, String>) -> Result<Replayed> {
         let me = self.me().clone();
         // What is held, and what was refused once: neither is put in again.
@@ -650,6 +849,10 @@ impl Store {
         let mut from: BTreeSet<String> = BTreeSet::new();
         let (mut refused, mut proposals, mut received, mut theirs) = (None, 0, 0, 0);
         let mut rejected: BTreeMap<String, usize> = BTreeMap::new();
+        // Records this library refused to take (an error of its own), whose, how many, and the first error.
+        let mut failed: BTreeMap<String, (usize, String)> = BTreeMap::new();
+        // The sections blocks were put into: their order is made again once all are in (`arrange`).
+        let mut touched: BTreeSet<String> = BTreeSet::new();
         let root = self.root().to_path_buf();
         // The round that joins the library: what comes is the library as it was, not something new to decide on.
         let joining = !self.db.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE device != ?1)", [&me.device], |r| r.get::<_, bool>(0))?;
@@ -682,14 +885,35 @@ impl Store {
                         }
                         let wanted = needs(change);
                         if wanted.iter().any(|name| stalled.contains(name)) { stalled.insert(wanted[0].clone()); continue }
-                        let tx = store.db.transaction()?;
-                        let applied = apply(&tx, &root, files, change, names, joining)?;
-                        if matches!(applied, Applied::Waits) { drop(tx); stalled.insert(wanted[0].clone()); continue }
-                        // One that waits as a proposal counts for nobody here until it is taken (`changes.aside`).
-                        let aside = matches!(applied, Applied::Proposed) as i64;
-                        tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed, aside) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock, aside])?;
-                        tx.execute("DELETE FROM share_waiting WHERE device = ?1 AND seq = ?2", params![change.device, change.seq])?;
-                        tx.commit()?;
+                        // Each record in a transaction of its own: one that cannot go in never fails the round.
+                        let outcome = (|| -> Result<Applied> {
+                            let tx = store.db.transaction()?;
+                            let applied = apply(&tx, &root, files, change, names, joining)?;
+                            if matches!(applied, Applied::Waits) { return Ok(applied) }
+                            // One that waits as a proposal counts for nobody here until it is taken (`changes.aside`).
+                            let aside = matches!(applied, Applied::Proposed) as i64;
+                            tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed, aside) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock, aside])?;
+                            tx.execute("DELETE FROM share_waiting WHERE device = ?1 AND seq = ?2", params![change.device, change.seq])?;
+                            tx.commit()?;
+                            Ok(applied)
+                        })();
+                        let applied = match outcome {
+                            Ok(Applied::Waits) => { stalled.insert(wanted[0].clone()); continue }
+                            Ok(applied) => applied,
+                            // Busy, or a disk that failed for a moment: tried again.
+                            Err(error) if passing(&error) => { stalled.insert(wanted[0].clone()); continue }
+                            // This library refuses it (its own rule): set aside, said, and holding nothing back.
+                            Err(error) => {
+                                store.db.execute("INSERT OR IGNORE INTO share_refused(device, seq, entity, entity_id, op) VALUES (?1, ?2, ?3, ?4, ?5)", params![change.device, change.seq, change.entity, change.entity_id, change.op])?;
+                                store.db.execute("DELETE FROM share_waiting WHERE device = ?1 AND seq = ?2", params![change.device, change.seq])?;
+                                failed.entry(names.get(&change.member).cloned().unwrap_or_default()).or_insert((0, format!("{error:#}"))).0 += 1;
+                                seen.insert(seq);
+                                records.remove(&seq);
+                                moved = true;
+                                continue;
+                            }
+                        };
+                        if change.entity == BLOCK && (change.op == ADD || change.op == MOVE) { touched.insert(change.parent.clone()); }
                         if matches!(applied, Applied::Proposed) { proposals += 1 }
                         received += 1;
                         // This person's own words that another applied come back as theirs (their member): not news.
@@ -704,8 +928,21 @@ impl Store {
                 }
                 if !moved { break }
             }
-            // What still waits is tried again next time, whether or not it is sent again.
-            for change in coming.values().flat_map(|records| records.values()) {
+            // The sections blocks came into, in the order their records give them now all are in. An order that
+            // cannot be made is left as it stands: the next block put there makes it again.
+            for section in &touched {
+                let _ = (|| -> Result<()> {
+                    let tx = store.db.transaction()?;
+                    let Some(pieces) = section_pieces(&tx, section)? else { return Ok(()) };
+                    let arranged = arrange(&tx, section, pieces.clone())?;
+                    if arranged != pieces { write_pieces(&tx, section, &arranged)?; }
+                    tx.commit()?;
+                    Ok(())
+                })();
+            }
+            // What still waits is tried again next time, whether or not it is sent again; one this build cannot read
+            // is not kept (read again, it would lack what a newer build wrote), it waits where it came from.
+            for change in coming.values().flat_map(|records| records.values()).filter(|change| changes::readable(change)) {
                 store.db.execute("INSERT OR REPLACE INTO share_waiting(device, seq, record) VALUES (?1, ?2, ?3)", params![change.device, change.seq, serde_json::to_string(change)?])?;
             }
             Ok(())
@@ -715,34 +952,79 @@ impl Store {
             let said = format!("{}改动记录里的编号、哈希或扩展名不合规矩（会把文件写到别处），没有收下。", whose.join("、"));
             refused = Some(match refused { Some(first) => format!("{first}{said}"), None => said });
         }
+        if !failed.is_empty() {
+            let whose: Vec<String> = failed.iter().map(|(name, (n, _))| if name.is_empty() { format!("{n} 条") } else { format!("{name} 的 {n} 条") }).collect();
+            let first = failed.values().next().map(|(_, error)| error.clone()).unwrap_or_default();
+            let said = format!("{}改动放不进这个文献库，已跳过（{first}）。", whose.join("、"));
+            refused = Some(match refused { Some(before) => format!("{before}{said}"), None => said });
+        }
         Ok(Replayed { received, theirs, proposals, waiting: coming.values().map(|records| records.len()).sum(), refused, from: from.into_iter().filter(|name| !name.is_empty()).collect() })
     }
 
     /// Files and pictures whose records came before their bytes (`share_due`): put in once the bytes are in `files`,
-    /// with what their records set meanwhile. One taken out meanwhile is waited for no more.
+    /// with what their records set meanwhile, each in a transaction of its own. One taken out meanwhile, or whose
+    /// paper went for good, is waited for no more; bytes not whole are tried again ever more rarely (`later`); one
+    /// that cannot be put in is given up, never failing the round.
     fn put_due(&mut self, root: &Path, files: &Path, names: &HashMap<String, String>, joining: bool) -> Result<()> {
-        for change in due_records(&self.db)? {
-            let gone: bool = self.db.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE entity = ?1 AND entity_id = ?2 AND op = 'remove')", params![change.entity, change.entity_id], |r| r.get(0))?;
-            let came = named_file(&change).is_some_and(|name| files.join(FILES).join(name).is_file());
-            if !gone && !came { continue }
-            let tx = self.db.transaction()?;
-            tx.execute("DELETE FROM share_due WHERE device = ?1 AND seq = ?2", params![change.device, change.seq])?;
-            if !gone {
-                if matches!(apply(&tx, root, files, &change, names, joining)?, Applied::Waits) { due(&tx, &change)?; }
-                let sets: Vec<Change> = {
-                    let mut stmt = tx.prepare(&format!("SELECT {} FROM changes WHERE entity = ?1 AND entity_id = ?2 AND op = 'set' ORDER BY {}", changes::CHANGE_COLUMNS, changes::ORDER))?;
-                    stmt.query_map(params![change.entity, change.entity_id], read_change)?.collect::<rusqlite::Result<_>>()?
-                };
-                for set in &sets { apply(&tx, root, files, set, names, joining)?; }
+        let now = now_iso();
+        for (change, after) in due_records(&self.db)? {
+            let row: Value = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
+            let ended = (|| -> Result<bool> {
+                let removed: bool = self.db.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE entity = ?1 AND entity_id = ?2 AND op = 'remove')", params![change.entity, change.entity_id], |r| r.get(0))?;
+                let paper = alias(&self.db, PAPER, &text(&row, "paper_id"))?;
+                let held: bool = self.db.query_row("SELECT EXISTS(SELECT 1 FROM papers WHERE id = ?1)", [&paper], |r| r.get(0))?;
+                Ok(removed || (!paper.is_empty() && !held && settled(&self.db, PAPER, &paper)?))
+            })()?;
+            let finish = |db: &Connection| db.execute("DELETE FROM share_due WHERE device = ?1 AND seq = ?2", params![change.device, change.seq]);
+            if ended { finish(&self.db)?; continue }
+            if after > now || !named_file(&change).is_some_and(|name| files.join(FILES).join(name).is_file()) { continue }
+            let placed = (|| -> Result<bool> {
+                let tx = self.db.transaction()?;
+                apply(&tx, root, files, &change, names, joining)?;
+                let (table, entity) = if change.entity == FILE { ("resources", FILE) } else { ("figures", FIGURE) };
+                let ours = alias(&tx, entity, &change.entity_id)?;
+                let placed: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"), [&ours], |r| r.get(0))?;
+                tx.commit()?;
+                Ok(placed)
+            })();
+            match placed {
+                Ok(true) => {
+                    finish(&self.db)?;
+                    // What its records set while its bytes were on their way, each on its own.
+                    let sets: Vec<Change> = {
+                        let mut stmt = self.db.prepare(&format!("SELECT {} FROM changes WHERE entity = ?1 AND entity_id = ?2 AND op = 'set' ORDER BY {}", changes::CHANGE_COLUMNS, changes::ORDER))?;
+                        stmt.query_map(params![change.entity, change.entity_id], read_change)?.collect::<rusqlite::Result<_>>()?
+                    };
+                    for set in &sets {
+                        let _ = (|| -> Result<()> { let tx = self.db.transaction()?; apply(&tx, root, files, set, names, joining)?; tx.commit()?; Ok(()) })();
+                    }
+                }
+                // Not whole yet, or this disk failed: again later, ever more rarely.
+                Ok(false) => { self.db.execute("UPDATE share_due SET tries = tries + 1, after = ?3 WHERE device = ?1 AND seq = ?2", params![change.device, change.seq, later(self.due_tries(&change)? + 1)])?; }
+                Err(error) if passing(&error) => { self.db.execute("UPDATE share_due SET tries = tries + 1, after = ?3 WHERE device = ?1 AND seq = ?2", params![change.device, change.seq, later(self.due_tries(&change)? + 1)])?; }
+                Err(_) => { finish(&self.db)?; }
             }
-            tx.commit()?;
         }
         Ok(())
     }
 
-    /// The names under `files/` of the files and pictures whose records are in and whose bytes are not.
+    fn due_tries(&self, change: &Change) -> Result<i64> {
+        Ok(self.db.query_row("SELECT tries FROM share_due WHERE device = ?1 AND seq = ?2", params![change.device, change.seq], |r| r.get(0)).optional()?.unwrap_or(0))
+    }
+
+    /// The names under `files/` of the files and pictures whose records are in and whose bytes are not, that are to
+    /// be tried now.
     pub(crate) fn due_files(&self) -> Result<Vec<String>> {
-        Ok(due_records(&self.db)?.iter().filter_map(named_file).collect())
+        let now = now_iso();
+        Ok(due_records(&self.db)?.into_iter().filter(|(_, after)| *after <= now).filter_map(|(change, _)| named_file(&change)).collect())
+    }
+
+    /// A file asked for by name and not found: asked for again ever more rarely (`later`).
+    pub(crate) fn not_fetched(&self, name: &str) -> Result<()> {
+        for (change, _) in due_records(&self.db)?.into_iter().filter(|(change, _)| named_file(change).as_deref() == Some(name)) {
+            self.db.execute("UPDATE share_due SET tries = tries + 1, after = ?3 WHERE device = ?1 AND seq = ?2", params![change.device, change.seq, later(self.due_tries(&change)? + 1)])?;
+        }
+        Ok(())
     }
 }
 
@@ -768,19 +1050,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             if !wins(tx, change)? { return Ok(Applied::Done) }
             if change.field == changes::OUTLINE {
                 let order: Vec<(String, i64)> = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
-                let here: Vec<String> = {
-                    let mut stmt = tx.prepare("SELECT id FROM manuscript_sections WHERE manuscript_id = ?1 ORDER BY position, id")?;
-                    stmt.query_map([&change.entity_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-                };
-                let mut position = 0i64;
-                for (id, level) in order.iter().filter(|(id, _)| here.contains(id)) {
-                    tx.execute("UPDATE manuscript_sections SET position = ?2, level = ?3 WHERE id = ?1", params![id, position, level])?;
-                    position += 1;
-                }
-                for id in here.iter().filter(|id| !order.iter().any(|(o, _)| o == *id)) {
-                    tx.execute("UPDATE manuscript_sections SET position = ?2 WHERE id = ?1", params![id, position])?;
-                    position += 1;
-                }
+                put_outline(tx, &change.entity_id, &order)?;
             } else if ["title", "language", "removed_at", "cite_style", "requirement"].contains(&change.field.as_str()) {
                 tx.execute(&format!("UPDATE manuscripts SET {} = ?2 WHERE id = ?1", change.field), params![change.entity_id, change.after.clone().unwrap_or_default()])?;
             }
@@ -802,6 +1072,8 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
         }
         (SECTION, REMOVE) => {
             let Some(pieces) = section_pieces(tx, &change.entity_id)? else { return Ok(Applied::Done) };
+            // Compared in the order the records give its blocks (blocks put in by this round stand there at the end).
+            let pieces = arrange(tx, &change.entity_id, pieces)?;
             let here: Vec<&str> = pieces.iter().map(|(_, t)| changes::key(t)).filter(|t| !t.is_empty()).collect();
             let theirs: Vec<String> = changes::pieces(&text(&before, "body")).into_iter().map(|r| changes::key(&text(&before, "body")[r]).to_string()).filter(|t| !t.is_empty()).collect();
             if here.iter().copied().eq(theirs.iter().map(String::as_str)) {
@@ -820,13 +1092,10 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
                 None => return Ok(if settled(tx, SECTION, &change.parent)? { Applied::Done } else { Applied::Waits }),
             };
             if pieces.iter().any(|(id, _)| *id == change.entity_id) { return Ok(Applied::Done) }
-            let words = change.after.clone().unwrap_or_default();
-            let at = landing(tx, &pieces, &change.place, change)?;
-            // A block before the new one ends its line and leaves a blank one.
-            if at > 0 && !pieces[at - 1].1.ends_with('\n') { pieces[at - 1].1.push_str("\n\n") }
-            let mut words = words;
-            if at < pieces.len() && !words.ends_with('\n') { words.push_str("\n\n") }
-            pieces.insert(at, (change.entity_id.clone(), words));
+            // Put after a block never seen here: that block is on its way.
+            if !change.place.is_empty() && !pieces.iter().any(|(id, _)| *id == change.place) && !known(tx, &change.place)? { return Ok(Applied::Waits) }
+            // In at the end for now: once the round's records are in, the section is put in their order (`arrange`).
+            pieces.push((change.entity_id.clone(), change.after.clone().unwrap_or_default()));
             write_pieces(tx, &change.parent, &pieces)?;
         }
         (BLOCK, SET) => {
@@ -835,10 +1104,12 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
                 None if !exists("manuscript_sections", &change.parent)? && bring_back(tx, &change.parent, change, names)? => match block_home(tx, &change.entity_id, &change.parent)? {
                     Some(home) => home,
                     // It was taken out before its section went.
-                    None => return Ok(Applied::Done),
+                    None => return propose_back(tx, change, names),
                 },
-                // Taken out here (their copy is asked by this side's removal), or in a section that went for good.
-                None => return Ok(if settled(tx, BLOCK, &change.entity_id)? || (!exists("manuscript_sections", &change.parent)? && settled(tx, SECTION, &change.parent)?) { Applied::Done } else { Applied::Waits }),
+                // Taken out here: their words of it wait as a proposal to put it back, the person decides.
+                None if exists("manuscript_sections", &change.parent)? && settled(tx, BLOCK, &change.entity_id)? => return propose_back(tx, change, names),
+                // In a section that went for good, or not here yet.
+                None => return Ok(if !exists("manuscript_sections", &change.parent)? && settled(tx, SECTION, &change.parent)? { Applied::Done } else { Applied::Waits }),
             };
             let Some(mut pieces) = section_pieces(tx, &home)? else { return Ok(Applied::Waits) };
             let Some(at) = pieces.iter().position(|(id, _)| *id == change.entity_id) else { return Ok(Applied::Waits) };
@@ -865,7 +1136,8 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             }
         }
         (BLOCK, REMOVE) => {
-            let Some(home) = block_home(tx, &change.entity_id, &change.parent)? else { return Ok(Applied::Done) };
+            // Gone here already: their own removal answers what they proposed of it meanwhile.
+            let Some(home) = block_home(tx, &change.entity_id, &change.parent)? else { forget(tx, &proposed_back(tx, &change.member, &change.entity_id)?)?; return Ok(Applied::Done) };
             let Some(mut pieces) = section_pieces(tx, &home)? else { return Ok(Applied::Done) };
             let Some(at) = pieces.iter().position(|(id, _)| *id == change.entity_id) else { return Ok(Applied::Done) };
             if changes::key(&pieces[at].1) == changes::key(change.before.as_deref().unwrap_or_default()) {
@@ -887,23 +1159,30 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
                 },
                 None => return Ok(if settled(tx, BLOCK, &change.entity_id)? { Applied::Done } else { Applied::Waits }),
             };
+            // Moved since by a later record (another's, made apart): the later move stands.
+            let later: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'move') AND (clock > ?2 OR (clock = ?2 AND (device > ?3 OR (device = ?3 AND seq > ?4)))))", params![change.entity_id, change.clock, change.device, change.seq], |r| r.get(0))?;
+            if later { return Ok(Applied::Done) }
             let Some(mut from) = section_pieces(tx, &home)? else { return Ok(Applied::Waits) };
             let Some(at) = from.iter().position(|(id, _)| *id == change.entity_id) else { return Ok(Applied::Waits) };
-            let moving = from.remove(at);
-            if home == change.parent {
-                let to = landing(tx, &from, &change.place, change)?;
-                from.insert(to, moving);
-                write_pieces(tx, &home, &from)?;
-            } else {
-                let mut into = match section_pieces(tx, &change.parent)? {
+            let mut into = if home == change.parent { vec![] } else {
+                match section_pieces(tx, &change.parent)? {
                     Some(into) => into,
                     None if bring_back(tx, &change.parent, change, names)? => section_pieces(tx, &change.parent)?.unwrap_or_default(),
                     // Into a section that went for good: it stays where it is.
                     None => return Ok(if settled(tx, SECTION, &change.parent)? { Applied::Done } else { Applied::Waits }),
-                };
+                }
+            };
+            // Put after a block never seen here: that block is on its way.
+            let there = if home == change.parent { &from } else { &into };
+            if !change.place.is_empty() && !there.iter().any(|(id, _)| *id == change.place) && !known(tx, &change.place)? { return Ok(Applied::Waits) }
+            // At the end for now: the section is put in the records' order once the round's records are in (`arrange`).
+            let moving = from.remove(at);
+            if home == change.parent {
+                from.push(moving);
                 write_pieces(tx, &home, &from)?;
-                let to = landing(tx, &into, &change.place, change)?;
-                into.insert(to, moving);
+            } else {
+                write_pieces(tx, &home, &from)?;
+                into.push(moving);
                 write_pieces(tx, &change.parent, &into)?;
             }
         }
@@ -965,9 +1244,10 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             // record goes in and holds nothing back, the file follows whenever it comes (`Store::put_due`).
             if !source.is_file() { return due(tx, change) }
             let id = if exists("resources", &change.entity_id)? { new_id("R") } else { change.entity_id.clone() };
-            let relative = if format.is_empty() { format!("papers/{id}") } else { format!("papers/{id}.{format}") };
-            let (size, copied) = crate::store::copy_hashed(&source, &root.join(&relative))?;
-            if copied != sha { let _ = std::fs::remove_file(root.join(&relative)); return due(tx, change) }
+            // Where no file is, even on a disk that does not tell `R-x` from `r-x`: else a name of this side's own.
+            let Ok((id, relative)) = reserved(root, "papers", &id, &format, "R") else { return due(tx, change) };
+            let copied = crate::store::copy_hashed(&source, &root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)));
+            let Some(size) = copied.ok().filter(|(_, copied)| *copied == sha).map(|(size, _)| size) else { let _ = std::fs::remove_file(root.join(&relative)); return due(tx, change) };
             let kind = Some(text(&after, "resource_type")).filter(|k| ["fulltext", "supplement", "other"].contains(&k.as_str())).unwrap_or_else(|| "other".into());
             tx.execute("INSERT INTO resources(id, paper_id, resource_type, title, format, local_path, size_bytes, sha256, added_at, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)", params![id, paper, kind, text(&after, "title"), format, relative, size as i64, sha, now, text(&after, "note")])?;
             put_alias(tx, FILE, &change.entity_id, &id)?;
@@ -980,11 +1260,15 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             if wins(tx, change)? && ["title", "note", "resource_type"].contains(&field) {
                 tx.execute(&format!("UPDATE resources SET {field} = ?2 WHERE id = ?1"), params![ours, change.after.clone().unwrap_or_default()])?;
             } else if wins(tx, change)? && field == "paper_id" {
-                tx.execute("UPDATE resources SET paper_id = ?2 WHERE id = ?1", params![ours, alias(tx, PAPER, change.after.as_deref().unwrap_or_default())?])?;
+                let paper = alias(tx, PAPER, change.after.as_deref().unwrap_or_default())?;
+                // Filed under a paper deleted for good here: it stays where it is.
+                if !exists("papers", &paper)? { return Ok(if settled(tx, PAPER, &paper)? { Applied::Done } else { Applied::Waits }) }
+                tx.execute("UPDATE resources SET paper_id = ?2 WHERE id = ?1", params![ours, paper])?;
             }
         }
         (FILE, REMOVE) => {
-            // Its file is set aside in `removed/`, as when it is taken off here.
+            // Its file is set aside in `removed/`, as when it is taken off here; one whose bytes never came is waited for no more.
+            undue(tx, FILE, &change.entity_id)?;
             let ours = alias(tx, FILE, &change.entity_id)?;
             let local: Option<String> = tx.query_row("SELECT local_path FROM resources WHERE id = ?1", [&ours], |r| r.get(0)).optional()?;
             if let Some(local) = local {
@@ -1003,10 +1287,14 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             let Some(name) = file_name(&sha, &ext) else { return Ok(Applied::Done) };
             // As a file's: the picture follows when it comes, and only whole.
             let Some(bytes) = std::fs::read(folder.join(FILES).join(name)).ok().filter(|bytes| sha256_of(bytes) == sha) else { return due(tx, change) };
-            let relative = format!("{}/{}.{}", crate::figure::FOLDER, change.entity_id, if ext.is_empty() { "png" } else { &ext });
-            write_whole(&root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)), &bytes)?;
+            let id = if exists("figures", &change.entity_id)? { new_id("G") } else { change.entity_id.clone() };
+            // As a file's: where no picture is, else a name of this side's own.
+            let Ok((id, relative)) = reserved(root, crate::figure::FOLDER, &id, if ext.is_empty() { "png" } else { &ext }, "G") else { return due(tx, change) };
+            let place = root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if write_whole(&place, &bytes).is_err() { let _ = std::fs::remove_file(&place); return due(tx, change) }
+            put_alias(tx, FIGURE, &change.entity_id, &id)?;
             tx.execute("INSERT INTO figures(id, paper_id, resource_id, page, bbox, label, legend, notes, tags_json, local_path, width, height, size_bytes, added_at, updated_at, origin, file_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15, ?16)",
-                params![change.entity_id, paper, alias(tx, FILE, &text(&after, "resource_id"))?, number(&after, "page"), text(&after, "bbox"), text(&after, "label"), text(&after, "legend"), text(&after, "notes"), Some(text(&after, "tags_json")).filter(|t| !t.is_empty()).unwrap_or_else(|| "[]".into()), relative, number(&after, "width"), number(&after, "height"), bytes.len() as i64, now, text(&after, "origin"), text(&after, "file_name")])?;
+                params![id, paper, alias(tx, FILE, &text(&after, "resource_id"))?, number(&after, "page"), text(&after, "bbox"), text(&after, "label"), text(&after, "legend"), text(&after, "notes"), Some(text(&after, "tags_json")).filter(|t| !t.is_empty()).unwrap_or_else(|| "[]".into()), relative, number(&after, "width"), number(&after, "height"), bytes.len() as i64, now, text(&after, "origin"), text(&after, "file_name")])?;
         }
         (FIGURE, SET) => {
             let ours = alias(tx, FIGURE, &change.entity_id)?;
@@ -1016,6 +1304,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             }
         }
         (FIGURE, REMOVE) => {
+            undue(tx, FIGURE, &change.entity_id)?;
             let ours = alias(tx, FIGURE, &change.entity_id)?;
             let local: Option<String> = tx.query_row("SELECT local_path FROM figures WHERE id = ?1", [&ours], |r| r.get(0)).optional()?;
             if let Some(local) = local {
@@ -1582,5 +1871,307 @@ mod tests {
         assert_eq!((synced.received, synced.waiting), (1, 2), "{synced:?}");
         assert!(ann.glossary().unwrap().iter().any(|t| t.zh == "根"));
         assert!(!body(&ann, &intro).contains("on its way"));
+        // What waited is kept, though it is not sent again: when the section comes, they go in after it.
+        for file in std::fs::read_dir(place.join(DEVICES).join("D-other")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl")) { std::fs::remove_file(file).unwrap() }
+        let manuscript = ann.manuscripts().unwrap()[0].id.clone();
+        put_record(&place, "D-later", 1, serde_json::json!({ "entity": "section", "entityId": "S-coming", "op": "add", "parent": manuscript, "manuscript": manuscript, "after": serde_json::json!({"name": "Coming", "kind": "other", "level": 1}).to_string() }));
+        let synced = ann.sync_share().unwrap();
+        assert_eq!((synced.received, synced.waiting), (3, 0), "{synced:?}");
+        assert_eq!(body(&ann, "S-coming"), "A paragraph of a section on its way.\n\nAnd the next.");
+        let kept: i64 = ann.db.query_row("SELECT count(*) FROM share_waiting", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, 0);
+    }
+
+    fn ids_of(store: &Store, section: &str) -> Vec<String> {
+        let mut stmt = store.db.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position").unwrap();
+        stmt.query_map([section], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn keys(store: &Store, section: &str) -> Vec<String> {
+        let text = body(store, section);
+        changes::pieces(&text).into_iter().map(|range| changes::key(&text[range]).to_string()).filter(|key| !key.is_empty()).collect()
+    }
+
+    #[test]
+    fn a_paragraph_put_after_one_still_on_its_way_waits_for_it() {
+        let (mut ann, mut ben, place, _, intro) = shared();
+        let ids = ids_of(&ann, &intro);
+        // Cy puts Y after the first paragraph; Dan, having seen it, puts X after Y.
+        put_record(&place, "D-b", 1, serde_json::json!({ "entity": "block", "entityId": "B-y", "op": "add", "parent": intro, "place": ids[0], "after": "Y para.", "clock": 500 }));
+        ann.sync_share().unwrap();
+        put_record(&place, "D-a", 1, serde_json::json!({ "entity": "block", "entityId": "B-x", "op": "add", "parent": intro, "place": "B-y", "after": "X para.", "clock": 501 }));
+        // Ann has them one after the other, Ben both in one round, Dan's read first.
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        assert_eq!(keys(&ann, &intro), keys(&ben, &intro));
+        assert_eq!(keys(&ann, &intro)[..3], ["Roots sense water.", "Y para.", "X para."]);
+    }
+
+    #[test]
+    fn a_paragraph_put_after_one_taken_out_here_lands_where_it_stood() {
+        let (mut ann, mut ben, place, _, intro) = shared();
+        let ids = ids_of(&ann, &intro);
+        put_record(&place, "D-x", 1, serde_json::json!({ "entity": "block", "entityId": "B-x", "op": "add", "parent": intro, "place": ids[1], "after": "X para.", "clock": 500 }));
+        // Ben has X before Ann's removal of the paragraph it was put after; Ann the other way round.
+        ben.sync_share().unwrap();
+        ann.save_section_body(&intro, "Roots sense water.\n\nThe question is open.").unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        assert_eq!(keys(&ann, &intro), keys(&ben, &intro));
+        assert_eq!(keys(&ann, &intro), ["Roots sense water.", "X para.", "The question is open."]);
+    }
+
+    #[test]
+    fn a_file_that_comes_late_and_cannot_be_put_where_its_records_say_fails_no_round() {
+        use sha2::{Digest, Sha256};
+        let (mut ann, _ben, place, paper, _) = shared();
+        // Another's paper, which Ann deletes for good.
+        put_record(&place, "D-o", 1, serde_json::json!({ "entity": "paper", "entityId": "P-two", "op": "add", "after": serde_json::json!({"title": "Second paper on roots"}).to_string() }));
+        put_record(&place, "D-o", 2, serde_json::json!({ "entity": "paper", "entityId": "P-two", "op": "remove" }));
+        ann.sync_share().unwrap();
+        ann.purge_trashed("P-two").unwrap();
+        // A file of theirs for the first paper, its bytes late, then filed under the deleted one.
+        let bytes = b"%PDF late bytes";
+        let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        put_record(&place, "D-o", 3, serde_json::json!({ "entity": "file", "entityId": "R-late", "op": "add", "after": serde_json::json!({"paper_id": paper, "sha256": sha, "format": "pdf", "resource_type": "fulltext", "title": "late"}).to_string() }));
+        put_record(&place, "D-o", 4, serde_json::json!({ "entity": "file", "entityId": "R-late", "op": "set", "field": "paper_id", "after": "P-two" }));
+        ann.sync_share().unwrap();
+        std::fs::write(place.join(FILES).join(format!("{sha}.pdf")), bytes).unwrap();
+        for _ in 0..2 {
+            let synced = ann.sync_share().unwrap();
+            assert_eq!(synced.waiting, 0, "{synced:?}");
+        }
+        // It is in, with the paper it was given; nothing is due any more.
+        assert!(ann.paper_files(&paper).unwrap().iter().any(|f| f.title == "late"));
+        let due: i64 = ann.db.query_row("SELECT count(*) FROM share_due", [], |r| r.get(0)).unwrap();
+        assert_eq!(due, 0);
+    }
+
+    #[test]
+    fn ones_own_paragraphs_keep_their_order_when_a_later_edit_folds_into_one() {
+        let (mut ann, mut ben, _, _, intro) = shared();
+        let three = "Roots sense water.\n\nDrought changes branching.\n\nThe question is open.";
+        for text in [format!("{three}\n\nA first."), format!("{three}\n\nA second, put before.\n\nA first."), format!("{three}\n\nA second, put before.\n\nA first, edited.")] {
+            ann.save_section_body(&intro, &text).unwrap();
+            ann.settle_changes().unwrap();
+        }
+        // The edit went into the first one's record, which now has the later clock of the two.
+        let clock = |words: &str| -> i64 { ann.db.query_row("SELECT clock FROM changes WHERE entity = 'block' AND op = 'add' AND after LIKE ?1", [format!("{words}%")], |r| r.get(0)).unwrap() };
+        assert!(clock("A first") > clock("A second"));
+        ben.save_section_body(&intro, &format!("{three}\n\nBen's.")).unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        assert_eq!(keys(&ann, &intro), keys(&ben, &intro));
+        let text = keys(&ann, &intro);
+        let at = |words: &str| text.iter().position(|k| k.starts_with(words)).unwrap();
+        assert!(at("A second") < at("A first"), "{text:?}");
+    }
+
+    /// One person's change of a section's four paragraphs, made apart from the others'.
+    #[derive(Clone, Copy, Debug)]
+    enum Step { After(usize), Top, Remove(usize), Move(usize, Option<usize>) }
+
+    const FOUR: [&str; 4] = ["One.", "Two.", "Three.", "Four."];
+
+    fn stepped(step: Step, words: &str) -> String {
+        let mut list: Vec<String> = FOUR.iter().map(|w| w.to_string()).collect();
+        match step {
+            Step::After(n) => list.insert(n + 1, words.into()),
+            Step::Top => list.insert(0, words.into()),
+            Step::Remove(n) => { list.remove(n); }
+            Step::Move(n, after) => {
+                list.retain(|w| w != FOUR[n]);
+                let at = after.map_or(0, |m| list.iter().position(|w| w == FOUR[m]).unwrap() + 1);
+                list.insert(at, FOUR[n].into());
+            }
+        }
+        list.join("\n\n")
+    }
+
+    /// Ann's, Ben's and Cy's copies of one section of four paragraphs, on devices of these names.
+    fn trio(devices: [&str; 3]) -> (Vec<Store>, String, HashMap<String, String>) {
+        let who = [("U-ann", "Ann"), ("U-ben", "Ben"), ("U-cy", "Cy")];
+        let names: HashMap<String, String> = who.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+        let mut people: Vec<Store> = who.iter().zip(devices).map(|((member, name), device)| {
+            let mut store = Store::open(&folder(name)).unwrap();
+            store.act_as(&Me { member: member.to_string(), name: name.to_string(), color: changes::color_for(member).into(), device: device.into() }).unwrap();
+            store.set_agent("").unwrap();
+            store
+        }).collect();
+        let manuscript = people[0].create_manuscript("Roots", "en").unwrap();
+        let section = manuscript.sections[0].id.clone();
+        people[0].save_section_body(&section, &FOUR.join("\n\n")).unwrap();
+        let base = records_after(&mut people[0], 0);
+        for store in &mut people[1..] {
+            store.replay(base.clone(), &BTreeSet::new(), Path::new("."), &names).unwrap();
+            assert_eq!(keys(store, &section), FOUR);
+        }
+        (people, section, names)
+    }
+
+    fn records_after(store: &mut Store, seq: i64) -> Vec<Change> {
+        store.settle_changes().unwrap();
+        let device = store.me().device.clone();
+        let mut stmt = store.db.prepare(&format!("SELECT {} FROM changes WHERE device = ?1 AND seq > ?2 ORDER BY seq", changes::CHANGE_COLUMNS)).unwrap();
+        stmt.query_map(params![device, seq], read_change).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn paragraphs_added_removed_and_moved_apart_stand_alike_however_they_come() {
+        let ann = [Step::After(1), Step::Remove(1), Step::Move(1, Some(3))];
+        let ben = [Step::After(1), Step::Top, Step::Move(2, None)];
+        let cy = [Step::After(1), Step::Remove(2), Step::Move(1, None)];
+        for a in ann {
+            for b in ben {
+                for c in cy {
+                    let steps = [a, b, c];
+                    let mut seen: Vec<(String, Vec<String>)> = vec![];
+                    // Apart, one sender after another either way; or both in one round, the devices read in either order.
+                    for (mode, devices) in [("apart", ["D-U-ann", "D-U-ben", "D-U-cy"]), ("apart back", ["D-U-ann", "D-U-ben", "D-U-cy"]), ("together", ["D-U-ann", "D-U-ben", "D-U-cy"]), ("together, read the other way", ["D-3", "D-2", "D-1"])] {
+                        let (mut people, section, names) = trio(devices);
+                        let mut batches = vec![];
+                        for (n, store) in people.iter_mut().enumerate() {
+                            let from: i64 = store.db.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes WHERE device = ?1", [&store.me().device], |r| r.get(0)).unwrap();
+                            store.save_section_body(&section, &stepped(steps[n], &format!("{} adds.", ["Ann", "Ben", "Cy"][n]))).unwrap();
+                            batches.push(records_after(store, from));
+                        }
+                        for (n, store) in people.iter_mut().enumerate() {
+                            let mut others: Vec<usize> = (0..3).filter(|&m| m != n).collect();
+                            if mode == "apart back" { others.reverse() }
+                            if mode.starts_with("together") {
+                                let all: Vec<Change> = others.iter().flat_map(|&m| batches[m].clone()).collect();
+                                store.replay(all, &BTreeSet::new(), Path::new("."), &names).unwrap();
+                            } else {
+                                for m in others { store.replay(batches[m].clone(), &BTreeSet::new(), Path::new("."), &names).unwrap(); }
+                            }
+                        }
+                        let texts: Vec<Vec<String>> = people.iter().map(|store| keys(store, &section)).collect();
+                        assert!(texts.iter().all(|t| *t == texts[0]), "{steps:?} {mode}: {texts:#?}");
+                        // Every paragraph added is there once; one taken out is not.
+                        for (n, step) in steps.iter().enumerate() {
+                            let added = format!("{} adds.", ["Ann", "Ben", "Cy"][n]);
+                            assert_eq!(texts[0].iter().filter(|k| **k == added).count(), matches!(step, Step::After(_) | Step::Top) as usize, "{steps:?} {mode}: {:?}", texts[0]);
+                            if let Step::Remove(m) = step { assert!(!texts[0].iter().any(|k| k == FOUR[*m]), "{steps:?} {mode}: {:?}", texts[0]) }
+                        }
+                        seen.push((mode.to_string(), texts[0].clone()));
+                    }
+                    // On the same devices, the order is the same however the records came.
+                    assert!(seen[..3].iter().all(|(_, t)| *t == seen[0].1), "{steps:?}: {seen:#?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_section_brought_back_stands_where_the_outline_that_stands_puts_it() {
+        let (mut ann, mut ben, _, _, intro) = shared();
+        let methods = methods(&mut ann, &mut ben, &intro);
+        let manuscript = ann.manuscripts().unwrap()[0].id.clone();
+        ann.remove_section(&methods).unwrap();
+        // Ben adds a section (his outline names Methods among the others), then writes in Methods.
+        ben.add_section(&manuscript, "Outlook", "other").unwrap();
+        ben.settle_changes().unwrap();
+        ben.save_section_body(&methods, "Methods one.\n\nMethods two.\n\nBen's third method.").unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        let outline = |store: &Store| -> Vec<String> {
+            let mut stmt = store.db.prepare("SELECT id FROM manuscript_sections WHERE manuscript_id = ?1 ORDER BY position, id").unwrap();
+            stmt.query_map([&manuscript], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        assert!(has_section(&ann, &methods));
+        assert_eq!(outline(&ann), outline(&ben));
+    }
+
+    #[test]
+    fn their_words_of_a_paragraph_taken_out_here_wait_as_a_proposal_to_put_it_back() {
+        let (mut ann, mut ben, _, _, intro) = shared();
+        ann.save_section_body(&intro, "Roots sense water.\n\nThe question is open.").unwrap();
+        ben.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, Ben found.\n\nThe question is open.").unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        // He writes on in it: still one card, with his latest words, where it stood.
+        ben.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, Ben found in rice.\n\nThe question is open.").unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        assert_eq!(body(&ann, &intro), "Roots sense water.\n\nThe question is open.");
+        let back = remarks(&ann, roundtrip::ADD);
+        assert_eq!(back.len(), 1, "{back:?}");
+        assert_eq!((back[0].quote.as_str(), back[0].suggestion.as_str(), back[0].member.as_str()), ("Roots sense water.", "Roots sense water.\n\nDrought changes branching, Ben found in rice.", "U-ben"));
+        assert!(remarks(&ben, roundtrip::REMOVE_CHANGED).iter().any(|c| c.member == "U-ann"));
+        // Taken, both copies stand alike.
+        let text = body(&ann, &intro);
+        let mut now = text.clone();
+        now.replace_range(comment::locate(&text, &back[0].quote, None).unwrap(), &back[0].suggestion);
+        ann.credit_proposal(&back[0]).unwrap();
+        ann.save_section_body(&intro, &now).unwrap();
+        ann.save_comment(&back[0].taken()).unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        assert_eq!(keys(&ann, &intro), keys(&ben, &intro));
+        assert_eq!(ann.block_signs(&intro).unwrap()[1].member, "U-ben");
+    }
+
+    #[test]
+    fn their_own_removal_answers_their_proposal_to_put_a_paragraph_back() {
+        let (mut ann, mut ben, _, _, intro) = shared();
+        ann.save_section_body(&intro, "Roots sense water.\n\nThe question is open.").unwrap();
+        ben.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, Ben found.\n\nThe question is open.").unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        assert_eq!(remarks(&ann, roundtrip::ADD).len(), 1);
+        // Ben agrees with the removal.
+        ben.save_section_body(&intro, "Roots sense water.\n\nThe question is open.").unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        assert!(remarks(&ann, roundtrip::ADD).is_empty());
+        assert_eq!(keys(&ann, &intro), keys(&ben, &intro));
+    }
+
+    #[test]
+    fn a_file_whose_bytes_are_not_whole_is_tried_again_ever_more_rarely() {
+        let (mut ann, mut ben, place, paper, _) = shared();
+        let pdf = folder("rare").join("rare.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 a rarely whole file").unwrap();
+        ann.import_file(&paper, &pdf, "supplement").unwrap();
+        ann.sync_share().unwrap();
+        // The folder's copy is not whole (a sync service still writing it).
+        let stored = std::fs::read_dir(place.join(FILES)).unwrap().map(|e| e.unwrap().path()).find(|p| std::fs::read(p).unwrap() == b"%PDF-1.4 a rarely whole file").unwrap();
+        std::fs::write(&stored, b"%PDF-1.4 a rar").unwrap();
+        let tries = |store: &Store| -> (i64, String) { store.db.query_row("SELECT tries, after FROM share_due", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+        ben.sync_share().unwrap();
+        assert_eq!(ben.sync_share().unwrap().waiting, 0);
+        let (first, after) = tries(&ben);
+        assert!(first >= 1 && after > now_iso(), "{first} {after}");
+        // Not tried again before its time.
+        ben.sync_share().unwrap();
+        assert_eq!(tries(&ben).0, first);
+        // Taken off by Ann, it is waited for no more.
+        let theirs = ann.paper_files(&paper).unwrap().into_iter().find(|f| f.kind == "supplement").unwrap();
+        ann.remove_file(&theirs.id).unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        let due: i64 = ben.db.query_row("SELECT count(*) FROM share_due", [], |r| r.get(0)).unwrap();
+        assert_eq!(due, 0);
+    }
+
+    #[test]
+    fn another_id_that_differs_only_in_case_never_writes_over_a_file_here() {
+        use sha2::{Digest, Sha256};
+        let (_ann, mut ben, place, paper, _) = shared();
+        let held = ben.paper_files(&paper).unwrap().remove(0);
+        let before = std::fs::read(ben.file_path(&held)).unwrap();
+        let bytes = b"%PDF-1.4 another file";
+        let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(place.join(FILES).join(format!("{sha}.pdf")), bytes).unwrap();
+        put_record(&place, "D-o", 1, serde_json::json!({ "entity": "file", "entityId": held.id.to_lowercase(), "op": "add", "after": serde_json::json!({"paper_id": paper, "sha256": sha, "format": "pdf", "resource_type": "supplement", "title": "other"}).to_string() }));
+        assert_eq!(ben.sync_share().unwrap().waiting, 0);
+        assert_eq!(std::fs::read(ben.file_path(&held)).unwrap(), before);
+        let other = ben.paper_files(&paper).unwrap().into_iter().find(|f| f.title == "other").unwrap();
+        assert_eq!(std::fs::read(ben.file_path(&other)).unwrap(), bytes);
     }
 }

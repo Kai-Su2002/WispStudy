@@ -443,18 +443,27 @@ impl Store {
         }
         // The files the records name, fetched before they are put in, and those that had not come before.
         let cache = files_dir(self.root());
-        let wanted: BTreeSet<String> = records.iter().filter_map(share::named_file).chain(self.due_files()?).collect();
+        let due: BTreeSet<String> = self.due_files()?.into_iter().collect();
+        let wanted: BTreeSet<String> = records.iter().filter_map(share::named_file).chain(due.iter().cloned()).collect();
         for name in wanted {
             let place = cache.join(share::FILES).join(&name);
             if place.exists() { continue }
-            if let Some(bytes) = carrier.get_bytes(&format!("/v1/files/{name}"))? { share::write_whole(&place, &bytes)? }
+            match carrier.get_bytes(&format!("/v1/files/{name}"))? {
+                Some(bytes) => share::write_whole(&place, &bytes)?,
+                // Not on the server (gone from its sender's disk): asked for again ever more rarely.
+                None if due.contains(&name) => self.not_fetched(&name)?,
+                None => {}
+            }
         }
+        // A record this build cannot read is refused, not guessed at: the order is taken again from before it.
+        let readable = records.iter().all(changes::readable);
         // The server's order already has each device's records as it could put them in: none waits here for a gap.
         let devices: BTreeSet<String> = BTreeSet::new();
         let replayed = self.replay(records, &devices, &cache, &names)?;
         // What waits is kept and tried again (`share_waiting`): the order goes on past it.
-        self.db.execute("UPDATE serve_link SET pulled = ?2 WHERE url = ?1", params![url, pulled])?;
-        (synced.received, synced.theirs, synced.waiting, synced.proposals, synced.refused, synced.from) = (replayed.received, replayed.theirs, replayed.waiting, replayed.proposals, replayed.refused, replayed.from);
+        if readable { self.db.execute("UPDATE serve_link SET pulled = ?2 WHERE url = ?1", params![url, pulled])?; }
+        synced.refused = synced.refused.take().or(replayed.refused);
+        (synced.received, synced.theirs, synced.waiting, synced.proposals, synced.from) = (replayed.received, replayed.theirs, replayed.waiting, replayed.proposals, replayed.from);
         let (manuscript, section) = writing.unwrap_or_default();
         let present = carrier.post("/v1/presence", &json!({ "member": member, "manuscript": manuscript, "section": section }))?;
         let present: Vec<Presence> = serde_json::from_value(present["present"].clone()).unwrap_or_default();
@@ -600,14 +609,14 @@ mod tests {
         let last: i64 = Store::open(&server.library).unwrap().db.query_row("SELECT MAX(n) FROM serve_log", [], |r| r.get(0)).unwrap();
         let pulled: i64 = ben.db.query_row("SELECT pulled FROM serve_link", [], |r| r.get(0)).unwrap();
         assert_eq!(pulled, last);
-        // A record whose picture would be written outside the central library is refused there; what follows it goes in.
+        // From a device of Ann's that sent nothing before (nothing of it waits on the server), a record whose picture
+        // would be written outside the central library: refused there, and what follows it goes in.
         let bytes = b"written by a record";
         let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
         to_ann.put_bytes(&format!("/v1/files/{sha}.txt"), bytes).unwrap();
         let outside = format!("wisp-serve-outside-{}", new_id("X"));
-        let next: i64 = ann.db.query_row("SELECT MAX(seq) FROM changes WHERE device = 'D-U-ann'", [], |r| r.get::<_, i64>(0)).unwrap() + 1;
-        let bad = Change { device: "D-U-ann".into(), seq: next, member: "U-ann".into(), at: now_iso(), format: changes::FORMAT, entity: FIGURE.into(), entity_id: format!("../../{outside}/dropped"), op: changes::ADD.into(), after: Some(json!({"paper_id": "", "sha256": sha, "ext": "txt"}).to_string()), clock: 999, ..Default::default() };
-        let term = Change { seq: next + 1, entity: changes::TERM.into(), entity_id: "根|en".into(), after: Some(json!({"zh": "根", "other": "root", "language": "en"}).to_string()), ..bad.clone() };
+        let bad = Change { device: "D-ann-phone".into(), seq: 1, member: "U-ann".into(), at: now_iso(), format: changes::FORMAT, entity: FIGURE.into(), entity_id: format!("../../{outside}/dropped"), op: changes::ADD.into(), after: Some(json!({"paper_id": "", "sha256": sha, "ext": "txt"}).to_string()), clock: 999, ..Default::default() };
+        let term = Change { seq: 2, entity: changes::TERM.into(), entity_id: "根|en".into(), after: Some(json!({"zh": "根", "other": "root", "language": "en"}).to_string()), ..bad.clone() };
         to_ann.post("/v1/push", &json!({ "member": {"id": "U-ann", "name": "Ann"}, "records": [bad, term] })).unwrap();
         let land = server.library.parent().unwrap().join(&outside);
         assert!(!land.exists(), "a file was written outside the central library: {land:?}");
@@ -616,6 +625,47 @@ mod tests {
         let round = ben.sync_server(&to_ben, None).unwrap();
         assert_eq!(round.synced.waiting, 0, "{round:?}");
         assert!(ben.glossary().unwrap().iter().any(|t| t.zh == "根"));
+    }
+
+    /// The server as `Local` reaches it, counting the files asked for.
+    struct Counting<'a> {
+        inner: Local<'a>,
+        files: std::cell::Cell<usize>,
+    }
+
+    impl Carrier for Counting<'_> {
+        fn get(&self, path: &str) -> Result<Value> { self.inner.get(path) }
+        fn post(&self, path: &str, body: &Value) -> Result<Value> { self.inner.post(path, body) }
+        fn get_bytes(&self, path: &str) -> Result<Option<Vec<u8>>> { self.files.set(self.files.get() + 1); self.inner.get_bytes(path) }
+        fn put_bytes(&self, path: &str, bytes: &[u8]) -> Result<()> { self.inner.put_bytes(path, bytes) }
+    }
+
+    #[test]
+    fn a_file_the_server_lacks_is_asked_for_ever_more_rarely_and_an_unreadable_record_is_not_passed() {
+        let (server, mut ann, mut ben, ann_token, ben_token, _, _) = group();
+        let to_ann = Local { server: &server, token: ann_token, protocol: PROTOCOL };
+        let to_ben = Counting { inner: Local { server: &server, token: ben_token, protocol: PROTOCOL }, files: std::cell::Cell::new(0) };
+        let paper = ann.add_paper(Paper { title: "Lateral roots under drought".into(), doi: "10.1105/tpc.22.00002".into(), ..Default::default() }).unwrap();
+        let pdf = folder("ann-gone").join("drought.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 lateral roots").unwrap();
+        let file = ann.import_file(&paper.id, &pdf, "fulltext").unwrap();
+        std::fs::remove_file(ann.root().join(&file.local_path)).unwrap();
+        ann.connect_server("http://central", &to_ann).unwrap();
+        ben.connect_server("http://central", &to_ben).unwrap();
+        // Asked for once more, then not again before its time.
+        let asked = to_ben.files.get();
+        ben.sync_server(&to_ben, None).unwrap();
+        assert_eq!(to_ben.files.get(), asked + 1);
+        ben.sync_server(&to_ben, None).unwrap();
+        assert_eq!(to_ben.files.get(), asked + 1);
+        // A server newer than Ben has a record of a newer form in its order: refused, not kept, and taken again next time.
+        let central = Store::open(&server.library).unwrap();
+        central.db.execute(&format!("INSERT INTO changes({}) VALUES ('D-newer', 1, 'U-new', '', ?1, ?2, 'term', 'x|en', 'add', '', '', '', '', NULL, '{{}}', 99999)", changes::CHANGE_COLUMNS), params![now_iso(), changes::FORMAT + 1]).unwrap();
+        let before: i64 = ben.db.query_row("SELECT pulled FROM serve_link", [], |r| r.get(0)).unwrap();
+        let round = ben.sync_server(&to_ben, None).unwrap();
+        assert!(round.synced.refused.is_some(), "{round:?}");
+        let (after, kept): (i64, i64) = (ben.db.query_row("SELECT pulled FROM serve_link", [], |r| r.get(0)).unwrap(), ben.db.query_row("SELECT count(*) FROM share_waiting WHERE device = 'D-newer'", [], |r| r.get(0)).unwrap());
+        assert_eq!((after, kept), (before, 0));
     }
 
     #[test]
