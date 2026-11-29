@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use wisp_core::ai;
 use wisp_core::bilingual::{self, Kind};
 use wisp_core::cite;
-use wisp_core::follow::{self, Kept, Part, SentenceAction, State, Unit, Unready};
+use wisp_core::follow::{self, Kept, Part, State, Unit, Unready};
 use wisp_core::glossary;
 use wisp_core::manuscript::{self, LANGUAGES, Manuscript};
 use wisp_core::preview::Reading;
@@ -50,6 +50,14 @@ pub enum ExportOut {
     Copy,
     BilingualMarkdown,
     BilingualDocx,
+}
+
+/// What a sentence of a version can be asked for: 重译本句, translated anew from the source sentence it stands for,
+/// or 换个说法, its own words said otherwise without the source (as 换个说法 is anywhere: `versions::reword_message`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refine {
+    Retranslate,
+    Reword,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,13 +78,16 @@ pub enum Do {
     /// Confirm the current block as reviewed and jump to edit the next editable block (`⌘Enter`).
     EditNext,
     /// Refine a single sentence (or selected span when `true`) inside unit `usize`.
-    Sentence(usize, SentenceAction, bool),
+    Sentence(usize, Refine, bool),
     /// One-click repair of missing or extra citation placeholders (`[@1]`) in unit `usize`.
     FixCites(usize),
     /// 重译: what the person wrote set aside, the unit translated anew.
     Redo(usize),
-    /// 全部重译: every block the model translated asked of it again, the person's left as they are.
-    RedoAll,
+    /// 全部重译: every block the model translated asked of it again, the person's left as they are; by the model of
+    /// this id (换个模型全部重译…), else the translation's.
+    RedoAll(Option<String>),
+    /// 换个模型全部重译…: the models to choose from, in a menu where the pointer is.
+    RedoWith,
     /// 只带改动: ask for the translation with only the change of the source carried over.
     Carry(usize),
     TakeCarry(usize),
@@ -105,6 +116,8 @@ pub enum Do {
     Compare(usize),
     /// One of those versions taken into the unit (or into the active sentence span).
     CompareTake(usize),
+    /// The comparison on show asked again, of whoever is chosen to write versions now.
+    CompareAgain,
     CompareClose,
     /// The version in this language on show, at the paragraph a version of 译成… was just put into, open for
     /// editing with what was put selected, so Undo there takes it back.
@@ -178,6 +191,11 @@ pub struct Compared {
     /// The versions of 译成… brought from the primary, for the person to place: 采用 puts one where the field's
     /// selection is (`Placing`, when where it goes was not sure).
     pub place: bool,
+    /// What asks for these versions again (the card's ↻, after another model was chosen over it); `None` for
+    /// versions brought from the primary.
+    pub again: Option<Do>,
+    /// Whether the versions are translations (their kinds 贴近原文, …), not a rewording (改动最少, …).
+    pub translating: bool,
     pub comparison: crate::compare::Comparison,
 }
 
@@ -643,14 +661,16 @@ impl Workspace {
             if again && !texts.contains(sent) { texts.push(sent.clone()) }
         }
         if texts.is_empty() { return }
-        self.translate_start(id, language, texts, false, cx);
+        self.translate_start(id, language, texts, false, self.settings.profile_for_or_default(Task::Translate), cx);
     }
 
     /// 全部重译: every unit that is the model's (`follow::models`) asked again from the source as it stands, under
     /// today's glossary and requirement, past what is kept (`Run::again`); the person's blocks stay, and the toast
     /// says how many. A run going is replaced.
-    fn translate_redo_all(&mut self, cx: &mut Context<Self>) {
+    fn translate_redo_all(&mut self, model: Option<String>, cx: &mut Context<Self>) {
         let Some((id, language)) = self.translate_shown() else { return };
+        let profile = model.and_then(|model| self.settings.profile(&model)).unwrap_or_else(|| self.settings.profile_for_or_default(Task::Translate));
+        let name = crate::write_assist::model_name(&profile);
         let Some(lib) = self.lib.as_mut() else { return };
         let translate = &mut lib.writing.translate;
         let Some(version) = translate.kept.get(&(id.clone(), language.clone())) else { return };
@@ -660,14 +680,13 @@ impl Workspace {
         translate.paused = false;
         if texts.is_empty() { return self.say(t("没有模型译的段落可重译：每一段都是你改过或审校过的。"), cx) }
         let blocks = texts.len();
-        self.translate_start(&id, &language, texts, true, cx);
-        self.say(if theirs == 0 { tf!("正在重译 {blocks} 段", "Retranslating {blocks} blocks") } else { tf!("正在重译 {blocks} 段；你改过或审校过的 {theirs} 段不动", "Retranslating {blocks} blocks; the {theirs} you edited or reviewed stay as they are") }, cx);
+        self.translate_start(&id, &language, texts, true, profile, cx);
+        self.say(if theirs == 0 { tf!("正在用 {name} 重译 {blocks} 段", "Retranslating {blocks} blocks with {name}") } else { tf!("正在用 {name} 重译 {blocks} 段；你改过或审校过的 {theirs} 段不动", "Retranslating {blocks} blocks with {name}; the {theirs} you edited or reviewed stay as they are") }, cx);
     }
 
-    /// A run over these texts of a version, as many in flight as 设置 › AI › 任务 says; `again` asks each of the
-    /// model past what is kept (`Run::again`).
-    fn translate_start(&mut self, id: &str, language: &str, texts: Vec<String>, again: bool, cx: &mut Context<Self>) {
-        let profile = self.settings.profile_for_or_default(Task::Translate);
+    /// A run over these texts of a version by `profile`, as many in flight as 设置 › AI › 任务 says; `again` asks each
+    /// of the model past what is kept (`Run::again`).
+    fn translate_start(&mut self, id: &str, language: &str, texts: Vec<String>, again: bool, profile: ai::Profile, cx: &mut Context<Self>) {
         let rules = self.translate_rules(id, language);
         let workers = self.settings.translate_workers.max(1);
         let Some(lib) = self.lib.as_mut() else { return };
@@ -1027,7 +1046,8 @@ impl Workspace {
                 self.say(t("已补齐这一段的引用标记。"), cx);
             }
             Do::Redo(at) => self.translate_redo(at, cx),
-            Do::RedoAll => self.translate_redo_all(cx),
+            Do::RedoAll(model) => self.translate_redo_all(model, cx),
+            Do::RedoWith => self.open_menu(MenuKind::TranslateRedo, window.mouse_position(), cx),
             Do::Carry(at) => self.translate_carry(at, cx),
             Do::TakeCarry(at) => {
                 let Some((_, _, _, Some(kept))) = self.translate_unit(at) else { return };
@@ -1081,6 +1101,9 @@ impl Workspace {
             },
             Do::Compare(at) => self.translate_compare(at, cx),
             Do::CompareTake(n) => self.translate_compare_take(n, window, cx),
+            Do::CompareAgain => {
+                if let Some(again) = self.lib.as_ref().and_then(|lib| lib.writing.translate.compare.as_ref()).and_then(|compared| compared.again.clone()) { self.run_translate(again, window, cx) }
+            }
             Do::CompareClose => if let Some(lib) = self.lib.as_mut() { lib.writing.translate.compare = None },
             Do::Look(language) => self.translate_look(language, cx),
             Do::Place => {
@@ -1174,7 +1197,7 @@ impl Workspace {
         }, cx);
         if let Some(lib) = self.lib.as_mut() { lib.writing.translate.paused = false }
         let busy = self.lib.as_ref().and_then(|lib| lib.writing.translate.run.as_ref()).is_some_and(|run| run.run.batch.running());
-        if !busy { self.translate_start(&id, &language, vec![unit.sent], false, cx) }
+        if !busy { self.translate_start(&id, &language, vec![unit.sent], false, self.settings.profile_for_or_default(Task::Translate), cx) }
     }
 
     /// 只带改动: the model is given the source then and now and the person's translation, and gives that
@@ -1213,8 +1236,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Single-sentence (or selected span) refinement inside the active inline editor.
-    fn translate_sentence(&mut self, at: usize, action: SentenceAction, from_sel: bool, cx: &mut Context<Self>) {
+    /// Single-sentence (or selected span) refinement inside the active inline editor, by whoever writes versions
+    /// (`Settings::versions_by`).
+    fn translate_sentence(&mut self, at: usize, refine: Refine, from_sel: bool, cx: &mut Context<Self>) {
         let Some((id, language, unit, _)) = self.translate_unit(at) else { return };
         let Some(lib) = self.lib.as_ref() else { return };
         let Some(editing) = lib.writing.translate.editing.as_ref().filter(|e| e.unit == at && e.manuscript == id && e.language == language) else { return };
@@ -1236,22 +1260,34 @@ impl Workspace {
             return self.translate_compare(at, cx);
         };
         let target_sent = target_block[target_span.clone()].to_string();
-        let chosen = self.settings.compare_profiles();
-        let (single, profiles) = if chosen.len() >= 2 { (true, chosen) } else { (false, vec![self.settings.profile_for_or_default(Task::Translate)]) };
+        let (single, profiles) = self.settings.versions_by(Task::Translate);
         let (pairs, requirement) = self.translate_rules(&id, &language);
         let terms = glossary::occurring(&source_sent, &pairs);
-        let (system, message) = follow::sentence_prompt(action, &language, &source_sent, &target_sent, &source_block, &target_block, &terms, &requirement, single);
+        let (system, message) = match refine {
+            Refine::Retranslate => follow::sentence_prompt(&language, &source_sent, &target_sent, &source_block, &target_block, &terms, &requirement, single),
+            // The version's words alone, the paragraph around them for their sense; the terms the source holds are
+            // kept as the version writes them.
+            Refine::Reword => {
+                let kept = terms.iter().map(|(_, theirs)| (theirs.clone(), theirs.clone())).collect();
+                let ask = versions::Ask { source: language.clone(), context: target_block.clone(), terms: kept, requirement, once: String::new(), single };
+                match ai::assist_prompt(&ai::Assist::Reword, &ai::language_name(&language), &target_sent, &[], &[], &ask) {
+                    Ok(asked) => asked,
+                    Err(error) => return self.fail(error, cx),
+                }
+            }
+        };
         let requests = profiles.iter().map(|profile| (ai::plain_request(profile, &system, &message), profile.protocol)).collect();
-        let title = match action {
-            SentenceAction::Retranslate => "本句重译",
-            SentenceAction::Reword => "本句换个说法",
-            SentenceAction::Polish => "本句润色精简",
+        // Called as the button that asked for it is.
+        let title = match refine {
+            Refine::Retranslate if from_sel => "重译选中",
+            Refine::Retranslate => "重译本句",
+            Refine::Reword => "换个说法",
         };
         let Some(lib) = self.lib.as_mut() else { return };
         let translate = &mut lib.writing.translate;
         translate.generation += 1;
         let generation = translate.generation;
-        translate.compare = Some(Compared { unit: at, sent: unit.sent.clone(), span: Some((target_span, title)), single, place: false, comparison: crate::compare::Comparison::new(&profiles, generation) });
+        translate.compare = Some(Compared { unit: at, sent: unit.sent.clone(), span: Some((target_span, title)), single, place: false, again: Some(Do::Sentence(at, refine, from_sel)), translating: refine == Refine::Retranslate, comparison: crate::compare::Comparison::new(&profiles, generation) });
         let library = lib.info.id.clone();
         self.compare_ask(library, generation, requests, |this| this.lib.as_mut()?.writing.translate.compare.as_mut().map(|compared| &mut compared.comparison), |_| {}, cx);
     }
@@ -1263,8 +1299,7 @@ impl Workspace {
         let Some(manuscript) = lib.writing.manuscripts.iter().find(|m| m.id == id) else { return };
         let context = manuscript.sections.iter().find(|s| s.id == unit.section).filter(|_| unit.part == Part::Text).and_then(|s| bilingual::blocks(&s.body).get(unit.block).map(|block| versions::context(&s.body, block.range.clone()))).unwrap_or_default();
         let primary = manuscript.language.clone();
-        let chosen = self.settings.compare_profiles();
-        let (single, profiles) = if chosen.len() >= 2 { (true, chosen) } else { (false, vec![self.settings.profile_for_or_default(Task::Translate)]) };
+        let (single, profiles) = self.settings.versions_by(Task::Translate);
         let (pairs, requirement) = self.translate_rules(&id, &language);
         let ask = versions::Ask { source: ai::language_name(&primary), context, terms: glossary::occurring(&unit.sent, &pairs), requirement, once: String::new(), single };
         let (system, message) = match ai::assist_prompt(&ai::Assist::Translate, &ai::language_name(&language), &follow::as_written(&unit.sent, &unit.cites), &[], &[], &ask) {
@@ -1276,7 +1311,7 @@ impl Workspace {
         let translate = &mut lib.writing.translate;
         translate.generation += 1;
         let generation = translate.generation;
-        translate.compare = Some(Compared { unit: at, sent: unit.sent.clone(), span: None, single, place: false, comparison: crate::compare::Comparison::new(&profiles, generation) });
+        translate.compare = Some(Compared { unit: at, sent: unit.sent.clone(), span: None, single, place: false, again: Some(Do::Compare(at)), translating: true, comparison: crate::compare::Comparison::new(&profiles, generation) });
         let library = lib.info.id.clone();
         self.compare_ask(library, generation, requests, |this| this.lib.as_mut()?.writing.translate.compare.as_mut().map(|compared| &mut compared.comparison), |_| {}, cx);
     }
@@ -1293,7 +1328,7 @@ impl Workspace {
             let fallback = if !row.busy && !row.result.trim().is_empty() { row.result.trim().to_string() } else { String::new() };
             return vec![(row.model.clone(), fallback, row.busy, row.error.clone())];
         }
-        parsed.into_iter().map(|version| (t(version.kind.label()).to_string(), version.text, row.busy, row.error.clone())).collect()
+        parsed.into_iter().map(|version| (t(version.kind.label(compared.translating)).to_string(), version.text, row.busy, row.error.clone())).collect()
     }
 
     /// A version taken: replaces either the active sentence span (keeping Undo in `editor`) or the whole unit.
@@ -1411,7 +1446,7 @@ impl Workspace {
         let translate = &mut lib.writing.translate;
         translate.generation += 1;
         let rows = placing.choices.iter().map(|(said, text)| crate::compare::Row { model: said.clone(), result: text.clone(), busy: false, error: String::new(), note: String::new() }).collect();
-        translate.compare = Some(Compared { unit: u, sent: unit.sent.clone(), span: None, single: true, place: true, comparison: crate::compare::Comparison { rows, generation: translate.generation } });
+        translate.compare = Some(Compared { unit: u, sent: unit.sent.clone(), span: None, single: true, place: true, again: None, translating: true, comparison: crate::compare::Comparison { rows, generation: translate.generation } });
         translate.editing = Some(Editing { manuscript: placing.manuscript.clone(), language: placing.language.clone(), unit: u, sent: unit.sent.clone() });
         translate.focus_editor = true;
         let guess = (!written.trim().is_empty()).then(|| follow::sentence_pair(written, &placing.source, placing.sel.clone()).map(|link| link.source)).flatten().unwrap_or(written.len()..written.len());
@@ -1449,7 +1484,7 @@ impl Workspace {
             }
             Some(_) => false,
             None => {
-                self.translate_start(id, language, vec![sent.to_string()], false, cx);
+                self.translate_start(id, language, vec![sent.to_string()], false, self.settings.profile_for_or_default(Task::Translate), cx);
                 true
             }
         }
@@ -1732,7 +1767,12 @@ impl Workspace {
             let blocks = follow::models(&version.kept, &version.pairs).len();
             let theirs = version.pairs.iter().filter(|k| k.is_some_and(|k| version.kept[k].edited)).count();
             let note = if theirs == 0 { tf!("{blocks} 段", "{blocks} blocks") } else { tf!("{blocks} 段 · 手改的 {theirs} 段不动", "{blocks} blocks · {theirs} edited kept") };
-            if blocks > 0 { items.push(MenuItem { label: t("全部重译").into(), checked: false, note: Some(note.into()), cmd: Cmd::Translate(Do::RedoAll) }) }
+            if blocks > 0 {
+                let name = crate::write_assist::model_name(&self.settings.profile_for_or_default(Task::Translate));
+                items.push(MenuItem { label: t("全部重译").into(), checked: false, note: Some(format!("{note} · {name}").into()), cmd: Cmd::Translate(Do::RedoAll(None)) });
+                // Another model for the whole version: the models are a menu of their own.
+                if self.settings.profiles().iter().filter(|profile| !profile.judges()).count() > 1 { items.push(item(t("换个模型全部重译…").to_string(), Cmd::Translate(Do::RedoWith))) }
+            }
         }
         items.push(item(t("设为主稿").to_string(), Cmd::Translate(Do::Primary)));
         if let Some(version) = translate.kept.get(&(id, language.clone())) {
@@ -1792,9 +1832,8 @@ impl Workspace {
         let next_shortcut = if cfg!(target_os = "macos") { "⌘↵" } else { "Ctrl+↵" };
         let sentence_tools = (unit.part == Part::Text).then(|| {
             vec![
-                chip("sent-retranslate", Some("sparkle"), if has_sel { "重译选中" } else { "重译本句" }, t("结合整段语境与对应原句，给出三种译法替换本句").into(), Cmd::Translate(Do::Sentence(u, SentenceAction::Retranslate, has_sel)), cx).into_any_element(),
-                chip("sent-reword", None, "换个说法", t("为当前这句提供三种不同风格的学术表达").into(), Cmd::Translate(Do::Sentence(u, SentenceAction::Reword, has_sel)), cx).into_any_element(),
-                chip("sent-polish", None, "润色精简", t("修正语法并精简当前这句的学术表达").into(), Cmd::Translate(Do::Sentence(u, SentenceAction::Polish, has_sel)), cx).into_any_element(),
+                chip("sent-retranslate", Some("sparkle"), if has_sel { "重译选中" } else { "重译本句" }, t("照对应的原句重新翻译这一句，结合整段语境，给出几个版本").into(), Cmd::Translate(Do::Sentence(u, Refine::Retranslate, has_sel)), cx).into_any_element(),
+                chip("sent-reword", None, "换个说法", t("不看原句，只把这句译文换个写法：改动最少、学术惯用、更简洁").into(), Cmd::Translate(Do::Sentence(u, Refine::Reword, has_sel)), cx).into_any_element(),
             ]
         });
         div()
@@ -1806,7 +1845,7 @@ impl Workspace {
             .pt(px(2.))
             .child(div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(Theme::accent_soft()).text_size(text_px(11.)).text_color(Theme::accent()).child(sent_badge))
             .children(sentence_tools.into_iter().flatten())
-            .child(chip("para-compare", None, "整段多版", t("让对照模型（或单模型三种译法）重译整段").into(), Cmd::Translate(Do::Compare(u)), cx))
+            .child(chip("para-compare", None, "重译整段", t("照原文重新翻译整段，给出几个版本").into(), Cmd::Translate(Do::Compare(u)), cx))
             .child(div().flex_1())
             .child(chip("edit-next", None, "下一段", tf!("确认本段并跳到下一段继续审改（{next_shortcut}）", "Confirm this block and move to the next ({next_shortcut})"), Cmd::Translate(Do::EditNext), cx))
             .child(
@@ -2219,12 +2258,26 @@ impl Workspace {
     /// The versions asked of several models (or three kinds from one model) for the unit or sentence edited.
     fn render_translate_compared(&self, compared: &Compared, key: &str, half: f32, cx: &mut Context<Self>) -> AnyElement {
         let rows = Self::translate_compared(compared);
-        let heading = if compared.place { t("从主稿译来 · 在上面选中它要换掉的地方，再点采用").to_string() } else { match compared.span {
-            Some((_, label)) => format!("{} · {}", t(label), t(if compared.single { "多模型对照" } else { "三种改法" })),
-            None => t(if compared.single { "几个模型各译一版" } else { "三种译法" }).to_string(),
-        } };
+        let heading = if compared.place { t("从主稿译来 · 在上面选中它要换掉的地方，再点采用").to_string() } else { t(compared.span.as_ref().map_or("重译整段", |(_, label)| label)).to_string() };
+        // Who wrote these is chosen where they are read, as on 写作's card (one model, or several compared), and ↻
+        // asks again of whoever is chosen now. Versions brought from the primary were asked there.
+        let who = compared.again.as_ref().map(|_| {
+            let rows = &compared.comparison.rows;
+            let said = if compared.single { tf!("{} 个模型对照", "{} models compared", rows.len()) } else { rows.first().map(|row| row.model.clone()).unwrap_or_default() };
+            ui::ghost_button(SharedString::from(format!("{key}-compare-models")), None, None).flex_none().min_w_0().max_w(px(half * 0.45)).h(text_px(20.)).px(px(4.)).gap(px(3.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().min_w_0().truncate().child(said)).child(ui::icon("chevron-down", 10., Theme::text_tertiary())).tooltip(ui::tip(t(crate::write_assist::MODELS_TIP))).on_click(self.on_menu(MenuKind::CompareModels(Task::Translate), cx))
+        });
+        let again = (compared.again.is_some() && !compared.comparison.busy()).then(|| ui::icon_action(SharedString::from(format!("{key}-compare-again")), "refresh-cw", Theme::text_tertiary(), t("用现在选的模型再问一次")).on_click(self.on(Cmd::Translate(Do::CompareAgain), cx)));
         let mut card = div().flex().flex_col().gap(px(8.)).w(px(half)).ml(px(-9.)).px(px(10.)).py(px(8.)).rounded(px(6.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken());
-        card = card.child(div().flex().items_center().child(div().flex_1().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(heading)).child(ui::icon_action(SharedString::from(format!("{key}-compare-close")), "x", Theme::text_tertiary(), t("收起")).on_click(self.on(Cmd::Translate(Do::CompareClose), cx))));
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(div().flex_1().min_w_0().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(heading))
+                .children(who)
+                .children(again)
+                .child(ui::icon_action(SharedString::from(format!("{key}-compare-close")), "x", Theme::text_tertiary(), t("收起")).on_click(self.on(Cmd::Translate(Do::CompareClose), cx))),
+        );
         for (n, (said, text, busy, error)) in rows.into_iter().enumerate() {
             let id = compared.comparison.rows.get(if compared.single { n } else { 0 }).map_or(0, |row| hashed(&row.model));
             let head = div()
@@ -2363,7 +2416,15 @@ impl Workspace {
             "nextedit" => Do::EditNext,
             "fixcites" => Do::FixCites(at()),
             "redo" => Do::Redo(at()),
-            "redoall" => Do::RedoAll,
+            "redoall" => Do::RedoAll(None),
+            // 全部重译 by the model of this id (换个模型全部重译…).
+            "redowith" => Do::RedoAll(Some(rest.to_string())),
+            // 重译本句 / 换个说法 of the sentence at the caret of unit u (`sentence;<u>;reword`).
+            "sentence" => {
+                let (u, how) = rest.split_once(';').unwrap_or((rest, ""));
+                Do::Sentence(u.parse::<usize>().unwrap_or(0), if how == "reword" { Refine::Reword } else { Refine::Retranslate }, false)
+            }
+            "again" => Do::CompareAgain,
             "carry" => Do::Carry(at()),
             "take" => Do::TakeCarry(at()),
             "leave" => Do::LeaveCarry(at()),
