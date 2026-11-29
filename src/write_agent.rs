@@ -576,7 +576,7 @@ impl Workspace {
     /// A section the assistant wants to write anew, in the manuscript's place while its conversation waits for a yes:
     /// what the section would hold, then what it holds now and would lose, and the answers the conversation's card has.
     /// The question is put where the text is: two numbers in a card do not say what goes.
-    pub(crate) fn render_proposal(&self, proposal: &compose::Proposed, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_proposal(&self, proposal: &compose::Proposed, width: f32, cx: &mut Context<Self>) -> AnyElement {
         use crate::chat_state::Consent;
         let count = |n: usize| crate::write::count_label(n, proposal.replacing.letters);
         let (before, after) = (count(proposal.replacing.before), count(proposal.replacing.after));
@@ -626,8 +626,8 @@ impl Workspace {
             .child(
                 div().id("agent-proposal-text").flex_1().min_h_0().overflow_y_scroll().child(
                     div()
-                        .w_full()
-                        .max_w(crate::theme::manuscript_width())
+                        // In pixels, as the page being written is: measured at the sheet's width, a long text's end was out of the scroll's reach.
+                        .w(px(width.min(f32::from(crate::theme::manuscript_width())).max(0.)))
                         .mx_auto()
                         .flex()
                         .flex_col()
@@ -642,7 +642,7 @@ impl Workspace {
     }
 
     /// An earlier version of the section, in the manuscript's place: what it said, when it was kept, and the two ways on.
-    pub(crate) fn render_version(&self, version: &Snapshot, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_version(&self, version: &Snapshot, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let why = crate::manuscripts::snapshot_why(&version.why);
         let when = wisp_core::time::short_time(&version.taken_at);
         div()
@@ -676,8 +676,8 @@ impl Workspace {
             .child(
                 div().id("agent-version-text").flex_1().min_h_0().overflow_y_scroll().child(
                     div()
-                        .w_full()
-                        .max_w(crate::theme::manuscript_width())
+                        // In pixels, as the page being written is: measured at the sheet's width, a long text's end was out of the scroll's reach.
+                        .w(px(width.min(f32::from(crate::theme::manuscript_width())).max(0.)))
                         .mx_auto()
                         .px(px(18.))
                         .py(px(14.))
