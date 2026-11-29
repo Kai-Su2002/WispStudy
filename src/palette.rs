@@ -131,6 +131,11 @@ impl Workspace {
                 ("panel-left", "显示 / 收起侧边栏", "sidebar", Cmd::ToggleSidebar),
             ]);
             if lib.selected.is_some() { fixed.extend([("panel-left", "展开 / 收起文献详情", "detail", Cmd::ToggleWide), ("expand", "进入 / 退出阅读模式", "reading", Cmd::ToggleReading)]) }
+            // The other way of writing, where the manuscript is in view (the switch beside the outline's title).
+            if lib.page == Page::Write && !lib.reading {
+                use crate::write_agent::Do;
+                fixed.push(if self.settings.agent_writing { ("pen-line", "换到「自己写」", "write-mode", Cmd::Agent(Do::Mode(false))) } else { ("sparkle", "换到「助手写」", "write-mode", Cmd::Agent(Do::Mode(true))) });
+            }
             // The PDF on show is searched; no key beside it, since beside the full list the search key is the list's.
             if lib.selected.is_some() && lib.pdf.is_some() && lib.pdf_on_show() { fixed.push(("search", "在 PDF 里查找", "", Cmd::PdfFind(true))) }
             // A paper asked about with its PDF beside: the two change places.
