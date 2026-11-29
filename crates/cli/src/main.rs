@@ -12,7 +12,7 @@ fn overview() -> String {
     let mut out = String::from(
         "wisp：在命令行里使用 Wisp Study 的文献库，输出为 JSON。\n\n\
 用法：wisp [--data-dir 文件夹] <命令> [参数]\n\n\
-命令：\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
+命令：\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
     );
     for tool in tools::catalog() {
         out.push_str(&format!("  {:<20} {}\n", tool.name, tool.description.split('。').next().unwrap_or("")));
@@ -38,12 +38,76 @@ fn take_data_dir(words: &mut Vec<String>) -> Result<Option<PathBuf>, String> {
     Ok(Some(PathBuf::from(words.remove(at))))
 }
 
+/// The value after `--name` among the words, or after `--name=`.
+fn flag(words: &[String], name: &str) -> Option<String> {
+    let at = words.iter().position(|w| w == name || w.starts_with(&format!("{name}=")))?;
+    match words[at].split_once('=') { Some((_, value)) => Some(value.to_string()), None => words.get(at + 1).cloned() }
+}
+
+/// The library a server command is about: the one named, else the only one.
+fn library_of(root: &Path, words: &[String]) -> Result<wisp_core::libraries::LibraryInfo, String> {
+    tools::find_library(root, &flag(words, "--library").or_else(|| flag(words, "-l")).unwrap_or_default())
+}
+
+/// `wisp serve-token`, `connect`, `sync-server`: what they print. `serve` is not handled here: it does not end.
+fn server_command(root: &Path, words: &[String]) -> Result<String, String> {
+    let tokens = settings_file().with_file_name(wisp_core::serve::TOKENS_FILE);
+    match words[0].as_str() {
+        "serve-token" => {
+            if let Some(name) = flag(words, "--revoke") {
+                let taken = wisp_core::serve::revoke(&tokens, &name).map_err(|e| format!("{e:#}"))?;
+                return Ok(format!("收回了 {taken} 个令牌。\n"));
+            }
+            let name = flag(words, "--name").ok_or("请用 --name 写上令牌给谁。")?;
+            let role = flag(words, "--role").unwrap_or_else(|| wisp_core::serve::WRITER.into());
+            let token = wisp_core::serve::make_token(&tokens, &name, &role).map_err(|e| format!("{e:#}"))?;
+            Ok(format!("{token}\n（给 {name} 的令牌，角色 {role}。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）\n"))
+        }
+        "connect" => {
+            let info = library_of(root, words)?;
+            let url = flag(words, "--url").ok_or("请用 --url 给出服务器的地址，例如 http://192.168.1.20:4877。")?;
+            let token = flag(words, "--token").or_else(|| std::env::var("WISP_SERVER_TOKEN").ok()).ok_or("请用 --token 或 WISP_SERVER_TOKEN 给出令牌。")?;
+            let client = wisp_net::serve::Client::new(&url, &token);
+            let mut store = wisp_core::store::Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+            let (hello, round) = store.connect_server(&client.url, &client).map_err(|e| format!("{e:#}"))?;
+            let mut settings = Settings::load(&settings_file()).map_err(|e| format!("{e:#}"))?;
+            settings.keep_server(&info.id, &client.url, &token);
+            settings.save(&settings_file()).map_err(|e| format!("{e:#}"))?;
+            Ok(pretty(&serde_json::json!({ "server": hello, "round": round })))
+        }
+        _ => {
+            let info = library_of(root, words)?;
+            let settings = Settings::load(&settings_file()).map_err(|e| format!("{e:#}"))?;
+            let server = settings.server_of(&info.id).ok_or("这个文献库没有连服务器：先用 wisp connect。")?;
+            let client = wisp_net::serve::Client::new(&server.url, &server.token);
+            let mut store = wisp_core::store::Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+            store.sync_server(&client, None).map(|round| pretty(&serde_json::json!(round))).map_err(|e| format!("{e:#}"))
+        }
+    }
+}
+
+/// `wisp serve`: answer the group until the process is stopped.
+fn serve_group(root: &Path, words: &[String]) -> Result<String, String> {
+    let info = library_of(root, words)?;
+    let tokens = settings_file().with_file_name(wisp_core::serve::TOKENS_FILE);
+    let address = flag(words, "--bind").unwrap_or_else(|| "127.0.0.1:4877".into());
+    let (listener, at) = wisp_net::serve::bind(&address)?;
+    let grants = wisp_core::serve::read_grants(&tokens).map_err(|e| format!("{e:#}"))?;
+    eprintln!("「{}」的服务器在 http://{at} 上（同步协议第 {} 版），{} 个令牌。用 wisp serve-token 给成员发令牌；Ctrl+C 停止。", info.name, wisp_core::serve::PROTOCOL, grants.len());
+    let server = std::sync::Arc::new(wisp_core::serve::Server::new(&info.dir, &tokens));
+    // Each request in a line, without its token.
+    wisp_net::serve::listen(listener, server, std::sync::Arc::new(|method: &str, path: &str, status: u16| eprintln!("{} {method} {path} {status}", wisp_core::time::now_iso())));
+    Ok(String::new())
+}
+
 /// What one invocation prints. `mcp` is not handled here: it does not end.
 fn run(root: &Path, words: &[String]) -> Result<String, String> {
     let Some(command) = words.first() else { return Ok(overview()) };
     let catalog = tools::catalog();
     match command.as_str() {
         "help" | "--help" | "-h" => Ok(overview()),
+        "serve" => serve_group(root, words),
+        "serve-token" | "connect" | "sync-server" => server_command(root, words),
         "tools" => Ok(pretty(&serde_json::json!(catalog.iter().map(|t| serde_json::json!({"name": t.name, "description": t.description, "inputSchema": t.input_schema})).collect::<Vec<_>>()))),
         name => {
             // `list-papers` is `list_papers`.

@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 pub const FORMAT: u32 = 1;
 pub const SHARE_FILE: &str = "wisp-share.json";
 const DEVICES: &str = "devices";
-const FILES: &str = "files";
+pub(crate) const FILES: &str = "files";
 
 pub(crate) const SCHEMA: &str = r#"
 -- The shared folder this library keeps in step with, as this computer reaches it.
@@ -82,6 +82,15 @@ pub struct DeviceInfo {
     pub updated_at: String,
 }
 
+/// What replaying others' records did.
+pub(crate) struct Replayed {
+    pub received: usize,
+    pub proposals: usize,
+    pub waiting: usize,
+    pub refused: Option<String>,
+    pub from: Vec<String>,
+}
+
 /// What one round with the folder did.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,7 +113,7 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
 }
 
 /// A file written whole or not at all: beside it first, then renamed.
-fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)? }
     let partial = path.with_extension(format!("{}.tmp", path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default()));
     std::fs::write(&partial, bytes).with_context(|| format!("无法写入 {}", partial.display()))?;
@@ -289,7 +298,7 @@ impl Store {
         let other: Option<String> = self.db.query_row("SELECT share_id FROM share_link WHERE share_id != ?1 LIMIT 1", [&info.id], |r| r.get(0)).optional()?;
         if other.is_some() { bail!("这个文献库已经和另一个共享文件夹同步；先停止那个共享。") }
         self.db.execute("INSERT INTO share_link(share_id, folder, name, joined_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(share_id) DO UPDATE SET folder = excluded.folder", params![info.id, folder.display().to_string(), info.name, now_iso()])?;
-        self.record_all()?;
+        self.record_everything()?;
         let synced = self.sync_share()?;
         Ok((info, synced))
     }
@@ -302,7 +311,7 @@ impl Store {
 
     /// Records, as nobody's, of what the library holds that no record says: papers, files, figures, terms, and
     /// manuscripts written before records were kept (with their sections, blocks and comments).
-    fn record_all(&mut self) -> Result<()> {
+    pub(crate) fn record_everything(&mut self) -> Result<()> {
         self.settle_changes()?;
         let device = self.me().device.clone();
         let now = now_iso();
@@ -406,35 +415,47 @@ impl Store {
                 names.insert(info.member.id.clone(), info.member.name.clone());
             }
         }
+        let records = self.folder_records(folder);
+        let replayed = self.replay(records, &homes, folder, &names)?;
+        synced.refused = synced.refused.take().or(replayed.refused);
+        (synced.received, synced.waiting, synced.proposals, synced.from) = (replayed.received, replayed.waiting, replayed.proposals, replayed.from);
+        Ok(())
+    }
+
+    /// Put others' records into this library (see the module's note): those of `ordered` devices in the order of
+    /// their numbers, waiting at a gap; each applied once, in rounds until none moves. `files` is the folder whose
+    /// `files/` holds the files and pictures the records name.
+    pub(crate) fn replay(&mut self, records: Vec<Change>, ordered: &BTreeSet<String>, files: &Path, names: &HashMap<String, String>) -> Result<Replayed> {
+        let me = self.me().clone();
         let held: BTreeSet<(String, i64)> = {
             let mut stmt = self.db.prepare("SELECT device, seq FROM changes")?;
             stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
         };
         let mut coming: BTreeMap<String, BTreeMap<i64, Change>> = BTreeMap::new();
-        for change in self.folder_records(folder) {
+        for change in records {
             if change.device == me.device || held.contains(&(change.device.clone(), change.seq)) { continue }
             coming.entry(change.device.clone()).or_default().insert(change.seq, change);
         }
         let mut known: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
         for (device, seq) in &held { known.entry(device.clone()).or_default().insert(*seq); }
         let mut from: BTreeSet<String> = BTreeSet::new();
-        let (mut refused, mut proposals, mut received) = (synced.refused.take(), 0, 0);
+        let (mut refused, mut proposals, mut received) = (None, 0, 0);
         let root = self.root().to_path_buf();
         self.quietly(|store| {
             loop {
                 let mut moved = false;
                 for (device, records) in coming.iter_mut() {
                     while let Some((&seq, change)) = records.iter().next() {
-                        // A device that keeps its own folder there is read in order: one whose earlier records have
-                        // not come waits at the gap. Records only relayed by others come as they are.
                         if !changes::readable(change) {
                             refused = Some(format!("{} 的改动由更新版本的 Wisp Study 写成，要升级后才能收到。", names.get(&change.member).cloned().unwrap_or_default()));
                             break;
                         }
+                        // A device read in order whose earlier records have not come waits at the gap. Records only
+                        // relayed by others come as they are.
                         let seen = known.entry(device.clone()).or_default();
-                        if homes.contains(device) && (1..seq).any(|n| !seen.contains(&n)) { break }
+                        if ordered.contains(device) && (1..seq).any(|n| !seen.contains(&n)) { break }
                         let tx = store.db.transaction()?;
-                        let applied = apply(&tx, &root, folder, change, &names)?;
+                        let applied = apply(&tx, &root, files, change, names)?;
                         if matches!(applied, Applied::Waits) { drop(tx); break }
                         tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock])?;
                         tx.commit()?;
@@ -450,14 +471,11 @@ impl Store {
             }
             Ok(())
         })?;
-        (synced.refused, synced.proposals, synced.received) = (refused, proposals, received);
-        synced.waiting = coming.values().map(|records| records.len()).sum();
-        synced.from = from.into_iter().filter(|name| !name.is_empty()).collect();
-        Ok(())
+        Ok(Replayed { received, proposals, waiting: coming.values().map(|records| records.len()).sum(), refused, from: from.into_iter().filter(|name| !name.is_empty()).collect() })
     }
 }
 
-fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
+pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
     changes::read_change(r)
 }
 

@@ -178,7 +178,8 @@ fn packed_files(dir: &Path, attachments: bool) -> Result<Vec<(String, PathBuf, u
             let relative = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                if prefix.is_empty() && (name == "removed" || (name == "papers" && !attachments)) { continue }
+                // What a group server or its member was handed by bytes is a cache of what the library holds anyway.
+                if prefix.is_empty() && (name == "removed" || name == ".serve-files" || (name == "papers" && !attachments)) { continue }
                 if prefix == "papers" && name.starts_with("fetching-") { continue }
                 folders.push((relative, entry.path()));
             } else if kind.is_file() {

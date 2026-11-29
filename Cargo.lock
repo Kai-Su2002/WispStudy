@@ -8703,6 +8703,7 @@ dependencies = [
 name = "wisp_net"
 version = "0.23.0"
 dependencies = [
+ "anyhow",
  "async-channel 2.5.0",
  "getrandom 0.3.4",
  "hayro",

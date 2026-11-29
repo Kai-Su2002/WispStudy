@@ -142,6 +142,8 @@ pub enum Modal {
     WriteFigures,
     /// 署名与贡献 (`signing.rs`).
     Credits(Box<crate::signing::Credits>),
+    /// 连接小组的服务器 (`sharing.rs`): its address and this person's token.
+    Server { url: Entity<TextInput>, token: Entity<TextInput> },
     /// 移到文献库: the papers, and the library chosen for them (`transfer.rs`); 复制到文献库 when `copy`. `held`: those
     /// of the papers the library chosen holds already, read when it was chosen.
     MoveTo { papers: Vec<String>, to: Option<String>, copy: bool, held: Vec<String> },
@@ -496,6 +498,11 @@ impl Workspace {
             Modal::Excerpt(_) => self.submit_excerpt(window, cx),
             Modal::WriteFigures => {}
             Modal::Credits(_) => self.run(Cmd::CloseModal, window, cx),
+            Modal::Server { url, token } => {
+                let (url, token) = (text(url, cx), text(token, cx));
+                if url.trim().is_empty() || token.trim().is_empty() { self.modal_error = t("请填上服务器的地址和你的令牌。").to_string(); return cx.notify() }
+                self.server_connect(url, token, cx);
+            }
             Modal::Complete(form) => {
                 if form.chosen.is_some() { self.complete_apply(window, cx) } else if form.by_id { self.complete_lookup(cx) } else { self.complete_find(cx) }
             }

@@ -248,6 +248,11 @@ impl Workspace {
                     return;
                 }
                 "sharesync" => Some(Cmd::ShareSync),
+                // `wisp serve`: `serverconnect:<address>;<token>` connects the open library without the dialog.
+                "serverconnect" => {
+                    if let Some((url, token)) = arg.split_once(';') { self.server_connect(url.into(), token.into(), cx) }
+                    return;
+                }
                 "packagein" => {
                     self.package_in_from(arg.into(), cx);
                     return;

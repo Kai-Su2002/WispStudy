@@ -3,7 +3,7 @@
 //! library. While a shared library is open a round runs every `ROUND_SECS` on a connection of its own; what came is
 //! read in, and a block both changed is said, its other words waiting in 批注.
 
-use crate::app::{Cmd, MenuItem, Workspace};
+use crate::app::{Cmd, MenuItem, Modal, Workspace};
 use crate::i18n::t;
 use gpui::*;
 use std::path::PathBuf;
@@ -21,15 +21,20 @@ pub struct Sharing {
     busy: bool,
     /// The share's name, for the menu: read when the library opened or was shared.
     pub name: Option<String>,
+    /// The group server the open library keeps in step with (`wisp serve`), and this person's token for it.
+    pub server: Option<(String, String)>,
+    /// Who else is writing in which section, as the server said in the last round.
+    pub present: Vec<wisp_core::serve::Presence>,
 }
 
 impl Workspace {
     /// The export menu's lines for the share: to share it, or (shared) to sync now and to stop.
     pub(crate) fn share_items(&self) -> Vec<MenuItem> {
         let item = |label: String, cmd: Cmd| MenuItem { label: label.into(), checked: false, note: None, cmd };
-        match &self.sharing.name {
-            Some(name) => vec![item(tf!("立即同步共享文件夹「{name}」", "Sync the shared folder “{name}” now"), Cmd::ShareSync), item(t("停止共享…").to_string(), Cmd::ShareLeave)],
-            None => vec![item(t("共享到文件夹（和别人合用）…").to_string(), Cmd::ShareTo)],
+        match (&self.sharing.name, &self.sharing.server) {
+            (Some(name), _) => vec![item(tf!("立即同步共享文件夹「{name}」", "Sync the shared folder “{name}” now"), Cmd::ShareSync), item(t("停止共享…").to_string(), Cmd::ShareLeave)],
+            (None, Some((url, _))) => vec![item(tf!("立即和服务器 {url} 同步", "Sync with the server {url} now"), Cmd::ShareSync), item(t("断开服务器").to_string(), Cmd::ServerLeave)],
+            (None, None) => vec![item(t("共享到文件夹（和别人合用）…").to_string(), Cmd::ShareTo), item(t("连接小组的服务器…").to_string(), Cmd::ServerAsk)],
         }
     }
 
@@ -38,14 +43,16 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return };
         let id = lib.info.id.clone();
         self.sharing.name = lib.store.share().ok().flatten().map(|(info, _)| info.name);
-        if self.sharing.name.is_none() || self.sharing.watching.as_deref() == Some(id.as_str()) { return }
+        self.sharing.server = lib.store.server().ok().flatten().and_then(|url| self.settings.server_of(&id).filter(|held| held.url == url).map(|held| (held.url.clone(), held.token.clone())));
+        self.sharing.present.clear();
+        if (self.sharing.name.is_none() && self.sharing.server.is_none()) || self.sharing.watching.as_deref() == Some(id.as_str()) { return }
         self.sharing.watching = Some(id.clone());
         self.share_round(true, cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(ROUND_SECS)).await;
                 let going = this.update(cx, |this, cx| {
-                    let open = this.lib.as_ref().is_some_and(|lib| lib.info.id == id) && this.sharing.watching.as_deref() == Some(id.as_str()) && this.sharing.name.is_some();
+                    let open = this.lib.as_ref().is_some_and(|lib| lib.info.id == id) && this.sharing.watching.as_deref() == Some(id.as_str()) && (this.sharing.name.is_some() || this.sharing.server.is_some());
                     if open { this.share_round(true, cx) } else if this.sharing.watching.as_deref() == Some(id.as_str()) { this.sharing.watching = None }
                     open
                 });
@@ -60,15 +67,31 @@ impl Workspace {
         if self.sharing.busy { return }
         let Some(lib) = self.lib.as_ref() else { return };
         let (dir, library) = (lib.info.dir.clone(), lib.info.id.clone());
+        // The section being written, said to the server: who writes where, never where a cursor is.
+        let writing = (lib.page == crate::app::Page::Write && !lib.writing.section_id.is_empty()).then(|| (lib.writing.manuscript.clone(), lib.writing.section_id.clone()));
+        let server = self.sharing.server.clone();
         self.sharing.busy = true;
-        let work = cx.background_executor().spawn(async move { Store::open(&dir).and_then(|mut store| store.sync_share()).map_err(|e| format!("{e:#}")) });
+        let work = cx.background_executor().spawn(async move {
+            let mut store = Store::open(&dir).map_err(|e| format!("{e:#}"))?;
+            match server {
+                Some((url, token)) => {
+                    let client = wisp_net::serve::Client::new(&url, &token);
+                    store.sync_server(&client, writing.as_ref().map(|(m, s)| (m.as_str(), s.as_str()))).map(|round| (round.synced, Some(round.present))).map_err(|e| format!("{e:#}"))
+                }
+                None => store.sync_share().map(|synced| (synced, None)).map_err(|e| format!("{e:#}")),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let done = work.await;
             this.update(cx, |this, cx| {
                 this.sharing.busy = false;
                 if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return }
                 match done {
-                    Ok(synced) => this.share_synced(synced, quiet, cx),
+                    Ok((synced, present)) => {
+                        if let Some(present) = present { this.sharing.present = present }
+                        this.share_synced(synced, quiet, cx);
+                        cx.notify();
+                    }
                     Err(error) if !quiet => this.fail(tf!("没有同步：{error}", "Not synced: {error}"), cx),
                     Err(_) => {}
                 }
@@ -179,5 +202,62 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// 连接小组的服务器…: the dialog asking for the address and the token.
+    pub(crate) fn server_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal_subscriptions.clear();
+        self.modal_error.clear();
+        let url = self.modal_input("http://192.168.1.20:4877", "", false, window, cx);
+        let token = self.modal_input("wisp_…", "", false, window, cx);
+        url.read(cx).focus(window);
+        self.modal = Some(Modal::Server { url, token });
+        cx.notify();
+    }
+
+    /// The dialog's 连接: the server answered, the token is kept in the settings, the rounds begin.
+    pub(crate) fn server_connect(&mut self, url: String, token: String, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let (dir, library) = (lib.info.dir.clone(), lib.info.id.clone());
+        let client_url = url.trim().trim_end_matches('/').to_string();
+        let (asked, key) = (client_url.clone(), token.trim().to_string());
+        let work = cx.background_executor().spawn(async move {
+            let client = wisp_net::serve::Client::new(&asked, &key);
+            Store::open(&dir).and_then(|mut store| store.connect_server(&client.url, &client)).map_err(|e| format!("{e:#}"))
+        });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            this.update(cx, |this, cx| match done {
+                Ok((hello, round)) => {
+                    this.modal = None;
+                    this.settings.keep_server(&library, &client_url, &token);
+                    this.save_settings(cx);
+                    this.sharing.watching = None;
+                    this.share_watch(cx);
+                    this.say(tf!("已连上服务器：你是 {}（{}）。收到 {} 处改动。", "Connected: you are {} ({}). {} changes came in.", hello["name"].as_str().unwrap_or_default(), crate::i18n::t(match hello["role"].as_str().unwrap_or_default() { "owner" => "主人", "reader" => "只读", _ => "可写" }), round.synced.received), cx);
+                    if round.synced.received > 0 { this.share_synced(round.synced, true, cx) }
+                }
+                Err(error) => { this.modal_error = error; cx.notify() }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 断开服务器: the link and the token go; the library stays as it is.
+    pub(crate) fn server_leave(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if let Err(error) = lib.store.leave_server() { return self.fail(format!("{error:#}"), cx) }
+        let id = lib.info.id.clone();
+        self.settings.servers.retain(|server| server.library != id);
+        self.save_settings(cx);
+        (self.sharing.server, self.sharing.watching) = (None, None);
+        self.sharing.present.clear();
+        self.say(t("已断开服务器。文献库留着，之后可以再连上接着同步。"), cx);
+    }
+
+    /// Who else is writing in a section, as the server said: (name, colour).
+    pub(crate) fn writing_in(&self, section: &str) -> Vec<(String, String)> {
+        self.sharing.present.iter().filter(|p| p.section == section).map(|p| (p.name.clone(), p.color.clone())).collect()
     }
 }

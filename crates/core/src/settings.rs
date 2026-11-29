@@ -187,6 +187,9 @@ pub struct Settings {
     pub member_color: String,
     /// This installation's own id: the change records it writes are numbered per device.
     pub device: String,
+    /// The group servers (`wisp serve`) libraries here keep in step with, each with this person's token: a secret,
+    /// kept here like the API keys and nowhere else (not in the library, a record or an exported file).
+    pub servers: Vec<ServerToken>,
     /// How a manuscript that chose no style of its own cites (`Manuscript::cite_style`), by the style's key
     /// (`csl::style`): `numeric`, `csl:nature`, …; empty is author-year.
     pub cite_style: String,
@@ -224,7 +227,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
         settings.tidy();
         settings
     }
@@ -478,7 +481,27 @@ pub fn star_due(settings: &Settings) -> bool {
     !settings.star_answered && settings.days_used >= STAR_AFTER_DAYS
 }
 
+/// A library's group server and this person's token for it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerToken {
+    pub library: String,
+    pub url: String,
+    pub token: String,
+}
+
 impl Settings {
+    /// This person's token for a library's server, and the server's address.
+    pub fn server_of(&self, library: &str) -> Option<&ServerToken> {
+        self.servers.iter().find(|server| server.library == library)
+    }
+
+    /// Keep (or replace) the token of a library's server.
+    pub fn keep_server(&mut self, library: &str, url: &str, token: &str) {
+        self.servers.retain(|server| server.library != library);
+        self.servers.push(ServerToken { library: library.into(), url: url.trim().trim_end_matches('/').into(), token: token.trim().into() });
+    }
+
     /// Give this person a member id and a colour, and this installation a device id, where they have none yet;
     /// true when something was made, so the file is to be saved.
     pub fn ensure_member(&mut self) -> bool {
