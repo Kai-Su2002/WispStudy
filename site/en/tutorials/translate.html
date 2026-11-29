@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/translate.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/translate.html">
+<title>Translate a Chinese draft into English · Wisp Study tutorials</title>
+<meta name="description" content="Write a paper in Chinese and keep an English version that follows it on the Write page: set a glossary and the manuscript's requirements, edit the translation sentence by sentence, talk a doubtful sentence over with the model, see what the version does when the Chinese changes, have the assistant change the English, read it against the original, and export the English manuscript or a bilingual one.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/translate.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Write</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 18 · Write</p>
+    <h1>Translate a Chinese draft into English: the version, the glossary and talking a sentence over</h1>
+    <p class="lead">Many people think a paper through and write it down in their own language first, then translate it into English for submission. The trouble comes later: the English has been revised a few times, then the Chinese changes again and the two no longer match; one proper noun is translated one way here and another way there; one sentence reads badly and you cannot say why. This tutorial walks through it on the Write page: keep an English version that follows the Chinese draft, set a glossary and the manuscript's requirements, edit sentence by sentence, talk a doubtful sentence over with the model, see what the version does when the Chinese changes, have the assistant change a paragraph of the English, and export.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>The paper “<span lang="zh-CN">水稻叶枕发育的单细胞核转录组图谱</span>” (a single-nucleus transcriptomic atlas of rice lamina joint development) has its abstract, introduction and methods written in Chinese, and is to be submitted in English.</dd></div>
+      <div><dt>Needs</dt><dd>A manuscript on the Write page, and a model provider set up in “Settings › AI”. Translating, editing sentences and talking a sentence over use the model of the Translate task in “Settings › AI › Tasks”; suggested terms, “Translate to English” and Assistant writes use the assistant's model.</dd></div>
+      <div><dt>Time</dt><dd>About 25 minutes, of which waiting for the model about 4.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Writing language: Chinese → English</a></li>
+        <li><a href="#s2">Open the English version</a></li>
+        <li><a href="#s3">The glossary and the manuscript's requirements</a></li>
+        <li><a href="#s4">The local check: small triangles</a></li>
+        <li><a href="#s5">Edit sentence by sentence</a></li>
+        <li><a href="#s6">Discuss a sentence before changing it</a></li>
+        <li><a href="#s7">The Chinese changes, the version follows</a></li>
+        <li><a href="#s8">Change a term</a></li>
+        <li><a href="#s9">Have the assistant change the English</a></li>
+        <li><a href="#s10">Read it against the original</a></li>
+        <li><a href="#s11">“Translate to English” in the Chinese draft</a></li>
+        <li><a href="#s12">Export</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Writing language: Chinese → English</h2>
+        <p>Go to Write in the library's sidebar and open the manuscript. Here it was imported from a Chinese Markdown draft (in the window that is “Import a Word / Markdown file…” in the “Manuscripts 1” menu at the bottom left; this run used the command line, <code>wisp import_manuscript</code>), in three sections, abstract, introduction and methods, and its introduction cites ten papers of the library. The import saw that the text is Chinese, and above the manuscript it says “Write: Chinese → English ⌄”: on the left the language you draft in, on the right the language it is translated into.</p>
+        <p>Click it. The box has two rows: “Writing language (primary)” is Chinese, which candidate sentences, polishing and rewriting follow; “Translation language (target)” is English. “Save as default” makes new manuscripts start with this pair too; “Settings › Writing” has the same as “Default writing language” and “Default translation language”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-01-language.jpg" width="1372" height="870" loading="lazy" alt="The Write page: the four Chinese paragraphs of the introduction in the middle; above the manuscript, “Write: Chinese → English” has opened a box. The upper row, “Writing language (primary)”, has English, Chinese, German, French, Spanish and Japanese, with Chinese chosen; the lower row, “Translation language (target)”, has English, German, French, Spanish and Japanese, with English chosen; “Save as default” at the bottom left and a green button “Open English version” at the bottom right.">
+          <figcaption><b>Figure 1</b> The language a manuscript is written in and the language it is translated into, set in one place above it.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Open the English version</h2>
+        <p>Click “Open English version” in the box (the “Version” button above the manuscript does the same). The manuscript now has an English version: the Chinese draft is the “primary”, and the English follows it. It starts translating the whole manuscript paragraph by paragraph at once, eleven pieces in all (the title, the section names and seven paragraphs), done here within half a minute; it goes on if you leave the library.</p>
+        <p>The section being written shows its English in place: each Chinese paragraph is followed by its translation in lighter type. The window is not wide enough for two columns, so it interleaves them; of the two icons right of “Version”, the left one is side by side and the right one is interleaved, and the one lit is in use (section 10 shows side by side). The head reads “Version English ⌄”, and on the right “Reviewed 0 / 5” (how many of this section's name and four paragraphs you have edited or checked), “Export version” and “⋯”. The bottom line says what can be done here: hover to align sentences, click any sentence to edit, retranslate or discuss it.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-02-version.jpg" width="1372" height="870" loading="lazy" alt="The version: the introduction, with Introduction under the heading “导言”; under each Chinese paragraph its English translation in grey, the third ending in However, the cell types present during rice pulvinus development…; the head reads “Version English”, with “Reviewed 0 / 5”, “Export version” and “⋯” on the right; the “Version” button above the manuscript is lit, and of the two layout icons right of it the one with two rows is lit; the bottom line reads “The English version follows the primary · Hover to align sentences, click any sentence to edit, retranslate or discuss it · Click Exp…”.">
+          <figcaption><b>Figure 2</b> With the version open, the English sits under each Chinese paragraph, and any sentence can be edited where it stands.</figcaption>
+        </figure>
+
+        <p>Reading it through, the trouble is the terms: “<span lang="zh-CN">叶枕</span>” is translated as pulvinus everywhere (the title is A Single-Nucleus Transcriptomic Atlas of Rice Pulvinus Development), where rice papers usually say lamina joint; “<span lang="zh-CN">近轴分裂区</span>” became adaxial meristematic zone; the methods are in the passive voice. Do not fix these one sentence at a time yet; leave them to the glossary and the manuscript's requirements.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>The glossary and the manuscript's requirements</h2>
+        <p>The fourth tab of the right panel is “Terms”. At the top, “This manuscript's requirements” is written once and followed whenever this manuscript is translated, reworded, polished or rewritten; here it reads “American spelling; first-person plural (we); species names in italics”. Below is the “Glossary”, shared by every manuscript of the library: type “<span lang="zh-CN">叶枕</span>” and “lamina joint” into the “Chinese” and “Translation” boxes and press Enter.</p>
+        <p>As it goes in, every paragraph already translated that holds “<span lang="zh-CN">叶枕</span>” without using lamina joint is sent to the model again with the term: the head reads “Translating 0 / 5”, the third paragraph of the introduction fades with a spinner under it, and a few seconds later it says rice lamina joint development. A translation carries only the terms its own paragraph holds, so one term moves only the paragraphs that hold it.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-03-term.jpg" width="1372" height="870" loading="lazy" alt="The version: the head reads “Translating 0 / 5” with a stop square; the English of the introduction's third paragraph has turned light grey with a spinner under it, still ending in rice pulvinus development; the “Terms” tab on the right, with “American spelling; first-person plural (we); species names in italics” in “This manuscript's requirements”, “Glossary 1 · shared by the library”, and one row: 叶枕 lamina joint.">
+          <figcaption><b>Figure 3</b> Add a term, and the paragraphs that need it are translated with it at once.</figcaption>
+        </figure>
+
+        <p>The star icon right of the glossary's title has the model find the proper nouns in the manuscript and suggest a translation for each. Here Claude Sonnet 5.5 listed 36 within seconds, all ticked; nothing is written into the glossary until you add them, a click on a row edits it, and at the end of the list are “Add selected (36)” and “Deselect all”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-04-proposals.jpg" width="1372" height="870" loading="lazy" alt="On the right, “Suggested terms · claude/claude-sonnet-5-5” with the note “Tick the ones to add, click a row to edit it; nothing is written into the glossary until you add them.”, and a ticked list: 叶夹角 leaf angle, 株型 plant architecture, 单细胞核转录组测序 single-nucleus RNA sequencing (snRNA-seq), 细胞核 nucleus, 细胞群 cell cluster, 同源标记基因 homologous marker gene, 近轴面 adaxial side…; in the middle, the third paragraph's English already reads rice lamina joint development.">
+          <figcaption><b>Figure 4</b> Terms the model suggests, added only once you have ticked and edited them.</figcaption>
+        </figure>
+
+        <p>This run added them all without a close look, and a line at the top of the window said 36 terms were added; the paragraphs that hold the new terms were translated again at once. The result showed straight away: the text now said rice (<i>Oryza sativa</i>) and maize (<i>Zea mays</i>), because the suggestions included “<span lang="zh-CN">水稻</span> → rice (Oryza sativa)” and “<span lang="zh-CN">玉米</span> → maize (Zea mays)”, and once added, every “<span lang="zh-CN">水稻</span>” (rice) has to carry the Latin name.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-05-latin.jpg" width="1372" height="870" loading="lazy" alt="The version: the second paragraph of the introduction reads In Arabidopsis thaliana, cell-resolution data are available… in rice (Oryza sativa), studies have examined…, the third reads the ligular region in maize (Zea mays) and in rice (Oryza sativa), the Latin names in italics; the second and third paragraphs each have a small triangle on the right; the glossary on the right shows “水稻 rice (Oryza sativa)” among its rows.">
+          <figcaption><b>Figure 5</b> The price of adding everything: “<span lang="zh-CN">水稻</span> → rice (Oryza sativa)” put the Latin name on every rice in the text.</figcaption>
+        </figure>
+
+        <p>Point at those two rows of the glossary, and an × appears on the right; click it to remove them, which leaves 35 terms. Removing a term does not translate again every paragraph that used it: here the title, the second and last paragraphs of the introduction and the methods still said rice (<i>Oryza sativa</i>). To translate the whole manuscript again from the start, with the glossary and requirements as they are now, use “Retranslate all” in the head's “⋯”; the menu says how many blocks and by which model, here “11 blocks · codex/gpt-6-luna”, and the item below it, “Retranslate all with another model…”, lists the models that translate and uses the one you click for that run only. The window says “Retranslating 11 blocks with codex/gpt-6-luna”. Afterwards the extra Latin names were gone, kept only where the methods first name the plant, <i>Oryza sativa</i> (Nipponbare), and the methods use we: We sampled the lamina joints of the third leaf…</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-06-redo.jpg" width="1372" height="870" loading="lazy" alt="A line at the top of the window, “Retranslating 11 blocks with codex/gpt-6-luna”; the head reads “Translating 2 / 11”, and the introduction's paragraphs are faded with spinners; the “⋯” of the head is open: Version alone; Retranslate all 11 blocks · codex/gpt-6-luna; Retranslate all with another model…; Make primary; Stop keeping the English version.">
+          <figcaption><b>Figure 6</b> “⋯ › Retranslate all”: every block the model translated, translated again from the source, glossary and requirements as they are now.</figcaption>
+        </figure>
+
+        <aside class="note warn"><b>Note</b>Look through suggested terms before adding them. An entry like “<span lang="zh-CN">水稻</span> → rice (Oryza sativa)” changes every translation it touches; untick it in the list of suggestions and it is not added. The glossary is shared by the whole library, so other manuscripts in this library use it when they are translated too.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>The local check: small triangles</h2>
+        <p>Some paragraphs carry a small amber triangle on the right. After each paragraph is translated, the app checks it against the source on your machine, with no model: a glossary term not translated as the glossary says, or a number of the source missing from the translation, gets a triangle, and pointing at it says what is missing. On the third paragraph of the introduction it says “The glossary translates “<span lang="zh-CN">表皮</span>” as epidermis; it is not used here”: the source's “<span lang="zh-CN">表皮</span>” (epidermis) is part of “<span lang="zh-CN">近轴表皮下层</span>”, and the translation's adaxial subepidermal layer is right. A triangle is only a reminder and changes nothing; whether it is right is yours to judge.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-07-check.jpg" width="1372" height="870" loading="lazy" alt="Over the small triangle right of the introduction's third paragraph, Leaf angle is a key determinant of plant architecture…, a note: The glossary translates “表皮” as epidermis; it is not used here.">
+          <figcaption><b>Figure 7</b> The triangle says where it thinks the glossary was not followed; this one is a false alarm.</figcaption>
+        </figure>
+
+        <p>A term at the start of a sentence, with a capital letter, is recognized too: the first paragraph opens with Single-cell RNA sequencing (scRNA-seq), which counts as following the glossary, and has no triangle.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Edit sentence by sentence</h2>
+        <p>Every paragraph of the version can be edited directly. Click the last sentence of the introduction's third paragraph: the paragraph turns into a text box with the caret in that sentence, the Chinese sentence it stands for above, “<span lang="zh-CN">然而，水稻叶枕发育过程中存在哪些细胞类型……</span>”, lights up, and a thin line appears left of that Chinese paragraph. The row under the box has “Sentence 3 / 3”, “Retranslate sentence”, “Reword” and “Retranslate block”, with “Next block” and “Done” on the right; below it is a question box, “Discuss this sentence: what is off, what you want…” (section 6).</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-08-sentence.jpg" width="1372" height="870" loading="lazy" alt="The introduction's third paragraph of the version has become a text box, its citation written [@Wang2026], the caret at the end of the last sentence; in the Chinese above, the sentence “然而，水稻叶枕发育过程中存在哪些细胞类型、它们如何响应激素信号，仍不清楚。” has a green ground and a thin line on its left; under the box: Sentence 3 / 3, Retranslate sentence, Reword, Retranslate block, and on the right Next block, Done; below that a question box, “Discuss this sentence: what is off, what you want…”.">
+          <figcaption><b>Figure 8</b> Click a sentence to edit it: the source sentence it stands for lights up above.</figcaption>
+        </figure>
+
+        <p>The three buttons do three things. “Retranslate sentence” translates the Chinese source sentence again, in three ways: close to the original, academic idiom, more concise. “Reword” does not look at the source and only rewrites the English, in three ways: fewest changes, academic idiom, more concise; it suits a sentence whose meaning is right but which reads badly. “Retranslate block” translates the whole paragraph again.</p>
+        <p>This sentence means the right thing and is merely flat, so click “Reword”. A few seconds later three versions appear below, each with “Take”. The top right of the card says which model wrote them, here the translation model codex/gpt-6-luna; the arrow beside it lets you tick other models (two to four ticked write one version each, side by side), and ↻ asks again of whoever is ticked now.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-09-versions.jpg" width="1372" height="870" loading="lazy" alt="The card “Reword” under the text box, with codex/gpt-6-luna ⌄, ↻ and × at its top right: Fewest changes However, the cell types present during lamina joint development in rice, and how they respond to hormonal signals, remain unclear.; Academic idiom However, the cell types involved in rice lamina joint development and their responses to hormonal signals have yet to be characterized.; More concise However, the cell types involved in rice lamina joint development and their hormonal responses remain unclear.; a green “Take” right of each version; under the card the box to discuss the sentence.">
+          <figcaption><b>Figure 9</b> Three versions of a sentence; “Take” puts one in its place.</figcaption>
+        </figure>
+
+        <p>Take the “Academic idiom” version: However, the cell types involved in rice lamina joint development and their responses to hormonal signals have yet to be characterized. Click “Done” to close the box (<kbd>⌘</kbd> + <kbd>Enter</kbd> saves and goes on to the next paragraph; clicking elsewhere saves too). This paragraph now counts as edited by you, the model will not overwrite it again, a thin line stays on its left, and the head reads “Reviewed 1 / 5”.</p>
+        <p>For a paragraph you have not changed but have checked, point at it and “Mark reviewed” appears at its top right; one click fixes its wording the same way. Here the second paragraph was checked and marked, and the head reads “Reviewed 2 / 5”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-10-reviewed.jpg" width="1372" height="870" loading="lazy" alt="The version: the head reads “Reviewed 2 / 5”; the pointer rests on the first English paragraph, with a “✓ Mark reviewed” button at its top right and its first sentence on a light green ground; the second and third English paragraphs below each have a thin line on their left, the third ending in have yet to be characterized.">
+          <figcaption><b>Figure 10</b> Paragraphs edited or marked reviewed have a thin line on their left; point at one that is not to “Mark reviewed”.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>Whatever sentence the pointer rests on lights up faintly together with its source, so you can compare without clicking. Select just a few words while editing a paragraph and the row below becomes “Selected span · Retranslate selection · Reword · Retranslate block”, working on the selection only (figure 20 shows it). In the version a citation is a placeholder, <code>[@Wang2026]</code>, which reads the same in every language; if an edit loses or adds a citation mark, “Restore citations” appears under the paragraph.</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Discuss a sentence before changing it</h2>
+        <p>Some sentences feel wrong without your being sure anything is, and then three versions are not what you want first. The second sentence of the introduction's third paragraph is A single-nucleus atlas of the ligular region in maize showed that brassinosteroid suppresses cell division…, past tense and then present. Click into it: the sentence the caret is in is the one you ask about. In the question box below, write “showed and suppresses are in different tenses — should they match?” and press Enter (<kbd>Tab</kbd> in the translation jumps to the box too).</p>
+        <p>Above the box appears “Discuss sentence · codex/gpt-6-luna”, and your question is marked “Sentence 2”. The model is given this sentence, its Chinese source, the whole paragraph in both languages, the terms the paragraph holds and the manuscript's requirements, and it answers what was asked: they don't have to match; showed describes what the atlas revealed in that study, suppresses states the general effect of brassinosteroid. When it judges nothing should change, it offers no new sentence.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-11-discuss.jpg" width="1372" height="870" loading="lazy" alt="The introduction's third paragraph of the version being edited, the caret at the end of its second sentence, the row under it reading “Sentence 2 / 3”; the Chinese second sentence above on a green ground; below, “Discuss sentence · codex/gpt-6-luna” with ×, a bubble on the right, “showed and suppresses are in different tenses — should they match?”, marked “Sentence 2”; the answer: “They don’t have to match. Showed describes what the atlas revealed in that study; suppresses states the general biological effect of brassinosteroid. The tense shift is natural, so no change is needed.”; at the bottom a question box, “Go on…”.">
+          <figcaption><b>Figure 11</b> Ask it something and it answers that first; when nothing should change, it says so.</figcaption>
+        </figure>
+
+        <p>Go on: “An atlas cannot show anything by itself — give the sentence another subject”. This time a change is asked for, so under the answer comes the sentence rewritten, the words that differ shaded, with “Take” on the right: Using a single-nucleus atlas of the ligular region in maize, the researchers showed that brassinosteroid suppresses cell division in the adaxial division zone while promoting cell elongation in the adaxial subepidermal layer. The earlier turn folds into one line, “1 earlier ⌄”, which opens again.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-12-discuss-take.jpg" width="1372" height="870" loading="lazy" alt="Discuss sentence: “1 earlier ⌄” beside the title; the bubble “An atlas cannot show anything by itself — give the sentence another subject”; the answer “That’s a fair point: the atlas is the source of the evidence, but the researchers are the ones who showed the result. To make that explicit while keeping the rest unchanged:”, under it a light grey box with the rewritten sentence, Using a and the researchers on a light green ground, and a green “Take” on the right; at the bottom “Go on…”.">
+          <figcaption><b>Figure 12</b> When a change is called for, it gives the whole sentence with what changed in plain sight; nothing changes until you click “Take”.</figcaption>
+        </figure>
+
+        <p>Click “Take”: the sentence in the text box is replaced, and the button on the card becomes “Taken”; one step of Undo in the text box (<kbd>⌘</kbd> + <kbd>Z</kbd>) brings the old one back. An answer by itself writes nothing into the manuscript.</p>
+        <aside class="note"><b>Tip</b>A discussion is not kept: × closes it, and asking in another paragraph starts afresh. Move the caret to another sentence of the same paragraph and ask, and the discussion goes on about that sentence; select a few words and ask, and the question is about those words. Words of an answer can be selected and copied; select some and click “Quote and ask” to put them in front of your next question, and words selected in the Chinese source above can be quoted the same way. If your idea would change what the source says (a number swapped for another, say), it says so instead of doing it.</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>The Chinese changes, the version follows</h2>
+        <p>Click “Version” again to put the English away and go on writing the Chinese. Change two places: in the introduction's first paragraph, “<span lang="zh-CN">越来越多的研究改用单细胞核测序</span>” (more and more studies have turned to single-nucleus sequencing) becomes “<span lang="zh-CN">近年来越来越多的研究……</span>” (in recent years more and more studies…); in the third, “<span lang="zh-CN">影响种植密度和产量</span>” (affects planting density and yield) becomes “<span lang="zh-CN">并直接影响水稻的种植密度和单产</span>” (and directly affects planting density and yield per unit area in rice). Nobody has touched the English of the first paragraph; the English of the third is the one you just edited.</p>
+        <p>Open the version again: the first paragraph has been translated again from its new source and now ends in in recent years. The third keeps your English, and under it a yellow block, “The source changed:”, marks the changed words in the Chinese; the head reads “1 source changed ⌄”, and the arrow goes to the next paragraph that needs you; the bottom line has become “The English version follows the primary · Click any sentence to edit · Marked paragraphs need your review”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-13-changed.jpg" width="1372" height="870" loading="lazy" alt="The version: the head reads “1 source changed” with a down arrow; the third Chinese paragraph now reads “叶夹角是株型的关键决定因素，并直接影响水稻的种植密度和单产。”, and its English is still the edited one (Using a single-nucleus atlas of the ligular region in maize, the researchers showed…); below it a yellow block “The source changed:”, with 并直接, 水稻的 and 单 shaded in the Chinese and the citation shown as [1], and three buttons: Retranslate, Carry the change, Checked.">
+          <figcaption><b>Figure 13</b> A paragraph you edited is never quietly overwritten: when its source changes, it tells you where first.</figcaption>
+        </figure>
+
+        <p>Three choices: “Retranslate” translates the paragraph again and sets your English aside, where it is not lost; “Checked” says nothing needs changing and takes the mark away; “Carry the change” has the model bring just this change into your English. Click “Carry the change”, and a few seconds later the yellow block shows two versions: on top your English, with the removed <i>, affecting</i> struck through; below the new one, with the added and directly affects and in rice shaded, and the sentence you worked out with the model, Using a single-nucleus atlas…, kept as it was.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-14-carry.jpg" width="1372" height="870" loading="lazy" alt="A yellow card “Carry the change: only what is marked below changed”: the upper version Leaf angle is a key determinant of plant architecture, affecting planting density and yield. Using a single-nucleus atlas…, with “, affecting” struck through in red; the lower version Leaf angle is a key determinant of plant architecture and directly affects planting density and yield in rice. Using a single-nucleus atlas…, with “and directly affects” and “in rice” on a light ground; the rest is the same in both; two buttons below: Take, Leave it.">
+          <figcaption><b>Figure 14</b> “Carry the change”: the model touches only what changed, shows you both, and you decide.</figcaption>
+        </figure>
+
+        <p>Click “Take”. Paragraphs that move, split in two or merge into one are followed by their translations; when a Chinese paragraph is deleted and its English was edited by you, the English is set aside, and the “⋯” menu gets an item “Copy set-aside translation: …” to copy it back.</p>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>Change a term</h2>
+        <p>Reading this far, a co-author would rather have “<span lang="zh-CN">近轴分裂区</span>” as adaxial proliferative zone than the suggested adaxial division zone. Click that row of the glossary, change the translation to adaxial proliferative zone, and press Enter. Every paragraph already translated that holds “<span lang="zh-CN">近轴分裂区</span>” without using the new translation is translated again with the term: a few seconds later the abstract says …were enriched in the adaxial proliferative zone. The introduction's third paragraph is one you edited, so it is left alone and still says adaxial division zone; that one is yours to change (click into the sentence, and “Retranslate sentence” follows the new term).</p>
+        <p>Open “⋯” now, and the line of “Retranslate all” reads “9 blocks · 2 edited kept · codex/gpt-6-luna”: paragraphs you edited or marked reviewed are not touched even by Retranslate all. The same menu has “Version alone” (section 10), “Make primary” (the English becomes the primary and the Chinese follows it; it is refused while some paragraphs are untranslated, have a changed source or mismatched citations, and each section's text is kept in its history first) and “Stop keeping the English version”.</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>Have the assistant change the English</h2>
+        <p>Some changes are not a matter of one sentence, “make this paragraph of the English tighter” for one. Leave those to Assistant writes. Click the star beside the pen, right of the manuscript's title in the sidebar, and the Write page becomes Assistant writes: the conversation with the assistant in the middle, the manuscript on the right; click “Version” above the manuscript, and the right side shows the Chinese and the English as before.</p>
+        <p>The clearest way to tell the assistant which paragraph is to quote it: select the Chinese of the introduction's first paragraph on the right, and beside it appear “Quote in chat”, “Comments”, “Copy” and “Edit here”; click “Quote in chat”. The paragraph becomes a quotation over the question box, its first two lines, with “From “<span lang="zh-CN">导言</span>” of the manuscript · 94 characters” under them and an × on the right to leave it out this time. Merely selecting text sends nothing to the assistant; quoting does. Then say what to do: “Make the English of this paragraph more concise. Keep the meaning and the citation and leave the Chinese as it is.”</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-15-quote.jpg" width="1372" height="870" loading="lazy" alt="Assistant writes: the conversation on the left, under its four opening suggestions a quotation over the question box: “单细胞转录组测序把植物研究的分辨率提高到了单个细胞，能够同时刻画常见和稀有的细胞类型与细胞状态[@Bawa2022]。由于植物细胞被细胞壁包裹，原生质体的制备…”, with “From “导言” of the manuscript · 94 characters” under it and × on the right; in the box: “Make the English of this paragraph more concise. Keep the meaning and the citation and leave the Chinese as it is.”; on the right “Version” is lit above the manuscript, the Chinese and the English interleaved.">
+          <figcaption><b>Figure 15</b> Select a paragraph, “Quote in chat”, and it stands over the question box: the assistant knows which paragraph you mean.</figcaption>
+        </figure>
+
+        <p>Press Enter. The assistant here is Claude Sonnet 5.5; it read the translation and edited it (in the conversation, folded lines “Read translation · Edit translation ›” and “Edit translation ›”), and half a minute later said what it changed: two sentences instead of three, the “Consequently” sentence folded into the second, the citation where it was, the glossary's terms kept. On the right, at that paragraph, the new words are shaded, and under it a note, “The assistant changed this paragraph. It was:”, gives the old translation with the removed words struck through, and below it “Undo” and “Keep”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-16-assistant.jpg" width="1372" height="870" loading="lazy" alt="Assistant writes: in the conversation on the left, the quotation and the request at the top, then a line “Read translation · Edit translation ›”, the note “The glossary wants “cell state” rather than “states”, so I'll fix that.”, another line “Edit translation ›”, and the answer “I shortened the English translation of the first paragraph of 导言 and left the Chinese source unchanged.” with the new English Single-cell RNA sequencing (scRNA-seq) resolves plant tissues at single-cell resolution… more studies have recently turned to single-nucleus sequencing.; on the right the first English paragraph of the introduction has resolves, tissues, capturing, make, slow, cause, more studies have recently turned on a light green ground and a line on its left; under it a yellow note “The assistant changed this paragraph. It was:”, the old translation with has enabled, research, allowing us to characterize, cells are enclosed by, is time-consuming, induces, Consequently, an increasing number of studies have adopted and in recent years struck through in red, and at the bottom “Undo” and “Keep”.">
+          <figcaption><b>Figure 16</b> The assistant changes only the English: its words are shaded, and the note under them keeps the old translation; “Undo” puts it back.</figcaption>
+        </figure>
+
+        <p>Not one Chinese character changed: when the assistant changes the English it touches only the version, and asked to change the Chinese it leaves the English alone; to have both changed, say so (“polish this paragraph and change its English too”). What the assistant wrote counts like your own edits and is never overwritten by the translation model; its margin line is in the accent colour. As the feature notes describe it, pointing at it and clicking “Mark reviewed” turns the line green once you have read it, and the note folds away by itself at your next question to the assistant. If it replaced English you had edited yourself, your version is set aside in “⋯” first and not lost.</p>
+        <aside class="note warn"><b>Note</b>Check the assistant's change against the Chinese. This run kept the “<span lang="zh-CN">近年来</span>” (in recent years) added in section 7 as recently; another run of the same request dropped it as a filler. If something is lost, click “Undo” or tell it once more. Asked to change a version from the library's conversation (not Assistant writes), the assistant asks you first and writes only once you agree.</aside>
+      </section>
+
+      <section id="s10">
+        <h2><i>10</i>Read it against the original</h2>
+        <p>Back in Write (the pen right of the manuscript's title in the sidebar), read the English from the beginning. “⋯ › Version alone” lays out the whole manuscript in English only, like an English paper; where you doubt a sentence, rest the pointer on it and its Chinese source floats above it, and the card follows you as you read on. Where the two sides have different numbers of sentences and the match is only a guess by position, the card says so.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-17-peek.jpg" width="1372" height="870" loading="lazy" alt="Version alone: the introduction in English only, the first three paragraphs each with a line on the left (written by the assistant, reviewed, edited by you); the third paragraph's second sentence, Using a single-nucleus atlas of the ligular region in maize, the researchers showed that brassinosteroid suppresses cell division… (Wang et al., 2026)., is on a light green ground, and a white card above it gives the Chinese: “玉米叶舌区的单细胞核图谱显示，油菜素甾醇抑制近轴分裂区的细胞分裂，同时促进近轴表皮下层的细胞伸长 (Wang et al., 2026)。”.">
+          <figcaption><b>Figure 17</b> In Version alone, rest on a sentence and its source floats above it.</figcaption>
+        </figure>
+
+        <p>To read the two side by side, make room: press <kbd>⌘</kbd> + <kbd>B</kbd> to put the sidebar away, and click the icon with two columns right of “Version”. On the left is “Primary Chinese”, on the right “Version English”, paragraph against paragraph, each pair starting at the same height and scrolling together; a row of section names above switches between sections.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-18-beside.jpg" width="1372" height="870" loading="lazy" alt="Side by side: the sidebar put away, a row of section names above the manuscript, 摘要, 导言 and 方法, with 导言 chosen; the left column “Primary Chinese”, the right “Version English”, each Chinese paragraph level with the start of its English; the first three English paragraphs have lines on their left and the third a small triangle; the right panel still shows the glossary.">
+          <figcaption><b>Figure 18</b> Side by side: Chinese on the left, English on the right, paragraph against paragraph.</figcaption>
+        </figure>
+      </section>
+
+      <section id="s11">
+        <h2><i>11</i>“Translate to English” in the Chinese draft</h2>
+        <p>Back in the Chinese draft (<kbd>⌘</kbd> + <kbd>B</kbd> again for the sidebar, “Version” to put the English away), you can also select a sentence of the primary and click “Translate to English” in the floating toolbar. This run selected the last sentence of the introduction, “<span lang="zh-CN">本研究构建了水稻叶枕从原基到成熟阶段的单细胞核转录组图谱，并借助跨物种的同源标记基因注释细胞类型。</span>” Since the manuscript has an English version, the result does not land in the Chinese: the card's head reads “Translate to English ⌄ · Into the English version”, with three versions below and a line at the bottom, “Click a version to put it into this sentence of the English version · the primary is not changed; ⌘Z in the version undoes it”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-19-into.jpg" width="1372" height="870" loading="lazy" alt="The Write page: the last Chinese sentence of the introduction selected; on the right a card “Translate to English ⌄ · Into the English version · claude/claude-son…”, the original “本研究构建了水稻叶枕从原基到成熟阶段的单细胞核转录组图谱，并借助跨物种的同源标记基因注释细胞类型。”, then three versions: Close to the original In this study, we constructed a single-nucleus transcriptomic atlas of the rice lamina joint…; Academic idiom Here, we generated a single-nucleus transcriptomic atlas of the rice lamina joint spanning primordium initiation through maturity…; More concise We built a single-nucleus transcriptome atlas of the rice lamina joint…; then a box for a further requirement, and at the bottom “Click a version to put it into this sentence of the English version · the primary is not changed; ⌘Z in the version undoes it” and “Discard”.">
+          <figcaption><b>Figure 19</b> With an English version, the result of “Translate to English” goes into the version, and the Chinese stays as it is.</figcaption>
+        </figure>
+
+        <p>Click the “Academic idiom” version, and a line at the top of the window says “Put into the English version · View”: it replaced the matching sentence of the version and counts as your edit; the Chinese has not changed a character, since the Chinese draft is only ever Chinese. Click “View”, and the version opens at that paragraph with the sentence put in selected; the row below reads “Selected span · Retranslate selection · Reword · Retranslate block”, so you can go on from there, and <kbd>⌘</kbd> + <kbd>Z</kbd> takes it back.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-20-look.jpg" width="1372" height="870" loading="lazy" alt="The version: at the top of the window “Put into the English version View”; the introduction's last paragraph being edited, its second sentence, Here, we generated a single-nucleus transcriptomic atlas of the rice lamina joint spanning primordium initiation through maturity, and leveraged cross-species homologous marker genes to annotate cell types., selected, and the matching Chinese sentence above on a green ground; under the box “Selected span · Retranslate selection · Reword · Retranslate block”, with Next block and Done on the right; the head reads “Reviewed 3 / 5”.">
+          <figcaption><b>Figure 20</b> “View” opens that paragraph of the version, the sentence put in selected.</figcaption>
+        </figure>
+
+        <p>As the feature notes describe it, when only half a sentence is selected, or the two sides have different numbers of sentences and the place is uncertain, it does not force it in: it opens that paragraph of the version with the likeliest place selected and the versions listed below, and you click “Take” to put one where the selection is.</p>
+      </section>
+
+      <section id="s12">
+        <h2><i>12</i>Export</h2>
+        <p>Click “Export version” in the version's head. The menu has five items: “Word (.docx): English version”, “Markdown (.md): English version” and “Copy full English version”, and for co-authors to review, “Bilingual Word (.docx): primary + translation” and “Bilingual Markdown (.md): primary + translation”. As the feature notes describe it, while some paragraphs are untranslated, have a changed source or mismatched citations, export first says how many, and you can go back and check or “Export anyway”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/translate-21-export.jpg" width="1372" height="870" loading="lazy" alt="The version side by side, with the menu of “Export version” open in the head: Word (.docx): English version, Markdown (.md): English version, Copy full English version, and under a divider Bilingual Word (.docx): primary + translation, Bilingual Markdown (.md): primary + transl….">
+          <figcaption><b>Figure 21</b> Export the English manuscript, or a bilingual one for review.</figcaption>
+        </figure>
+
+        <p>This run clicked “Copy full English version”: pasted, it gives the title A Single-Nucleus Transcriptomic Atlas of Rice Lamina Joint Development, then Abstract, Introduction, Methods and the References at the end; citations in the text are written as a reader reads them, (Bawa et al., 2022) for one, and the references follow the manuscript's citation style.</p>
+        <aside class="note"><b>Tip</b>The assistant, the <code>wisp</code> command line and MCP can read the version too: <code>read_translation</code> reads a section's source and translation, <code>edit_translation</code> and <code>write_translation</code> change translations, and none of them touches the primary. A version does not go along when the manuscript moves to another library, and the exported English Word file carries no comments.</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>“Write: Chinese → English” above the manuscript sets the languages of the primary and the translation; “Open English version” keeps an English version that follows the Chinese draft.</li>
+          <li>The “Terms” tab holds the manuscript's requirements and the glossary; add or change a term and the paragraphs that need it are translated with it; look through suggested terms before adding them. To start the whole manuscript over, use “⋯ › Retranslate all” or “Retranslate all with another model…”.</li>
+          <li>Click a sentence to edit it: “Retranslate sentence” translates its source again, “Reword” only rewrites the English, “Retranslate block” does a paragraph; paragraphs edited or marked reviewed are never overwritten by the model.</li>
+          <li>For a doubtful sentence, discuss it in the box below: it answers what you asked first, gives a whole sentence when a change is called for, and changes nothing until you “Take”.</li>
+          <li>When the Chinese changes, untouched paragraphs are translated again by themselves, and paragraphs you edited are marked “The source changed:”, for you to retranslate, carry the change or mark checked.</li>
+          <li>Leave whole-paragraph changes to Assistant writes: “Quote in chat” the paragraph and say to change only the English; its change comes with a note, and “Undo” takes it back.</li>
+          <li>In “Version alone”, rest on a sentence to see its source; with a wider window read side by side; export the English manuscript, or a bilingual one for review.</li>
+          <li>For writing the manuscript itself on the Write page, see <a href="write.html">Write a paper</a>; for going back and forth with an advisor over the Chinese draft, see <a href="revise.html">Revise with co-authors</a>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="coauthor.html"><small>Previous · 17</small><strong>Write one manuscript with a co-author</strong></a>
+    <a class="next" href="follow.html"><small>Next · 19</small><strong>Keep up with new papers</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial</b> The screenshots and numbers come from a real run of v0.24.0 on macOS on 29 November 2026, in the English interface, on the demo library “<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics); the manuscript is a demo written for this tutorial, and its numbers are not real results. The Chinese page shows a run of the same steps in the Chinese interface, so the models' wording differs between the two. Translating, editing sentences, discussing a sentence and carrying a change used GPT-6 Luna; suggested terms, Assistant writes and “Translate to English” used Claude Sonnet 5.5, both through a local gateway. Of the exports only “Copy full English version” was tried; no exported Word file was opened. “Undo” and “Keep” on the assistant's note, and how “Translate to English” places half a sentence, follow the feature notes and were not clicked in this run. A model answers differently each time, so your wording will differ; the steps are the same.</p>
+      <p><b>The assistant can be wrong</b> Translations, suggested terms, what is said in a discussion and the check's reminders all need your confirmation; read the English through before submitting, and compare key numbers and conclusions with the source.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

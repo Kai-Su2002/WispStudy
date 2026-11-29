@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/translate.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/translate.html">
+<title>把中文稿译成英文稿 · Wisp Study 教程</title>
+<meta name="description" content="用中文写论文，在写作页留一份跟着它的英文译稿：定好术语表和稿件的要求，一句一句地改译文，拿不准的句子先和模型讨论，中文稿改了以后看译稿怎么跟着变，让助手改英文，对照原文读一遍，最后导出英文稿或中英对照稿。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/translate.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>写作</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 18　·　写作</p>
+    <h1>把中文稿译成英文稿：译稿、术语表与讨论本句</h1>
+    <p class="lead">先用母语把论文想清楚、写下来，再译成英文投稿，是很多人的写法。麻烦在后头：英文稿改过几遍，中文稿又改了，两边对不上；同一个专有名词，这一段这样译，那一段那样译；有一句读着别扭，又说不清该怎么改。这一篇在写作页上走一遍：给中文稿留一份跟着它的英文译稿，定好术语表和稿件的要求，一句一句地改，拿不准的句子先和模型商量，中文稿改了看译稿怎么跟着变，再让助手改一段英文，最后导出。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>论文「水稻叶枕发育的单细胞核转录组图谱」用中文写好了摘要、导言和方法，要译成英文投稿。</dd></div>
+      <div><dt>需要</dt><dd>写作页上的一份稿件；在「设置 › AI」里配好的模型服务。翻译、逐句修改和讨论本句用「设置 › AI › 任务」里翻译那一项的模型，建议术语、「译成英文」和助手写用助手的模型。</dd></div>
+      <div><dt>用时</dt><dd>约 25 分钟，其中等模型的时间约 4 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">写作语言：中文 → 英文</a></li>
+        <li><a href="#s2">开启英文译稿</a></li>
+        <li><a href="#s3">术语表和稿件的要求</a></li>
+        <li><a href="#s4">本机的检查：小三角</a></li>
+        <li><a href="#s5">一句一句地改</a></li>
+        <li><a href="#s6">讨论本句：先商量，再改</a></li>
+        <li><a href="#s7">中文稿改了，译稿跟着变</a></li>
+        <li><a href="#s8">改一条术语</a></li>
+        <li><a href="#s9">让助手改英文</a></li>
+        <li><a href="#s10">对照原文读一遍</a></li>
+        <li><a href="#s11">在中文稿里「译成英文」</a></li>
+        <li><a href="#s12">导出</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>写作语言：中文 → 英文</h2>
+        <p>在文献库左侧进入「写作」，打开稿件。本例的稿件是从一份中文 Markdown 草稿导入的（窗口里是左下角「稿件 1」菜单里的「导入 Word / Markdown 文件…」，本例用的是命令行 <code>wisp import_manuscript</code>），分成摘要、导言、方法三节，导言里引了文献库里的十篇文献。导入时应用认出正文是中文，稿件上方写着「写作：中文 → 英文 ⌄」：左边是动笔用的语言，右边是要译成的语言。</p>
+        <p>点它，弹出的框里上下两排：「写作语言（主稿）」选中文，候选句、润色和改写都按它来；「译文语言（目标语）」选英文。「设为新建默认」让以后新建的稿件也用这一对，「设置 › 写作」里也能改（「默认写作语言」「默认译稿语言」）。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-01-language.jpg" width="1372" height="870" loading="lazy" alt="写作页：中间是导言的四段中文；稿件上方「写作：中文 → 英文」展开成一个框，上排「写作语言（主稿）」有英文、中文、德文、法文、西班牙文、日文，中文选中；下排「译文语言（目标语）」有英文、德文、法文、西班牙文、日文，英文选中；左下「设为新建默认」，右下绿色按钮「开启英文译稿」。">
+          <figcaption><b>图 1</b>　一份稿件用什么语言写、译成什么语言，在稿件上方一处设好。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>开启英文译稿</h2>
+        <p>点框里的「开启英文译稿」（稿件上方的「译稿」按钮也一样）。这份稿件就多了一份英文稿：原来的中文稿是「主稿」，英文稿跟着它。它马上开始逐段翻译整份稿件，题目、节名和七段一共十一处，本例二十秒内译完；离开文献库也会接着译。</p>
+        <p>正在写的这一节就地排出它的英文：每一段中文下面紧跟着它的译文，用浅一些的字。窗口不够宽，放不下左右两栏，所以排成了逐段交替；「译稿」右边两个图标，左边是左右对照，右边是逐段交替，亮着的是正在用的（第 10 节有左右对照的样子）。栏头是「译稿 英文 ⌄」，右边「已审校 0 / 5」（这一节的节名和四段里，你改过或核对过几处）、「导出译稿」和「⋯」。最下面一行写着这里能做什么：悬停对照原句，点击任意句子直接修改、单句重译，或和助手讨论这一句。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-02-version.jpg" width="1372" height="870" loading="lazy" alt="译稿：导言一节，标题「导言」下面是 Introduction；每段中文下面是灰色的英文译文，第三段末尾写着 However, the cell types present during rice pulvinus development…；栏头「译稿 英文」，右边「已审校 0 / 5」「导出译稿」「⋯」；稿件上方「译稿」按钮亮着，右边两个排法图标里上下两格的那个亮着；底部一行「英文译稿实时跟随主稿 · 悬停对照原句，点击任意句子直接修改、单句重译，或和助手讨论这一句 · 改完点右上角「导出译稿」」。">
+          <figcaption><b>图 2</b>　开启译稿以后，英文排在每一段中文下面，点哪一句都能直接改。</figcaption>
+        </figure>
+
+        <p>读下来，问题出在术语上：「叶枕」处处译成了 pulvinus（题目是 A Single-Nucleus Transcriptomic Atlas of Rice Pulvinus Development），水稻文献里一般叫 lamina joint；方法一节用的是被动语态。这些先不要一句句去改，交给术语表和稿件的要求。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>术语表和稿件的要求</h2>
+        <p>右侧面板的第四页是「术语」。上面「这份稿件的要求」写一次，翻译、换个说法、润色和仿写这份稿件时都照它来，本例写的是「使用美式拼写；用第一人称复数 we 叙述；物种拉丁名用斜体」。下面是「术语表」，整个文献库的稿件共用：在「中文」「译名」两个框里填「叶枕」和「lamina joint」，回车加进去。</p>
+        <p>加进去的同时，已经译好、含「叶枕」却没用上 lamina joint 的段落就带着这条术语重新请模型译：栏头写着「正在翻译 0 / 5」，导言第三段变淡、下面一个转圈，几秒后成了 rice lamina joint development。翻译时只带上这一段里出现的术语，所以一条术语只牵动含它的段落。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-03-term.jpg" width="1372" height="870" loading="lazy" alt="译稿：栏头「正在翻译 0 / 5」和一个停止的方框；导言第三段的英文变成浅灰色，下面一个转圈的图标，末尾还是 rice pulvinus development；右侧「术语」页，「这份稿件的要求」框里是「使用美式拼写；用第一人称复数 we 叙述；物种拉丁名用斜体」，「术语表 1 条 · 本文献库共用」，下面一行：叶枕 lamina joint。">
+          <figcaption><b>图 3</b>　加一条术语，用得上它的段落立刻照它重译。</figcaption>
+        </figure>
+
+        <p>术语表标题右边的星形图标让模型从稿件里找出专有名词，各给一个建议译名。本例用 Claude Sonnet 5.5，几秒内列出 38 条，默认都勾着；加入前什么都不会写进术语表，点一行可以改，列表最下面是「加入所选」（按钮上写着勾了几条）和「全不选」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-04-proposals.jpg" width="1372" height="870" loading="lazy" alt="右侧「建议的术语 · claude/claude-sonnet-5-5」，说明「勾选要加入的，点一行可以改；加入前什么都不会写进术语表。」，勾着的一列：叶夹角 leaf angle、株型 plant architecture、单细胞核转录组测序 single-nucleus RNA sequencing (snRNA-seq)、单细胞转录组测序 single-cell RNA sequencing (scRNA-seq)、细胞核 nucleus、细胞群 cell cluster、同源标记基因 orthologous marker gene、近轴面 adaxial side……；中间导言第三段的英文已经是 rice lamina joint development。">
+          <figcaption><b>图 4</b>　模型建议的术语，勾选、修改以后才加入。</figcaption>
+        </figure>
+
+        <p>本例没细看就点了「加入所选」，窗口上方提示「已加入 38 条术语」，用得上新术语的段落随即重译。结果马上就看得到：正文里出现了 rice (<i>Oryza sativa</i>)、maize (<i>Zea mays</i>)，因为建议里有「水稻 → rice (Oryza sativa)」「玉米 → maize (Zea mays)」两条，一加进去，每一处「水稻」都要带上拉丁学名；「单细胞转录组测序」也成了每处都带缩写的 single-cell RNA sequencing (scRNA-seq)。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-05-latin.jpg" width="1372" height="870" loading="lazy" alt="译稿：导言第一段写着 Single-cell RNA sequencing (scRNA-seq) has brought plant research to the resolution of individual cells…；第二段写着 in rice (Oryza sativa), studies have examined…，第三段写着 the maize (Zea mays) ligule region 和 in rice (Oryza sativa)，拉丁名是斜体；第二、三段右边各有一个小三角；右侧术语表里能看到「玉米 maize (Zea mays)」「水稻 rice (Oryza sativa)」。">
+          <figcaption><b>图 5</b>　全部加入的代价：「水稻 → rice (Oryza sativa)」让正文里的「水稻」处处带上了拉丁学名。</figcaption>
+        </figure>
+
+        <p>指针停在术语表的这两行上，右边出现 ×，点它去掉，术语表剩 37 条。去掉术语不会让用过它的段落都跟着重译：本例题目、方法和导言最后一段还写着 rice (<i>Oryza sativa</i>)。要整份按现在的术语表和要求从头译一遍，用栏头「⋯」里的「全部重译」，菜单里写着要译几段、用哪个模型，本例是「11 段 · codex/gpt-6-luna」；下面一项「换个模型全部重译…」先列出能翻译的模型，点哪个就只这一次用它重译。十几秒后，多余的拉丁名不见了，只在方法一节第一次提到水稻时留着 rice (<i>Oryza sativa</i> cv. Nipponbare)；方法也改用 we：We sampled the lamina joints of the third leaf of rice…</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-06-redo.jpg" width="1372" height="870" loading="lazy" alt="译稿栏头左边「正在翻译 1 / 11」，导言第一段变淡、正在重译；栏头的「⋯」展开的菜单：只看译稿；全部重译 11 段 · codex/gpt-6-luna；换个模型全部重译…；设为主稿；不再跟随英文译稿。">
+          <figcaption><b>图 6</b>　「⋯ › 全部重译」：按现在的原文、术语表和要求，把模型译的段落从头译一遍。</figcaption>
+        </figure>
+
+        <aside class="note warn"><b>注意</b>建议的术语要看一遍再加。「水稻 → rice (Oryza sativa)」这样的条目会改掉每一处译文；在建议列表里取消勾选，就不会加进去。术语表是整个文献库共用的，这个库里别的稿件翻译时也会用上它。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>本机的检查：小三角</h2>
+        <p>有的段落右边有一个琥珀色的小三角。每段译好后，应用会在本机对照原文检查一遍，不用模型：术语表里的词没照着译、原文里的数字译文里没有，就标一个小三角，指针停上去说明缺了什么。导言第二段的说明是「术语表里「细胞分辨率」译作 cellular resolution，这里没有用」：译文写的是 cellular-resolution data，中间是连字符，意思没错。导言第三段也有一个，说的是「表皮」：原文的「表皮」是「近轴表皮下层」的一部分，译文用的 adaxial subepidermal layer 也是对的。小三角只是提醒，不替你改，对不对要你判断。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-07-check.jpg" width="1372" height="870" loading="lazy" alt="译稿导言第二段 Single-cell and single-nucleus atlases have been generated… In Arabidopsis thaliana, cellular-resolution data are available… 右边的小三角上浮着一条说明：术语表里「细胞分辨率」译作 cellular resolution，这里没有用。">
+          <figcaption><b>图 7</b>　小三角说明它认为哪里没照术语表译；这一处是误报。</figcaption>
+        </figure>
+
+        <p>术语写在句首、首字母大写时也认得出：第一段开头的 Single-cell RNA sequencing (scRNA-seq) 就算照术语表译了，没有小三角。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>一句一句地改</h2>
+        <p>译稿的每一段都能直接改。点导言第三段里的最后一句，这一段变成输入框，光标停在那一句；上面对应的中文原句「然而，水稻叶枕发育过程中存在哪些细胞类型……」随之亮起，这一段中文的左边多了一条细线。输入框下面一行是「第 3 / 3 句」「重译本句」「换个说法」「重译整段」，右边是「下一段」和「完成」；再下面是一个提问框「讨论这一句：哪里不对，想要什么样…」（第 6 节）。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-08-sentence.jpg" width="1372" height="870" loading="lazy" alt="译稿导言第三段成了输入框，引用写成 [@Wang2026]，光标在最后一句末尾；上面的中文里「然而，水稻叶枕发育过程中存在哪些细胞类型、它们如何响应激素信号，仍不清楚。」一句是绿色底，左边一条细线；输入框下面一行：第 3 / 3 句、重译本句、换个说法、重译整段，右边下一段、完成；再下面一个提问框「讨论这一句：哪里不对，想要什么样…」。">
+          <figcaption><b>图 8</b>　点一句，就改这一句：它对应的原句在上面亮起。</figcaption>
+        </figure>
+
+        <p>三个按钮各管一件事。「重译本句」照对应的中文原句重新翻译，给贴近原文、学术惯用、更简洁三种译法；「换个说法」不看原句，只把这句英文换个写法，给改动最少、学术惯用、更简洁三种，适合意思没错、读着别扭的句子；「重译整段」重译这一整段。</p>
+        <p>这一句意思没错，只是平淡，点「换个说法」，几秒后下面出现三个版本，各带一个「采用」。卡片右上写着是哪个模型写的，本例是翻译用的 codex/gpt-6-luna；点它旁边的箭头可以勾别的模型（勾两到四个就各写一版，并排比较），↻ 用现在选的模型再问一次。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-09-versions.jpg" width="1372" height="870" loading="lazy" alt="输入框下面的卡片「换个说法」，右上 codex/gpt-6-luna ⌄、↻ 和 ×：改动最少 However, we still do not know which cell types are present during lamina joint development in rice or how they respond to hormonal signals.；学术惯用 However, the cell types involved in lamina joint development in rice and their responses to hormonal signals remain poorly understood.；更简洁 However, the cell types involved in rice lamina joint development and their hormonal responses remain unclear.；每个版本右边一个绿色的「采用」；卡片下面是讨论这一句的提问框。">
+          <figcaption><b>图 9</b>　一句给三个版本，点「采用」就换掉这一句。</figcaption>
+        </figure>
+
+        <p>采用「学术惯用」那一版：However, the cell types involved in lamina joint development in rice and their responses to hormonal signals remain poorly understood. 点「完成」收起输入框（<kbd>⌘</kbd> + <kbd>Enter</kbd> 是保存并去下一段，点别处也会保存）。这一段算你改过的，以后模型不会再覆盖它，左边留一条细线，栏头成了「已审校 1 / 5」。</p>
+        <p>没改、但核对过没问题的段落，指针停在上面，右上角有「标为已审校」，点一下，措辞同样定下来。本例核对了第二段（它的小三角是第 4 节说的误报），标为已审校，栏头成了「已审校 2 / 5」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-10-reviewed.jpg" width="1372" height="870" loading="lazy" alt="译稿：栏头「已审校 2 / 5」；指针停在第一段英文上，它右上角浮着一个「✓ 标为已审校」按钮，这一段第二句是浅绿色底；下面第二段和第三段英文的左边各有一条细线，第三段末尾已经是 remain poorly understood。">
+          <figcaption><b>图 10</b>　改过或标为已审校的段落左边一条细线；没标的段落，停上去可以「标为已审校」。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>指针停在哪一句上，它和它的原句一起浅浅地亮起来，不用点开就能对照。改一段时只选中几个词，下面那一行就成了「已选中片段 · 重译选中 · 换个说法 · 重译整段」，只改选中的部分（图 20 有这个样子）。引用在译稿里是占位的 <code>[@Wang2026]</code>，在每种语言里读起来都一样；改的时候引用标记少了或多了，这一段下面会出现「补回引用」。</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>讨论本句：先商量，再改</h2>
+        <p>有的句子你觉得不对劲，又不确定是不是真有问题，这时不必先要三个版本。导言第三段第二句是 A single-nucleus atlas of the maize ligule region showed that brassinosteroid inhibits cell division…，前面用过去时，后面用现在时。点进这一句，光标在哪一句，问的就是哪一句；在下面的提问框里写「这句里 showed 和 inhibits 时态不一致，要统一吗？」，回车（在译文里按 <kbd>Tab</kbd> 也能跳到提问框）。</p>
+        <p>框的上方出现「讨论本句 · codex/gpt-6-luna」，你的问题标着「第 2 句」。模型看得到这一句、对应的中文原句、整段的原文和译文、这一段用到的术语和稿件的要求，先回答你问的：不用统一，showed 写图谱研究报告的结果，inhibits 描述油菜素甾醇的一般作用，现在时合适。它判断不该改，就不给新句子。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-11-discuss.jpg" width="1372" height="870" loading="lazy" alt="译稿导言第三段在编辑，光标在第二句末尾，下面一行「第 2 / 3 句」；上方对应的中文第二句是绿色底；再下面「讨论本句 · codex/gpt-6-luna」和 ×，右边一个气泡「这句里 showed 和 inhibits 时态不一致，要统一吗？」，标着「第 2 句」；回答：「不用统一。showed 写图谱研究所报告的结果；inhibits 描述油菜素甾醇对细胞分裂的作用，使用一般现在时是合适的。两种时态各自有明确指向，不构成不一致。」；最下面一个提问框「接着说…」。">
+          <figcaption><b>图 11</b>　问它一句话，它先回答你问的；不该改的，它直说。</figcaption>
+        </figure>
+
+        <p>接着说：「用 atlas 作主语有点怪，图谱本身不会“显示”什么，换个主语」。这回是要改了，回答下面多了改好的一句，和现在不同的字铺着底色，右边一个「采用」：Wang et al. reported that brassinosteroid inhibits cell division in the adaxial division zone while promoting cell elongation in the adaxial subepidermal layer, based on a single-nucleus atlas of the maize ligule region. 前面那一轮折成一行「前面还有 1 轮 ⌄」，点开能再看。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-12-discuss-take.jpg" width="1372" height="870" loading="lazy" alt="讨论本句：标题旁「前面还有 1 轮 ⌄」；气泡「用 atlas 作主语有点怪，图谱本身不会“显示”什么，换个主语」；回答「可以让研究或作者作主语，避免把“显示”归给图谱：」，下面一个浅灰的框里是改好的一句，Wang et al. reported 和 based on a single-nucleus atlas of the maize ligule region 铺着浅绿色底，右边一个绿色的「采用」；最下面「接着说…」。">
+          <figcaption><b>图 12</b>　要改的时候，它给出整句，改了哪里一目了然；点「采用」才换。</figcaption>
+        </figure>
+
+        <p>点「采用」，输入框里的这一句换成新的，卡片上的按钮成了「✓ 已采用」；在输入框里撤销一步（<kbd>⌘</kbd> + <kbd>Z</kbd>）就换回来。回答本身不写进稿件，不点「采用」什么都不变。</p>
+        <aside class="note"><b>提示</b>讨论不保存，× 收起，换一段再问就是新的一次。光标换到同一段的另一句再问，就接着讨论那一句；只选中几个字再问，问的就是这几个字。回答里的字可以选中复制，选中后点「引用追问」，这几个字会放在下一个问题前面一起发出；上面中文原句里选中的字也可以这样引用。你的想法如果会改掉原文的意思（比如把一个数字换掉），它会直说，不照办。</aside>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>中文稿改了，译稿跟着变</h2>
+        <p>再点「译稿」收起英文，回到中文稿接着写。改两处：导言第一段的「越来越多的研究改用单细胞核测序」改成「近年来越来越多的研究……」；第三段的「影响种植密度和产量」改成「并直接影响水稻的种植密度和单产」。第一段的英文没人动过，第三段的英文是刚才改过的。</p>
+        <p>再打开译稿：第一段已经按新原文自动重译，末尾多了 in recent years。第三段保留了你的英文，下面出现一块黄色的「原文改了：」，标出中文里改动的字；栏头写着「原文已改 1 ⌄」，点那个箭头跳到下一处要处理的段落；最下面一行成了「英文译稿实时跟随主稿 · 点击任意句子直接修改 · 标出的段落待你核对」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-13-changed.jpg" width="1372" height="870" loading="lazy" alt="译稿：栏头「原文已改 1」和一个向下的箭头；第三段中文已经是「叶夹角是株型的关键决定因素，并直接影响水稻的种植密度和单产。」，它的英文还是刚才改过的那段（Wang et al. reported that…）；下面一块黄底「原文改了：」，中文里「并直接」「水稻的」「单」几处标了底色，引用显示为 [1]，下面三个按钮：重译、只带改动、已核对。">
+          <figcaption><b>图 13</b>　你改过的段落不会被悄悄覆盖：原文改了，它先告诉你改了哪里。</figcaption>
+        </figure>
+
+        <p>三个选择：「重译」整段重译，你的英文搁置起来，不会丢；「已核对」表示不用改，去掉标记；「只带改动」让模型只把这处改动带进你的英文。点「只带改动」，几秒后黄块里上下两版对照：上面是你的英文，删去的 <i>, influencing</i> 划掉；下面是新的一版，加上的 and directly affects 和 in rice 标了底色，后面你和模型商量出来的 Wang et al. reported… 原样留着。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-14-carry.jpg" width="1372" height="870" loading="lazy" alt="黄底卡片「只带改动：只改了下面标出的地方」：上面一版 Leaf angle is a key determinant of plant architecture, influencing planting density and yield. Wang et al. reported that…，其中「, influencing」用红色划掉；下面一版 Leaf angle is a key determinant of plant architecture and directly affects planting density and yield in rice. Wang et al. reported that…，「and directly affects」和「in rice」是浅色底；其余两版相同；下面两个按钮：采用、不用。">
+          <figcaption><b>图 14</b>　「只带改动」：模型只动改了的地方，先给你对照，采用不采用你定。</figcaption>
+        </figure>
+
+        <p>点「采用」，栏头又回到「已审校 2 / 5」。段落挪了位置、拆成两段、合成一段，译文都跟着找过去；一段中文删掉了，而它的英文是你改过的，就搁置起来，「⋯」里多出一项「复制搁置的译文：…」，可以复制回来。</p>
+      </section>
+
+      <section id="s8">
+        <h2><i>8</i>改一条术语</h2>
+        <p>读到这里，合作者觉得「近轴分裂区」用模型建议的 adaxial division zone 不如 adaxial proliferative zone。在术语表里点这一行，把译名改成 adaxial proliferative zone，回车保存。已经译好的段落里含「近轴分裂区」、却没用上新译名的，又带着这条术语重新译了一遍：摘要几秒后成了 …were enriched in the adaxial proliferative zone。导言第三段是你改过的，不动，还写着 adaxial division zone，这一处要你自己改（点进那一句，「重译本句」就会照新术语译）。</p>
+        <p>这时再看「⋯」菜单，「全部重译」后面写着「9 段 · 手改的 2 段不动 · codex/gpt-6-luna」：你改过或标为已审校的段落，全部重译也不碰。同一个菜单里还有「只看译稿」（第 10 节）、「设为主稿」（把英文稿换成主稿，中文稿跟着它；还有未译、原文已改或引用对不上的段落时不让换，换之前每一节的文字留在历史版本里）和「不再跟随英文译稿」。</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>让助手改英文</h2>
+        <p>有些改动不是一句一句的事，比如「这一段英文太长，整段紧凑些」。这交给助手写。点侧栏稿件题目右边、笔形旁边的星形，写作页换成助手写：中间是和助手的对话，右边是稿件；点稿件上方的「译稿」，右边一样排出中文和英文。</p>
+        <p>告诉助手改哪一段，最清楚的办法是把那一段引给它：在右边选中导言第一段的中文，旁边出现「引用到对话」「批注」「复制」「编辑这里」，点「引用到对话」。这一段就成了输入框上方的一条引文，开头两行，下面写着「选自稿件「导言」· 94 字」，右边的 × 是这次不带上它。光是选中不会带给助手，引了才算。再写一句要它做什么：「这一段对应的英文太长了，改得紧凑一些，意思和引用都不变，中文不要动」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-15-quote.jpg" width="1372" height="870" loading="lazy" alt="助手写：左边是对话，开场的四个建议下面，输入框上方一条引文：「单细胞转录组测序把植物研究的分辨率提高到了单个细胞，能够同时刻画常见和稀有的细胞类型与细胞状态[@Bawa2022]。由于植物细胞被细胞壁包裹，原生质体的制备…」，下面「选自稿件「导言」· 94 字」，右边 ×；输入框里写着「这一段对应的英文太长了，改得紧凑一些，意思和引用都不变，中文不要动」；右边稿件上方「译稿」亮着，中文和英文逐段交替。">
+          <figcaption><b>图 15</b>　选中一段、「引用到对话」，它就成了输入框上方的一条引文，助手知道你说的是哪一段。</figcaption>
+        </figure>
+
+        <p>回车。本例的助手是 Claude Sonnet 5.5，它读了译稿、改了译稿（对话里折成一行「读取译稿 · 改译稿 ›」），半分钟后说明改了什么：两句合成一句，去掉了 As a result 和 in recent years 这类衔接，引用留在原位，术语照术语表。右边翻到那一段：新写的字带底色，下面一张便签「助手改了这一段，原来是：」，列着原来的译文，去掉的字划着线，下面「撤销」「保留」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-16-assistant.jpg" width="1372" height="870" loading="lazy" alt="助手写：左边对话里，引文和问题在上，下面一行「读取译稿 · 改译稿 ›」，回答「我改了导言第 1 段的英文译文，中文主稿没动。」，改后的英文 Single-cell RNA sequencing (scRNA-seq) resolves plant tissues at single-cell level… more studies now use single-nucleus sequencing.，再列出合并句子、删掉的衔接、引用与术语三点；右边导言第一段英文的 resolves、tissues at、level、capturing、make、slow、induce、more、now、use 等字是浅绿色底，左边一条线；下面黄底便签「助手改了这一段，原来是：」，原来的译文里 has brought、research to、enabling us to characterize、plant cells are enclosed by、As a result、an increasing number of、in recent years 等划着红线，最下面「撤销」「保留」。">
+          <figcaption><b>图 16</b>　助手只改英文：新写的字带底色，下面的便签留着原来的译文，「撤销」就换回去。</figcaption>
+        </figure>
+
+        <p>中文稿一个字都没变：助手改英文时只动译稿，反过来让它改中文，它也不会去碰英文；要两边一起改，直接说「润色这一段，对应的英文也改」。助手写的译文和你亲手改的一样，以后不会被翻译模型覆盖，页边是一条强调色的线；按功能说明，看过之后停在上面点「标为已审校」，线变成绿色，下一次向助手提问时便签自己收起。它换掉的如果是你亲手改过的译文，原来那一版先搁置在「⋯」里，不会丢。</p>
+        <aside class="note warn"><b>注意</b>对照原文看一眼助手的改动。本例中文第一段第 7 节刚加了「近年来」，助手把 in recent years 当成多余的衔接去掉了，只剩一个 now；要保留，点「撤销」或者再跟它说一句。在文献库的提问里（不是助手写）让助手改译稿，它会先问你，同意了才写。</aside>
+      </section>
+
+      <section id="s10">
+        <h2><i>10</i>对照原文读一遍</h2>
+        <p>回到写作（侧栏稿件题目右边的笔形），从头读一遍英文。「⋯ › 只看译稿」把整篇只排英文，像读一篇英文论文；读到哪一句拿不准，指针在它上面停一下，这句上方就浮出它对应的中文原句，顺着往下读，卡片跟着走。两边句数不同、只能按位置估的，卡片上会说一句。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-17-peek.jpg" width="1372" height="870" loading="lazy" alt="只看译稿：导言只排英文，前三段左边各有一条线（助手写的、审校过的、你改过的）；第三段的第二句 Wang et al. reported that brassinosteroid inhibits cell division… based on a single-nucleus atlas of the maize ligule region (Wang et al., 2026). 是浅绿色底，它上方一张白色卡片写着中文「玉米叶舌区的单细胞核图谱显示，油菜素甾醇抑制近轴分裂区的细胞分裂，同时促进近轴表皮下层的细胞伸长 (Wang et al., 2026)。」。">
+          <figcaption><b>图 17</b>　只看译稿时，停在一句上，上方浮出它的原句。</figcaption>
+        </figure>
+
+        <p>想左右对照着读，就给它腾出宽度：按 <kbd>⌘</kbd> + <kbd>B</kbd> 收起侧边栏，点「译稿」右边画着左右两栏的图标。左边是「主稿 中文」，右边是「译稿 英文」，一段对一段，起头在同一高度，一起滚动；上面一排节名，点哪一节就换到哪一节。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-18-beside.jpg" width="1372" height="870" loading="lazy" alt="左右对照：侧边栏收起，稿件上方一排节名「摘要」「导言」「方法」，导言选中；左栏「主稿 中文」，右栏「译稿 英文」，每段中文和它的英文起头对齐；英文前三段左边有线，第二、三段右边有小三角；右侧面板仍是术语表。">
+          <figcaption><b>图 18</b>　左右对照：中文在左，英文在右，一段对一段。</figcaption>
+        </figure>
+      </section>
+
+      <section id="s11">
+        <h2><i>11</i>在中文稿里「译成英文」</h2>
+        <p>回到中文稿接着写的时候（再按 <kbd>⌘</kbd> + <kbd>B</kbd> 放出侧边栏，点「译稿」收起英文），也可以在主稿里选中一句，点浮动工具条里的「译成英文」。本例选的是导言最后一句「本研究构建了水稻叶枕从原基到成熟阶段的单细胞核转录组图谱，并借助跨物种的同源标记基因注释细胞类型。」稿件已经有英文译稿，结果就不会落在中文稿里：卡片上方写着「译成英文 ⌄ · 放进英文译稿」，下面三个版本，最下面一行说明「点一个版本放进英文译稿的这一句 · 主稿不动，在译稿里 ⌘Z 可撤销」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-19-into.jpg" width="1372" height="870" loading="lazy" alt="写作页：导言最后一句中文选中；右侧卡片「译成英文 ⌄ · 放进英文译稿 · claude/claude-sonnet-5-5」，原文「本研究构建了水稻叶枕从原基到成熟阶段的单细胞核转录组图谱，并借助跨物种的同源标记基因注释细胞类型。」，下面三个版本：贴近原文 In this study, we constructed a single-nucleus transcriptomic atlas of the rice lamina joint…；学术惯用 Here, we generated a single-nucleus transcriptomic atlas spanning rice lamina joint development…；更简洁 We built a single-nucleus transcriptome atlas of the rice lamina joint…；再下面一个提要求的框，最下面「点一个版本放进英文译稿的这一句 · 主稿不动，在译稿里 ⌘Z 可撤销」和「放弃」。">
+          <figcaption><b>图 19</b>　有了英文译稿，「译成英文」的结果放进译稿，中文稿一字不动。</figcaption>
+        </figure>
+
+        <p>点「学术惯用」那一版，窗口上方提示「已放进英文译稿 · 查看」：它替换了译稿里对应的那一句，算你改过的；中文稿一个字都没变，中文稿始终只写中文。点「查看」，译稿打开到这一段，放进去的那句选中着，下面一行成了「已选中片段 · 重译选中 · 换个说法 · 重译整段」，不满意可以接着改，<kbd>⌘</kbd> + <kbd>Z</kbd> 能撤回。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-20-look.jpg" width="1372" height="870" loading="lazy" alt="译稿：窗口上方提示「已放进英文译稿 查看」；导言最后一段在编辑，后一句 Here, we generated a single-nucleus transcriptomic atlas spanning rice lamina joint development, from primordium to maturity, and annotated cell types by leveraging orthologous marker genes from other species. 选中着，上面对应的中文后一句是绿色底；输入框下面一行「已选中片段 · 重译选中 · 换个说法 · 重译整段」，右边下一段、完成；栏头「已审校 3 / 5」。">
+          <figcaption><b>图 20</b>　「查看」打开译稿的那一段，放进去的那句选中着。</figcaption>
+        </figure>
+
+        <p>按功能说明，选的只是半句、或者两边句数对不上、说不准放哪时，它不硬放：直接打开译稿的那一段，最可能的位置先选中，几个版本列在下面，你点「采用」放进选中的地方。</p>
+      </section>
+
+      <section id="s12">
+        <h2><i>12</i>导出</h2>
+        <p>点译稿栏头的「导出译稿」，菜单里五项：「Word (.docx)：英文译稿」「Markdown (.md)：英文译稿」「复制英文译稿全文」，以及给合作者审阅用的「双语对照 Word (.docx)：原文 + 译稿」「双语对照 Markdown (.md)：原文 + 译稿」。按功能说明，还有未译、原文已改或引用对不上的段落时，导出前会先说有几段，可以回去核对，也可以「仍要导出」。</p>
+
+        <figure class="shot">
+          <img src="../img/t/translate-21-export.jpg" width="1372" height="870" loading="lazy" alt="左右对照的译稿，栏头「导出译稿」展开的菜单：Word (.docx)：英文译稿、Markdown (.md)：英文译稿、复制英文译稿全文，分隔线下面是双语对照 Word (.docx)：原文 + 译稿、双语对照 Markdown (.md)：原文 + 译稿。">
+          <figcaption><b>图 21</b>　导出英文稿，或者中英对照的审阅稿。</figcaption>
+        </figure>
+
+        <p>本例点了「复制英文译稿全文」：粘贴出来依次是题目 A Single-Nucleus Transcriptomic Atlas of Rice Lamina Joint Development、Abstract、Introduction、Methods 和文末的 References，正文里的引用写成读者读到的样子，如 (Bawa et al., 2022)，参考文献按稿件的引用样式排好。</p>
+        <aside class="note"><b>提示</b>助手、命令行 <code>wisp</code> 和 MCP 也读得到译稿：<code>read_translation</code> 读一节的原文和译文，<code>edit_translation</code>、<code>write_translation</code> 改译文，都不碰主稿。稿件移到别的文献库时，译稿不跟过去；导出的英文 Word 不带批注。</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>稿件上方「写作：中文 → 英文」设好主稿和译文的语言，「开启英文译稿」留一份跟着中文稿的英文稿。</li>
+          <li>「术语」页写下稿件的要求和术语表；加了或改了一条术语，用得上它的段落照它重译；模型建议的术语加入前要看一遍。要整份重来，用「⋯ › 全部重译」或「换个模型全部重译…」。</li>
+          <li>点一句就改一句：「重译本句」照原句重译，「换个说法」只换英文的写法，「重译整段」重译一段；改过或「标为已审校」的段落，模型不再覆盖。</li>
+          <li>拿不准的句子，在下面的提问框里讨论本句：它先回答你问的，要改时给出整句，点「采用」才换。</li>
+          <li>中文稿改了，没动过的段落自动重译，你改过的段落标出「原文改了」，由你选重译、只带改动或已核对。</li>
+          <li>整段的改动交给助手写：把那一段「引用到对话」，说清楚只改英文；它改完留一张便签，「撤销」就回去。</li>
+          <li>「只看译稿」时停在一句上看原句，宽一点的窗口左右对照；导出英文稿，或双语对照的审阅稿。</li>
+          <li>在写作页写稿本身，见<a href="write.html">写论文</a>；和导师来回改中文稿，见<a href="revise.html">和合作者改稿</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="coauthor.html"><small>上一篇 · 17</small><strong>和合作者合写一份稿件</strong></a>
+    <a class="next" href="follow.html"><small>下一篇 · 19</small><strong>跟进新文献</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月 29 日在 macOS 上用 v0.24.0 的一次实际操作，文献库是演示库「植物单细胞转录组」，稿件是为这篇教程写的一份演示稿件，里面的数字不是真实的实验结果。翻译、逐句修改、讨论本句和「只带改动」用的是 GPT-6 Luna，建议术语、助手写和「译成英文」用的是 Claude Sonnet 5.5，都经本机的网关调用。导出只试了「复制英文译稿全文」，没有打开导出的 Word 文件；便签的「撤销」「保留」、只选半句时「译成英文」怎样放，照的是功能说明，这次没有点。模型每次的回答不一样，你照做时措辞会有出入，步骤是一样的。</p>
+      <p><b>助手可能出错</b>　译文、建议的术语、讨论里的说法和检查的提醒都要你确认；投稿前请通读英文稿，关键的数字和结论对照原文。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
