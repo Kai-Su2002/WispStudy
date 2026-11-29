@@ -42,7 +42,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 30] = ["compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const WRITING: [&str; 32] = ["export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -51,7 +51,7 @@ const WRITING: [&str; 30] = ["compress_pdf", "ocr_pdf", "create_library", "impor
 /// where the person has handed the pen over; there only a section that would
 /// lose most of its words is asked about (`compose::Replacing::drops`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 23] = ["compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 25] = ["export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -581,6 +581,24 @@ pub fn catalog() -> Vec<ToolDef> {
         ),
         scoped("list_manuscripts", "稿件列表", "列出用户在写作页的稿件：题目、语言、各节的名称、属于论文的哪一部分和字数。只读。", json!({}), &[]),
         scoped(
+            "export_manuscript_package",
+            "导出稿件往返包",
+            "把一份稿件导出为稿件往返包（.wispms），发给合写的人：稿件现在的样子、批注、它引用的文献（书目信息和引用键，pdfs 为 true 时连同全文 PDF）、成员和全部改动记录。对方用自己的 Wisp Study 收回（take_manuscript_package）后接着写，再导出发回来。不覆盖已有文件；导出后这份稿件已有的改动记录不再合并。",
+            json!({
+                "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
+                "path": {"type": "string", "description": "要写出的 .wispms 文件路径；已有文件不会覆盖。"},
+                "pdfs": {"type": "boolean", "description": "是否带上所引文献的全文 PDF，默认 false。"},
+            }),
+            &["path"],
+        ),
+        scoped(
+            "take_manuscript_package",
+            "收回稿件往返包",
+            "收回别人发来的稿件往返包（.wispms）。这里没有这份稿件时照原样建成一份新稿件，引用的文献并入文献库（已有的按 DOI、PMID、题目或文件合并）；已有这份稿件时，对方新做的改动变成署了对方名字的修改建议，出现在稿件的批注里，由用户逐条采纳或不采纳，两边都改过的一段两份文字都留着。不会自动改动用户写的文字。返回新记录数、建议数（both 是两边都改过的段落数）和直接并入的内容数。",
+            json!({ "path": {"type": "string", "description": "收到的 .wispms 文件路径。"} }),
+            &["path"],
+        ),
+        scoped(
             "manuscript_contributions",
             "署名与贡献",
             "一份稿件的署名，按改动记录统计：每位成员（以及应其请求写作的助手）在现稿里最后写成的文字占多少、起草和改过别人的多少段、写了多少条批注，和据此写成的作者贡献声明（CRediT）与 AI 使用声明。只读。",
@@ -699,9 +717,10 @@ pub fn library_catalog() -> Vec<ToolDef> {
     tools
 }
 
-/// The tools for `wisp` and MCP whose work the window does in a dialog of its own (署名与贡献): its assistant is not
-/// given them, so its tool table stays as it was.
-pub const WINDOW_HAS: [&str; 1] = ["manuscript_contributions"];
+/// The tools for `wisp` and MCP whose work the window does in a dialog or a menu of its own (署名与贡献, 稿件往返包:
+/// what is sent to a co-author leaves the machine, which is the person's to do): its assistant is not given them,
+/// so its tool table stays as it was.
+pub const WINDOW_HAS: [&str; 3] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
@@ -1111,6 +1130,8 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_manuscripts" => list_manuscripts(store),
         "read_manuscript" => read_manuscript(store, args),
         "manuscript_contributions" => manuscript_contributions(store, args),
+        "export_manuscript_package" => export_manuscript_package(store, args),
+        "take_manuscript_package" => take_manuscript_package(store, args),
         "comment_manuscript" => comment_manuscript(store, args),
         "edit_section" => crate::compose::edit(store, args),
         "write_section" => crate::compose::write(store, args),
@@ -2294,6 +2315,21 @@ fn comment_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
         "section": {"id": section.id, "name": section.name},
         "next": "批注已留在稿件上，用户在窗口里逐条采纳或忽略；导出 Word 时写成 Word 的批注。不要把同样的意见再贴进对话。",
     }))
+}
+
+fn export_manuscript_package(store: &mut Store, args: &Value) -> Result<Value> {
+    let path = std::path::PathBuf::from(text(args, "path")?);
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::roundtrip::EXTENSION)) { bail!("请选择 .{} 文件路径。", crate::roundtrip::EXTENSION) }
+    let manuscripts = store.manuscripts()?;
+    let manuscript = named_manuscript(&manuscripts, args)?;
+    let manifest = store.export_manuscript_package(&manuscript.id, &path, args["pdfs"].as_bool().unwrap_or(false))?;
+    Ok(json!({"path": path, "manuscript": manifest.manuscript, "title": manifest.title, "papers": manifest.papers, "files": manifest.files, "changes": manifest.changes, "bytes": std::fs::metadata(&path).map_or(0, |m| m.len())}))
+}
+
+fn take_manuscript_package(store: &mut Store, args: &Value) -> Result<Value> {
+    let path = std::path::PathBuf::from(text(args, "path")?);
+    if !path.is_file() { bail!("找不到文件：{}", path.display()) }
+    Ok(serde_json::to_value(store.take_manuscript_package(&path)?)?)
 }
 
 fn manuscript_contributions(store: &mut Store, args: &Value) -> Result<Value> {

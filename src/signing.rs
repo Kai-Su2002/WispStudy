@@ -86,7 +86,7 @@ impl Workspace {
             .filter(|(_, (_, member, _, _))| !member.is_empty())
             .filter_map(|(n, (range, member, agent, writer))| {
                 let (top, bottom) = (editor.top_of(range.start)?, editor.top_of(range.end)?);
-                let color = signing.members.iter().find(|m| m.id == member).map(|m| m.color.clone()).unwrap_or_else(|| if member == self.settings.member { self.settings.member_color.clone() } else { changes::color_for(&member).to_string() });
+                let color = self.member_color(&member);
                 let said = self.signed_said(&member, &agent, &writer);
                 Some(
                     div()
@@ -103,6 +103,12 @@ impl Workspace {
                 )
             })
             .collect()
+    }
+
+    /// The colour a member is marked in: the one the library knows them by, else this person's own, else one by their id.
+    pub(crate) fn member_color(&self, member: &str) -> String {
+        let known = self.lib.as_ref().and_then(|lib| lib.writing.signing.members.iter().find(|m| m.id == member).map(|m| m.color.clone()));
+        known.filter(|color| !color.is_empty()).unwrap_or_else(|| if member == self.settings.member { self.settings.member_color.clone() } else { changes::color_for(member).to_string() })
     }
 
     /// A member's name as the library knows it, else the name set here for this person.

@@ -2508,5 +2508,20 @@
   "按改动记录统计：一段文字算在最后写它的人名下。构思、方法、经费等记录看不出的角色，请自己补上。": "Counted from the change records: a paragraph counts for whoever last wrote it. Roles the records cannot see (the idea, the methods, the funding) are yours to add.",
   "这份稿件还没有署名的改动。": "No signed changes in this manuscript yet.",
   "作者贡献声明（CRediT）": "Author contributions (CRediT)",
-  "AI 使用声明": "Statement on the use of AI"
+  "AI 使用声明": "Statement on the use of AI",
+  "收回稿件往返包…": "Take back a manuscript package…",
+  "稿件往返包（发给合写的人）…": "Manuscript package (for a co-author)…",
+  "稿件往返包，带所引文献的 PDF…": "Manuscript package, with the cited PDFs…",
+  "收回": "Take in",
+  "对方": "the other",
+  "改了这一段": "Changed this paragraph",
+  "你们都改了这一段：你的还在稿件里，采纳就换成对方的": "You both changed this paragraph: yours is still in the manuscript; Apply puts theirs in its place",
+  "加了文字": "Added text",
+  "删了这一段": "Removed this paragraph",
+  "删了这一段，但你后来改过它：它还留着，要删请自己删": "Removed this paragraph, which you changed since: it stays; remove it yourself if you agree",
+  "加了这一节": "Added this section",
+  "删了这一节：它还留着，要删请在大纲里删": "Removed this section: it stays; remove it in the outline if you agree",
+  "调整了大纲，你也调整过，留着你的": "Rearranged the outline; you did too, so yours stays",
+  "导出稿件往返包": "Export manuscript package",
+  "收回稿件往返包": "Take back manuscript package"
 }

@@ -706,6 +706,10 @@ pub enum Cmd {
     WriteHistory,
     /// 署名与贡献: who wrote what of the manuscript, and the statements written from it (`signing.rs`).
     Credits,
+    /// 稿件往返包 (`roundtrip.rs`): the manuscript on show written out for a co-author, with the cited PDFs or without;
+    /// a package of theirs taken back.
+    PackageOut(bool),
+    PackageIn,
     /// The colour this person's part of a manuscript is marked in, by a key of `libraries::COLORS`.
     MemberColor(String),
     HistoryPick(usize),
@@ -2134,6 +2138,8 @@ impl Workspace {
                 self.run(Cmd::CloseModal, window, cx);
             }
             Cmd::Credits => self.open_credits(cx),
+            Cmd::PackageOut(pdfs) => self.package_out(pdfs, cx),
+            Cmd::PackageIn => self.package_in(cx),
             Cmd::MemberColor(color) => {
                 self.settings.member_color = color;
                 self.save_settings(cx);

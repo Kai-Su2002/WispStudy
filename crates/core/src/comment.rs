@@ -49,6 +49,9 @@ CREATE INDEX IF NOT EXISTS idx_manuscript_comments ON manuscript_comments(manusc
 pub const FILE: &str = "file";
 pub const PERSON: &str = "person";
 pub const ASSISTANT: &str = "assistant";
+/// Another member's change, come back in a 稿件往返包, waiting as a proposal (`roundtrip`): `Comment::member` is
+/// theirs, `Comment::proposal` what kind of change it is.
+pub const MEMBER: &str = "member";
 
 /// Where a comment stands.
 pub const OPEN: &str = "open";
@@ -80,6 +83,13 @@ pub struct Comment {
     /// `OPEN`, `APPLIED` or `DONE`.
     pub state: String,
     pub created_at: String,
+    /// The member whose change it is (`MEMBER`), else empty.
+    pub member: String,
+    /// What kind of change of theirs it stands for (`roundtrip::EDIT`, …); empty for any other comment.
+    pub proposal: String,
+    /// The blocks of theirs it brings, by their words: `[[words, block id], …]` as JSON, so taken they keep the
+    /// ids they have in the other's copy.
+    pub blocks: String,
 }
 
 impl Comment {
@@ -218,16 +228,16 @@ pub fn remarks_in(list: &[Value], text: &str) -> (Vec<Remark>, Vec<String>) {
     (remarks, lost)
 }
 
-const COLUMNS: &str = "id, manuscript_id, section_id, quote, body, author, origin, suggestion, replaced, state, created_at";
+const COLUMNS: &str = "id, manuscript_id, section_id, quote, body, author, origin, suggestion, replaced, state, created_at, member, proposal, blocks";
 
 fn read_comment(r: &rusqlite::Row) -> rusqlite::Result<Comment> {
-    Ok(Comment { id: r.get(0)?, manuscript_id: r.get(1)?, section_id: r.get(2)?, quote: r.get(3)?, body: r.get(4)?, author: r.get(5)?, origin: r.get(6)?, suggestion: r.get(7)?, replaced: r.get(8)?, state: r.get(9)?, created_at: r.get(10)? })
+    Ok(Comment { id: r.get(0)?, manuscript_id: r.get(1)?, section_id: r.get(2)?, quote: r.get(3)?, body: r.get(4)?, author: r.get(5)?, origin: r.get(6)?, suggestion: r.get(7)?, replaced: r.get(8)?, state: r.get(9)?, created_at: r.get(10)?, member: r.get(11)?, proposal: r.get(12)?, blocks: r.get(13)? })
 }
 
 pub(crate) fn insert_comment(db: &rusqlite::Connection, comment: &Comment) -> rusqlite::Result<()> {
     db.execute(
-        &format!("INSERT INTO manuscript_comments({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
-        params![comment.id, comment.manuscript_id, comment.section_id, comment.quote, comment.body, comment.author, comment.origin, comment.suggestion, comment.replaced, comment.state, comment.created_at],
+        &format!("INSERT INTO manuscript_comments({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
+        params![comment.id, comment.manuscript_id, comment.section_id, comment.quote, comment.body, comment.author, comment.origin, comment.suggestion, comment.replaced, comment.state, comment.created_at, comment.member, comment.proposal, comment.blocks],
     )?;
     Ok(())
 }

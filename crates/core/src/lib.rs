@@ -28,6 +28,7 @@
 //! - `versions` 换个说法 and 译成…: three versions of the words in one answer, read back whatever shape the model gives them
 //! - `changes`  署名: members, devices and the change record of every write to what is shared, each block signed
 //! - `comment`  批注: remarks on words of a manuscript, the person's, the assistant's and those a Word file came with
+//! - `roundtrip` 稿件往返包: one manuscript with what it cites and its change records, sent out and taken back as signed proposals
 //! - `revise`   an assistant's changes to a section of a manuscript: where each goes, and the words to light up
 //! - `markdown` the Markdown of an answer → blocks to draw
 //! - `preview`  a manuscript's 预览 tied to its text: words selected there found where they are written, a comment's words where they are drawn
@@ -111,6 +112,7 @@ pub mod restyle;
 pub mod retrieval;
 pub mod review;
 pub mod revise;
+pub mod roundtrip;
 pub mod screening;
 pub mod screening_record;
 pub mod playback;

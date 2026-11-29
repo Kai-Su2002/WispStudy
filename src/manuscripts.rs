@@ -783,6 +783,8 @@ impl Workspace {
                 // Beside a draft's conversation an empty manuscript would not be shown: there a manuscript is handed in or saved from an answer.
                 if !self.in_draft() { items.push(item(t("新建稿件").into(), false, Cmd::NewManuscript)) }
                 items.push(item(t("导入 Word / Markdown 文件…").into(), false, Cmd::Comment(crate::comments::Do::Import)));
+                // A co-author's package: a manuscript new here, or their changes to one held.
+                items.push(item(t("收回稿件往返包…").into(), false, Cmd::PackageIn));
                 // What the assistant wrote as a review can be gone on with here.
                 for (conversation, title, sections) in self.reviews_written().into_iter().take(5) {
                     let short: String = title.chars().take(24).collect();
@@ -832,6 +834,10 @@ impl Workspace {
                     items.push(item(if writing.comments.list.is_empty() { "Word（.docx）".into() } else { t("Word（.docx），带批注").into() }, false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
                 }
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
+                // For a co-author with Wisp Study: the manuscript, what it cites and whose each change is.
+                breaks.push(items.len());
+                items.push(item(t("稿件往返包（发给合写的人）…").into(), false, Cmd::PackageOut(false)));
+                items.push(item(t("稿件往返包，带所引文献的 PDF…").into(), false, Cmd::PackageOut(true)));
                 // The version read beside it, in its language.
                 let version = self.translate_export_items();
                 if !version.is_empty() {
