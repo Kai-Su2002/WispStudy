@@ -128,7 +128,7 @@ impl Workspace {
         let mut status = if pending == 0 { t("没有待判断的文献。").to_string() } else { tf!("待判断 {pending} 篇，其中 {suggested} 篇已有按当前目标的建议。", "{pending} pending papers, {suggested} with suggestions under the current criteria.") };
         // What a search brought in waits here, outside the list, until it is decided.
         let inbox = lib.inbox.len();
-        if inbox > 0 { status.push_str(&tf!("检索带来的 {inbox} 篇在这里等你判断，判断之后才进入文献列表。", " {inbox} papers from searches wait here and join the list once decided.")) }
+        if inbox > 0 { status.push_str(&tf!("新来的 {inbox} 篇（检索或共享带来的）在这里等你判断，判断之后才进入文献列表。", " {inbox} new papers (from searches or sharing) wait here and join the list once decided.")) }
         if stale > 0 { status.push_str(&tf!("{stale} 篇的建议是按旧目标给出的。", "{stale} suggestions were made under previous criteria.")) }
         if differs > 0 { status.push_str(&tf!("已判断的文献里，{differs} 篇按当前目标看与你的判断不同，可以和建议一起确认。", "The assistant disagrees with your decisions on {differs} papers under the current criteria; they can be confirmed with the suggestions.")) }
         let start = match (waiting, stale) {

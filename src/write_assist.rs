@@ -333,7 +333,7 @@ impl Workspace {
         }
         let sentences = writing.search.candidates.as_ref().and_then(|found| found.as_ref().ok()).and_then(|found| found["sentences"].as_array()).cloned().unwrap_or_default();
         // A paper the rewrite draws on is cited by its key, as everywhere in the manuscript.
-        let index = wisp_core::cite::Index::new(&lib.papers, lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept);
+        let index = wisp_core::cite::Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept);
         let examples: Vec<ai::Example> = sentences
             .iter()
             .map(|sentence| {

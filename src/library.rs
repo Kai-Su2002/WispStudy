@@ -1099,7 +1099,7 @@ impl Workspace {
         let body = if shown == 0 {
             if lib.papers.is_empty() && !lib.inbox.is_empty() {
                 // Only what searches brought in, all of it waiting: the list fills as it is decided.
-                ui::empty_state("list-todo", t("文献都还在筛选里"), &tf!("检索带来的 {} 篇在「筛选」里等你判断，判断为已纳入、相关或证据不足的会出现在这里。", "The {} papers from searches wait in Screening; those you include, mark related or uncertain appear here.", lib.inbox.len()))
+                ui::empty_state("list-todo", t("文献都还在筛选里"), &tf!("新来的 {} 篇在「筛选」里等你判断，判断为已纳入、相关或证据不足的会出现在这里。", "{} new papers wait in Screening; those you include, mark related or uncertain appear here.", lib.inbox.len()))
                     .child(ui::primary_button("empty-titles", t("过标题")).on_click(self.on(Cmd::ScreenMode(crate::app::ScreenMode::Titles), cx)))
                     .into_any_element()
             } else if lib.papers.is_empty() {

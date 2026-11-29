@@ -117,7 +117,7 @@ fn keep(store: &mut Store, manuscript: &Manuscript, section: &Section, body: &st
 pub fn edit(store: &mut Store, args: &Value) -> Result<Value> {
     let (manuscript, section) = section_named(store, args)?;
     let Some(edits) = args["edits"].as_array().filter(|edits| !edits.is_empty()) else { bail!("用 edits 给出要改的地方，每项是 old 和 new。要写出一节的全文，用 write_section。") };
-    let (papers, trash, kept) = (store.list_papers()?, store.list_trash()?, store.cite_keys()?);
+    let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let mut body = section.body.clone();
     let (mut changed, mut missed, mut near) = (0, vec![], None);
@@ -148,7 +148,7 @@ pub fn edit(store: &mut Store, args: &Value) -> Result<Value> {
 pub fn write(store: &mut Store, args: &Value) -> Result<Value> {
     let (manuscript, section) = section_named(store, args)?;
     let Some(text) = args["text"].as_str() else { bail!("用 text 给出这一节完整的新正文。只改其中几处，用 edit_section。") };
-    let (papers, trash, kept) = (store.list_papers()?, store.list_trash()?, store.cite_keys()?);
+    let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let text = keyed(text.trim(), &index);
     let held = section.body.trim();
@@ -212,7 +212,7 @@ pub struct Proposed {
 /// that gives no words: that one is refused by itself.
 pub fn proposed(store: &Store, args: &Value, sources: &[Source]) -> Option<Proposed> {
     let (_, section) = section_named(store, args).ok()?;
-    let (papers, trash, kept) = (store.list_papers().ok()?, store.list_trash().ok()?, store.cite_keys().ok()?);
+    let (papers, trash, kept) = (store.papers_with_inbox().ok()?, store.list_trash().ok()?, store.cite_keys().ok()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let mut args = args.clone();
     label_citations(&mut args, sources, &index);
@@ -442,7 +442,7 @@ pub fn call_with(store: &mut Store, info: &crate::libraries::LibraryInfo, name: 
     // As the schema reads them first: a list a model wrote as a string is a list before its citations are looked at.
     let mut args = crate::tools::fitted(name, args)?;
     let pieces = {
-        let read = |store: &Store| -> Result<_> { Ok((store.list_papers()?, store.list_trash()?, store.cite_keys()?)) };
+        let read = |store: &Store| -> Result<_> { Ok((store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?)) };
         let (papers, trash, kept) = read(store).map_err(|e| format!("{e:#}"))?;
         label_citations(&mut args, sources, &Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept))
     };
@@ -501,7 +501,7 @@ pub fn keep_quoted(store: &mut Store, manuscript_id: &str, section_id: &str, bod
         quoted.extend(piece.quoted.iter().filter(|one| one.at >= lead).map(|one| Quoted { at: at + one.at - lead, ..one.clone() }));
     }
     if quoted.is_empty() { return Ok((0, vec![])) }
-    let (papers, trash, kept) = (store.list_papers()?, store.list_trash()?, store.cite_keys()?);
+    let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     let (mut new, mut unfound) = (vec![], vec![]);
     for (paper_id, claim, mut candidate) in passage::quoted(body, &cite::find(body, &index), &quoted) {
@@ -531,7 +531,7 @@ pub fn copied(store: &Store, body: &str, pieces: &[Piece]) -> Result<Vec<(String
     // Where each piece stands in the section, without the space around it.
     let written: Vec<Range<usize>> = pieces.iter().map(|piece| piece.text.trim()).filter(|text| !text.is_empty()).filter_map(|text| body.find(text).map(|at| at..at + text.len())).collect();
     if written.is_empty() { return Ok(vec![]) }
-    let (papers, trash, kept) = (store.list_papers()?, store.list_trash()?, store.cite_keys()?);
+    let (papers, trash, kept) = (store.papers_with_inbox()?, store.list_trash()?, store.cite_keys()?);
     let index = Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
     // What each paper cited says, read once.
     let mut said: std::collections::BTreeMap<String, Vec<(String, f32)>> = Default::default();

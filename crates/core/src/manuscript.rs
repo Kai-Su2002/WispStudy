@@ -1506,7 +1506,7 @@ impl Store {
         }).collect();
         let pictures = |address: &str| held.get(address).cloned().flatten();
         let left_out: Vec<String> = pictures_used(manuscript).into_iter().filter(|address| pictures(address).is_none()).collect();
-        let (papers, trash, kept) = (self.list_papers()?, self.list_trash()?, self.cite_keys()?);
+        let (papers, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
         let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
         let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
         let format = cite::Formatter::new(&bodies, &index, &style, &manuscript.language);

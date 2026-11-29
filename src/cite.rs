@@ -153,8 +153,9 @@ impl Citing {
 }
 
 /// Every paper of the open library, the trash's included, with its key.
+/// The papers a citation may name: the list's, those waiting in the inbox (a shared manuscript may cite one), and the trash's.
 pub(crate) fn index(lib: &Library) -> Index<'_> {
-    Index::new(&lib.papers, lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept)
+    Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept)
 }
 
 /// How the citations of the part being written read in the style kept under `key`; a style that cannot be read is author and year.

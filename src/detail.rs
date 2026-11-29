@@ -552,7 +552,7 @@ impl Workspace {
                     .child(ui::ghost_button("detail-star", Some("star"), Some(if p.starred { t("已收藏").into() } else { t("收藏").into() })).when(p.starred, |d| d.text_color(Theme::star())).on_click(self.on(Cmd::ToggleStar(id.clone()), cx))),
             )
             // A paper of the inbox is not on the list: said under its decision, which is what takes it there.
-            .when(lib.in_inbox(&id), |d| d.child(div().mt(px(-10.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("检索带来的，还在筛选里等你判断：判断之后才进入文献列表。"))))
+            .when(lib.in_inbox(&id), |d| d.child(div().mt(px(-10.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("还在筛选里等你判断：判断之后才进入文献列表。"))))
             .child(
                 div()
                     .flex()

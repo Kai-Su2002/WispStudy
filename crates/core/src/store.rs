@@ -147,8 +147,8 @@ CREATE TABLE IF NOT EXISTS batch_papers (
 );
 -- A paper leaving looks here for its rows: without it, each looked through every batch's papers.
 CREATE INDEX IF NOT EXISTS idx_batch_papers_paper ON batch_papers(paper_id);
--- A paper a search brought in, kept outside the list until the person decides it (`INBOX`): while it waits it is
--- 筛选's alone. Made beside the library's tables, no version bump: an older build lists these papers as before.
+-- A paper a search (or another member of a shared library) brought in, kept outside the list until the person
+-- decides it (`INBOX`): while it waits it is 筛选's alone. Made beside the library's tables, no version bump: an older build lists these papers as before.
 CREATE TABLE IF NOT EXISTS inbox_papers (
     paper_id TEXT PRIMARY KEY NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
     batch_id TEXT NOT NULL DEFAULT '',
@@ -708,7 +708,14 @@ impl Store {
         self.read_papers(&format!("WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND NOT {INBOX} ORDER BY first_seen_at DESC, id"))
     }
 
-    /// The papers searches brought in that wait for a decision outside the list (`INBOX`), newest first.
+    /// Every paper outside the trash, the inbox's too, newest first: what a citation may name. A paper cited in a
+    /// shared manuscript may wait in this person's inbox, or a decision on a cited paper be taken back to waiting.
+    pub fn papers_with_inbox(&self) -> Result<Vec<Paper>> {
+        self.read_papers("WHERE id NOT IN (SELECT paper_id FROM trashed_papers) ORDER BY first_seen_at DESC, id")
+    }
+
+    /// The papers that wait for a decision outside the list (`INBOX`), newest first: brought in by a search, or by
+    /// another member of a shared library (`share.rs`).
     pub fn inbox(&self) -> Result<Vec<Paper>> {
         self.read_papers(&format!("WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND {INBOX} ORDER BY first_seen_at DESC, id"))
     }
