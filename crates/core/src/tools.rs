@@ -292,6 +292,34 @@ pub fn catalog() -> Vec<ToolDef> {
             &[],
         ),
         scoped(
+            "search_text_file",
+            "检索文本文件",
+            "在本地文本文件（例如用户粘贴的长文本转换成的本地文件，或 .txt、.md、.log、.json 等纯文本文件）中按关键词或正则表达式检索（类似 grep），返回总行数、命中数、命中行号和带前后上下文行的片段（相邻命中的上下文会自动合并，标有 * 的是命中行）。很长的文本优先用它定位相关位置，避免把整份文件读进上下文。默认不区分大小写、按字面文字匹配；regex 为 true 时按正则表达式匹配。只读，不改文件。",
+            json!({
+                "path": {"type": "string", "description": "本地文本文件的路径（绝对路径，或文献库内的相对路径如 pasted/...）。"},
+                "query": {"type": "string", "description": "要检索的关键词或正则表达式。"},
+                "regex": {"type": "boolean", "description": "为 true 时把 query 当作正则表达式；默认 false（按普通字面文字匹配）。"},
+                "caseSensitive": {"type": "boolean", "description": "是否区分大小写，默认 false。"},
+                "context": {"type": "integer", "description": "每处命中前后各附带多少行上下文，默认 2，最大 10。"},
+                "limit": {"type": "integer", "description": "最多返回多少处命中，默认 30，最大 100。"},
+                "from": {"type": "integer", "description": "从第几行开始检索（从 1 起），默认 1；用于翻看后面的命中。"},
+            }),
+            &["path", "query"],
+        ),
+        scoped(
+            "read_text_file",
+            "读取文本文件",
+            "按行分段读取本地文本文件（例如用户粘贴的长文本转换成的本地文件，或 .txt、.md、.log、.json 等纯文本文件），返回文件总行数、总字符数和这一段带行号的文字。文件很长时先用 search_text_file（grep）定位行号，再只读需要的区间；需要连续阅读时按 from 和 lines 逐段翻阅。单行特别长时（例如压缩成一行的 JSON）用 charOffset 和 maxChars 按字符切片读取。只读，不改文件。",
+            json!({
+                "path": {"type": "string", "description": "本地文本文件的路径（绝对路径，或文献库内的相对路径如 pasted/...）。"},
+                "from": {"type": "integer", "description": "从第几行开始读（从 1 起），默认 1。"},
+                "lines": {"type": "integer", "description": "最多读多少行，默认 100，最大 500。"},
+                "charOffset": {"type": "integer", "description": "单行特别长时，从该行第几个字符起读（从 0 起），默认 0。"},
+                "maxChars": {"type": "integer", "description": "本次最多返回多少字符，默认 12000，范围 200–30000。"},
+            }),
+            &["path"],
+        ),
+        scoped(
             "find_citations",
             "查找可引用的文献",
             "为一段文字逐句找出文献库中可能支持它的文献：每句话按文献的题目、摘要、笔记和全文里的句子检索，返回候选文献和它自己最贴近的一句原文（in 是这句所在的部分，全文里的附页码）。只是按词语找出的候选，是否真的支持这句话需要读原文判断。文字和文献不是同一种语言时（返回的 language 是文献的语言），用 queries 给每句配上那种语言的检索词，否则找不到。一句话该引什么看它在做什么，用 intents 说明：转述前人发现、与前人比较或说到方法的句子，优先给出文献自己（导言以外）的原句；讲背景的句子把综述（review 为 true）排在前面；作者自己的话不查。原句里按作者和年份点了名的文献列在 names 里，带 paperId 的是文献库里有的：原句只是在转述时，出处是它们，不是这篇。",
@@ -835,8 +863,13 @@ pub fn describe_call(name: &str, args: &Value) -> String {
     for (key, value) in args.as_object().into_iter().flatten().filter(|(key, _)| key.as_str() != "library") {
         match (key.as_str(), value) {
             ("page", Value::Number(n)) => numbers.push((key, format!("第 {n} 页起"))),
-            ("from", Value::Number(n)) if name == "read_table" => numbers.push((key, format!("第 {n} 行起"))),
+            ("from", Value::Number(n)) if matches!(name, "read_table" | "read_text_file" | "search_text_file") => numbers.push((key, format!("第 {n} 行起"))),
             ("rows", Value::Number(n)) if name == "read_table" => numbers.push((key, format!("最多 {n} 行"))),
+            ("lines", Value::Number(n)) if name == "read_text_file" => numbers.push((key, format!("最多 {n} 行"))),
+            ("path", Value::String(text)) if matches!(name, "read_text_file" | "search_text_file") && !text.trim().is_empty() => {
+                let short = Path::new(text.trim()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| text.trim().to_string());
+                words.push((key, short));
+            }
             // The words written are for the manuscript, not for the line that says a section is being written.
             ("text", Value::String(text)) if MANUSCRIPT.contains(&name) => numbers.push((key, format!("全文 {}", crate::manuscript::length_said(text)))),
             (_, Value::String(text)) if !text.trim().is_empty() => words.push((key, text.split_whitespace().collect::<Vec<_>>().join(" "))),
@@ -909,6 +942,16 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
                     Some(matches) => format!("找到 {matches} 行"),
                     None => format!("读了 {} 行，共 {total} 行", rows.len()),
                 }
+            } else if let (Some(_), Some(matches), Some(shown)) = (value["hunks"].as_array(), value["matches"].as_u64(), value["shown"].as_u64()) {
+                if matches == 0 {
+                    "没有找到匹配的行".into()
+                } else if matches > shown {
+                    format!("找到 {matches} 处，显示了 {shown} 处")
+                } else {
+                    format!("找到 {matches} 处")
+                }
+            } else if let (Some(read), Some(total)) = (value["linesRead"].as_u64(), value["totalLines"].as_u64()) {
+                format!("读了 {read} 行，共 {total} 行")
             } else if let Some(sentences) = value["sentences"].as_array() {
                 format!("{} 句", sentences.len())
             } else {
@@ -1173,6 +1216,24 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "search_fulltext" => search_fulltext(store, args),
         "read_fulltext" => read_fulltext(store, args),
         "read_table" => local::read_table(store, args),
+        "search_text_file" => crate::pasted::search_file(
+            &info.dir,
+            text(args, "path")?,
+            text(args, "query")?,
+            args["regex"].as_bool().unwrap_or(false),
+            args["caseSensitive"].as_bool().unwrap_or(false),
+            number(args, "context", 2, 10)?,
+            number(args, "limit", 30, 100)?,
+            number(args, "from", 1, usize::MAX)?,
+        ),
+        "read_text_file" => crate::pasted::read_file(
+            &info.dir,
+            text(args, "path")?,
+            number(args, "from", 1, usize::MAX)?,
+            number(args, "lines", 100, 500)?,
+            number(args, "charOffset", 0, usize::MAX)?,
+            number(args, "maxChars", 12_000, 30_000)?,
+        ),
         _ => Err(anyhow!("没有这个工具：{name}")),
     }
 }
@@ -4023,6 +4084,24 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_dir(root.join("styles/removed")).unwrap().count(), 1);
         assert!(call(&root, "save_cite_style", &json!({"name": "../x", "csl": mine})).unwrap_err().contains("文件名"));
         assert!(catalog().iter().any(|tool| tool.name == "save_cite_style" && tool.writes && !tool.confirm));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn pasted_text_files_are_searched_and_read_through_tools() {
+        let (root, _) = sample();
+        let dir = crate::libraries::list(&root)[0].dir.clone();
+        let body = (1..=60).map(|n| if n == 30 { "line 30: KEYWORD_ALPHA found here".to_string() } else { format!("line {n}: filler text") }).collect::<Vec<_>>().join("\n");
+        let saved = crate::pasted::save(&dir, &body).unwrap();
+        let found = call(&root, "search_text_file", &json!({"path": saved.relative, "query": "keyword_alpha", "context": 1})).unwrap();
+        assert_eq!((found["matches"].as_u64(), found["hunks"][0]["matchedLines"][0].as_u64()), (Some(1), Some(30)));
+        assert_eq!(describe_result(&Ok(found)), "找到 1 处");
+        let read = call(&root, "read_text_file", &json!({"path": saved.path, "from": 29, "lines": 3})).unwrap();
+        assert_eq!((read["linesRead"].as_u64(), read["totalLines"].as_u64(), read["next"].as_u64()), (Some(3), Some(60), Some(32)));
+        assert_eq!(describe_result(&Ok(read)), "读了 3 行，共 60 行");
+        assert!(describe_call("search_text_file", &json!({"path": saved.path, "query": "alpha", "from": 10})).contains("第 10 行起"));
+        assert!(catalog().iter().any(|tool| tool.name == "search_text_file" && !tool.writes && !tool.confirm));
+        assert!(catalog().iter().any(|tool| tool.name == "read_text_file" && !tool.writes && !tool.confirm));
         std::fs::remove_dir_all(root).ok();
     }
 }

@@ -1301,6 +1301,158 @@ impl Workspace {
                     // The things named with @ read as their short names, in the accent; 复制 copies the question so.
                     let (shown, marks) = self.mention_shown(talk, text);
                     let text = &shown;
+                    let lib_dir = self.lib.as_ref().map(|lib| lib.info.dir.clone());
+                    let reveal_tip = if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") };
+                    let mut file_chips: Vec<AnyElement> = vec![];
+                    let mut expanded_files: Vec<AnyElement> = vec![];
+                    for (f_idx, file) in files.iter().enumerate() {
+                        if wisp_core::pasted::is_pasted_file(file) {
+                            let cached = chat.pasted_cache.get(file);
+                            let open = chat.pasted_open.contains(&(i, f_idx));
+                            let abs = lib_dir.as_deref().map(|dir| wisp_core::pasted::resolve(dir, file));
+                            let file_name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.clone());
+                            let chip_label = match cached {
+                                Some(c) if !c.missing => tf!("粘贴文本 · {} 字 · {} 行", "Pasted text · {} chars · {} lines", c.chars, c.lines),
+                                _ => ui::one_line(&file_name),
+                            };
+                            let tip = match abs.as_ref() {
+                                Some(path) => tf!("点击查看或收起全文 · {}", "Click to show or hide full text · {}", path.display()),
+                                None => t("点击查看或收起全文").to_string(),
+                            };
+                            file_chips.push(
+                                div()
+                                    .id(SharedString::from(format!("pasted-chip-{side}-{i}-{f_idx}")))
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .max_w(px(320.))
+                                    .h(text_px(26.))
+                                    .px(px(8.))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(if open { Theme::accent() } else { Theme::line() })
+                                    .bg(if open { Theme::accent_soft() } else { Theme::bg_body() })
+                                    .text_size(text_px(12.))
+                                    .text_color(if open { Theme::text() } else { Theme::text_secondary() })
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(Theme::hover()).border_color(Theme::accent()))
+                                    .tooltip(ui::tip(tip))
+                                    .on_click(self.on(Cmd::TogglePastedFile(talk, i, f_idx), cx))
+                                    .child(ui::icon("file-text", 13., if open { Theme::accent() } else { Theme::text_tertiary() }))
+                                    .child(div().min_w_0().truncate().child(chip_label))
+                                    .child(ui::icon(if open { "chevron-up" } else { "chevron-down" }, 11., Theme::text_tertiary()))
+                                    .into_any_element(),
+                            );
+                            if open {
+                                let (head_meta, body_el, copy_text) = match cached {
+                                    Some(c) if !c.missing => {
+                                        let (slice, clipped) = wisp_core::pasted::clip_for_display(&c.text);
+                                        let body = div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(8.))
+                                            .child(self.selectable(format!("pasted-text-{side}-{i}-{f_idx}"), slice.to_string(), cx).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text()))
+                                            .when(clipped, |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("内容非常长，这里只显示开头部分；点右上角「复制」或打开本地文件可看完整内容。"))))
+                                            .into_any_element();
+                                        (tf!("{file_name} · {} 字 · {} 行", "{file_name} · {} chars · {} lines", c.chars, c.lines), body, Some(c.text.clone()))
+                                    }
+                                    _ => (
+                                        file_name.clone(),
+                                        div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("本地文本文件已不存在或无法读取。")).into_any_element(),
+                                        None,
+                                    ),
+                                };
+                                let reveal_path = abs.filter(|p| p.exists());
+                                expanded_files.push(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .w_full()
+                                        .max_w(relative(0.85))
+                                        .rounded(px(12.))
+                                        .border_1()
+                                        .border_color(Theme::line())
+                                        .bg(Theme::bg_sunken())
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .px(px(10.))
+                                                .py(px(6.))
+                                                .border_b_1()
+                                                .border_color(Theme::line())
+                                                .text_size(text_px(12.))
+                                                .text_color(Theme::text_tertiary())
+                                                .child(ui::icon("file-text", 12., Theme::accent()))
+                                                .child(div().flex_1().min_w_0().truncate().child(head_meta))
+                                                .when_some(copy_text, |d, full| d.child(ui::icon_action(SharedString::from(format!("pasted-copy-{side}-{i}-{f_idx}")), "copy", Theme::text_tertiary(), t("复制全部内容")).on_click(self.on(Cmd::CopyText(full), cx))))
+                                                .when_some(reveal_path, |d, path| d.child(ui::icon_action(SharedString::from(format!("pasted-reveal-{side}-{i}-{f_idx}")), "folder-open", Theme::text_tertiary(), reveal_tip).on_click(self.on(Cmd::RevealPath(path), cx))))
+                                                .child(ui::icon_action(SharedString::from(format!("pasted-close-{side}-{i}-{f_idx}")), "chevron-up", Theme::text_tertiary(), t("收起")).on_click(self.on(Cmd::TogglePastedFile(talk, i, f_idx), cx))),
+                                        )
+                                        .child(div().id(SharedString::from(format!("pasted-body-{side}-{i}-{f_idx}"))).max_h(px(360.)).overflow_y_scroll().px(px(12.)).py(px(8.)).child(body_el))
+                                        .into_any_element(),
+                                );
+                            }
+                        } else {
+                            file_chips.push(document_chip(file).into_any_element());
+                        }
+                    }
+                    // Moderately long user messages collapse by default and expand on click.
+                    let mark_ranges: Vec<std::ops::Range<usize>> = marks.iter().map(|(r, _)| r.clone()).collect();
+                    let cut = wisp_core::pasted::collapse_cut(text, &mark_ranges);
+                    let collapsed = cut.is_some() && !chat.expanded_messages.contains(&i);
+                    let bubble = (!text.is_empty()).then(|| {
+                        let shell = div().flex().flex_col().gap(px(6.)).max_w(relative(0.85)).px(px(14.)).py(px(9.)).rounded(px(16.)).bg(Theme::groove());
+                        if let Some(at) = cut.filter(|_| collapsed) {
+                            let preview = format!("{}…", &text[..at]);
+                            let preview_marks: Vec<_> = marks.iter().filter(|(r, _)| r.end <= at).cloned().collect();
+                            let stats = wisp_core::pasted::stats(text);
+                            shell
+                                .child(self.selectable_marked_or_click(format!("asked-{side}-{i}"), preview, preview_marks, Cmd::ToggleMessage(talk, i), cx).line_height(theme::body_line(21.)))
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("asked-toggle-{side}-{i}")))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .pt(px(5.))
+                                        .border_t_1()
+                                        .border_color(Theme::line())
+                                        .text_size(text_px(12.))
+                                        .text_color(Theme::accent())
+                                        .cursor_pointer()
+                                        .hover(|s| s.opacity(0.8))
+                                        .on_click(self.on(Cmd::ToggleMessage(talk, i), cx))
+                                        .child(ui::icon("chevron-down", 12., Theme::accent()))
+                                        .child(tf!("展开全文（{} 字 · {} 行）", "Show full text ({} chars · {} lines)", stats.chars, stats.lines)),
+                                )
+                        } else if cut.is_some() {
+                            shell
+                                .child(self.selectable_marked(format!("asked-{side}-{i}"), text.clone(), marks.clone(), cx).line_height(theme::body_line(21.)))
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("asked-toggle-{side}-{i}")))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .pt(px(5.))
+                                        .border_t_1()
+                                        .border_color(Theme::line())
+                                        .text_size(text_px(12.))
+                                        .text_color(Theme::text_tertiary())
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(Theme::text_secondary()))
+                                        .on_click(self.on(Cmd::ToggleMessage(talk, i), cx))
+                                        .child(ui::icon("chevron-up", 12., Theme::text_tertiary()))
+                                        .child(t("收起")),
+                                )
+                        } else {
+                            self.selectable_marked(format!("asked-{side}-{i}"), text.clone(), marks.clone(), cx).max_w(relative(0.85)).px(px(14.)).py(px(9.)).rounded(px(16.)).bg(Theme::groove()).line_height(theme::body_line(21.))
+                        }
+                    });
                     // What can be done with a question shows under it while the pointer is over it: quiet otherwise, and nothing while an answer is on its way.
                     let group = SharedString::from(format!("asked-row-{side}-{i}"));
                     items.push(
@@ -1311,8 +1463,9 @@ impl Workspace {
                             .items_end()
                             .gap(px(6.))
                             .when(!images.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(images.iter().map(|picture| thumbnail(picture, 96.)))))
-                            .when(!files.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(files.iter().map(|file| document_chip(file)))))
-                            .when(!text.is_empty(), |d| d.child(self.selectable_marked(format!("asked-{side}-{i}"), text.clone(), marks.clone(), cx).max_w(relative(0.85)).px(px(14.)).py(px(9.)).rounded(px(16.)).bg(Theme::groove()).line_height(theme::body_line(21.))))
+                            .when(!file_chips.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(file_chips)))
+                            .children(expanded_files)
+                            .children(bubble)
                             .when(!chat.busy, |d| {
                                 d.child(
                                     div()
@@ -1971,7 +2124,7 @@ impl Workspace {
         let room = if chat.drawn_width > 0. { chat.drawn_width - 2. * pad } else { 0. };
         let mentioning = self.render_mentions(Place::Chat(talk), pad, room, window, cx);
         let mentioning_none = mentioning.is_none();
-        let ready = !chat.input.read(cx).text().trim().is_empty() || !chat.attachments.is_empty() || !chat.quotes.is_empty() || !chat.documents.is_empty();
+        let ready = !chat.input.read(cx).text().trim().is_empty() || !chat.attachments.is_empty() || !chat.quotes.is_empty() || !chat.documents.is_empty() || !chat.pastes.is_empty();
         let lib = self.lib.as_ref().unwrap();
         // The papers the first question is kept to, while it is still to come; and a paper on its way in.
         let open = talk == Talk::Library && chat.ctx.is_none() && chat.messages.is_empty() && chat.history.is_none();
@@ -2095,6 +2248,7 @@ impl Workspace {
                                 .child(ui::ghost_button(SharedString::from(format!("quote-remove-{side}-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::RemoveQuote(talk, n), cx)))
                         })))
                     })
+                    .children(self.render_pending_pastes(Place::Chat(talk), &chat.pastes, cx))
                     .when(!chat.documents.is_empty(), |d| {
                         d.child(div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(chat.documents.iter().enumerate().map(|(n, path)| {
                             document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("document-remove-{side}-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::RemoveDocument(talk, n), cx)))
@@ -2142,6 +2296,137 @@ impl Workspace {
                     ),
             )
             .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
+    }
+
+    /// Chips (and any open inline preview) for very long texts pasted into a question box, shared by
+    /// `render_composer` and the home page's assistant box (`draft.rs`). Each chip offers one-click conversion
+    /// back into inline full text (`Cmd::PasteToText`).
+    pub(crate) fn render_pending_pastes(&self, place: Place, pastes: &[crate::chat_state::PendingPaste], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if pastes.is_empty() { return vec![] }
+        let key = place_key(place);
+        let chips = pastes.iter().map(|paste| {
+            let open = paste.preview_open;
+            let headline = wisp_core::pasted::headline(&paste.text, 48);
+            let tip = if headline.is_empty() {
+                t("点击预览内容；发送时保存为本地文本文件以节省上下文").to_string()
+            } else {
+                tf!("{headline}\n点击预览内容；发送时保存为本地文本文件以节省上下文", "{headline}\nClick to preview; saved as a local text file on send to save context")
+            };
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .max_w_full()
+                .h(text_px(28.))
+                .pl(px(8.))
+                .pr(px(3.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(if open { Theme::accent() } else { Theme::line() })
+                .bg(if open { Theme::accent_soft() } else { Theme::bg_sunken() })
+                .text_size(text_px(12.))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("pending-paste-open-{key}-{}", paste.id)))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .min_w_0()
+                        .max_w(px(240.))
+                        .h_full()
+                        .pr(px(4.))
+                        .text_color(if open { Theme::text() } else { Theme::text_secondary() })
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(Theme::text()))
+                        .tooltip(ui::tip(tip))
+                        .on_click(self.on(Cmd::TogglePastePreview(place, paste.id.clone()), cx))
+                        .child(ui::icon("file-text", 13., if open { Theme::accent() } else { Theme::text_tertiary() }))
+                        .child(div().min_w_0().truncate().child(tf!("粘贴文本 · {} 字 · {} 行", "Pasted text · {} chars · {} lines", paste.chars, paste.lines)))
+                        .child(ui::icon(if open { "chevron-up" } else { "chevron-down" }, 11., Theme::text_tertiary())),
+                )
+                .child(div().flex_none().w(px(1.)).h(px(14.)).bg(Theme::line()))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("pending-paste-inline-{key}-{}", paste.id)))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(text_px(22.))
+                        .px(px(6.))
+                        .rounded(px(5.))
+                        .text_size(text_px(11.))
+                        .text_color(Theme::accent())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(Theme::hover()))
+                        .tooltip(ui::tip(t("转回输入框作为全文发送")))
+                        .on_click(self.on(Cmd::PasteToText(place, paste.id.clone()), cx))
+                        .child(t("转为全文")),
+                )
+                .child(ui::ghost_button(SharedString::from(format!("pending-paste-remove-{key}-{}", paste.id)), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::RemovePaste(place, paste.id.clone()), cx)))
+        });
+        let mut out = vec![div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(chips).into_any_element()];
+        for paste in pastes.iter().filter(|p| p.preview_open) {
+            let (slice, clipped) = wisp_core::pasted::clip_for_display(&paste.text);
+            let headline = wisp_core::pasted::headline(&paste.text, 40);
+            let title = if headline.is_empty() {
+                tf!("粘贴文本 · {} 字 · {} 行", "Pasted text · {} chars · {} lines", paste.chars, paste.lines)
+            } else {
+                tf!("{headline} · {} 字 · {} 行", "{headline} · {} chars · {} lines", paste.chars, paste.lines)
+            };
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .mx(px(2.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(Theme::line())
+                    .bg(Theme::bg_sunken())
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .border_b_1()
+                            .border_color(Theme::line())
+                            .text_size(text_px(12.))
+                            .text_color(Theme::text_tertiary())
+                            .child(div().flex_1().min_w_0().truncate().child(title))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("pending-paste-preview-inline-{key}-{}", paste.id)))
+                                    .flex_none()
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(5.))
+                                    .text_size(text_px(11.))
+                                    .text_color(Theme::accent())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(Theme::hover()))
+                                    .on_click(self.on(Cmd::PasteToText(place, paste.id.clone()), cx))
+                                    .child(t("转为全文")),
+                            )
+                            .child(ui::icon_action(SharedString::from(format!("pending-paste-copy-{key}-{}", paste.id)), "copy", Theme::text_tertiary(), t("复制全部内容")).on_click(self.on(Cmd::CopyText(paste.text.clone()), cx)))
+                            .child(ui::icon_action(SharedString::from(format!("pending-paste-close-{key}-{}", paste.id)), "chevron-up", Theme::text_tertiary(), t("收起")).on_click(self.on(Cmd::TogglePastePreview(place, paste.id.clone()), cx))),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("pending-paste-body-{key}-{}", paste.id)))
+                            .max_h(px(180.))
+                            .overflow_y_scroll()
+                            .px(px(10.))
+                            .py(px(8.))
+                            .child(self.selectable(format!("pending-paste-text-{key}-{}", paste.id), slice.to_string(), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()))
+                            .when(clipped, |d| d.child(div().pt(px(6.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("内容非常长，这里只显示开头部分；发送后保存的本地文件包含完整内容。")))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        out
     }
 
     /// The model that answers, under a conversation's box (a library's and the home page's): picked here as in

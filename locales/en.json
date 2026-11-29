@@ -2550,5 +2550,17 @@
   "请填上服务器的地址和你的令牌。": "Fill in the server's address and your token.",
   "已断开服务器。文献库留着，之后可以再连上接着同步。": "Disconnected. The library stays; connect again to sync on.",
   "主人": "owner",
-  "可写": "can write"
+  "可写": "can write",
+  "检索文本文件": "Search text file",
+  "读取文本文件": "Read text file",
+  "没有找到匹配的行": "No matching lines found",
+  "转为全文": "Restore as text",
+  "长文本对话": "Long text conversation",
+  "点击查看或收起全文": "Click to show or hide full text",
+  "复制全部内容": "Copy full text",
+  "内容非常长，这里只显示开头部分；点右上角「复制」或打开本地文件可看完整内容。": "This content is very long, so only the beginning is shown here; use Copy or open the local file for the full text.",
+  "本地文本文件已不存在或无法读取。": "The local text file no longer exists or cannot be read.",
+  "点击预览内容；发送时保存为本地文本文件以节省上下文": "Click to preview; saved as a local text file on send to save context",
+  "转回输入框作为全文发送": "Put back into the box to send as full text",
+  "内容非常长，这里只显示开头部分；发送后保存的本地文件包含完整内容。": "This content is very long, so only the beginning is shown here; the local file saved on send holds all of it."
 }

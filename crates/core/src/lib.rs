@@ -34,6 +34,7 @@
 //! - `preview`  a manuscript's 预览 tied to its text: words selected there found where they are written, a comment's words where they are drawn
 //! - `panes`    分栏: the reading area as columns on an eight-unit grid, and what a window of a given width shows of a layout
 //! - `table`    副表: a table kept as a file (`.xlsx`, `.csv`, `.tsv`) read row by row, for the tool `read_table`
+//! - `pasted`   long text pasted into a conversation: folding moderately long messages, saving very long ones as local files, and reading / grepping them
 //! - `ai`       context building, request bodies and stream parsing for 文献库提问
 //! - `asr`      语音输入: speech-to-text audio preparation and request/response handling
 //! - `podcast`  播客: a paper talked over by two hosts, the script asked of a model and its sound kept as WAV
@@ -105,6 +106,7 @@ pub mod openaccess;
 pub mod panes;
 pub mod organise;
 pub mod passage;
+pub mod pasted;
 pub mod pptx;
 pub mod preview;
 pub mod pdflink;

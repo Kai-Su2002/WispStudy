@@ -53,6 +53,8 @@ pub enum InputEvent {
     Tab,
     /// Pictures were pasted (a field that `accepts_images`); the owner takes them with `take_images`.
     Images,
+    /// Very long text was pasted (a field that `accepts_long_paste`); the owner takes it with `take_long_pastes`.
+    LongPaste,
     /// A click (not a drag) inside one of the stretches `set_marks` gave: its place in that list.
     MarkClicked(usize),
     /// The pointer came onto one of the stretches `set_links` gave, or left it: `hovered_link` says which.
@@ -169,6 +171,8 @@ pub struct TextInput {
     pub choosing: bool,
     /// Pasting a picture hands it to the owner instead of being ignored.
     pub accepts_images: bool,
+    /// Pasting very long text hands it to the owner (to turn into a local file) instead of filling the box.
+    pub accepts_long_paste: bool,
     /// Draw the text as the Markdown in it says (headings, emphasis, lists,
     /// quotes, code), its syntax shown only on the lines being edited. The
     /// text itself stays the Markdown as written.
@@ -177,6 +181,7 @@ pub struct TextInput {
     /// of the press, so the text does not move under a drag.
     reveal_held: Option<Range<usize>>,
     pasted: Vec<Image>,
+    pasted_long: Vec<String>,
     layout: Option<Layout>,
     selecting: bool,
     /// A press that selected a word, sentence or paragraph: what it selected,
@@ -251,9 +256,11 @@ impl TextInput {
             min_lines: 1,
             choosing: false,
             accepts_images: false,
+            accepts_long_paste: false,
             markdown: false,
             reveal_held: None,
             pasted: vec![],
+            pasted_long: vec![],
             layout: None,
             selecting: false,
             grain: None,
@@ -456,6 +463,11 @@ impl TextInput {
     /// The pictures pasted since this was last asked.
     pub fn take_images(&mut self) -> Vec<Image> {
         std::mem::take(&mut self.pasted)
+    }
+
+    /// Very long texts pasted since this was last asked (`accepts_long_paste`).
+    pub fn take_long_pastes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pasted_long)
     }
 
     pub fn focus(&self, window: &mut Window) {
@@ -683,7 +695,13 @@ impl TextInput {
                 return cx.emit(InputEvent::Images);
             }
         }
-        if let Some(t) = item.text() { self.replace(self.sel.clone(), &t, cx) }
+        if let Some(t) = item.text() {
+            if self.accepts_long_paste && wisp_core::pasted::is_very_long(&t) {
+                self.pasted_long.push(wisp_core::pasted::normalize(&t));
+                return cx.emit(InputEvent::LongPaste);
+            }
+            self.replace(self.sel.clone(), &t, cx)
+        }
     }
 
     fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
