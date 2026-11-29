@@ -31,14 +31,25 @@ pub enum Pointer {
 
 /// Where a selection was drawn, in the window: the top left of its first
 /// character, the top left of the place it ends and the height of that
-/// line, and the top left of the whole text.
+/// line, and the top left and the size of the whole text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drawn {
     pub start: Point<Pixels>,
     pub end: Point<Pixels>,
     pub line: Pixels,
     pub origin: Point<Pixels>,
+    pub size: Size<Pixels>,
 }
+
+/// Where `place` was drawn among the pieces laid out, in the window, and the height of its line. None for a piece
+/// not laid out in this frame.
+fn drawn_at(layouts: &[Option<TextLayout>], (piece, byte): Place) -> Option<(Point<Pixels>, Pixels)> {
+    let layout = layouts.get(piece)?.as_ref()?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout.position_for_index(byte.min(layout.len())).map(|point| (point, layout.line_height())))).ok().flatten()
+}
+
+/// Who is told where a stretch of text came to be drawn, each frame once it is laid out.
+pub type OnDrawn = Rc<dyn Fn(Drawn, &mut Window, &mut App)>;
 
 /// Selecting in an answer: the stretch selected (from, to, in order), who
 /// is told where the pointer goes, and who is told where the stretch was
@@ -51,7 +62,7 @@ pub struct Selecting {
     /// The stretch whose place `drawn` is told, when it is not the one selected (the words of a comment whose card is open).
     pub spot: Option<(Place, Place)>,
     pub pointer: Rc<dyn Fn(Pointer, Place, &mut Window, &mut App)>,
-    pub drawn: Rc<dyn Fn(Drawn, &mut Window, &mut App)>,
+    pub drawn: OnDrawn,
 }
 
 /// What is drawn with: an id that keeps the links of this text apart from
@@ -91,18 +102,34 @@ pub fn render_page_selecting(id: &str, text: &str, size: f32, selecting: Option<
 }
 
 /// `render_page` for a translated block: draws sentence-level tint `marks`, reports the `Place` under the pointer
-/// on hover (`None` when leaving), and reports the `Place` clicked to open inline editing at that sentence.
+/// on hover (`None` when leaving), and reports the `Place` clicked to open inline editing at that sentence. `spot`
+/// is a stretch whose place is told each frame once it is drawn (the sentence hovered, which a card stands over).
 pub fn render_page_interactive(
     id: &str,
     text: &str,
     size: f32,
     marks: Vec<(Place, Place, Hsla)>,
+    spot: Option<((Place, Place), OnDrawn)>,
     on_hover_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
     on_click_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
 ) -> AnyElement {
     let mut draw = Draw { id, links: 0, diagrams: 0, cite: None, selected: None, marks, layouts: vec![], lift: size - ANSWER_SIZE };
     let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parse(text), &mut draw)).text_size(text_px(size));
     let layouts = Rc::new(draw.layouts);
+    let measure = spot.map(|((from, to), told)| {
+        let layouts = layouts.clone();
+        canvas(
+            move |bounds, window, cx| {
+                if let (Some((start, _)), Some((end, line))) = (drawn_at(&layouts, from), drawn_at(&layouts, to)) { told(Drawn { start, end, line, origin: bounds.origin, size: bounds.size }, window, cx) }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    });
+    let drawn = drawn.children(measure);
     let place = move |position: Point<Pixels>| -> Option<Place> {
         let mut nearest: Option<((Pixels, Pixels), Place)> = None;
         for (at, layout) in layouts.iter().enumerate() {
@@ -170,11 +197,7 @@ fn render_lifted(id: &str, text: &str, cite: Option<OnCite>, selecting: Option<S
         let (layouts, told) = (drawn_layouts, selecting.drawn.clone());
         canvas(
             move |bounds, window, cx| {
-                let at = |(piece, byte): Place| -> Option<(Point<Pixels>, Pixels)> {
-                    let layout = layouts.get(piece)?.as_ref()?;
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout.position_for_index(byte.min(layout.len())).map(|point| (point, layout.line_height())))).ok().flatten()
-                };
-                if let (Some((start, _)), Some((end, line))) = (at(from), at(to)) { told(Drawn { start, end, line, origin: bounds.origin }, window, cx) }
+                if let (Some((start, _)), Some((end, line))) = (drawn_at(&layouts, from), drawn_at(&layouts, to)) { told(Drawn { start, end, line, origin: bounds.origin, size: bounds.size }, window, cx) }
             },
             move |bounds, _, window, _| {
                 // Only while there is a selection to follow the pointer.
