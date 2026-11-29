@@ -381,9 +381,9 @@ fn answer(mut stream: TcpStream, delay: u64) {
             events.push_str(&event(&serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": serde_json::Value::Object(reply).to_string()}}).to_string()));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if request.contains("写作检索词助手") {
-            // 写作 asking for groups of search words: three, whatever was written.
+            // 写作 asking for groups of search words: five, whatever was written, two kinds of them twice, as models give them.
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
-            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted("内容：root soil compaction cell\n论述：remains unclear little is known poorly understood\n说法：mechanical impedance hard soil").replace('\n', "\\n"))));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted("内容：root soil compaction cell\n内容：penetration resistance root elongation\n论述：remains unclear little is known poorly understood\n说法：mechanical impedance hard soil\n说法：soil strength bulk density").replace('\n', "\\n"))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if request.contains("翻译助手") {
             // A translation request: the start of the text comes back, marked as translated.

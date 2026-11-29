@@ -77,6 +77,25 @@ pub fn parse_groups(reply: &str) -> Vec<Group> {
     groups
 }
 
+/// The kinds `queries_system` asks for, as a model names them.
+pub const KINDS: [&str; 3] = ["内容", "论述", "说法"];
+
+/// The groups as they are shown: a line per kind, in the order the kinds
+/// first came, holding the words of each of its groups. A kind can have more
+/// than one (内容 for the objects and for the methods), each searched on its
+/// own, so a line per group says the kind again. Groups without a kind are a
+/// line each.
+pub fn by_kind(groups: &[Group]) -> Vec<(&str, Vec<&str>)> {
+    let mut lines: Vec<(&str, Vec<&str>)> = vec![];
+    for group in groups {
+        match lines.iter_mut().find(|(kind, _)| !kind.is_empty() && *kind == group.kind) {
+            Some((_, words)) => words.push(&group.words),
+            None => lines.push((&group.kind, vec![&group.words])),
+        }
+    }
+    lines
+}
+
 /// Search words as one line: separators a model may use become spaces, quotes go.
 pub(crate) fn clean(words: &str) -> String {
     words.replace([',', '，', ';', '；', '、', '"', '“', '”', '`'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
@@ -225,6 +244,20 @@ mod tests {
         assert_eq!(parse_groups("a: 1\nb: 2\nc: 3\nd: 4\ne: 5\nf: 6").len(), MOST_GROUPS);
         assert!(parse_groups("").is_empty() && parse_groups("Here are the groups:").is_empty());
         assert!(queries_system("英文").contains("英文的"));
+        assert!(KINDS.iter().all(|kind| queries_system("英文").contains(&format!("{kind}："))));
+    }
+
+    #[test]
+    fn a_kind_is_shown_once() {
+        // As a model gave them for one paragraph: two groups of content, two of other wordings.
+        let groups = parse_groups("内容：plant cell types specialisation\n内容：single-cell transcriptome lineage tracing\n论述：remains unclear\n说法：cell identity\n说法：lineage divergence");
+        assert_eq!(by_kind(&groups), [("内容", vec!["plant cell types specialisation", "single-cell transcriptome lineage tracing"]), ("论述", vec!["remains unclear"]), ("说法", vec!["cell identity", "lineage divergence"])]);
+        // In the order the kinds first came, wherever their groups stand.
+        let groups = parse_groups("说法：a\n内容：b\n说法：c");
+        assert_eq!(by_kind(&groups), [("说法", vec!["a", "c"]), ("内容", vec!["b"])]);
+        // Groups without a kind are not one kind.
+        let groups = parse_groups("root compaction\nsoil strength");
+        assert_eq!(by_kind(&groups), [("", vec!["root compaction"]), ("", vec!["soil strength"])]);
     }
 
     #[test]
