@@ -1055,7 +1055,7 @@ pub(crate) fn likeness(a: &str, b: &str) -> f32 {
 }
 
 /// The pairs that go together, in order, when each pair is worth `worth(i, j)` (nothing: not a pair) and the worth is to be the most.
-fn best_pairs(rows: usize, columns: usize, worth: impl Fn(usize, usize) -> Option<f32>) -> Vec<(usize, usize)> {
+pub(crate) fn best_pairs(rows: usize, columns: usize, worth: impl Fn(usize, usize) -> Option<f32>) -> Vec<(usize, usize)> {
     let width = columns + 1;
     let mut table = vec![0f32; (rows + 1) * width];
     for i in (0..rows).rev() {
