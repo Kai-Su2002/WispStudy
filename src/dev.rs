@@ -1,7 +1,7 @@
 //! `WISP_STUDY_DEV`: the steps that script a debug window into a state at start, for screenshots while
 //! developing. They are listed in `docs/dev/debugging.md`; a new step is an arm of `dev_step`.
 
-use crate::app::{Cmd, FilterKey, Page, ReviewDo, ReviewText, ScopeDo, Side, Tab, Talk, Workspace};
+use crate::app::{Cmd, ExportKind, FilterKey, Page, ReviewDo, ReviewText, ScopeDo, Side, Tab, Talk, Workspace};
 use crate::chat_state::{ChatItem, Consent, Picture};
 use crate::fetch::{FETCH_WORKERS, FetchRow, FetchRun};
 use crate::importing::{IMPORT_WORKERS, ImportRow, ImportRun, Imported, ZoteroRun};
@@ -337,6 +337,13 @@ impl Workspace {
                 // `exportmd:<path>` writes the manuscript as Markdown there, its pictures in `figures/` beside it.
                 "exportmd" => {
                     self.write_markdown_to(PathBuf::from(arg), cx);
+                    None
+                }
+                // `exportas:<bib|endnote|csv>;<path>` writes the list on show there; `exportcited:<bib|endnote>;<path>` the papers the manuscript cites.
+                "exportas" | "exportcited" => {
+                    let (kind, path) = arg.split_once(';').unwrap_or(("bib", arg));
+                    let kind = match kind { "endnote" => ExportKind::EndNote, "csv" => ExportKind::Csv, _ => ExportKind::Bibtex };
+                    if name == "exportas" { self.export(kind, Some(PathBuf::from(path)), cx) } else { self.export_cited(kind, true, Some(PathBuf::from(path)), cx) }
                     None
                 }
                 "exportdoc" => {
@@ -1081,8 +1088,8 @@ impl Workspace {
                     return;
                 }
                 "menu" => {
-                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, _ => MenuKind::Add };
-                    self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "retry") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
+                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
+                    self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
                     return;
                 }
                 "search" => {

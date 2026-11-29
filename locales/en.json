@@ -386,7 +386,6 @@
   "参考文献": "References",
   "本节": "This section",
   "旧式引用改为引用键": "Convert legacy citations to keys",
-  "导出 BibTeX": "Export BibTeX",
   "在候选句上点「引用」，或在这里找一篇文献。引用写作 [@Zhang2024]，导出的 Markdown 和 BibTeX 可以直接交给 Pandoc；导出 Word 时写成作者-年份或编号（在「导出」里选），文末附参考文献表。每篇文献下面是出处：引用它的那句话依据的文献原文，点一下在 PDF 里看。": "Click “Cite” on a candidate sentence, or find a paper here. Citations are written as [@Zhang2024]; the exported Markdown and BibTeX go straight to Pandoc, and a Word export writes them author–year or numbered (chosen under Export) with a reference list at the end. Under each paper is its source: the sentence of the paper the citing sentence rests on; click to see it in the PDF.",
   "这一节还没有引用": "No citations in this section yet",
   "在候选句上点「引用」，或在上面按作者、题目找一篇文献，就引用到光标处。": "Click “Cite” on a candidate sentence, or find a paper above by author or title, to cite it at the caret.",

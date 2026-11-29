@@ -25,7 +25,7 @@ pub(crate) use wisp_core::settings::default_root;
 use wisp_core::settings::{Session, Settings, session_file, settings_file};
 use wisp_core::store::{ConversationInfo, ImportBatch, SavedSearch, Store, StructureInfo, Suggestion, TrashEntry};
 use wisp_core::manuscript::Manuscript;
-use wisp_core::{archive, export, time};
+use wisp_core::{archive, time};
 
 // What the window holds is defined with the code that runs it; its names are passed on here, so the rest of
 // the crate takes them from `crate::app` wherever they are written.
@@ -1500,32 +1500,6 @@ impl Workspace {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
-    }
-
-    pub(crate) fn export(&mut self, kind: ExportKind, cx: &mut Context<Self>) {
-        let Some(lib) = &self.lib else { return };
-        let papers: Vec<&Paper> = lib.shown.iter().map(|&i| &lib.papers[i]).collect();
-        if papers.is_empty() { return self.fail(t("当前列表是空的，没有可导出的文献。"), cx) }
-        let (text, extension) = match kind {
-            ExportKind::Bibtex => (export::bibtex(&papers), "bib"),
-            ExportKind::Csv => (export::papers_csv(&papers, &lib.fields), "csv"),
-        };
-        let count = papers.len();
-        let name = format!("{}.{extension}", lib.info.name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-"));
-        let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(mut path))) = picked.await {
-                if path.extension().is_none() { path.set_extension(extension); }
-                let result = std::fs::write(&path, text);
-                this.update(cx, |this, cx| match result {
-                    Ok(()) => this.say(tf!("已导出 {count} 篇到 {}", "Exported {count} papers to {}", path.display()), cx),
-                    Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
-                })
-                .ok();
-            }
         })
         .detach();
     }

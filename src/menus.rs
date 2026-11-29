@@ -21,6 +21,8 @@ pub enum MenuKind {
     /// The columns of the paper table: which are on show (a right click on their names).
     Columns,
     Export,
+    /// 写作's reference list: its cited papers as a file.
+    CitedExport,
     Reading(String),
     Screening(String),
     LibraryCard(String),
@@ -351,6 +353,7 @@ impl Workspace {
             }
             MenuKind::Export => {
                 items.push(item("BibTeX（.bib）", Cmd::Export(ExportKind::Bibtex)));
+                items.push(item("EndNote（.xml）", Cmd::Export(ExportKind::EndNote)));
                 items.push(item(t("表格（.csv）"), Cmd::Export(ExportKind::Csv)));
                 if let Some(id) = self.lib.as_ref().map(|l| l.info.id.clone()) {
                     items.push(item(t("整个文献库，含 PDF（.wispstudy）…"), Cmd::ExportLibrary(id.clone(), true)));
@@ -359,6 +362,10 @@ impl Workspace {
                     breaks.push(items.len());
                     items.extend(self.share_items());
                 }
+            }
+            MenuKind::CitedExport => {
+                items.push(item("BibTeX（.bib）", Cmd::WriteExportCited(ExportKind::Bibtex, false)));
+                items.push(item("EndNote（.xml）", Cmd::WriteExportCited(ExportKind::EndNote, false)));
             }
             MenuKind::Draft(id) => {
                 items.push(item(t("重命名…"), Cmd::Draft(crate::draft::Do::Rename(id.clone()))));

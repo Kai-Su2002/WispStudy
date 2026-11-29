@@ -175,7 +175,7 @@
 
       <section id="s6">
         <h2><i>6</i>导出成表格文件</h2>
-        <p>点列表右上角的「导出」，选「表格（.csv）」，再选保存的位置。导出的是当前列表上的文献：先用筛选条选好，导出的就是这一部分。同一个菜单里还有「BibTeX（.bib）」，给参考文献管理用。</p>
+        <p>点列表右上角的「导出」，选「表格（.csv）」，再选保存的位置。导出的是当前列表上的文献：先用筛选条选好，导出的就是这一部分。同一个菜单里还有「BibTeX（.bib）」和「EndNote（.xml）」，给参考文献管理用。</p>
         <p>CSV 一行是一篇文献。前面是题录和状态，列名是英文的：<code>title</code>、<code>authors</code>、<code>journal</code>、<code>year</code>、<code>doi</code>、<code>pmid</code>、<code>screening</code>、<code>reading</code>、<code>fulltext</code>、<code>tags</code> 等，状态写的也是英文的值，例如 <code>included</code>、<code>unread</code>。接着每个自定义词条一列，列名就是词条名，多值词条的几个值用分号隔开；最后是 <code>notes</code>、<code>abstract</code>、<code>source</code>、<code>added_at</code>。文件是 UTF-8 编码，开头带 BOM，电子表格软件直接打开，中文不会乱码；以 <code>=</code>、<code>+</code>、<code>-</code>、<code>@</code> 开头的内容前面加了一个单引号，不会被当成公式。</p>
         <aside class="note"><b>提示</b>CSV 里只有写入词条的取值，没有依据的原句。要核对某个值，回到这篇文献的详情，原句和页码都在那里。</aside>
       </section>

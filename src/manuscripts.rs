@@ -5,7 +5,7 @@
 //! what an export looks like) are `wisp_core::manuscript`'s.
 
 use crate::i18n::{label, t};
-use crate::app::{Cmd, MenuItem, MenuKind, Modal, Page, Workspace, Writing};
+use crate::app::{Cmd, ExportKind, MenuItem, MenuKind, Modal, Page, Workspace, Writing};
 use crate::input::TextInput;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
@@ -834,6 +834,10 @@ impl Workspace {
                     items.push(item(if writing.comments.list.is_empty() { "Word（.docx）".into() } else { t("Word（.docx），带批注").into() }, false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
                 }
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
+                // What it cites, as a file of its own for a reference manager: the .bib beside the Markdown for Pandoc, or EndNote's.
+                breaks.push(items.len());
+                items.push(item(tf!("所引文献：{}", "Cited papers: {}", "BibTeX（.bib）"), false, Cmd::WriteExportCited(ExportKind::Bibtex, true)));
+                items.push(item(tf!("所引文献：{}", "Cited papers: {}", "EndNote（.xml）"), false, Cmd::WriteExportCited(ExportKind::EndNote, true)));
                 // For a co-author with Wisp Study: the manuscript, what it cites and whose each change is.
                 breaks.push(items.len());
                 items.push(item(t("稿件往返包（发给合写的人）…").into(), false, Cmd::PackageOut(false)));
