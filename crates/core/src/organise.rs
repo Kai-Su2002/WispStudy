@@ -12,9 +12,12 @@
 //! ones marked in the list, tagged as a whole or not at all, and kept with
 //! what each held before so that it can be taken back (`Store::untag`).
 //! A tag is written the way the library already spells it (`settle_tags`).
+//!
+//! So does an import begun while tags are chosen in the window's sidebar
+//! (`Store::tag_imported`, #411): what it took in is put under those tags.
 
 use crate::model::{Paper, READINGS, clean_strings, label, one_of, settle_tags, tag_key};
-use crate::store::Store;
+use crate::store::{ImportResult, Store};
 use crate::time;
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{OptionalExtension, params};
@@ -164,6 +167,16 @@ impl Store {
         let changes: Vec<Change> = ids.iter().zip(&before).map(|(id, held)| Change { id: id.clone(), add_tags: add.clone(), remove_tags: remove.iter().filter(|tag| held.contains(tag)).cloned().collect(), ..Default::default() }).collect();
         let papers: Vec<(String, Vec<String>, Vec<String>)> = self.organise(&changes)?.into_iter().zip(before).filter(|(done, _)| !done.changed.is_empty()).map(|(done, before)| (done.paper.id, before, done.paper.tags)).collect();
         Ok(Tagged { unchanged: ids.len() - papers.len(), added: add, removed: remove, papers })
+    }
+
+    /// The papers an import brought, and the ones it found here already, put under `tags` (#411: the tags chosen in
+    /// the window's sidebar as the import began, so that what was put into a tag's list is in it): their ids. A
+    /// paper in the trash was not taken in and is left as it is. Without tags nothing is done and none are named.
+    pub fn tag_imported(&mut self, taken: &ImportResult, tags: &[String]) -> Result<Vec<String>> {
+        if tags.is_empty() { return Ok(vec![]) }
+        let ids = clean_strings(taken.added.iter().map(|paper| &paper.id).chain(taken.skipped.iter().filter(|held| !held.in_trash).map(|held| &held.existing_id)));
+        if !ids.is_empty() { self.tag_papers(&ids, tags, &[])?; }
+        Ok(ids)
     }
 
     /// Take a tagging back, all of it or none, and say how many papers that changed. A paper still as the
@@ -331,6 +344,25 @@ mod tests {
         assert_eq!(done[0].changed, ["加标签「scRNA」「Solid Tumor」"]);
         assert_eq!(store.get_paper(&b).unwrap().tags, ["scRNA", "Solid Tumor"]);
         assert_eq!(store.get_paper(&a).unwrap().tags, ["scRNA", "Solid Tumor"]);
+    }
+
+    #[test]
+    fn what_an_import_took_in_is_put_under_the_tags_chosen() {
+        let (mut store, a, b) = library();
+        store.trash_paper(&b).unwrap();
+        let paper = |title: &str| Paper { title: title.into(), ..Default::default() };
+        // One new, one held here already, one in the trash.
+        let taken = store.import_papers(vec![paper("Stem atlas"), paper("Root atlas"), paper("Leaf atlas")]).unwrap();
+        assert_eq!((taken.added.len(), taken.skipped.len()), (1, 2));
+        let new = taken.added[0].id.clone();
+        // No tag chosen: nothing is written.
+        assert_eq!(store.tag_imported(&taken, &[]).unwrap(), Vec::<String>::new());
+        assert_eq!(store.get_paper(&new).unwrap().tags, Vec::<String>::new());
+        // The new paper and the one held hold the tag, spelt the library's way; the one in the trash is left alone.
+        assert_eq!(store.tag_imported(&taken, &["SCRNA".into()]).unwrap(), vec![new.clone(), a.clone()]);
+        assert_eq!(store.get_paper(&new).unwrap().tags, vec!["scRNA"]);
+        assert_eq!(store.get_paper(&a).unwrap().tags, vec!["scRNA"]);
+        assert_eq!(store.get_paper(&b).unwrap().tags, Vec::<String>::new());
     }
 
     #[test]

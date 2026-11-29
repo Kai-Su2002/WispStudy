@@ -218,6 +218,8 @@ impl Workspace {
                     .child(body().gap(px(4.)).border_t_1().border_color(Theme::line())
                         .child(ui::caption(if run.ids == 0 { tn!("处理结果 · {n} 个 PDF", "Results · {n}", run.rows.len(), "PDF") } else { tn!("处理结果 · {n} 项", "Results · {n}", run.rows.len(), "item") }))
                         .when(!run.rows.is_empty() || !run.unknown.is_empty(), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(run.summary())))
+                        // Begun under tags chosen in the sidebar (#411): the papers taken in, new or here already, hold them.
+                        .when(!run.tags.is_empty() && !run.rows.is_empty(), |d| d.child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(tf!("导入时侧栏选中了标签{}：添加的和库里已有的文献都带上了它。", "The sidebar had the tag {} chosen: the papers added and the ones already here have it now.", crate::tagging::named(&run.tags)))))
                         .when(!run.unknown.is_empty(), |d| d.child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(tf!("没认出是 DOI、PMID 或网址，跳过了：{}", "Not a DOI, PMID or web address, skipped: {}", run.unknown.join("、")))))
                         .when(run.rows.is_empty(), |d| d.child(div().py(px(24.)).text_color(Theme::text_tertiary()).child(if run.ids == 0 { t("正在读取第一批文件，结果会实时出现在这里。") } else { t("正在查询第一批，结果会实时出现在这里。") })))
                         .children(listed))
@@ -378,14 +380,17 @@ impl Workspace {
 
             Modal::TagPapers { ids, name } => {
                 // The tags the library has, to take with a click: one spelling of a subject is kept by not typing it twice.
-                let offers = self.tag_offers(name, cx);
+                let offers = self.tag_offers(name, ids, cx);
+                // What Enter would make a tag of that the library does not have: said while it is typed.
+                let fresh = self.tags_fresh(name, cx);
                 ui::dialog(460.)
                     .child(ui::dialog_title(tn!("为 {n} 篇文献添加标签", "Add tags to {n}", ids.len(), "paper")))
                     .child(
                         body()
-                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("多个标签用逗号或分号隔开。已有的标签不动，只添加还没有的。")))
+                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("点选已有的标签，或输入新的；多个用逗号或分号隔开。文献上已有的标签不动，只添加还没有的。")))
                             .child(ui::field(name, window, cx))
                             .when(!offers.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(offers)))
+                            .when_some(fresh, |d, fresh| d.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(fresh)))
                             .child(error),
                     )
                     .child(footer(t("添加"), false, self, cx))
@@ -498,6 +503,8 @@ impl Workspace {
                 .child(
                     body()
                         .child(ui::form_row(t("DOI、PMID 或网址"), ui::field(input, window, cx)))
+                        // Under tags chosen in the sidebar, what is added holds them (#411): said before anything is asked.
+                        .when_some(self.lib.as_ref().map(|lib| lib.import_tags()).filter(|tags| !tags.is_empty()), |d, tags| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tf!("侧栏选中了标签{}：添加的文献会带上它。", "The sidebar has the tag {} chosen: papers added will have it.", crate::tagging::named(&tags)))))
                         .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("可以一次粘贴多个，多个时在后台查询，进度在左侧栏。题目、作者、期刊、年份和摘要会从 Crossref 与 Europe PMC 查询后填入；已有的文献和认不出的行会跳过。查询会把这些编号发送给这两个服务。")))
                         .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以粘贴文献网页或 PDF 的网址：用本机的网络打开一次（校园网能下载的就能取到），添加文献并下载 PDF；需要登录或验证的网页不会去绕过。")))
                         .child(error),
@@ -666,6 +673,7 @@ impl Workspace {
 
             Modal::Paper(form) => {
                 let lib = self.lib.as_ref()?;
+                let tag_offers = self.tag_offers(&form.tags, &[], cx);
                 let pair = |a: AnyElement, b: AnyElement| div().flex().gap(px(12.)).child(div().flex_1().min_w_0().child(a)).child(div().flex_1().min_w_0().child(b));
                 let custom: Vec<AnyElement> = lib
                     .fields
@@ -700,7 +708,8 @@ impl Workspace {
                             .child(div().flex().gap(px(12.)).child(div().flex_1().min_w_0().child(ui::form_row(t("卷"), ui::field(&form.volume, window, cx)))).child(div().flex_1().min_w_0().child(ui::form_row(t("期"), ui::field(&form.issue, window, cx)))).child(div().flex_1().min_w_0().child(ui::form_row(t("起止页码"), ui::field(&form.pages, window, cx)))))
                             .child(pair(ui::form_row("DOI", ui::field(&form.doi, window, cx)).into_any_element(), ui::form_row("PMID", ui::field(&form.pmid, window, cx)).into_any_element()))
                             .child(ui::form_row(t("网址"), ui::field(&form.url, window, cx)))
-                            .child(ui::form_row(t("标签"), ui::field(&form.tags, window, cx)))
+                            // The library's tags under the field, to take with a click (#412): the ones written in it are not offered.
+                            .child(ui::form_row(t("标签"), div().flex().flex_col().gap(px(6.)).child(ui::field(&form.tags, window, cx)).when(!tag_offers.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(tag_offers)))))
                             .when(!custom.is_empty(), |d| d.child(div().pt(px(6.)).border_t_1().border_color(Theme::line()).child(ui::caption(t("自定义词条")))).children(custom))
                             .child(ui::form_row(t("摘要"), ui::field(&form.abstract_text, window, cx)))
                             .child(error),

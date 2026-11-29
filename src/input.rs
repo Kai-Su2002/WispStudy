@@ -348,6 +348,11 @@ impl TextInput {
         &self.text
     }
 
+    /// Whether an input method is composing in the field: the letters in it are not yet what is being written.
+    pub fn composing(&self) -> bool {
+        self.marked.is_some()
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.selection_toolbar_dismissed = false;
         self.text = if self.multiline { text.replace("\r\n", "\n") } else { text.replace(['\n', '\r'], " ") };

@@ -73,6 +73,10 @@ pub struct IdRun {
     skipped: Vec<String>,
     /// The identifiers nothing came of, each with the reason.
     failed: Vec<(String, String)>,
+    /// The tags chosen in the sidebar as it began (`Library::import_tags`), and the papers held already that were put
+    /// under them with the ones added (those in the trash are not): their ids, kept only when there are tags.
+    tags: Vec<String>,
+    held: Vec<String>,
 }
 
 pub enum Modal {
@@ -344,7 +348,9 @@ impl Workspace {
         self.modal_subscriptions.clear();
         self.modal_error.clear();
         let Some(lib) = &self.lib else { return };
-        let paper = id.as_ref().and_then(|id| lib.paper(id)).cloned().unwrap_or_default();
+        let mut paper = id.as_ref().and_then(|id| lib.paper(id)).cloned().unwrap_or_default();
+        // A paper written in by hand under the sidebar's chosen tags starts with them (#411): in the field, to be seen and changed.
+        if id.is_none() { paper.tags = lib.import_tags() }
         let fields = lib.fields.clone();
         let title = self.modal_input("文献题目", &paper.title, true, window, cx);
         title.update(cx, |input, _| input.min_lines = 2);
@@ -410,14 +416,18 @@ impl Workspace {
     fn added_by_id(&mut self, asked: EntityId, library: &str, id: Identifier, found: Result<Paper, String>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !matches!(&self.modal, Some(Modal::AddById { input, run: Some(_) }) if input.entity_id() == asked) { return false }
         let Some(lib) = self.lib.as_mut().filter(|l| l.info.id == library) else { return false };
-        let stored = found.and_then(|paper| lib.store.import_papers(vec![paper]).and_then(|result| lib.reload().map(|()| result)).map_err(|e| format!("{e:#}")));
+        let tags = match &self.modal { Some(Modal::AddById { run: Some(going), .. }) => going.tags.clone(), _ => vec![] };
+        let stored = found.and_then(|paper| lib.take_in(paper, &tags).map_err(|e| format!("{e:#}")));
         let Some(Modal::AddById { input, run }) = self.modal.as_mut() else { return false };
         let Some(going) = run.as_mut() else { return false };
         let (Identifier::Doi(name) | Identifier::Pmid(name)) = id;
         going.done += 1;
         match stored.map(|result| (result.added.into_iter().next(), result.skipped.into_iter().next())) {
             Ok((Some(paper), _)) => going.added.push(paper.id),
-            Ok((None, Some(held))) => going.skipped.push(if held.in_trash { tf!("「{}」在回收站中。", "“{}” is in the trash.", held.title) } else { tf!("「{}」已在文献库中。", "“{}” is already in this library.", held.title) }),
+            Ok((None, Some(held))) => {
+                if !held.in_trash && !going.tags.is_empty() { going.held.push(held.existing_id.clone()) }
+                going.skipped.push(if held.in_trash { tf!("「{}」在回收站中。", "“{}” is in the trash.", held.title) } else { tf!("「{}」已在文献库中。", "“{}” is already in this library.", held.title) });
+            }
             Ok((None, None)) => {}
             Err(err) => going.failed.push((name, err)),
         }
@@ -425,17 +435,23 @@ impl Workspace {
         if going.done < going.total { return true }
         let (input, run) = (input.clone(), run.take().unwrap_or_default());
         let single = run.total == 1;
-        // One paper says its title, a list how many: 「导入 5 篇，跳过 2 篇已有的。」
+        // One paper says its title, a list how many: 「导入 5 篇，跳过 2 篇已有的。」 Taken in under the sidebar's chosen
+        // tags, the sentence ends with them: the papers added and the ones held already hold them now.
+        let under = crate::importing::under_tags(&run.tags, run.added.len() + run.held.len());
         let summary = match (run.added.as_slice(), run.skipped.as_slice()) {
             ([], []) => String::new(),
-            ([only], []) if single => tf!("已添加：{}", "Added: {}", self.lib.as_ref().and_then(|l| l.paper(only)).map(|p| p.title.clone()).unwrap_or_default()),
-            ([], [only]) => only.clone(),
-            (added, skipped) => tn!("导入 {n} 篇{}。", "Imported {n}{}.", added.len(), "paper", if skipped.is_empty() { String::new() } else { tf!("，跳过 {} 篇已有的", ", skipped {} existing", skipped.len()) }),
+            ([only], []) if single => {
+                let title = self.lib.as_ref().and_then(|l| l.paper(only)).map(|p| p.title.clone()).unwrap_or_default();
+                if under.is_empty() { tf!("已添加：{title}", "Added: {title}") } else { tf!("已添加「{title}」。{under}", "Added “{title}”.{under}") }
+            }
+            ([], [only]) => format!("{only}{under}"),
+            (added, skipped) => tn!("导入 {n} 篇{}。{under}", "Imported {n}{}.{under}", added.len(), "paper", if skipped.is_empty() { String::new() } else { tf!("，跳过 {} 篇已有的", ", skipped {} existing", skipped.len()) }),
         };
-        // The one paper asked for and already held is said in the dialog, where the identifier still is.
-        if run.failed.is_empty() && !(single && run.added.is_empty()) {
+        // The one paper asked for and already held is said in the dialog, where the identifier still is: nothing was
+        // done. Put under the sidebar's tags it is in the list now, which is what was asked: said as the rest is.
+        if run.failed.is_empty() && !(single && run.added.is_empty() && run.held.is_empty()) {
             self.run(Cmd::CloseModal, window, cx);
-            if let [only] = run.added.as_slice() { self.select(Some(only.clone()), window, cx) }
+            if let ([only], []) | ([], [only]) = (run.added.as_slice(), run.held.as_slice()) { self.select(Some(only.clone()), window, cx) }
             self.say(summary, cx);
             return false;
         }
@@ -670,7 +686,7 @@ impl Workspace {
                     self.import_ids(ids, unknown, cx);
                     return;
                 }
-                *run = Some(IdRun { total: ids.len(), ..Default::default() });
+                *run = Some(IdRun { total: ids.len(), tags: self.lib.as_ref().map(|lib| lib.import_tags()).unwrap_or_default(), ..Default::default() });
                 // The dialog that asked, told by its field: closed meanwhile, its answers are dropped, and it is not
                 // taken for a dialog opened after it (which it would close, adding papers nobody is waiting for).
                 let asked = input.entity_id();

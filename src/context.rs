@@ -215,6 +215,9 @@ impl Workspace {
                     let label = t(label);
                     items.push(MenuItem { label: tf!("标为{label}", "Mark as {label}").into(), checked: p.reading == value, note: None, cmd: Cmd::SetReading(id.clone(), value.into()) });
                 }
+                // The dialogs of several papers marked, for this one (#412): where they stand in that menu.
+                items.push(item(t("添加标签…"), Cmd::TagPapers(vec![id.clone()])));
+                if !p.tags.is_empty() { items.push(item(t("去掉标签…"), Cmd::UntagPapers(vec![id.clone()]))) }
 
                 breaks.push(items.len());
                 items.push(item(t("编辑题目、信息与词条…"), Cmd::EditPaper(id.clone())));
