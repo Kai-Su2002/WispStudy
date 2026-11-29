@@ -144,7 +144,7 @@ pub enum Cmd {
     RevealDataDir,
     /// Open a folder in the system's file manager (存储空间).
     RevealDir(PathBuf),
-    /// A file shown in its folder by the system's file manager: one just exported.
+    /// A file shown in its folder by the system's file manager: one just exported, a long paste kept as a file.
     RevealPath(PathBuf),
     /// Measure the data folder again on 设置 › 存储空间.
     MeasureStorage,
@@ -516,8 +516,6 @@ pub enum Cmd {
     ToggleMessage(Talk, usize),
     /// Expand or collapse a pasted local text file card in a sent message (message index, file index).
     TogglePastedFile(Talk, usize, usize),
-    /// Reveal an arbitrary local file (such as a pasted text file) in the system file manager.
-    RevealPath(PathBuf),
     /// Take a passage quoted for the next question away again.
     RemoveQuote(Talk, usize),
     /// The person's answer to the assistant wanting to change the library.
@@ -2114,7 +2112,6 @@ impl Workspace {
                     if !chat.pasted_open.remove(&(at, file_at)) { chat.pasted_open.insert((at, file_at)); }
                 }
             }
-            Cmd::RevealPath(path) => cx.reveal_path(&path),
             Cmd::RemoveAttachment(paper, at) => {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(paper);
