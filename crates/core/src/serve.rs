@@ -199,7 +199,8 @@ impl Server {
 
     fn answer(&self, request: &Request, grant: &Grant) -> Result<Response> {
         let writes = grant.role == OWNER || grant.role == WRITER;
-        let body: Value = if request.body.is_empty() { Value::Null } else { serde_json::from_slice(&request.body).map_err(|_| anyhow!("请求的内容不是 JSON。"))? };
+        // Only what is posted is JSON: a file put is its own bytes (a PDF, a picture).
+        let body: Value = if request.method != "POST" || request.body.is_empty() { Value::Null } else { serde_json::from_slice(&request.body).map_err(|_| anyhow!("请求的内容不是 JSON。"))? };
         match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/v1/hello") => {
                 let name = std::fs::read(self.library.join(crate::libraries::INFO_FILE)).ok().and_then(|bytes| serde_json::from_slice::<crate::libraries::LibraryInfo>(&bytes).ok()).map(|info| info.name).unwrap_or_default();
@@ -558,6 +559,22 @@ mod tests {
         let order: i64 = central.db.query_row("SELECT count(*) FROM serve_log", [], |r| r.get(0)).unwrap();
         let held: i64 = central.db.query_row("SELECT count(*) FROM changes", [], |r| r.get(0)).unwrap();
         assert_eq!(order, held);
+    }
+
+    #[test]
+    fn a_members_pdf_goes_up_and_comes_to_the_others() {
+        let (server, mut ann, mut ben, ann_token, ben_token, _, _) = group();
+        let (to_ann, to_ben) = (Local { server: &server, token: ann_token, protocol: PROTOCOL }, Local { server: &server, token: ben_token, protocol: PROTOCOL });
+        // Ann's own library holds a paper with its PDF before she connects: its bytes are not JSON.
+        let paper = ann.add_paper(Paper { title: "Lateral roots under drought".into(), doi: "10.1105/tpc.22.00002".into(), ..Default::default() }).unwrap();
+        let pdf = folder("ann-pdf").join("drought.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 \x00\xff lateral roots").unwrap();
+        ann.import_file(&paper.id, &pdf, "fulltext").unwrap();
+        ann.connect_server("http://central", &to_ann).unwrap();
+        ben.connect_server("http://central", &to_ben).unwrap();
+        let theirs = ben.list_files().unwrap();
+        let file = theirs.iter().find(|f| f.paper_id == ben.list_papers().unwrap().iter().find(|p| p.title == "Lateral roots under drought").unwrap().id).expect("Ann's PDF came to Ben");
+        assert_eq!(std::fs::read(ben.root().join(&file.local_path)).unwrap(), std::fs::read(&pdf).unwrap());
     }
 
     #[test]
