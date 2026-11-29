@@ -3,9 +3,13 @@
 //! rules and pipe tables; inline, code spans, emphasis, strike-through and
 //! links. The rules follow quiet.md's Markdown reader (github.com/s1dashu/quiet-md,
 //! MIT). What does not close (an answer is drawn while it streams) stays as
-//! written, and a citation like `[P3 p.5 "…"]` is ordinary text.
+//! written, and a citation like `[P3 p.5 "…"]` is ordinary text. Beyond
+//! Markdown, a manuscript's spans of colour (`tint`): `[words]{color=red}`,
+//! `[words]{bg=yellow}`, `[words]{.underline}`, and `==words==`.
 
 use std::ops::Range;
+
+use crate::tint::{self, Dress, Paint};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
@@ -14,6 +18,10 @@ pub struct Marks {
     pub strike: bool,
     pub code: bool,
     pub link: Option<String>,
+    /// The words' colour and the colour under them, as `tint` keeps them (`red`, `#1f6feb`).
+    pub color: Option<String>,
+    pub background: Option<String>,
+    pub underline: bool,
 }
 
 /// Text with marks: `runs` are (byte length, marks), cover `text` exactly,
@@ -373,7 +381,7 @@ fn link_ok(url: &str) -> bool {
 pub fn inline(s: &str) -> Rich {
     let mut out = Rich::default();
     let mut pieces = vec![];
-    pieces_of(s, 0, &Marks::default(), &mut pieces, &mut vec![]);
+    pieces_of(s, 0, &Marks::default(), &mut pieces, &mut Read::default());
     for piece in pieces.into_iter().filter(|piece| piece.part != Part::Syntax) {
         out.push(&s[piece.range], piece.marks);
     }
@@ -427,12 +435,52 @@ pub fn lines(text: &str) -> Vec<Line> {
     lines_in(text, &mut Read::default())
 }
 
-/// What `lines` reads beside the lines, for changing the text (`emphasize`): the spans of emphasis, and
-/// where each line's inline text is (`None` for code or a fence; a rule's is the whole of it).
+/// What `lines` reads beside the lines, for changing the text (`emphasize`, `paint`): the spans of emphasis and of
+/// colour, everything with marks round it, and where each line's inline text is (`None` for code or a fence; a
+/// rule's is the whole of it).
 #[derive(Default)]
 struct Read {
     spans: Vec<Span>,
+    tints: Vec<Tinted>,
+    nests: Vec<Nest>,
     inline: Vec<Option<Range<usize>>>,
+}
+
+/// A span of colour as the reader closed it, in bytes of the text: its opening (`[`, or `==`), its closing
+/// (`]{color=red}`, or `==`), and what it says of the words between.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tinted {
+    pub open: Range<usize>,
+    pub close: Range<usize>,
+    pub dress: Dress,
+}
+
+impl Tinted {
+    fn inner(&self) -> Range<usize> {
+        self.open.end..self.close.start
+    }
+
+    fn whole(&self) -> Range<usize> {
+        self.open.start..self.close.end
+    }
+}
+
+/// The spans of colour of a text, outer ones before those inside them; none in code.
+pub fn tinted(text: &str) -> Vec<Tinted> {
+    let mut read = Read::default();
+    lines_in(text, &mut read);
+    read.tints
+}
+
+/// A stretch the reader took as one thing with marks round it, in bytes of the text: emphasis, code, a link, a span
+/// of colour. `whole` with its marks, `inner` its words. A change puts no mark of its own across its edge.
+#[derive(Clone, Debug)]
+struct Nest {
+    whole: Range<usize>,
+    inner: Range<usize>,
+    /// A link or a span of colour: its brackets cannot hold half of a pair of stars.
+    bracketed: bool,
+    tint: bool,
 }
 
 /// A span of emphasis as the reader closed it: its opening and closing marks, in bytes of the text.
@@ -493,7 +541,7 @@ fn lines_in(text: &str, read: &mut Read) -> Vec<Line> {
             line.picture = Some(range.start + address.start..range.start + address.end);
             // Two pieces of syntax even around no caption: between them is where one is written.
             syntax(&mut line, 0, caption.start, Part::Syntax);
-            pieces_of(&raw[caption.clone()], range.start + caption.start, &Marks::default(), &mut line.pieces, &mut read.spans);
+            pieces_of(&raw[caption.clone()], range.start + caption.start, &Marks::default(), &mut line.pieces, read);
             syntax(&mut line, caption.end, raw.len(), Part::Syntax);
             out.push(line);
             read.inline.push(Some(range.start + caption.start..range.start + caption.end));
@@ -540,7 +588,7 @@ fn lines_in(text: &str, read: &mut Read) -> Vec<Line> {
             });
             at += mark;
         }
-        pieces_of(&raw[at..], range.start + at, &Marks::default(), &mut line.pieces, &mut read.spans);
+        pieces_of(&raw[at..], range.start + at, &Marks::default(), &mut line.pieces, read);
         // A task's box is not among its words. A rule has none, but the caret may be in it: `****` is also an empty pair of bold.
         let words = match line.item {
             Some(Marker::Todo(_)) => raw.len() - todo(&raw[at..]).map_or(raw.len() - at, |(_, after)| after.len()),
@@ -646,24 +694,11 @@ pub fn emphasize(text: &str, sel: Range<usize>, strong: bool) -> Option<Edit> {
         }
         return Some(Edit { range: at..at, text: mark(2 * k), select: at + k..at + k });
     }
-    // The selection on each line it reaches: never cutting a mark, a citation or code, and without the spaces at its ends.
-    let mut parts = vec![];
-    for (line, region) in lines.iter().zip(&read.inline) {
-        let Some(region) = region.as_ref().filter(|_| !line.rule) else { continue };
-        let (mut s, mut e) = (sel.start.max(region.start), sel.end.min(region.end));
-        if s >= e { continue }
-        let whole = |p: &Piece| p.part == Part::Syntax || p.cite || p.marks.code;
-        for (n, p) in line.pieces.iter().enumerate() {
-            if whole(p) && p.range.start < s && s < p.range.end { s = p.range.start }
-            if whole(p) && p.range.start < e && e < p.range.end { e = p.range.end }
-            // Code is taken with its backticks.
-            if p.marks.code && p.range.start == s && n > 0 && line.pieces[n - 1].part == Part::Syntax && line.pieces[n - 1].range.end == s { s = line.pieces[n - 1].range.start }
-            if p.marks.code && p.range.end == e && line.pieces.get(n + 1).is_some_and(|next| next.part == Part::Syntax && next.range.start == e) { e = line.pieces[n + 1].range.end }
-        }
-        s += text[s..e].len() - text[s..e].trim_start().len();
-        e -= text[s..e].len() - text[s..e].trim_end().len();
-        if s < e { parts.push((line, s, e)) }
-    }
+    // A link or a span of colour partly selected is taken whole: a pair of stars cannot have one star in its brackets.
+    let parts: Vec<(&Line, usize, usize)> = reached(text, &lines, &read, &sel).into_iter().map(|(line, s, e)| {
+        let (s, e) = settled(&read.nests, s, e, true);
+        (line, s, e)
+    }).collect();
     let (first, last) = (parts.first()?.1, parts.last()?.2);
     let has = |p: &Piece| if strong { p.marks.bold } else { p.marks.italic };
     let all = parts.iter().all(|(line, s, e)| line.pieces.iter().filter(|p| p.part == Part::Text && p.range.start < *e && p.range.end > *s).all(|p| has(p) || text[p.range.start.max(*s)..p.range.end.min(*e)].trim().is_empty()));
@@ -715,6 +750,156 @@ pub fn emphasize(text: &str, sel: Range<usize>, strong: bool) -> Option<Edit> {
         edits.push((e..e, mark(k)));
     }
     applied(text, edits, from..to)
+}
+
+/// The selection on each line it reaches, with where it starts and ends there: never cutting a mark, a citation or
+/// code, and without the spaces at its ends.
+fn reached<'a>(text: &str, lines: &'a [Line], read: &Read, sel: &Range<usize>) -> Vec<(&'a Line, usize, usize)> {
+    let mut parts = vec![];
+    for (line, region) in lines.iter().zip(&read.inline) {
+        let Some(region) = region.as_ref().filter(|_| !line.rule) else { continue };
+        let (mut s, mut e) = (sel.start.max(region.start), sel.end.min(region.end));
+        if s >= e { continue }
+        let whole = |p: &Piece| p.part == Part::Syntax || p.cite || p.marks.code;
+        for (n, p) in line.pieces.iter().enumerate() {
+            if whole(p) && p.range.start < s && s < p.range.end { s = p.range.start }
+            if whole(p) && p.range.start < e && e < p.range.end { e = p.range.end }
+            // Code is taken with its backticks.
+            if p.marks.code && p.range.start == s && n > 0 && line.pieces[n - 1].part == Part::Syntax && line.pieces[n - 1].range.end == s { s = line.pieces[n - 1].range.start }
+            if p.marks.code && p.range.end == e && line.pieces.get(n + 1).is_some_and(|next| next.part == Part::Syntax && next.range.start == e) { e = line.pieces[n + 1].range.end }
+        }
+        s += text[s..e].len() - text[s..e].trim_start().len();
+        e -= text[s..e].len() - text[s..e].trim_end().len();
+        if s < e { parts.push((line, s, e)) }
+    }
+    parts
+}
+
+/// `s..e` as a change may put marks round it: an end in the marks at an edge of a stretch (`Nest`) whose words the
+/// other end is in goes in to its words, both ends in a span of colour's marks are its words, and a stretch with one
+/// end in it and the other out is taken whole. With `bracketed`, only links and spans of colour are looked at.
+fn settled(nests: &[Nest], mut s: usize, mut e: usize, bracketed: bool) -> (usize, usize) {
+    for _ in 0..64 {
+        let was = (s, e);
+        for nest in nests.iter().filter(|nest| !bracketed || nest.bracketed) {
+            let (a, ia, ib, b) = (nest.whole.start, nest.inner.start, nest.inner.end, nest.whole.end);
+            if a <= s && s <= ia && ia < e && e <= ib { s = ia }
+            if ia <= s && s < ib && ib <= e && e <= b { e = ib }
+            if nest.tint && a <= s && s <= ia && ib <= e && e <= b { (s, e) = (ia, ib) }
+            let within = |p: usize| a < p && p < b;
+            if within(s) != within(e) { (s, e) = (s.min(a), e.max(b)) }
+        }
+        if (s, e) == was { break }
+    }
+    (s, e)
+}
+
+/// A colour, a colour under the words or an underline (`paint`) for `sel` of `text`, as the toolbar of a manuscript
+/// sets it: `value` a colour (`tint::key`; anything for an underline) or `None` to take it off. One span holds what
+/// is selected (`[words]{color=red}`); a span whose words are just these is changed instead of wrapped in another,
+/// one round them is cut at the selection's ends, so the words beside keep what they had, and the same paint on
+/// spans inside comes off. Each line of a selection gets its own; a span or a mark partly selected is taken whole.
+/// `None`: nothing to do (code, nothing selected, a colour that is none).
+pub fn paint(text: &str, sel: Range<usize>, paint: Paint, value: Option<&str>) -> Option<Edit> {
+    if sel.is_empty() { return None }
+    let value = match (paint, value) {
+        (_, None) => None,
+        (Paint::Underline, Some(_)) => Some(tint::UNDERLINE.to_string()),
+        (_, Some(value)) => Some(tint::key(value)?),
+    };
+    let mut read = Read::default();
+    let lines = lines_in(text, &mut read);
+    let mut edits = vec![];
+    let (mut from, mut to) = (usize::MAX, 0);
+    for (_, s, e) in reached(text, &lines, &read, &sel) {
+        let (s, e) = settled(&read.nests, s, e, false);
+        // Brackets round words that open with `@` would make them a citation.
+        if value.is_some() && (text[s..e].starts_with('@') || text[s..e].starts_with("-@")) { continue }
+        let (s, e) = painted_on(text, &read, s..e, paint, value.as_deref(), &mut edits);
+        (from, to) = (from.min(s), to.max(e));
+    }
+    if from > to { return None }
+    applied(text, edits, from..to)
+}
+
+/// The edits that give `paint` to `s..e` (settled: every stretch is in it, round it or beside it), and the stretch
+/// that then has it.
+fn painted_on(text: &str, read: &Read, sel: Range<usize>, paint: Paint, value: Option<&str>, edits: &mut Vec<(Range<usize>, String)>) -> (usize, usize) {
+    let (mut s, mut e) = (sel.start, sel.end);
+    let tints = &read.tints;
+    // The innermost span whose words are just these, and the innermost round them that has this paint.
+    let exact = tints.iter().filter(|t| t.inner() == (s..e)).min_by_key(|t| t.whole().len());
+    let holder = tints.iter().filter(|t| t.inner().start <= s && e <= t.inner().end && t.dress.get(paint).is_some()).min_by_key(|t| t.whole().len());
+    // Whether `at` stands among the words of `span` and not inside anything in them.
+    let open_in = |span: &Tinted, at: usize| !read.nests.iter().any(|nest| nest.whole != span.whole() && span.inner().start <= nest.whole.start && nest.whole.end <= span.inner().end && nest.whole.start < at && at < nest.whole.end);
+    match (value, exact, holder) {
+        (Some(value), Some(exact), _) => retint(text, exact, exact.dress.with(paint, Some(value)), edits),
+        (Some(value), None, Some(holder)) if open_in(holder, s) && open_in(holder, e) => split(text, holder, s..e, holder.dress.with(paint, Some(value)), edits),
+        (Some(value), None, _) => {
+            edits.push((s..s, "[".into()));
+            edits.push((e..e, format!("]{}", Dress::default().with(paint, Some(value)).written())));
+        }
+        (None, _, None) => {}
+        (None, Some(exact), Some(holder)) if exact == holder => retint(text, exact, exact.dress.with(paint, None), edits),
+        (None, _, Some(holder)) => {
+            // Cut where nothing inside it is cut: round what holds the selection among its words, if anything does.
+            if let Some(nest) = read.nests.iter().filter(|nest| nest.whole != holder.whole() && holder.inner().start <= nest.whole.start && nest.whole.end <= holder.inner().end && nest.whole.start <= s && e <= nest.whole.end && (nest.whole.start < s || e < nest.whole.end)).max_by_key(|nest| nest.whole.len()) {
+                (s, e) = (nest.whole.start, nest.whole.end);
+            }
+            split(text, holder, s..e, holder.dress.with(paint, None), edits);
+        }
+    }
+    // The same paint comes off the spans inside, so all of the words have what was chosen.
+    for inside in tints.iter().filter(|t| s <= t.open.start && t.close.end <= e && t.dress.get(paint).is_some()) {
+        retint(text, inside, inside.dress.with(paint, None), edits);
+    }
+    (s, e)
+}
+
+/// The edits that make `span` say `dress`: its braces written anew, `==` … `==` written as brackets when it says
+/// more than yellow, both marks taken away when it says nothing.
+fn retint(text: &str, span: &Tinted, dress: Dress, edits: &mut Vec<(Range<usize>, String)>) {
+    if dress == span.dress { return }
+    if dress.is_empty() {
+        edits.push((span.open.clone(), String::new()));
+        edits.push((span.close.clone(), String::new()));
+        return;
+    }
+    if &text[span.open.clone()] == "==" { edits.push((span.open.clone(), "[".into())) }
+    edits.push((span.close.clone(), format!("]{}", dress.written())));
+}
+
+/// The edits that cut `span` round `middle` (its ends among its words, outside anything in them): the words before
+/// and after keep what it says, the middle says `dress` (nothing: no span).
+fn split(text: &str, span: &Tinted, middle: Range<usize>, dress: Dress, edits: &mut Vec<(Range<usize>, String)>) {
+    if dress == span.dress { return }
+    let (open, close) = (&text[span.open.clone()], &text[span.close.clone()]);
+    let (into, out_of) = if dress.is_empty() { (String::new(), String::new()) } else { ("[".to_string(), format!("]{}", dress.written())) };
+    if middle.start == span.inner().start { edits.push((span.open.clone(), into)) } else { edits.push((middle.start..middle.start, format!("{close}{into}"))) }
+    if middle.end == span.inner().end { edits.push((span.close.clone(), out_of)) } else { edits.push((middle.end..middle.end, format!("{out_of}{open}"))) }
+}
+
+/// What every word of `sel` has of `paint`: its colour or `tint::UNDERLINE`, `Some(None)` when none has any, `None`
+/// when they differ or there are no words.
+pub fn painted(text: &str, sel: Range<usize>, paint: Paint) -> Option<Option<String>> {
+    let mut seen: Option<Option<String>> = None;
+    for line in lines(text) {
+        for piece in line.pieces.iter().filter(|piece| piece.part == Part::Text && piece.range.start < sel.end && sel.start < piece.range.end) {
+            if text[piece.range.start.max(sel.start)..piece.range.end.min(sel.end)].trim().is_empty() { continue }
+            let marks = &piece.marks;
+            let has = match paint {
+                Paint::Color => marks.color.clone(),
+                Paint::Background => marks.background.clone(),
+                Paint::Underline => marks.underline.then(|| tint::UNDERLINE.to_string()),
+            };
+            match &seen {
+                None => seen = Some(has),
+                Some(was) if *was != has => return None,
+                _ => {}
+            }
+        }
+    }
+    seen
 }
 
 /// `edits` (in bytes of `text`, none overlapping another) made as one change; `select` is where the selection
@@ -789,7 +974,7 @@ pub fn continued(line: &str) -> Option<Continued> {
 
 /// The pieces of inline Markdown `s`, which starts at byte `base` of the
 /// whole text, with `marks` on all of them; pushed onto `out`.
-fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, spans: &mut Vec<Span>) {
+fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &mut Read) {
     let push = |out: &mut Vec<Piece>, range: Range<usize>, marks: Marks, part: Part, cite: bool| {
         if range.is_empty() { return }
         let range = base + range.start..base + range.end;
@@ -830,6 +1015,7 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, spans: &
                 syntax(out, i..i + n + pad);
                 push(out, i + n + pad..i + n + end - pad, Marks { code: true, ..marks.clone() }, Part::Text, false);
                 syntax(out, i + n + end - pad..i + n + end + n);
+                read.nests.push(Nest { whole: base + i..base + i + n + end + n, inner: base + i + n + pad..base + i + n + end - pad, bracketed: false, tint: false });
                 i += n + end + n;
                 continue;
             }
@@ -845,12 +1031,48 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, spans: &
                 syntax(out, i..i + from);
                 push(out, i + from..i + from + url.len(), linked, Part::Text, false);
                 syntax(out, i + from + url.len()..i + used);
+                read.nests.push(Nest { whole: base + i..base + i + used, inner: base + i + from..base + i + from + url.len(), bracketed: true, tint: false });
             } else {
                 syntax(out, i..i + 1);
-                pieces_of(label, base + i + 1, &linked, out, spans);
+                read.nests.push(Nest { whole: base + i..base + i + used, inner: base + i + 1..base + i + 1 + label.len(), bracketed: true, tint: false });
+                pieces_of(label, base + i + 1, &linked, out, read);
                 syntax(out, i + 1 + label.len()..i + used);
             }
             i += used;
+            continue;
+        }
+        // `[words]{color=red bg=yellow}`, `[words]{.underline}`: words in a colour, on one, underlined (`tint`).
+        if c == '[' && let Some((label, dress, used)) = span_at(rest) {
+            let inside = dressed(marks, &dress);
+            let close = i + 1 + label.len();
+            syntax(out, i..i + 1);
+            // Pushed before the spans inside it: `tinted` gives the outer ones first.
+            read.tints.push(Tinted { open: base + i..base + i + 1, close: base + close..base + i + used, dress });
+            read.nests.push(Nest { whole: base + i..base + i + used, inner: base + i + 1..base + close, bracketed: true, tint: true });
+            pieces_of(label, base + i + 1, &inside, out, read);
+            syntax(out, close..i + used);
+            i += used;
+            continue;
+        }
+        // `==words==`: marked as a highlighter marks them, yellow.
+        if c == '=' {
+            let run = rest.bytes().take_while(|&b| b == b'=').count();
+            if run == 2 && let Some(end) = find_run(&rest[2..], "==", b'=') {
+                let inner = &rest[2..2 + end];
+                if !inner.starts_with(char::is_whitespace) && !inner.ends_with(char::is_whitespace) {
+                    let dress = Dress { background: Some(tint::MARK.to_string()), ..Dress::default() };
+                    let inside = dressed(marks, &dress);
+                    syntax(out, i..i + 2);
+                    read.tints.push(Tinted { open: base + i..base + i + 2, close: base + i + 2 + end..base + i + 4 + end, dress });
+                    read.nests.push(Nest { whole: base + i..base + i + 4 + end, inner: base + i + 2..base + i + 2 + end, bracketed: false, tint: true });
+                    pieces_of(inner, base + i + 2, &inside, out, read);
+                    syntax(out, i + 2 + end..i + 4 + end);
+                    i += 4 + end;
+                    continue;
+                }
+            }
+            text(out, i..i + run);
+            i += run;
             continue;
         }
         // `[@Key]`, `[@A; @B, p. 5]`, `[-@Key]`: a citation, as it is written.
@@ -895,9 +1117,10 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, spans: &
                         let mut inside = marks.clone();
                         set(&mut inside);
                         syntax(out, i..i + n);
-                        pieces_of(inner, base + i + n, &inside, out, spans);
+                        read.nests.push(Nest { whole: base + i..base + i + n + end + n, inner: base + i + n..base + i + n + end, bracketed: false, tint: false });
+                        pieces_of(inner, base + i + n, &inside, out, read);
                         syntax(out, i + n + end..i + n + end + n);
-                        if c != '~' { spans.push(Span { open: base + i..base + i + n, close: base + i + n + end..base + i + n + end + n }) }
+                        if c != '~' { read.spans.push(Span { open: base + i..base + i + n, close: base + i + n + end..base + i + n + end + n }) }
                         i += n + end + n;
                         done = true;
                         break;
@@ -958,6 +1181,42 @@ fn find_close(s: &str, mark: char, n: usize) -> Option<usize> {
         if left > 0 && can_open { open.push(left) }
     }
     None
+}
+
+/// `[words]{…}` at the start of `s`, its braces saying what `tint::Dress::read` reads: (words, what they wear, bytes
+/// used). Words that open with `@` are a citation, which braces do not change.
+fn span_at(s: &str) -> Option<(&str, Dress, usize)> {
+    let mut depth = 0;
+    let mut close = None;
+    for (at, byte) in s.bytes().enumerate() {
+        match byte {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(at);
+                    break;
+                }
+            }
+            b'\n' => return None,
+            _ => {}
+        }
+    }
+    let close = close?;
+    let attrs = s[close + 1..].strip_prefix('{')?;
+    let end = attrs.find(['}', '\n']).filter(|end| attrs[*end..].starts_with('}'))?;
+    let label = &s[1..close];
+    if label.trim().is_empty() || label.starts_with('@') || label.starts_with("-@") { return None }
+    Some((label, Dress::read(&attrs[..end])?, close + 2 + end + 1))
+}
+
+/// `marks` with what a span of colour says over them: its colours in place of theirs.
+fn dressed(marks: &Marks, dress: &Dress) -> Marks {
+    let mut out = marks.clone();
+    if let Some(color) = &dress.color { out.color = Some(color.clone()) }
+    if let Some(background) = &dress.background { out.background = Some(background.clone()) }
+    out.underline |= dress.underline;
+    out
 }
 
 /// `[label](url "title")` at the start of `s`: (label, url, bytes used).
@@ -1243,5 +1502,104 @@ mod tests {
         // A run that could open as well, two runs coming to three: inside, as before.
         assert_eq!(marks("*甲**乙**丙*"), [(s("甲"), false, true), (s("乙"), true, true), (s("丙"), false, true)]);
         assert_eq!(marks("*a**"), [(s("a"), false, true), (s("*"), false, false)]);
+    }
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    /// `before` with its selection between ⟨ and ⟩, after the toolbar gave it `paint`: the text and the selection
+    /// marked the same way; unchanged when there is nothing to do.
+    fn painted_with(before: &str, paint: Paint, value: Option<&str>) -> String {
+        let text = before.replace(['⟨', '⟩'], "");
+        let sel = before.find('⟨').unwrap()..before.find('⟩').unwrap() - '⟨'.len_utf8();
+        let Some(edit) = super::paint(&text, sel, paint, value) else { return before.to_string() };
+        let mut out = text.clone();
+        out.replace_range(edit.range, &edit.text);
+        let (a, b) = (edit.select.start, edit.select.end);
+        format!("{}⟨{}⟩{}", &out[..a], &out[a..b], &out[b..])
+    }
+
+    #[test]
+    fn spans_of_colour_read() {
+        let rich = inline("a [b **c**]{color=red bg=yellow} d");
+        assert_eq!(rich.text, "a b c d");
+        let colours: Vec<(&str, Option<&str>, Option<&str>, bool)> = rich.spans().map(|(range, marks)| (&rich.text[range], marks.color.as_deref(), marks.background.as_deref(), marks.bold)).collect();
+        assert_eq!(colours, [("a ", None, None, false), ("b ", Some("red"), Some("yellow"), false), ("c", Some("red"), Some("yellow"), true), (" d", None, None, false)]);
+        // An inner span's colour over the outer one's; an underline adds to it.
+        let rich = inline("[a [b]{color=blue .underline}]{color=red}");
+        assert_eq!(rich.runs.iter().map(|(_, marks)| (marks.color.clone(), marks.underline)).collect::<Vec<_>>(), [(Some("red".into()), false), (Some("blue".into()), true)]);
+        assert_eq!(inline("==marked== and [x]{.mark}").runs.iter().map(|(_, marks)| marks.background.as_deref()).collect::<Vec<_>>(), [Some("yellow"), None, Some("yellow")]);
+        // What is not a span stays as written: other attributes, a citation with braces after it, code, `a == b`.
+        for written in ["[x]{.smallcaps}", "[x]{colour=red}", "[]{color=red}", "`[x]{color=red}`", "a == b == c", "x ===y=== z"] {
+            assert!(inline(written).runs.iter().all(|(_, marks)| marks.color.is_none() && marks.background.is_none()), "{written}");
+        }
+        let line = &lines("see [@Key]{color=red}")[0];
+        assert!(line.pieces.iter().any(|piece| piece.cite));
+        // A citation inside a span is still one; the syntax is no word.
+        let text = "[[@Key] said]{color=red}";
+        assert!(lines(text)[0].pieces.iter().any(|piece| piece.cite && piece.marks.color.as_deref() == Some("red")));
+        assert_eq!(plain("a [b]{color=red} ==c=="), "a b c");
+        assert_eq!(tinted("[a [b]{bg=green}]{color=red}").iter().map(|t| t.open.start).collect::<Vec<_>>(), [0, 3]);
+    }
+
+    #[test]
+    fn painting_a_selection() {
+        let color = |before: &str, value: Option<&str>| painted_with(before, Paint::Color, value);
+        let marker = |before: &str, value: Option<&str>| painted_with(before, Paint::Background, value);
+        assert_eq!(color("one ⟨two⟩ three", Some("red")), "one [⟨two⟩]{color=red} three");
+        // The span whose words are selected changes; nothing left, it goes.
+        assert_eq!(color("one [⟨two⟩]{color=red} three", Some("blue")), "one [⟨two⟩]{color=blue} three");
+        assert_eq!(marker("one [⟨two⟩]{color=red} three", Some("yellow")), "one [⟨two⟩]{color=red bg=yellow} three");
+        assert_eq!(color("one [⟨two⟩]{color=red} three", None), "one ⟨two⟩ three");
+        // Selected with its hidden marks, the same.
+        assert_eq!(color("one ⟨[two]{color=red}⟩ three", Some("blue")), "one [⟨two⟩]{color=blue} three");
+        // Inside a span: it is cut there, the words beside keep their colour.
+        assert_eq!(color("[abc ⟨def⟩ ghi]{color=red}", Some("blue")), "[abc ]{color=red}[⟨def⟩]{color=blue}[ ghi]{color=red}");
+        assert_eq!(color("[abc ⟨def⟩ ghi]{color=red}", None), "[abc ]{color=red}⟨def⟩[ ghi]{color=red}");
+        assert_eq!(color("[abc ⟨def⟩]{color=red bg=yellow}", None), "[abc ]{color=red bg=yellow}[⟨def⟩]{bg=yellow}");
+        assert_eq!(color("[abc ⟨def⟩]{color=red}", Some("red")), "[abc ⟨def⟩]{color=red}");
+        // Inside a span, inside its bold: a span of its own there, or for none the bold is cut out.
+        assert_eq!(color("[a **b ⟨c⟩** d]{color=red}", Some("blue")), "[a **b [⟨c⟩]{color=blue}** d]{color=red}");
+        assert_eq!(color("[a **b ⟨c⟩** d]{color=red}", None), "[a ]{color=red}⟨**b c**⟩[ d]{color=red}");
+        // Spans inside lose the paint; a span partly selected is taken whole.
+        assert_eq!(color("⟨a [b]{color=red} c⟩", Some("blue")), "[⟨a b c⟩]{color=blue}");
+        assert_eq!(color("⟨a [b]{color=red bg=pink} c⟩", Some("blue")), "[⟨a [b]{bg=pink} c⟩]{color=blue}");
+        assert_eq!(color("[a⟨b]{color=red} c⟩d", Some("blue")), "[⟨ab c⟩]{color=blue}d");
+        // Each line its own, a citation inside, words that open a citation.
+        assert_eq!(color("⟨a\nb⟩", Some("green")), "[⟨a]{color=green}\n[b⟩]{color=green}");
+        assert_eq!(color("see ⟨[@Key]⟩ here", Some("red")), "see [⟨[@Key]⟩]{color=red} here");
+        assert_eq!(color("⟨@Key⟩ x", Some("red")), "⟨@Key⟩ x");
+        // `==` … `==` is a span like the others.
+        assert_eq!(marker("==⟨hi⟩==", Some("green")), "[⟨hi⟩]{bg=green}");
+        assert_eq!(marker("==⟨hi⟩==", None), "⟨hi⟩");
+        assert_eq!(marker("==a ⟨b⟩ c==", Some("blue")), "==a ==[⟨b⟩]{bg=blue}== c==");
+        assert_eq!(painted_with("⟨x⟩", Paint::Underline, Some("on")), "[⟨x⟩]{.underline}");
+        assert_eq!(painted_with("[⟨x⟩]{.underline color=red}", Paint::Underline, None), "[⟨x⟩]{color=red}");
+        // Nothing to do: no such colour, code, nothing of it to take off.
+        assert_eq!(color("⟨x⟩", Some("teal")), "⟨x⟩");
+        assert_eq!(color("```\n⟨x⟩\n```", Some("red")), "```\n⟨x⟩\n```");
+        assert_eq!(color("⟨x⟩", None), "⟨x⟩");
+        // What every word selected has.
+        assert_eq!(painted("[a]{color=red} [b]{color=red}", 0..29, Paint::Color), Some(Some("red".into())));
+        assert_eq!(painted("[a]{color=red} b", 0..16, Paint::Color), None);
+        assert_eq!(painted("a b", 0..3, Paint::Color), Some(None));
+        assert_eq!(painted("==a==", 0..5, Paint::Background), Some(Some("yellow".into())));
+    }
+
+    #[test]
+    fn bold_keeps_out_of_brackets() {
+        let bold = |before: &str| {
+            let text = before.replace(['⟨', '⟩'], "");
+            let sel = before.find('⟨').unwrap()..before.find('⟩').unwrap() - '⟨'.len_utf8();
+            let edit = emphasize(&text, sel, true).unwrap();
+            let mut out = text.clone();
+            out.replace_range(edit.range, &edit.text);
+            out
+        };
+        assert_eq!(bold("[ab ⟨cd]{color=red} ef⟩"), "**[ab cd]{color=red} ef**");
+        assert_eq!(bold("[⟨ab⟩]{color=red}"), "[**ab**]{color=red}");
+        assert_eq!(bold("[a ⟨b⟩ c]{color=red}"), "[a **b** c]{color=red}");
     }
 }

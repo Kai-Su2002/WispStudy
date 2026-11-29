@@ -136,6 +136,7 @@ pub mod table;
 pub mod store;
 pub mod structure;
 pub mod time;
+pub mod tint;
 pub mod transfer;
 pub mod tools;
 pub mod tour;

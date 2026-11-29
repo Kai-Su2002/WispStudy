@@ -43,7 +43,7 @@ const NOTE_SIDE: f32 = 20.;
 const BOX_LINE: f32 = 1.5;
 const UNDERLINE: f32 = 1.3;
 /// A highlight is drawn over the page at this strength, as `Theme::highlight` does.
-const HIGHLIGHT_ALPHA: f32 = 0.32;
+pub(crate) const HIGHLIGHT_ALPHA: f32 = 0.32;
 
 /// A copy with the marks in it.
 #[derive(Debug)]
@@ -312,9 +312,9 @@ fn date(iso: &str) -> Object {
     text(&format!("D:{digits}Z"))
 }
 
-type Rgb = [f32; 3];
+pub(crate) type Rgb = [f32; 3];
 
-fn hsl((h, s, l): (f32, f32, f32)) -> Rgb {
+pub(crate) fn hsl((h, s, l): (f32, f32, f32)) -> Rgb {
     let c = (1. - (2. * l - 1.).abs()) * s;
     let h = (h.rem_euclid(360.)) / 60.;
     let x = c * (1. - (h % 2. - 1.).abs());
@@ -324,7 +324,7 @@ fn hsl((h, s, l): (f32, f32, f32)) -> Rgb {
 }
 
 /// A colour laid over white paper at a strength.
-fn over_white(color: Rgb, alpha: f32) -> Rgb {
+pub(crate) fn over_white(color: Rgb, alpha: f32) -> Rgb {
     color.map(|c| 1. - alpha * (1. - c))
 }
 

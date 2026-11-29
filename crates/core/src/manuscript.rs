@@ -130,6 +130,14 @@ pub fn text_length(text: &str) -> (usize, bool) {
         let words = text.split(|c: char| c.is_whitespace() || crate::structure::is_cjk(c)).filter(|word| word.chars().any(char::is_alphanumeric)).count();
         (letters + words, letters > 0)
     };
+    // The marks of a span of colour are no words (`{.underline color=red}` is two by spaces).
+    let bare;
+    let text = if text.contains("]{") || text.contains("==") {
+        bare = crate::tint::bare(text);
+        bare.as_str()
+    } else {
+        text
+    };
     if !text.contains("![") { return count(text) }
     let said: Vec<&str> = text.lines().map(|line| crate::markdown::picture_line(line).map_or(line, |(caption, _)| &line[caption])).collect();
     count(&said.join("\n"))
@@ -613,14 +621,15 @@ pub fn section_markdown(body: &str, under: u8) -> String {
     blocks.join("\n\n")
 }
 
-/// The manuscript as Markdown: the title, then each section with text under its name.
+/// The manuscript as Markdown: the title, then each section with text under its name. Its spans of colour are
+/// the HTML any reader of Markdown takes (`tint::portable`); a file taken in makes them spans again (`from_markdown`).
 pub fn markdown(manuscript: &Manuscript) -> String {
     let mut out = format!("# {}\n", manuscript.shown_title());
     for (level, name, body) in sections_with_text(manuscript) {
         // The title is the first level: a section is the second, a subsection the third.
         let depth = level + 1;
         out.push_str(&format!("\n{} {}\n", "#".repeat(depth as usize), if name.is_empty() { "Section" } else { name }));
-        if !body.is_empty() { out.push_str(&format!("\n{}\n", section_markdown(body, depth))) }
+        if !body.is_empty() { out.push_str(&format!("\n{}\n", crate::tint::portable(&section_markdown(body, depth)))) }
     }
     out
 }
@@ -640,8 +649,8 @@ pub fn plain_text(manuscript: &Manuscript) -> String {
 
 /// A line of a section as a paragraph of a Word file: a heading written in
 /// the section as a heading as many levels under the section's (of `level`)
-/// as `heading_down` reads in its marks, the words with their bold, italic, strike-through and
-/// code. Empty for a line that says nothing (blank, a fence, a rule).
+/// as `heading_down` reads in its marks, the words with their bold, italic, strike-through,
+/// code, underline and colours (`docx::Look::of`). Empty for a line that says nothing (blank, a fence, a rule).
 fn word_paragraph(body: &str, line: &markdown::Line, level: u8) -> String {
     let mut runs = String::new();
     for piece in &line.pieces {
@@ -650,13 +659,7 @@ fn word_paragraph(body: &str, line: &markdown::Line, level: u8) -> String {
             markdown::Part::Bullet => "• ",
             markdown::Part::Syntax => continue,
         };
-        let marks = &piece.marks;
-        let mut look = String::new();
-        if marks.code { look.push_str(&format!("<w:rFonts w:ascii=\"{0}\" w:hAnsi=\"{0}\"/>", docx::MONO)) }
-        if marks.bold { look.push_str("<w:b/>") }
-        if marks.italic { look.push_str("<w:i/>") }
-        if marks.strike { look.push_str("<w:strike/>") }
-        if marks.link.is_some() { look.push_str("<w:u w:val=\"single\"/>") }
+        let look = docx::Look::of(&piece.marks).properties();
         let look = if look.is_empty() { look } else { format!("<w:rPr>{look}</w:rPr>") };
         runs.push_str(&format!("<w:r>{look}<w:t xml:space=\"preserve\">{}</w:t></w:r>", xml_escape(text)));
     }
@@ -671,13 +674,42 @@ fn word_paragraph(body: &str, line: &markdown::Line, level: u8) -> String {
     format!("<w:p>{style}{runs}</w:p>")
 }
 
+/// A line of a section as a paragraph of a Word file says it: its words as `markdown::plain_line` reads them, the
+/// citations written for a reader with `cites`, and what the words wear as looks (`docx::Look::of`), trimmed.
+fn line_rich(body: &str, line: &markdown::Line, cites: Option<&Cites>) -> cite::Rich {
+    let mut out = cite::Rich::default();
+    let put = |out: &mut cite::Rich, words: &str, look: docx::Look| {
+        let start = out.text.len();
+        match cites {
+            Some(cites) => out.append(&cites.format.rich(words, cites.index)),
+            None => out.push(words),
+        }
+        if look != docx::Look::default() && out.text.len() > start { out.looks.push((start..out.text.len(), look)) }
+    };
+    // Words beside words that look the same are one run.
+    let (mut words, mut look) = (String::new(), docx::Look::default());
+    for piece in &line.pieces {
+        let (said, looks) = match piece.part {
+            markdown::Part::Text => (&body[piece.range.clone()], docx::Look::of(&piece.marks)),
+            markdown::Part::Bullet => ("•", docx::Look::default()),
+            markdown::Part::Syntax if line.code && !line.rule => (&body[piece.range.clone()], docx::Look::default()),
+            markdown::Part::Syntax => continue,
+        };
+        if looks != look && !words.is_empty() { put(&mut out, &std::mem::take(&mut words), look) }
+        look = looks;
+        words.push_str(said);
+    }
+    if !words.is_empty() { put(&mut out, &words, look) }
+    out.trimmed()
+}
+
 /// A text as a Word file sets it, as one of the paragraphs `docx::rewrite` is asked for.
 fn set(rich: cite::Rich) -> docx::Wanted {
     docx::Wanted { text: rich.text, looks: rich.looks, links: rich.links.into_iter().map(|(range, to)| docx::Link { range, to }).collect(), ..Default::default() }
 }
 
 /// The lines of a table written in a section (`table_rows`) as the table of a Word file: a cell's bold, italics,
-/// strike-through and code are its looks (a link is underlined, as in a paragraph), `<br>` starts a new paragraph
+/// strike-through, code and colours are its looks (a link is underlined, as in a paragraph), `<br>` starts a new paragraph
 /// in it, and with `cites` its citations are written for a reader as a paragraph's are, each leading to its
 /// paper's entry in the reference list.
 fn word_table(written: &[&str], cites: Option<&Cites>) -> Option<docx::Table> {
@@ -693,7 +725,7 @@ fn word_table(written: &[&str], cites: Option<&Cites>) -> Option<docx::Table> {
                     Some(cites) => para.append(&cites.format.rich(words, cites.index)),
                     None => para.push(words),
                 }
-                let look = docx::Look { bold: marks.bold, italic: marks.italic, strike: marks.strike, mono: marks.code, underline: marks.link.is_some(), ..Default::default() };
+                let look = docx::Look::of(marks);
                 if look != docx::Look::default() && para.text.len() > start { para.looks.push((start..para.text.len(), look)) }
             }
         }
@@ -739,7 +771,7 @@ fn escape_markdown(text: &str) -> String {
         rest
     };
     for c in rest.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '~' | '[') { out.push('\\') }
+        if matches!(c, '\\' | '*' | '_' | '`' | '~' | '[' | '=') { out.push('\\') }
         out.push(c);
     }
     // Never worse than the line as it was.
@@ -1076,9 +1108,10 @@ fn kept_together(lines: &[markdown::Line], written: &[&str], at: usize) -> Optio
 /// paragraph become one line, as the manuscript has them; a picture, a
 /// quotation's line and a rule keep their own, and the rows of a table,
 /// the items of a list and the lines of fenced code stay one under the
-/// other (`kept_together`), so the section reads as the file did.
+/// other (`kept_together`), so the section reads as the file did. HTML that
+/// colours, marks or underlines words is a span of colour (`tint::native`).
 pub fn from_markdown(text: &str, file_name: &str) -> Draft {
-    let text = text.replace("\r\n", "\n");
+    let text = crate::tint::native(&text.replace("\r\n", "\n"));
     let mut rest = text.trim_start_matches('\u{feff}');
     // A header of fields before the text: its `title` is the title.
     let mut named = None;
@@ -1351,9 +1384,12 @@ pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comm
                 continue;
             }
             if said.is_empty() { continue }
-            let mut made = match cites {
-                Some(cites) => set(cites.format.rich(said, cites.index)),
-                None => paragraph(said, docx::Role::Body),
+            // The file taken in has its own looks: what the manuscript sets apart (bold, a colour) is put on its words.
+            // A file made here has them already (`word_paragraph`).
+            let mut made = match (source, cites) {
+                (Some(_), _) => set(line_rich(body, line, cites)),
+                (None, Some(cites)) => set(cites.format.rich(said, cites.index)),
+                (None, None) => paragraph(said, docx::Role::Body),
             };
             made.above.append(&mut waiting);
             made.above.extend(picture);
@@ -3055,5 +3091,40 @@ mod tests {
             assert_eq!(markdown::plain(&kept), said, "{kept}");
         }
         assert_eq!(escape_markdown("Plain words."), "Plain words.");
+        assert_eq!(escape_markdown("a ==b== c"), "a \\=\\=b\\=\\= c");
+    }
+
+    #[test]
+    fn colours_go_into_word_and_markdown_files() {
+        let body = "Plain [red words]{color=red} and ==marked== and [this]{.underline bg=orange}.";
+        // The marks are no words.
+        assert_eq!(text_length(body), text_length("Plain red words and marked and this."));
+        let manuscript =Manuscript { title: "T".into(), sections: vec![Section { name: "Results".into(), kind: "results".into(), body: body.into(), ..Default::default() }], ..Default::default() };
+        let rgb = |rgb: Option<u32>| format!("{:06X}", rgb.unwrap());
+        // A Word file made here: the colour of the words, Word's own highlighter, shading where it has none, an underline.
+        let xml = docx::Zip::read(&docx(&manuscript)).unwrap().text("word/document.xml").unwrap();
+        assert!(xml.contains(&format!("<w:rPr><w:color w:val=\"{}\"/></w:rPr><w:t xml:space=\"preserve\">red words", rgb(crate::tint::ink("red")))), "{xml}");
+        assert!(xml.contains("<w:rPr><w:highlight w:val=\"yellow\"/></w:rPr><w:t xml:space=\"preserve\">marked"), "{xml}");
+        assert!(xml.contains(&format!("<w:rPr><w:u w:val=\"single\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/></w:rPr><w:t xml:space=\"preserve\">this", rgb(crate::tint::marker("orange")))), "{xml}");
+        assert!(docx::read(&docx(&manuscript)).unwrap().paragraphs.iter().any(|p| p.text == "Plain red words and marked and this."));
+        // Markdown: HTML any reader takes, and the spans again when the file comes back.
+        let written = markdown(&manuscript);
+        assert!(written.contains("<span style=\"color: #") && written.contains("<mark>marked</mark>") && written.contains("<u>this</u></mark>"), "{written}");
+        let back = from_markdown(&written, "T.md");
+        assert_eq!(back.sections.iter().find(|s| s.name == "Results").map(|s| s.paragraphs.clone()), Some(vec!["Plain [red words]{color=red} and [marked]{bg=yellow} and [this]{.underline bg=orange}.".to_string()]));
+
+        // A Word file taken in and written again: what the manuscript colours is coloured in it.
+        let dir = std::env::temp_dir().join(format!("wisp-manuscript-{}", new_id("T")));
+        let mut store = Store::open(&dir).unwrap();
+        let bytes = word_file();
+        let made = store.import_manuscript(&from_word(&docx::read(&bytes).unwrap(), "Roots.docx"), "docx", "Roots.docx", Some(&bytes)).unwrap();
+        store.save_section_body(&made.sections[0].id, "Roots grow down into [the soil]{color=blue}.\n\nThey take up **water**.").unwrap();
+        let (out, from_file) = store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], false, "Xu", cite::Style::AuthorYear).unwrap();
+        assert!(from_file);
+        let xml = docx::Zip::read(&out.bytes).unwrap().text("word/document.xml").unwrap();
+        assert!(xml.contains(&format!("<w:color w:val=\"{}\"/></w:rPr><w:t xml:space=\"preserve\">the soil</w:t>", rgb(crate::tint::ink("blue")))), "{xml}");
+        assert!(xml.contains("<w:b/></w:rPr><w:t xml:space=\"preserve\">water</w:t>"), "{xml}");
+        assert_eq!(docx::read(&out.bytes).unwrap().paragraphs.iter().filter(|p| p.text.starts_with("Roots grow") || p.text.starts_with("They take")).map(|p| p.text.as_str()).collect::<Vec<_>>(), ["Roots grow down into the soil.", "They take up water."]);
+        std::fs::remove_dir_all(dir).ok();
     }
 }

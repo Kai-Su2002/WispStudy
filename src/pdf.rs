@@ -135,7 +135,7 @@ const TEXT_LEADING: f32 = 1.4;
 const TEXT_PAD: f32 = 4.;
 const TEXT_NEW: (f32, f32) = (180., 40.);
 /// The names of the text box's colours, by key.
-fn text_color_name(key: &str) -> &'static str {
+pub(crate) fn text_color_name(key: &str) -> &'static str {
     match key {
         "none" => "无", "white" => "白色", "black" => "黑色", "gray" => "灰色", "yellow" => "黄色", "green" => "绿色",
         "blue" => "蓝色", "pink" => "粉色", "purple" => "紫色", "red" => "红色", _ => "橙色",

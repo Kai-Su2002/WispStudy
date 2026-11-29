@@ -21,6 +21,10 @@
 //!   other a click copies it, and a line under the card keeps a version in
 //!   that language. 替换原文 stays a version's corner icon in the last two.
 //!
+//! Before both, at the head of the bar, how the words look, which the person
+//! changes at once and no model is asked about: their colour, the colour under
+//! them, the underline (write_paint.rs).
+//!
 //! Every new version of the words carries the glossary's terms the text holds
 //! and the manuscript's standing requirement (glossary.rs), and each version
 //! is looked over with no model (`glossary::check`): a term not used as the
@@ -49,6 +53,8 @@ pub struct Assisting {
     pub(crate) awaiting: Option<u64>,
     /// The line under a card of versions: a requirement for this once; Enter asks again with it.
     pub(crate) once: Entity<TextInput>,
+    /// The swatches open under the bar (write_paint.rs): of which colour, for which selection.
+    pub(crate) palette: Option<(wisp_core::tint::Paint, Range<usize>)>,
 }
 
 /// One action's result, with what it was asked about.
@@ -172,7 +178,7 @@ impl Assisting {
             InputEvent::Changed => cx.notify(),
             _ => {}
         }));
-        Assisting { card: None, generation: 0, awaiting: None, once }
+        Assisting { card: None, generation: 0, awaiting: None, once, palette: None }
     }
 
     /// The person went on to another part of the manuscript: the card was about this one.
@@ -621,8 +627,17 @@ impl Workspace {
 
     /// The actions for what is selected in the manuscript, in a popover beside it: the only place they are.
     pub fn render_assist_bar(&self, cx: &mut Context<Self>) -> Div {
-        let items = self.tool_buttons(self.assist_tools(cx), cx);
-        div().flex().flex_none().items_center().flex_wrap().gap(px(2.)).p(px(4.)).text_color(Theme::text()).children(items)
+        let mut items = self.paint_tools(cx);
+        items.push(div().flex_none().w(px(1.)).h(px(14.)).mx(px(4.)).bg(Theme::line()).into_any_element());
+        items.extend(self.tool_buttons(self.assist_tools(cx), cx));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .p(px(4.))
+            .text_color(Theme::text())
+            .child(div().flex().items_center().flex_wrap().gap(px(2.)).children(items))
+            .children(self.render_swatches(cx))
     }
 
     /// The line the manuscript stands on: what there is to say of the text, and nothing to press. Where the
