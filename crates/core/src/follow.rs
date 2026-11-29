@@ -127,6 +127,9 @@ pub struct Kept {
     pub cites: Vec<String>,
     /// The person changed it by hand: a model never writes over it.
     pub edited: bool,
+    /// An assistant changed it last, at the person's asking (`facing`): kept as the person's (`edited`), and not
+    /// yet read over by them. What it replaced of the person's own words was set aside then, once.
+    pub assisted: bool,
     /// When its unit left the primary; empty while it stands.
     pub gone: String,
 }
@@ -450,7 +453,7 @@ pub fn lacking(units: &[Unit], kept: &[Kept], pairs: &[Option<usize>], terms: &[
 
 /// A translation made of the unit as it stands: kept, a model's, from the source as it is.
 pub fn made(unit: &Unit, text: &str) -> Kept {
-    Kept { id: 0, section: unit.section.clone(), part: unit.part, position: 0, anchor: unit.sent.clone(), source: unit.sent.clone(), text: text.trim().to_string(), cites: unit.cites.clone(), edited: false, gone: String::new() }
+    Kept { id: 0, section: unit.section.clone(), part: unit.part, position: 0, anchor: unit.sent.clone(), source: unit.sent.clone(), text: text.trim().to_string(), cites: unit.cites.clone(), edited: false, assisted: false, gone: String::new() }
 }
 
 /// Where a block's words stand in its section's text: a picture's caption, else the whole block.
@@ -765,7 +768,7 @@ pub fn swap(manuscript: &Manuscript, kept: &[Kept], units: &[Unit], pairs: &[Opt
     if unready != Unready::default() { return Err(unready) }
     let text = |u: usize| kept[pairs[u].unwrap()].text.as_str();
     let mut back: Vec<Kept> = vec![];
-    let old = |unit: &Unit, now: &str, cites: Vec<String>, from: &str| Kept { id: 0, section: unit.section.clone(), part: unit.part, position: 0, anchor: now.to_string(), source: now.to_string(), text: from.to_string(), cites, edited: true, gone: String::new() };
+    let old = |unit: &Unit, now: &str, cites: Vec<String>, from: &str| Kept { id: 0, section: unit.section.clone(), part: unit.part, position: 0, anchor: now.to_string(), source: now.to_string(), text: from.to_string(), cites, edited: true, assisted: false, gone: String::new() };
     let mut title = None;
     for (u, unit) in units.iter().enumerate().filter(|(_, unit)| unit.part == Part::Title) {
         title = Some(text(u).to_string());
@@ -878,10 +881,11 @@ fn read_kept(r: &rusqlite::Row) -> rusqlite::Result<Kept> {
         edited: r.get::<_, i64>(7)? != 0,
         cites: serde_json::from_str(&cites).unwrap_or_default(),
         gone: r.get(9)?,
+        assisted: r.get::<_, i64>(10)? != 0,
     })
 }
 
-const KEPT_COLUMNS: &str = "id, section_id, part, position, anchor, source, body, edited, cites, gone_at";
+const KEPT_COLUMNS: &str = "id, section_id, part, position, anchor, source, body, edited, cites, gone_at, assisted";
 
 impl Store {
     /// The languages each manuscript follows itself in, besides its own, in the order they were added.
@@ -923,10 +927,10 @@ impl Store {
     fn put_kept(db: &rusqlite::Connection, manuscript_id: &str, language: &str, kept: &mut Kept) -> Result<()> {
         let cites = serde_json::to_string(&kept.cites)?;
         if kept.id == 0 {
-            db.execute("INSERT INTO version_blocks(manuscript_id, language, section_id, part, position, anchor, source, body, cites, edited, gone_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)", params![manuscript_id, language, kept.section, kept.part.key(), kept.position as i64, kept.anchor, kept.source, kept.text, cites, kept.edited as i64, kept.gone, now_iso()])?;
+            db.execute("INSERT INTO version_blocks(manuscript_id, language, section_id, part, position, anchor, source, body, cites, edited, gone_at, updated_at, assisted) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)", params![manuscript_id, language, kept.section, kept.part.key(), kept.position as i64, kept.anchor, kept.source, kept.text, cites, kept.edited as i64, kept.gone, now_iso(), kept.assisted as i64])?;
             kept.id = db.last_insert_rowid();
         } else {
-            db.execute("UPDATE version_blocks SET section_id = ?3, part = ?4, position = ?5, anchor = ?6, source = ?7, body = ?8, cites = ?9, edited = ?10, gone_at = ?11, updated_at = ?12 WHERE id = ?13 AND manuscript_id = ?1 AND language = ?2", params![manuscript_id, language, kept.section, kept.part.key(), kept.position as i64, kept.anchor, kept.source, kept.text, cites, kept.edited as i64, kept.gone, now_iso(), kept.id])?;
+            db.execute("UPDATE version_blocks SET section_id = ?3, part = ?4, position = ?5, anchor = ?6, source = ?7, body = ?8, cites = ?9, edited = ?10, gone_at = ?11, updated_at = ?12, assisted = ?14 WHERE id = ?13 AND manuscript_id = ?1 AND language = ?2", params![manuscript_id, language, kept.section, kept.part.key(), kept.position as i64, kept.anchor, kept.source, kept.text, cites, kept.edited as i64, kept.gone, now_iso(), kept.id, kept.assisted as i64])?;
         }
         Ok(())
     }
