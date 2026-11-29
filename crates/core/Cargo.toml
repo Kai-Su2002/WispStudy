@@ -32,6 +32,8 @@ encoding_rs = "0.8"
 # Reading a link's address in a PDF as a browser reads it, and a site's name in its own letters (`pdflink.rs`); already in the tree through hayagriva.
 url = "2"
 idna = "1"
+# Searching inside a pasted or local text file by keyword or regular expression (`pasted.rs`); already in the tree.
+regex = "1"
 
 [lints]
 workspace = true

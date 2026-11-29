@@ -506,6 +506,18 @@ pub enum Cmd {
     RemoveAttachment(Talk, usize),
     /// Let go of a Word file that was to go with the next question.
     RemoveDocument(Talk, usize),
+    /// Convert a very-long pasted file chip back to full inline text inside the composer box.
+    PasteToText(crate::mention::Place, String),
+    /// Remove a very-long pasted file chip from the composer box.
+    RemovePaste(crate::mention::Place, String),
+    /// Expand or collapse the inline preview of a pending pasted text over the composer box.
+    TogglePastePreview(crate::mention::Place, String),
+    /// Expand or collapse a moderately long user message bubble in the conversation.
+    ToggleMessage(Talk, usize),
+    /// Expand or collapse a pasted local text file card in a sent message (message index, file index).
+    TogglePastedFile(Talk, usize, usize),
+    /// Reveal an arbitrary local file (such as a pasted text file) in the system file manager.
+    RevealPath(PathBuf),
     /// Take a passage quoted for the next question away again.
     RemoveQuote(Talk, usize),
     /// The person's answer to the assistant wanting to change the library.
@@ -2087,6 +2099,22 @@ impl Workspace {
                     if at < chat.documents.len() { chat.documents.remove(at); }
                 }
             }
+            Cmd::PasteToText(place, id) => self.paste_to_text(place, &id, window, cx),
+            Cmd::RemovePaste(place, id) => self.remove_paste(place, &id, cx),
+            Cmd::TogglePastePreview(place, id) => self.toggle_paste_preview(place, &id, cx),
+            Cmd::ToggleMessage(talk, at) => {
+                if let Some(lib) = self.lib.as_mut() {
+                    let chat = lib.chat_mut(talk);
+                    if !chat.expanded_messages.remove(&at) { chat.expanded_messages.insert(at); }
+                }
+            }
+            Cmd::TogglePastedFile(talk, at, file_at) => {
+                if let Some(lib) = self.lib.as_mut() {
+                    let chat = lib.chat_mut(talk);
+                    if !chat.pasted_open.remove(&(at, file_at)) { chat.pasted_open.insert((at, file_at)); }
+                }
+            }
+            Cmd::RevealPath(path) => cx.reveal_path(&path),
             Cmd::RemoveAttachment(paper, at) => {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(paper);
@@ -2580,6 +2608,8 @@ impl Workspace {
         } else if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()).filter(|pdf| pdf.read(cx).overview_open()) {
             // 页面总览 was opened from the bar, so the viewer need not have the keyboard: it is put away before the paper is.
             pdf.update(cx, |pdf, cx| pdf.toggle_overview(cx));
+        } else if self.home.open && self.home.pastes.iter().any(|p| p.preview_open) {
+            for paste in &mut self.home.pastes { paste.preview_open = false }
         } else if self.lib.is_none() && self.home.open {
             // The assistant's page goes back to the home page; what is in its box stays.
             self.run(Cmd::GoHome, window, cx);
@@ -2597,6 +2627,12 @@ impl Workspace {
             let typed = self.lib.as_ref().is_some_and(|lib| !lib.chat(talk).history_find.read(cx).text().is_empty());
             self.run(if typed { Cmd::ClearHistoryFind(talk) } else { Cmd::ToggleHistory(talk) }, window, cx);
         } else if self.picked.take().is_some() || self.read_letgo(cx) || self.lib.as_mut().is_some_and(Library::unpick) {
+        } else if self.lib.as_ref().is_some_and(|l| [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| l.chat(talk).pastes.iter().any(|p| p.preview_open))) {
+            if let Some(lib) = self.lib.as_mut() {
+                for talk in [Talk::Library, Talk::Paper, Talk::Write] {
+                    for paste in &mut lib.chat_mut(talk).pastes { paste.preview_open = false }
+                }
+            }
         } else if self.lib.as_ref().is_some_and(|l| l.write_figures_shown()) {
             // The panel floating over the conversation is put away first; what it searched for stays.
             if let Some(lib) = self.lib.as_mut() {
@@ -2649,7 +2685,7 @@ impl Workspace {
             lib.filters.search.clear();
             return lib.refilter();
         }
-        if [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| !lib.chat(talk).input.read(cx).text().trim().is_empty()) {
+        if [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| !lib.chat(talk).input.read(cx).text().trim().is_empty() || !lib.chat(talk).pastes.is_empty()) {
             return self.say(t("助手的输入框里还有没发出的字：发出或删掉之后，Esc 才回到所有文献库"), cx);
         }
         self.run(Cmd::GoHome, window, cx);

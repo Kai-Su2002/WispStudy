@@ -819,6 +819,10 @@ impl Workspace {
     pub(crate) fn home_input(&mut self, event: InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mention_key(Place::Home, event, cx) { return }
         if event == InputEvent::Submit { return self.draft_send(window, cx) }
+        if event == InputEvent::LongPaste {
+            let texts = self.home.input.update(cx, |input, _| input.take_long_pastes());
+            return self.attach_long_pastes(Place::Home, texts, cx);
+        }
         let open = self.home.mentions.open(self.home.input.read(cx));
         self.home.input.update(cx, |input, _| input.choosing = open);
         cx.notify();

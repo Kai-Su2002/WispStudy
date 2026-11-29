@@ -85,6 +85,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("读了 {n} 行，共 {n} 行", "Read {0} of {1} {1|row|rows}"),
     ("找到 {n} 行，读了 {n} 行", "Found {0} {0|row|rows}, read {1}"),
     ("找到 {n} 行", "Found {0} {0|row|rows}"),
+    ("找到 {n} 处，显示了 {n} 处", "Found {0} {0|match|matches}, showed {1}"),
+    ("找到 {n} 处", "Found {0} {0|match|matches}"),
     ("{n} 句", "{0} {0|sentence|sentences}"),
     // What a call would change, for the card that asks (`tools::preview_call`).
     ("{}（最多取最新的 {n} 条）", "{0} (the latest {1} at most)"),
@@ -396,6 +398,8 @@ mod tests {
         assert_eq!(english_call("阅读全文：P-1 · 第 3 页起"), "Read full text: P-1 · from page 3");
         assert_eq!(english_call("读取表格：FLC · R-1 · 第 51 行起 · 最多 20 行"), "Read table: FLC · R-1 · from row 51 · 20 rows at most");
         assert_eq!((english_of("读了 50 行，共 302 行").as_deref(), english_of("找到 12 行，读了 5 行").as_deref(), english_of("找到 1 行").as_deref(), english_of("没有找到这样的行").as_deref()), (Some("Read 50 of 302 rows"), Some("Found 12 rows, read 5"), Some("Found 1 row"), Some("No such rows")));
+        assert_eq!(english_call("检索文本文件：paste-1.txt · error · 第 1 行起"), "Search text file: paste-1.txt · error · from row 1");
+        assert_eq!((english_of("找到 8 处，显示了 5 处").as_deref(), english_of("找到 1 处").as_deref(), english_of("没有找到匹配的行").as_deref()), (Some("Found 8 matches, showed 5"), Some("Found 1 match"), Some("No matching lines found")));
         assert_eq!(english_call(&describe_call("search_fulltext", &json!({"query": "10x  Genomics", "limit": 5}))), "Search full text: 10x Genomics · limit 5");
         assert_eq!(english_call(&describe_call("library_status", &json!({}))), "Library overview");
         assert_eq!(english_call(&describe_call("write_section", &json!({"section": "Methods", "text": "Roots adapt to soil."}))), "Write manuscript: Methods · 4 words in all");

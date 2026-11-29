@@ -71,8 +71,11 @@ fn greeting_after(last: Option<usize>, seed: u64) -> usize {
 /// The home page's box: what the first question will be, and the files that go with it.
 pub struct Home {
     pub input: Entity<TextInput>,
+    pub input_scroll: ScrollHandle,
     /// A Word file to review, a PDF to talk about: taken into the conversation when the question is sent.
     pub files: Vec<PathBuf>,
+    /// Very long texts pasted into the home box, carried into the conversation when sent.
+    pub pastes: Vec<crate::chat_state::PendingPaste>,
     /// The box's Word files are for the works they cite (the start 从 Word 建文献库): they go with the question as files
     /// the assistant reads, not as a manuscript to review.
     pub collect: bool,
@@ -107,13 +110,16 @@ impl Home {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Home {
+        let input_scroll = ScrollHandle::new();
         let input = cx.new(|cx| {
             let mut input = TextInput::new(PLACEHOLDER, cx).multiline(1);
             input.submit_on_enter = true;
+            input.accepts_long_paste = true;
+            input.follow = Some(input_scroll.clone());
             input
         });
         let heard = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| this.home_input(*event, window, cx));
-        Home { input, files: vec![], collect: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, _heard: heard }
     }
 }
 
@@ -173,9 +179,13 @@ impl Workspace {
             Do::Write => {
                 let asked = self.home.input.read(cx).text().to_string();
                 let effort = self.home.effort.take();
+                let pastes = std::mem::take(&mut self.home.pastes);
                 self.home.input.update(cx, |input, cx| input.set_text("", cx));
                 self.write_unbound(asked, window, cx);
-                if let Some(lib) = self.lib.as_mut() { lib.library_chat.effort = effort }
+                if let Some(lib) = self.lib.as_mut() {
+                    lib.library_chat.effort = effort;
+                    lib.library_chat.pastes = pastes;
+                }
             }
             Do::Start(WRITE) => return self.run_draft(Do::Write, window, cx),
             Do::Start(n) => {
@@ -287,7 +297,8 @@ impl Workspace {
     pub(crate) fn draft_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.home.input.read(cx).text().trim().to_string();
         let files = self.home.files.clone();
-        if text.is_empty() && files.is_empty() { return }
+        let has_pastes = !self.home.pastes.is_empty();
+        if text.is_empty() && files.is_empty() && !has_pastes { return }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("提问需要一个模型服务（{}）。在设置 › AI 里配置后再问。", "Asking needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
@@ -299,7 +310,11 @@ impl Workspace {
         let stem = |path: &PathBuf| path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
         let about = match cited.first() {
             Some(path) => tf!("{} 的参考文献", "References of {}", stem(path)),
-            None if text.is_empty() => files.first().or(decks.first()).map(stem).unwrap_or_default(),
+            None if text.is_empty() && !files.is_empty() || (text.is_empty() && !decks.is_empty()) => files.first().or(decks.first()).map(stem).unwrap_or_default(),
+            None if text.is_empty() && has_pastes => {
+                let first = wisp_core::pasted::headline(&self.home.pastes[0].text, 40);
+                if first.is_empty() { t("长文本对话").to_string() } else { first }
+            }
             // The things named with @ by their names, not their tokens.
             None => self.mention_plain(crate::mention::Place::Home, &text),
         };
@@ -314,6 +329,7 @@ impl Workspace {
         lib.library_chat.input.update(cx, |input, cx| input.set_text(&text, cx));
         lib.library_chat.input.read(cx).focus(window);
         lib.library_chat.documents = cited.into_iter().chain(decks).collect();
+        lib.library_chat.pastes = std::mem::take(&mut self.home.pastes);
         self.home.input.update(cx, |input, cx| input.set_text("", cx));
         self.home.files.clear();
         if words.is_empty() && papers.is_empty() { return self.ask_library(cx) }
@@ -445,10 +461,11 @@ impl Workspace {
         let mentioning = self.render_mentions(crate::mention::Place::Home, 0., 0., window, cx);
         let input = &self.home.input;
         let focused = input.focus_handle(cx).is_focused(window);
-        let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty();
+        let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty();
         let profile = self.chat_profile(crate::mention::Place::Home);
         let model = profile.title();
         let send = div().id("home-send").flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(15.)).bg(if ready { Theme::accent() } else { Theme::groove() }).cursor_pointer().hover(|s| s.opacity(0.88)).child(ui::icon("send", 15., if ready { Theme::on_accent() } else { Theme::text_tertiary() })).on_click(self.on(Cmd::Draft(Do::Send), cx));
+        let pasted_chips = self.render_pending_pastes(crate::mention::Place::Home, &self.home.pastes, cx);
         let card = div()
             .flex()
             .flex_col()
@@ -459,6 +476,7 @@ impl Workspace {
             .border_color(if focused { Theme::accent() } else { Theme::line_strong() })
             .bg(Theme::bg_body())
             .shadow(theme::shadow_card())
+            .children(pasted_chips)
             .when(!self.home.files.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(self.home.files.iter().enumerate().map(|(n, path)| {
                     crate::chat::document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("home-file-remove-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::RemoveFile(n)), cx)))
@@ -470,7 +488,7 @@ impl Workspace {
                     .items_end()
                     .gap(px(6.))
                     .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(t("添加 Word 文件或 PDF"))).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
-                    .child(div().flex().flex_1().min_w_0().py(px(5.)).max_h(px(170.)).overflow_hidden().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(input.clone()))
+                    .child(div().id("home-input-scroll").flex().items_start().flex_1().min_w_0().my(px(5.)).max_h(px(170.)).overflow_y_scroll().track_scroll(&self.home.input_scroll).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(input.clone()))
                     .children(self.voice_control("home-voice".into(), crate::mention::Place::Home, cx))
                     .child(send),
             );

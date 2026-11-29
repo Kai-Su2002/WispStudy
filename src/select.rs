@@ -83,32 +83,38 @@ pub use wisp_core::selection::word_at;
 impl Workspace {
     /// `text` drawn so that it can be selected. `key` tells this text from the others on show.
     pub fn selectable(&self, key: impl Into<SharedString>, text: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
-        self.selectable_text(key.into(), text.into(), None, vec![], &[], cx)
+        self.selectable_text(key.into(), text.into(), None, vec![], &[], None, cx)
     }
 
     /// `selectable` with stretches drawn in the accent (the things a question names with @), each leading where its
     /// command goes when it is clicked, not dragged.
     pub fn selectable_marked(&self, key: impl Into<SharedString>, text: impl Into<SharedString>, marks: Vec<(Range<usize>, Option<Cmd>)>, cx: &mut Context<Self>) -> Div {
-        self.selectable_text(key.into(), text.into(), None, marks, &[], cx)
+        self.selectable_text(key.into(), text.into(), None, marks, &[], None, cx)
+    }
+
+    /// `selectable_marked` where a plain single click outside any mark runs `click` (dragging still selects text).
+    pub fn selectable_marked_or_click(&self, key: impl Into<SharedString>, text: impl Into<SharedString>, marks: Vec<(Range<usize>, Option<Cmd>)>, click: Cmd, cx: &mut Context<Self>) -> Div {
+        self.selectable_text(key.into(), text.into(), None, marks, &[], Some(click), cx)
     }
 
     /// `selectable_marked` with styles of its own under the marks: the bold, code and links of a tutorial's text.
     pub fn selectable_styled(&self, key: impl Into<SharedString>, text: impl Into<SharedString>, styles: &[(Range<usize>, HighlightStyle)], marks: Vec<(Range<usize>, Option<Cmd>)>, cx: &mut Context<Self>) -> Div {
-        self.selectable_text(key.into(), text.into(), None, marks, styles, cx)
+        self.selectable_text(key.into(), text.into(), None, marks, styles, None, cx)
     }
 
     /// A single click opens the link; dragging and right clicking still select and copy.
     pub fn selectable_link(&self, key: impl Into<SharedString>, text: impl Into<SharedString>, url: String, cx: &mut Context<Self>) -> Div {
-        self.selectable_text(key.into(), text.into(), Some(url), vec![], &[], cx).cursor_pointer().text_color(Theme::accent()).hover(|s| s.underline())
+        self.selectable_text(key.into(), text.into(), Some(url), vec![], &[], None, cx).cursor_pointer().text_color(Theme::accent()).hover(|s| s.underline())
     }
 
-    fn selectable_text(&self, key: SharedString, text: SharedString, url: Option<String>, marks: Vec<(Range<usize>, Option<Cmd>)>, styles: &[(Range<usize>, HighlightStyle)], cx: &mut Context<Self>) -> Div {
+    #[allow(clippy::too_many_arguments)]
+    fn selectable_text(&self, key: SharedString, text: SharedString, url: Option<String>, marks: Vec<(Range<usize>, Option<Cmd>)>, styles: &[(Range<usize>, HighlightStyle)], fallback: Option<Cmd>, cx: &mut Context<Self>) -> Div {
         let selected = self.picked.as_ref().filter(|picked| picked.key == key && picked.text == text).map(Picked::range).filter(|range| !range.is_empty());
         let styled = StyledText::new(text.clone()).with_highlights(highlights(selected, marks.iter().map(|(range, _)| range.clone()), styles));
         let layout = styled.layout().clone();
         // Over a mention that leads somewhere the pointer is a hand, as over a link.
         let clickable: Vec<Range<usize>> = marks.iter().filter(|(_, go)| go.is_some()).map(|(range, _)| range.clone()).collect();
-        let over = self.mark_over.as_ref() == Some(&key);
+        let over = self.mark_over.as_ref() == Some(&key) || fallback.is_some();
         div()
             .when(over, |d| d.cursor_pointer())
             .when(!over, |d| d.cursor_text())
@@ -138,7 +144,7 @@ impl Workspace {
                     window.focus(&this.focus);
                     // A click on a mention goes where it leads; a drag from it selects, as from a link.
                     let run = marks.iter().find(|(range, go)| go.is_some() && range.start <= at && at <= range.end).and_then(|(_, go)| go.clone()).map(Follow::Run);
-                    let link = run.or(url.clone().map(Follow::Url)).filter(|_| held).map(|follow| (follow, event.position));
+                    let link = run.or(url.clone().map(Follow::Url)).or(fallback.clone().map(Follow::Run)).filter(|_| held).map(|follow| (follow, event.position));
                     this.picked = Some(Picked { key: key.clone(), text: text.clone(), anchor: range.start, head: range.end, held, layout: layout.clone(), link });
                     cx.notify();
                 }

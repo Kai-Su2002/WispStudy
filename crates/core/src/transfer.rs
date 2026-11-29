@@ -451,11 +451,25 @@ impl Store {
                 }
                 sources.push((names, found));
             }
+            let target_root = self.root().to_path_buf();
             let tx = self.db.transaction()?;
             let mut conversations: Vec<String> = vec![];
+            let mut pasted_entries: Vec<String> = vec![];
             let mut talks = |tx: &Transaction, about: &str| -> Result<()> {
                 let (names, found) = rows(&from.db, "conversations", "paper_id", about)?;
-                conversations.extend(found.iter().map(|row| text(&names, row, "id")));
+                for row in &found {
+                    conversations.push(text(&names, row, "id"));
+                    let body = text(&names, row, "body");
+                    if let Ok(transcript) = serde_json::from_str::<crate::ai::Transcript>(&body) {
+                        for item in transcript.items {
+                            if let crate::ai::Said::User { files, .. } = item {
+                                for file in files {
+                                    if crate::pasted::is_pasted_file(&file) && !pasted_entries.contains(&file) { pasted_entries.push(file) }
+                                }
+                            }
+                        }
+                    }
+                }
                 put(tx, "conversations", &names, found, false, said)?;
                 Ok(())
             };
@@ -495,6 +509,14 @@ impl Store {
                     put(&tx, "review_projects", &names, found, false, said)?;
                 }
                 put(&tx, "review_conversations", &names, reviews, false, |_, _| {})?;
+            }
+            for entry in &pasted_entries {
+                let source = crate::pasted::resolve(from.root(), entry);
+                let target = crate::pasted::resolve(&target_root, entry);
+                if source.is_file() && source != target {
+                    if let Some(folder) = target.parent() { std::fs::create_dir_all(folder)? }
+                    std::fs::copy(&source, &target).map_err(|err| anyhow!("无法复制对话的本地粘贴文件：{err}"))?;
+                }
             }
             tx.commit()?;
             taken.conversations = conversations.len();
@@ -662,7 +684,13 @@ mod tests {
         store.add_comment(&made.id, &section, "变短 [@Zhang2021; @li2019]", "这里要不要再引一篇？", "我", crate::comment::PERSON).unwrap();
         store.db.execute("INSERT INTO cite_passages(id, manuscript_id, section_id, paper_id, claim, passage, origin, created_at) VALUES ('Q-1', ?1, ?2, ?3, '根毛在盐胁迫下变短', 'Root hairs were shorter.', 'cited', 'now')", params![made.id, section, zhang.id]).unwrap();
         store.db.execute("INSERT INTO conversations(id, paper_id, title, questions, body, created_at, updated_at) VALUES ('C-own', '', '找几篇文献', 1, ?1, 'now', 'now')", [format!("{{\"sources\":[\"{}\",\"{}\"]}}", zhang.id, li.id)]).unwrap();
-        store.db.execute("INSERT INTO conversations(id, paper_id, title, questions, created_at, updated_at) VALUES ('C-write', ?1, '写第一段', 1, 'now', 'now')", [&made.id]).unwrap();
+        let saved_paste = crate::pasted::save(store.root(), "very long pasted log").unwrap();
+        let pasted_body = serde_json::to_string(&crate::ai::Transcript {
+            items: vec![crate::ai::Said::User { text: "看日志".into(), images: vec![], files: vec![saved_paste.relative.clone()], prompt: String::new() }],
+            sources: vec![],
+            compacted: None,
+        }).unwrap();
+        store.db.execute("INSERT INTO conversations(id, paper_id, title, questions, body, created_at, updated_at) VALUES ('C-write', ?1, '写第一段', 1, ?2, 'now', 'now')", params![&made.id, pasted_body]).unwrap();
         store.db.execute("INSERT INTO conversation_images(conversation_id, id, media_type, data) VALUES ('C-write', 'I-1', 'image/png', x'00')", []).unwrap();
         let made = store.manuscript(&made.id).unwrap().unwrap();
         (store, made, [zhang.id, li.id, wang.id, other.id])
@@ -717,6 +745,9 @@ mod tests {
         assert!(said.contains(&held.id) && !said.contains(&li) && said.contains(&zhang), "{said}");
         let images: i64 = to.db.query_row("SELECT count(*) FROM conversation_images WHERE conversation_id = 'C-write'", [], |r| r.get(0)).unwrap();
         assert_eq!(images, 1);
+        let conv = to.conversation("C-write").unwrap().unwrap();
+        let crate::ai::Said::User { files, .. } = &conv.transcript.items[0] else { panic!("expected user message") };
+        assert_eq!(crate::pasted::read_stored(to.root(), &files[0]).unwrap(), "very long pasted log");
         // Where it came from keeps it all, out of sight.
         assert!(from.manuscripts().unwrap().is_empty() && from.list_papers().unwrap().is_empty());
         assert_eq!(from.list_trash().unwrap().len(), 4);

@@ -3,8 +3,8 @@
 //! compacting a conversation that has outgrown the model's window, and keeping it (`save_chat`). A
 //! conversation set aside while it answers goes on through `in_chat`.
 
-use crate::app::{ScopeDo, Talk, Workspace};
-use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, said, unanswered, wire_images};
+use crate::app::{Cmd, ScopeDo, Talk, Workspace};
+use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
 use crate::ui;
@@ -274,6 +274,10 @@ impl Workspace {
                 let pictures = chat.input.update(cx, |input, _| input.take_images()).into_iter().map(|image| Picture::Bytes(image.bytes)).collect();
                 return self.attach_images(talk, pictures, cx);
             }
+            InputEvent::LongPaste => {
+                let texts = chat.input.update(cx, |input, _| input.take_long_pastes());
+                return self.attach_long_pastes(crate::mention::Place::Chat(talk), texts, cx);
+            }
             _ => {}
         }
         // While the list is on show the arrow keys and Tab are its keys.
@@ -307,6 +311,85 @@ impl Workspace {
         for path in paths {
             if !chat.documents.contains(&path) { chat.documents.push(path) }
         }
+        cx.notify();
+    }
+
+    /// Very long pasted texts turned into local-file chips over the question box to keep context compact.
+    /// The toast offers a one-click path back to inline text (`Cmd::PasteToText`).
+    pub(crate) fn attach_long_pastes(&mut self, place: crate::mention::Place, texts: Vec<String>, cx: &mut Context<Self>) {
+        if texts.is_empty() { return }
+        let mut last: Option<(String, usize, usize)> = None;
+        for text in texts {
+            let item = PendingPaste::from_text(text, None);
+            last = Some((item.id.clone(), item.chars, item.lines));
+            match place {
+                crate::mention::Place::Home => self.home.pastes.push(item),
+                crate::mention::Place::Chat(talk) => {
+                    if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).pastes.push(item) }
+                }
+            }
+        }
+        if let Some((id, chars, lines)) = last {
+            self.say_with(
+                tf!("粘贴内容较长（{chars} 字，{lines} 行），已转为本地文件以节省上下文", "Long paste ({chars} chars, {lines} lines) turned into a local file to save context"),
+                t("转为全文"),
+                Cmd::PasteToText(place, id),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Convert a pending pasted-file chip back into inline full text inside the composer box (one Undo step).
+    pub(crate) fn paste_to_text(&mut self, place: crate::mention::Place, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let taken = match place {
+            crate::mention::Place::Home => {
+                let Some(pos) = self.home.pastes.iter().position(|p| p.id == id) else { return };
+                Some((self.home.pastes.remove(pos), self.home.input.clone()))
+            }
+            crate::mention::Place::Chat(talk) => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                let chat = lib.chat_mut(talk);
+                let Some(pos) = chat.pastes.iter().position(|p| p.id == id) else { return };
+                Some((chat.pastes.remove(pos), chat.input.clone()))
+            }
+        };
+        let Some((paste, input)) = taken else { return };
+        input.update(cx, |input, cx| {
+            let range = input.selection();
+            input.replace_range(range, &paste.text, cx);
+            let end = input.selection().end;
+            input.select_range(end..end, cx);
+        });
+        input.read(cx).focus(window);
+        // Clear the conversion toast if it still points at this paste.
+        if self.toast.as_ref().is_some_and(|toast| matches!(&toast.action, Some((_, Cmd::PasteToText(p, target))) if *p == place && target == id)) {
+            self.toast = None;
+        }
+        cx.notify();
+    }
+
+    /// Remove a pending pasted-file chip from the composer box.
+    pub(crate) fn remove_paste(&mut self, place: crate::mention::Place, id: &str, cx: &mut Context<Self>) {
+        match place {
+            crate::mention::Place::Home => self.home.pastes.retain(|p| p.id != id),
+            crate::mention::Place::Chat(talk) => {
+                if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).pastes.retain(|p| p.id != id) }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Toggle inline preview for a pending pasted-file chip over the composer box.
+    pub(crate) fn toggle_paste_preview(&mut self, place: crate::mention::Place, id: &str, cx: &mut Context<Self>) {
+        let list = match place {
+            crate::mention::Place::Home => &mut self.home.pastes,
+            crate::mention::Place::Chat(talk) => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                &mut lib.chat_mut(talk).pastes
+            }
+        };
+        if let Some(item) = list.iter_mut().find(|p| p.id == id) { item.preview_open = !item.preview_open }
         cx.notify();
     }
 
@@ -444,12 +527,13 @@ impl Workspace {
         // The libraries' names in a question say nothing of the language it is asked in.
         let names: Vec<String> = std::iter::once(lib.info.name.clone()).chain(shelf.iter().map(|info| info.name.clone())).collect();
         let chat = chat_of!(lib, talk);
-        let (question, again, files) = match again {
+        let (question, again, mut files) = match again {
             Some((text, images, files)) => (text, Some(images), files),
             None => (chat.input.read(cx).text().trim().to_string(), None, chat.documents.iter().map(|path| path.display().to_string()).collect::<Vec<_>>()),
         };
-        // A Word file sent without a word is to have its citations looked at; a PowerPoint file, to be read as the reference for slides.
-        let (decks, words): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|file| crate::comments::is_deck(std::path::Path::new(file)));
+        // Partition attached files by kind: pasted long text files, PowerPoint decks, and Word files.
+        let (pasted_existing, other_files): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|file| wisp_core::pasted::is_pasted_file(file));
+        let (decks, words): (Vec<String>, Vec<String>) = other_files.into_iter().partition(|file| crate::comments::is_deck(std::path::Path::new(file)));
         let question = match (question.is_empty(), words.is_empty(), decks.is_empty()) {
             (true, false, _) => t("看看这个 Word 文件的引用，我想重排它的引用格式。").to_string(),
             (true, true, false) => t("看看这份幻灯片：之后做幻灯片时以它为参考。").to_string(),
@@ -458,7 +542,10 @@ impl Workspace {
         let asked_again = again.is_some();
         // A review is begun once, by the question that first asked for it.
         let begin_review = !asked_again && talk == Talk::Library && question.strip_prefix("/review").is_some_and(|rest| rest.starts_with(char::is_whitespace));
-        let nothing = match &again { Some(images) => question.is_empty() && images.is_empty(), None => question.is_empty() && chat.attachments.is_empty() && chat.quotes.is_empty() };
+        let nothing = match &again {
+            Some(images) => question.is_empty() && images.is_empty() && files.is_empty(),
+            None => question.is_empty() && chat.attachments.is_empty() && chat.quotes.is_empty() && files.is_empty() && chat.pastes.is_empty(),
+        };
         if nothing || chat.busy { return false }
         chat.error.clear();
         chat.note.clear();
@@ -525,7 +612,7 @@ impl Workspace {
             // A Word file to restyle needs no paper of the library.
             // Nor does a conversation not yet made a library: it starts from an idea, and looks in the literature databases.
             // Nor a library with no paper yet, for the same reason (#192): only a list the filters emptied is a mistake to point out.
-            if papers.is_empty() && !lib.papers.is_empty() && talk != Talk::Write && files.is_empty() && !draft {
+            if papers.is_empty() && !lib.papers.is_empty() && talk != Talk::Write && files.is_empty() && chat.pastes.is_empty() && !draft {
                 chat.error = t("当前列表里没有文献。清空筛选条件后再问。").into();
                 cx.notify();
                 return false;
@@ -621,10 +708,54 @@ impl Workspace {
             Some(note) => format!("{prompt}\n\n{note}"),
             None => prompt,
         };
+        // Persist any pending very-long pastes as local text files under `<library>/pasted/` so the model can grep/read them.
+        let lib_dir = lib.info.dir.clone();
+        let chat = chat_of!(lib, talk);
+        let mut pending_pastes = if asked_again { vec![] } else { std::mem::take(&mut chat.pastes) };
+        let mut pasted_notes: Vec<wisp_core::pasted::NoteEntry> = vec![];
+        if asked_again {
+            for entry in &pasted_existing {
+                let resolved = wisp_core::pasted::resolve(&lib_dir, entry);
+                let text = chat.pasted_cache.get(entry).filter(|c| !c.missing).map(|c| c.text.clone()).or_else(|| wisp_core::pasted::read_stored(&lib_dir, entry).ok());
+                let (chars, lines, preview) = match text {
+                    Some(text) => {
+                        let s = wisp_core::pasted::stats(&text);
+                        let p = wisp_core::pasted::snippet(&text, 6, 300);
+                        chat.pasted_cache.insert(entry.clone(), PastedContent { text, chars: s.chars, lines: s.lines, missing: false });
+                        (s.chars, s.lines, p)
+                    }
+                    None => (0, 0, String::new()),
+                };
+                pasted_notes.push(wisp_core::pasted::NoteEntry { path: resolved.display().to_string(), chars, lines, preview });
+            }
+        } else {
+            for paste in &mut pending_pastes {
+                let (rel, abs) = match &paste.saved_rel {
+                    Some(rel) if wisp_core::pasted::resolve(&lib_dir, rel).is_file() => (rel.clone(), wisp_core::pasted::resolve(&lib_dir, rel)),
+                    _ => match wisp_core::pasted::save(&lib_dir, &paste.text) {
+                        Ok(stored) => {
+                            paste.saved_rel = Some(stored.relative.clone());
+                            (stored.relative, stored.path)
+                        }
+                        Err(err) => {
+                            chat.pastes = pending_pastes;
+                            chat.error = format!("{err:#}");
+                            cx.notify();
+                            return false;
+                        }
+                    },
+                };
+                chat.pasted_cache.insert(rel.clone(), PastedContent { text: paste.text.clone(), chars: paste.chars, lines: paste.lines, missing: false });
+                pasted_notes.push(wisp_core::pasted::NoteEntry { path: abs.display().to_string(), chars: paste.chars, lines: paste.lines, preview: wisp_core::pasted::snippet(&paste.text, 6, 300) });
+                if !files.contains(&rel) { files.push(rel) }
+            }
+        }
         // The files that came with the question: the assistant is told where they are and what it can do with them.
-        let prompt = if words.is_empty() { prompt } else { format!("{prompt}\n\n{}", wisp_core::restyle::note(&words)) };
-        let prompt = if decks.is_empty() { prompt } else { format!("{prompt}\n\n{}", wisp_core::slideref::note(&decks)) };
-        let prompt = match reply { Some(reply) => format!("{prompt}\n\n{reply}"), None => prompt };
+        let join_note = |base: String, note: &str| if base.trim().is_empty() { note.to_string() } else { format!("{base}\n\n{note}") };
+        let prompt = if words.is_empty() { prompt } else { join_note(prompt, &wisp_core::restyle::note(&words)) };
+        let prompt = if decks.is_empty() { prompt } else { join_note(prompt, &wisp_core::slideref::note(&decks)) };
+        let prompt = if pasted_notes.is_empty() { prompt } else { join_note(prompt, &wisp_core::pasted::note(&pasted_notes, question.is_empty() && words.is_empty() && decks.is_empty())) };
+        let prompt = match reply { Some(reply) => join_note(prompt, reply), None => prompt };
         // The pictures of the figures it names go after those it has; a question asked again has them already.
         let images = match again {
             Some(images) => images,
@@ -658,6 +789,7 @@ impl Workspace {
                     if let Some(ChatItem::User { images, text, .. }) = popped { chat.attachments = crate::mention::box_pictures(&mut lib.figure_cuts, &text, images) }
                     chat.quotes = quotes;
                     chat.documents = documents;
+                    chat.pastes = pending_pastes;
                 }
                 if chat.messages.is_empty() { chat.ctx = None }
             }
@@ -679,28 +811,36 @@ impl Workspace {
     /// (`unretract`). What a tool already did to the library stays done.
     pub(crate) fn retract(&mut self, talk: Talk, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
+        let lib_dir = lib.info.dir.clone();
         let chat = chat_of!(lib, talk);
         if chat.busy || !matches!(chat.messages.get(at), Some(ChatItem::User { .. })) { return }
         let mut tail = chat.cut(at);
         // Nothing left: the material is chosen again with the next first question.
         if chat.messages.is_empty() { chat.forget_context() }
         let Some(ChatItem::User { text, images, files, .. }) = tail.first() else { return };
-        let (text, images) = (text.clone(), images.clone());
-        for file in files.iter().map(PathBuf::from) {
-            if !chat.documents.contains(&file) { chat.documents.push(file) }
-        }
+        let (text, images, files) = (text.clone(), images.clone(), files.clone());
         // A second 撤回 further up takes the first's along: both are put back together, with the box as it was before the first.
-        let (draft, attachments) = match chat.retracted.take() {
+        let (draft, attachments, documents, pastes) = match chat.retracted.take() {
             Some(earlier) => {
                 tail.extend(earlier.tail);
-                (earlier.draft, earlier.attachments)
+                (earlier.draft, earlier.attachments, earlier.documents, earlier.pastes)
             }
-            None => (chat.input.read(cx).text().to_string(), chat.attachments.clone()),
+            None => (chat.input.read(cx).text().to_string(), chat.attachments.clone(), chat.documents.clone(), chat.pastes.clone()),
         };
+        for file in files {
+            if wisp_core::pasted::is_pasted_file(&file) {
+                if chat.pastes.iter().any(|p| p.saved_rel.as_deref() == Some(file.as_str())) { continue }
+                let loaded = chat.pasted_cache.get(&file).filter(|c| !c.missing).map(|c| c.text.clone()).or_else(|| wisp_core::pasted::read_stored(&lib_dir, &file).ok());
+                if let Some(body) = loaded { chat.pastes.push(PendingPaste::from_text(body, Some(file))) }
+            } else {
+                let path = PathBuf::from(file);
+                if !chat.documents.contains(&path) { chat.documents.push(path) }
+            }
+        }
         // What was being typed meanwhile is not lost: it follows the words taken back.
         let shown = if draft.trim().is_empty() { text } else { format!("{text}\n\n{}", draft.trim()) };
         chat.input.update(cx, |input, cx| input.set_text(&shown, cx));
-        chat.retracted = Some(Retracted { tail, draft, attachments: attachments.clone() });
+        chat.retracted = Some(Retracted { tail, draft, attachments: attachments.clone(), documents, pastes });
         // A figure's picture stays with the figure's token: put with the question again when it is sent.
         let images = crate::mention::box_pictures(&mut lib.figure_cuts, &shown, images);
         chat.attachments = images.into_iter().chain(attachments).collect();
@@ -723,6 +863,8 @@ impl Workspace {
         chat.note.clear();
         chat.input.update(cx, |input, cx| input.set_text(&retracted.draft, cx));
         chat.attachments = retracted.attachments;
+        chat.documents = retracted.documents;
+        chat.pastes = retracted.pastes;
         chat.scroll.scroll_to_bottom();
         self.save_chat(talk, cx);
         cx.notify();
@@ -1409,6 +1551,7 @@ impl Workspace {
         if talk == Talk::Library { lib.scope_reset(cx) }
         let chat = chat_of!(lib, talk);
         chat.reset(cx);
+        let lib_dir = lib.info.dir.clone();
         for item in conversation.transcript.items {
             chat.messages.push(match item {
                 ai::Said::User { text, images, prompt, files } => {
@@ -1419,6 +1562,18 @@ impl Workspace {
                         let Some(format) = crate::picture::format_of(&media_type) else { continue };
                         chat.stored_images.insert(image_id.clone());
                         pictures.push(ChatImage { id: image_id, image: Arc::new(Image::from_bytes(format, data)) });
+                    }
+                    // Pre-load pasted text files once on opening the conversation so rendering never reads disk.
+                    for entry in &files {
+                        if !wisp_core::pasted::is_pasted_file(entry) || chat.pasted_cache.contains_key(entry) { continue }
+                        let cached = match wisp_core::pasted::read_stored(&lib_dir, entry) {
+                            Ok(body) => {
+                                let stats = wisp_core::pasted::stats(&body);
+                                PastedContent { text: body, chars: stats.chars, lines: stats.lines, missing: false }
+                            }
+                            Err(_) => PastedContent { text: String::new(), chars: 0, lines: 0, missing: true },
+                        };
+                        chat.pasted_cache.insert(entry.clone(), cached);
                     }
                     ChatItem::User { text, images: pictures, prompt, files }
                 }
