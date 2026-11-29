@@ -331,7 +331,7 @@ const HOLDING: &str = "(sha256 = ?1 OR id IN (SELECT resource_id FROM former_fil
 
 /// A paper in the inbox of the search that brought it in: still waiting for a decision. Any decision lets it into
 /// the list (one judged irrelevant is hidden there as any is); a decision taken back to waiting puts it back.
-const INBOX: &str = "(screening_status = 'pending' AND id IN (SELECT paper_id FROM inbox_papers))";
+pub(crate) const INBOX: &str = "(screening_status = 'pending' AND id IN (SELECT paper_id FROM inbox_papers))";
 
 const PAPER_COLUMNS: &str = "id, title, abstract, authors_json, journal, year, publication_state, url, source, \
     screening_status, screening_reason, reviewed_at, reading_status, starred, tags_json, notes, first_seen_at, updated_at, volume, issue, pages";

@@ -154,7 +154,7 @@ impl Workspace {
         titles.anchor = None;
         titles.cursor = next.clone();
         if lib.selected.is_some() { self.select(next, window, cx) }
-        self.say(tf!("已写入 {} 篇：{}。按 Z 撤销。", "Saved {} papers: {}. Press Z to undo.", decisions.len(), breakdown(&counts)), cx);
+        self.say(tn!("已写入 {n} 篇：{}。按 Z 撤销。", "Saved {n}: {}. Press Z to undo.", decisions.len(), "paper", breakdown(&counts)), cx);
     }
 
     /// The row to go on from once the paper `id` has been decided by a key: the one after it, else the one before.
