@@ -242,6 +242,8 @@ pub struct Writing {
     pub assist: crate::write_assist::Assisting,
     /// What the assistant that writes changed in the section on show, lit and listed (`revise.rs`).
     pub revise: crate::revise::Revising,
+    /// 修订模式: which manuscripts are in it, and what changed in the section on show since (`tracking.rs`).
+    pub tracking: crate::tracking::Tracking,
     /// Whose each block of the section on show is (`signing.rs`).
     pub signing: crate::signing::Signing,
     /// The comments on the manuscript, and the assistant's review (`comments.rs`).
@@ -1191,7 +1193,9 @@ impl Workspace {
         });
         let find = cx.new(|cx| TextInput::new("找句子：输入词或短语，例如 remains unclear", cx));
         subscriptions.push(cx.subscribe(&editor, |this, input, event: &InputEvent, cx| {
-            if let InputEvent::MarkClicked(n) = *event { return this.comment_mark_clicked(n, cx) }
+            // Words a comment is about before words that came in 修订模式 (tracking.rs).
+            if let InputEvent::MarkClicked(n) = *event { return if !this.comment_mark_clicked(n, cx) { this.track_clicked(cx) } }
+            if let InputEvent::GhostClicked(n) = *event { return this.track_ghost_clicked(n, cx) }
             if *event == InputEvent::Images {
                 let pasted = input.update(cx, |input, _| input.take_images());
                 return this.manuscript_pasted(pasted, cx);
@@ -1212,7 +1216,7 @@ impl Workspace {
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), tracking: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);

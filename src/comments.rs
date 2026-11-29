@@ -257,12 +257,14 @@ impl Workspace {
         lib.writing.comments.reveal = None;
     }
 
-    /// A click on words a comment is about: its card is shown, the caret stays where it was put.
-    pub(crate) fn comment_mark_clicked(&mut self, n: usize, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_ref() else { return };
+    /// A click on words a comment is about: its card is shown, the caret stays where it was put. Whether the mark
+    /// was a comment's (the marks after them are others', `render_manuscript_column`).
+    pub(crate) fn comment_mark_clicked(&mut self, n: usize, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_ref() else { return false };
         let text = lib.writing.editor.read(cx).text().to_string();
-        let Some(id) = self.comment_marks(&text).get(n).map(|(_, _, comment)| comment.id.clone()) else { return };
+        let Some(id) = self.comment_marks(&text).get(n).map(|(_, _, comment)| comment.id.clone()) else { return false };
         self.comment_point(&id, cx);
+        true
     }
 
     pub(crate) fn run_comment(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {

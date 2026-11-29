@@ -61,6 +61,11 @@ pub struct Read {
 }
 
 impl Read {
+    /// The style the citations are read in and its key, once they were read.
+    pub fn style(&self) -> Option<(&str, &cite::Style)> {
+        self.style.as_ref().map(|(key, style)| (key.as_str(), style))
+    }
+
     /// The reference list as the exported file has it, in the style's order and with its numbers: each paper's id
     /// and its entry. Empty until the citations were read once.
     pub fn references(&self) -> &[(String, cite::Rich)] {

@@ -68,6 +68,7 @@ mod player;
 mod read_aloud;
 mod reader;
 mod revise;
+mod tracking;
 mod screen;
 mod screen_confirm;
 mod screen_record;

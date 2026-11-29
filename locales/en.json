@@ -2574,5 +2574,22 @@
   "停下这个回答": "Stop this answer",
   "已采用": "Taken",
   "换掉上面的这一句；撤销一步就回来": "Replaces the sentence above; one Undo brings it back",
-  "停下了，没有回答。": "Stopped before an answer came."
+  "停下了，没有回答。": "Stopped before an answer came.",
+  "下一处": "Next",
+  "修订模式 · 还没有改动": "Track changes · no changes yet",
+  "修订模式已关闭": "Track changes is off",
+  "修订模式已打开：从现在起的改动都会标出来": "Track changes is on: changes from now on are marked",
+  "修订模式：关。打开后，从这时起的改动都会标出来：新写的字带底色，删掉的字划线留在原处，可以一处一处接受或拒绝。": "Track changes: off. Turned on, changes from then on are marked: new words on a tint, deleted words struck through where they stood, each to accept or reject.",
+  "修订模式：开。从打开时起的改动都标在稿件里：新写的字带底色，删掉的字划线留在原处，一处一处接受或拒绝。点一下关闭。": "Track changes: on. Changes since it was turned on are marked: new words on a tint, deleted words struck through where they stood, each to accept or reject. Click to turn off.",
+  "全部接受并关闭": "Accept all and turn off",
+  "关闭修订模式？": "Turn off track changes?",
+  "拒绝这一处：换回原来的文字（可以撤销）": "Reject this change: the earlier words come back (can be undone)",
+  "拒绝这一节的全部改动，换回原来的文字（可以撤销）": "Reject all changes in this section: the earlier words come back (can be undone)",
+  "接受": "Accept",
+  "拒绝": "Reject",
+  "全部接受": "Accept all",
+  "全部拒绝": "Reject all",
+  "接受这一处：文字保持现在的样子，不再标出": "Accept this change: the text stays as it is and is no longer marked",
+  "接受这一节的全部改动": "Accept all changes in this section",
+  "点稿件里的一处改动，或用 ↓ 一处一处看": "Click a change in the manuscript, or go through them with ↓"
 }
