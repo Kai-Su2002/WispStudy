@@ -102,13 +102,14 @@ pub struct Synced {
     pub sent: usize,
     pub files_sent: usize,
     pub received: usize,
-    /// Of those, the ones of other members: what this person's own words, applied elsewhere, are not.
+    /// Of those, the ones not this person's: other members', and nobody's (what a library held before it kept
+    /// records). This person's own words, applied elsewhere and coming back, are not among them.
     pub theirs: usize,
     /// Records that came but wait: for earlier ones of their device, or for what they are about.
     pub waiting: usize,
     /// Blocks both sides changed: the other's words wait as proposals.
     pub proposals: usize,
-    /// The names of the other members whose records came; never this person's own.
+    /// The names of the other members whose records came; never this person's own, and no name for nobody's.
     pub from: Vec<String>,
     /// With a group server: this person's role there (`serve::OWNER`, `WRITER`, `READER`).
     pub role: String,
@@ -476,9 +477,10 @@ impl Store {
                         if matches!(applied, Applied::Proposed) { proposals += 1 }
                         received += 1;
                         // This person's own words that another applied come back as theirs (their member): not news.
-                        if !change.member.is_empty() && change.member != me.member {
+                        // What a library held before it kept records is nobody's, and news to whoever joins.
+                        if change.member.is_empty() || change.member != me.member {
                             theirs += 1;
-                            from.insert(names.get(&change.member).cloned().unwrap_or_default());
+                            if !change.member.is_empty() { from.insert(names.get(&change.member).cloned().unwrap_or_default()); }
                         }
                         seen.insert(seq);
                         records.remove(&seq);
@@ -958,6 +960,20 @@ mod tests {
             let other = store.contributions(&proposal.manuscript_id).unwrap().shares.into_iter().find(|s| s.member == member).unwrap_or_default();
             assert_eq!(other.edited, 0, "{other:?}");
         }
+    }
+
+    #[test]
+    fn what_a_library_held_before_its_records_is_news_to_who_joins() {
+        // Ann's library had a paper before any record was kept: sharing records it as nobody's.
+        let mut ann = person(&folder("ann-before"), "U-ann", "Ann");
+        ann.quietly(|store| { store.add_paper(Paper { title: "Roots before records".into(), doi: "10.1000/before".into(), ..Default::default() })?; Ok(()) }).unwrap();
+        let place = folder("shared-before");
+        ann.share_to(&place, "根").unwrap();
+        let mut ben = person(&folder("ben-before"), "U-ben", "Ben");
+        let (_, synced) = ben.share_to(&place, "").unwrap();
+        // It is news to Ben: counted, though it names nobody.
+        assert!(synced.received > 0 && synced.theirs == synced.received, "{synced:?}");
+        assert!(synced.from.is_empty(), "{synced:?}");
     }
 
     #[test]
