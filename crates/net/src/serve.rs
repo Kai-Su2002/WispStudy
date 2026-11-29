@@ -564,7 +564,13 @@ mod tests {
         let body = br#"{"member": {"id": "U-ann"}, "manuscript": "m", "section": ""}"#;
         let mut slow = TcpStream::connect(&at).unwrap();
         slow.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        slow.write_all(format!("POST /v1/presence HTTP/1.1\r\nAuthorization: Bearer {writer}\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
+        slow.write_all(format!("POST /v1/presence HTTP/1.1\r\nAuthorization: Bearer {writer}\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
+        // Told to go on, the place is theirs: asked at the same moment, another could have taken it first and left
+        // this one the 503.
+        let go_on = b"HTTP/1.1 100 Continue\r\n\r\n";
+        let mut told = [0; 25];
+        slow.read_exact(&mut told).unwrap();
+        assert_eq!(&told, go_on);
         let busy = until_answered(&at, hello.as_bytes(), "HTTP/1.1 503", Duration::from_secs(5));
         assert!(busy.starts_with("HTTP/1.1 503") && busy.contains("正忙"), "{busy}");
         // Many come after and say nothing; each lets the oldest of those waiting go, so another member still gets in to be heard.
@@ -597,6 +603,12 @@ mod tests {
         // A client asks for a large file and never reads it: while the answer waits on it, the one place is taken.
         let mut stuck = TcpStream::connect(&at).unwrap();
         stuck.write_all(format!("GET /v1/files/{name} HTTP/1.1\r\nAuthorization: Bearer {writer}\r\n\r\n").as_bytes()).unwrap();
+        // Its answer has begun, so the place is its: asked at the same moment, another could have taken the place
+        // first and left this one the 503. The few bytes read free no room for the rest.
+        stuck.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut begun = [0; 12];
+        stuck.read_exact(&mut begun).unwrap();
+        assert_eq!(&begun, b"HTTP/1.1 200");
         let busy = until_answered(&at, hello.as_bytes(), "HTTP/1.1 503", Duration::from_secs(5));
         assert!(busy.starts_with("HTTP/1.1 503"), "{busy}");
         // The answer gives up on it, and the place is free again.
