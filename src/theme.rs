@@ -194,6 +194,25 @@ impl Theme {
     pub fn highlight_swatch(key: &str) -> Hsla { let (h, s, l) = highlight_hue(key); hsla(h / 360., s, l + if dark() { 0.04 } else { 0. }, 1.) }
     /// An underline on a PDF page.
     pub fn underline_mark() -> Hsla { hsla(215. / 360., 0.85, 0.48, 0.9) }
+    /// Words a manuscript writes in a colour (`[words]{color=red}`, a key of `tint::INKS` or `#rrggbb`): on the light
+    /// set what a Word file has (`tint::ink`, a text box's ink), lifted on the dark one so they read there.
+    pub fn written_ink(key: &str) -> Hsla {
+        let Some(ink) = wisp_core::tint::ink(key).map(c) else { return Self::text() };
+        if dark() { hsla(ink.h, ink.s, ink.l.max(0.68), 1.) } else { ink }
+    }
+    /// The colour under words a manuscript marks (`[words]{bg=yellow}`, `==words==`): a PDF highlight's, laid over
+    /// either set. A colour of its own (`#rrggbb`) as it is on the light set, laid over the dark one less strongly.
+    pub fn written_marker(key: &str) -> Hsla {
+        if let Some(rgb) = wisp_core::tint::hex(key) { return if dark() { c(rgb).opacity(0.4) } else { c(rgb) } }
+        if key == "gray" { return hsla(0., 0., 0.5, 0.25) }
+        Self::highlight(key)
+    }
+    /// A marker of `written_marker` as a swatch to choose it by.
+    pub fn written_marker_swatch(key: &str) -> Hsla {
+        if let Some(rgb) = wisp_core::tint::hex(key) { return c(rgb) }
+        if key == "gray" { return hsla(0., 0., 0.62, 1.) }
+        Self::highlight_swatch(key)
+    }
     /// A sticky note folded on a PDF page: soft paper, a darker edge and mark. The page is white in either set.
     pub fn note_paper() -> Hsla { hsla(46. / 360., 0.95, 0.78, 1.) }
     pub fn note_edge() -> Hsla { hsla(40. / 360., 0.6, 0.45, 0.55) }

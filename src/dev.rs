@@ -799,6 +799,15 @@ impl Workspace {
                     }
                     return;
                 }
+                // `paint:<color|bg|underline>;<key|none>` gives what is selected in the manuscript a colour, a colour
+                // under it or an underline, as a swatch of the bar beside it does; `swatches:<color|bg>` opens the swatches.
+                "paint" | "swatches" => {
+                    use wisp_core::tint::{self, Paint};
+                    let (which, value) = arg.split_once(';').unwrap_or((arg, ""));
+                    let paint = match which { "bg" => Paint::Background, "underline" => Paint::Underline, _ => Paint::Color };
+                    let value = tint::INKS.iter().chain(tint::MARKERS).copied().find(|key| *key == value).or((paint == Paint::Underline && value != "none").then_some(tint::UNDERLINE));
+                    Some(if name == "swatches" { Cmd::WritePalette(paint) } else { Cmd::WritePaint(paint, value) })
+                }
                 "read" => Some(Cmd::WriteRun(true)),
                 // `guide:new` is what a new library shows; `guide:search` goes straight to composing, `guide:go` also generates.
                 "guide" => {

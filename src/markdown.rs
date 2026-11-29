@@ -517,6 +517,10 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
         if marks.bold { style.font_weight = Some(FontWeight::SEMIBOLD) }
         if marks.italic { style.font_style = Some(FontStyle::Italic) }
         if marks.strike { style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None }) }
+        // A manuscript's spans of colour, as the editor draws them.
+        if let Some(ink) = &marks.color { style.color = Some(Theme::written_ink(ink)) }
+        if let Some(marker) = &marks.background { style.background_color = Some(Theme::written_marker(marker)) }
+        if marks.underline { style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }) }
         if marks.code { style.background_color = Some(Theme::groove()) }
         if let Some(url) = &marks.link {
             style.color = Some(Theme::accent());

@@ -38,9 +38,9 @@ pub struct Shortcut {
 
 pub const GROUPS: [&str; 3] = ["应用", "文献库", "写作"];
 
-/// What each one does is in `Workspace::shortcut` (commands.rs), but for bold and italic, which the manuscript's
-/// text field does itself (`TextInput::emphasize`).
-pub const SHORTCUTS: [Shortcut; 22] = [
+/// What each one does is in `Workspace::shortcut` (commands.rs), but for bold, italic and underline, which the
+/// manuscript's text field does itself (`TextInput::emphasize`, `TextInput::underline`).
+pub const SHORTCUTS: [Shortcut; 23] = [
     Shortcut { id: "palette", label: "命令面板", group: 0, default: "secondary-k" },
     Shortcut { id: "settings", label: "打开设置", group: 0, default: "secondary-," },
     Shortcut { id: "home", label: "回到所有文献库", group: 0, default: "secondary-shift-h" },
@@ -60,6 +60,7 @@ pub const SHORTCUTS: [Shortcut; 22] = [
     Shortcut { id: "forward", label: "前进：后退之前的那篇文献", group: 1, default: "secondary-]" },
     Shortcut { id: "bold", label: "加粗", group: 2, default: "secondary-b" },
     Shortcut { id: "italic", label: "斜体", group: 2, default: "secondary-i" },
+    Shortcut { id: "underline", label: "下划线", group: 2, default: "secondary-u" },
     Shortcut { id: "write-figures", label: "打开资料库，插入图片", group: 2, default: "secondary-shift-i" },
     Shortcut { id: "write-find", label: "查找候选句", group: 2, default: "secondary-enter" },
     Shortcut { id: "write-mode", label: "切换写作方式：自己写 / 助手写", group: 2, default: "secondary-shift-m" },
@@ -68,7 +69,7 @@ pub const SHORTCUTS: [Shortcut; 22] = [
 /// The shortcuts heard only while the manuscript's text has the keyboard. There they come before a shortcut of the
 /// window on the same key (⌘B is the sidebar's elsewhere), so the two may share one.
 fn in_manuscript(id: &str) -> bool {
-    matches!(id, "bold" | "italic")
+    matches!(id, "bold" | "italic" | "underline")
 }
 
 /// The text field's own keys (input.rs): a shortcut on one of them would
@@ -196,6 +197,7 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
             // Heard in the manuscript's field, deeper than the workspace: before a window shortcut on the same key.
             "bold" => KeyBinding::new(&key, crate::input::Bold, Some("Markdown")),
             "italic" => KeyBinding::new(&key, crate::input::Italic, Some("Markdown")),
+            "underline" => KeyBinding::new(&key, crate::input::Underline, Some("Markdown")),
             "back" => KeyBinding::new(&key, PaperBack, context),
             "forward" => KeyBinding::new(&key, PaperForward, context),
             _ => KeyBinding::new(&key, ToggleDetail, context),

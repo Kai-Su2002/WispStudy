@@ -97,6 +97,7 @@ mod write_seek;
 mod write_read;
 mod write_agent;
 mod write_assist;
+mod write_paint;
 mod write_cite;
 mod write_facing;
 mod write_discuss;

@@ -776,6 +776,10 @@ pub enum Cmd {
     WriteUnfold(String),
     /// 批注, and manuscripts that start from a file (`comments.rs`).
     Comment(crate::comments::Do),
+    /// The colours of what is selected in the manuscript (`tint`): open or put away the swatches of one; give it one
+    /// (`None` takes it off).
+    WritePalette(wisp_core::tint::Paint),
+    WritePaint(wisp_core::tint::Paint, Option<&'static str>),
     /// Have the model work on the selected text or the caret's paragraph; stop it; use what it gave.
     WriteAssist(ai::Assist),
     WriteAssistStop,
@@ -1398,6 +1402,8 @@ impl Workspace {
             }
             Cmd::Comment(what) => self.run_comment(what, window, cx),
             Cmd::Read(what) => self.run_read(what, window, cx),
+            Cmd::WritePalette(paint) => self.write_palette(paint, cx),
+            Cmd::WritePaint(paint, value) => self.write_paint(paint, value, cx),
             Cmd::WriteAssist(assist) => self.assist_start(assist, cx),
             Cmd::WriteAssistStop => self.assist_stop(cx),
             Cmd::WriteAssistUse(how) => self.assist_use(how, window, cx),

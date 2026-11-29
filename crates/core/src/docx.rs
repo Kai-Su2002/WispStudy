@@ -1655,6 +1655,52 @@ pub struct Look {
     pub strike: bool,
     /// Set in the font code is set in (`MONO`).
     pub mono: bool,
+    /// The words' colour, `0xRRGGBB` (`w:color`).
+    pub color: Option<u32>,
+    /// Marked with Word's highlighter in one of its colours (`w:highlight`: `yellow`, `cyan` …).
+    pub highlight: Option<&'static str>,
+    /// Shaded in a colour of any other kind, `0xRRGGBB` (`w:shd`).
+    pub shade: Option<u32>,
+}
+
+impl Look {
+    /// What a manuscript's marks set of words in a Word file: bold, italics, strike-through, code, an underline
+    /// (a link's too) and the colours of a span (`tint`): Word's highlighter where it has the colour, else shading.
+    pub fn of(marks: &crate::markdown::Marks) -> Look {
+        let background = marks.background.as_deref();
+        let highlight = background.and_then(crate::tint::word_highlight);
+        Look {
+            bold: marks.bold,
+            italic: marks.italic,
+            strike: marks.strike,
+            mono: marks.code,
+            underline: marks.underline || marks.link.is_some(),
+            color: marks.color.as_deref().and_then(crate::tint::ink),
+            highlight,
+            shade: background.filter(|_| highlight.is_none()).and_then(crate::tint::marker),
+            ..Look::default()
+        }
+    }
+
+    /// Its parts of a run's properties, in the order the format wants them (`RPR_ORDER`, `RPR_LATE`).
+    pub(crate) fn properties(&self) -> String {
+        let mut out = String::new();
+        if self.mono { out.push_str(&format!("<w:rFonts w:ascii=\"{MONO}\" w:hAnsi=\"{MONO}\"/>")) }
+        if self.bold { out.push_str("<w:b/>") }
+        if self.italic { out.push_str("<w:i/>") }
+        if self.small_caps { out.push_str("<w:smallCaps/>") }
+        if self.strike { out.push_str("<w:strike/>") }
+        if let Some(rgb) = self.color { out.push_str(&format!("<w:color w:val=\"{rgb:06X}\"/>")) }
+        if let Some(name) = self.highlight { out.push_str(&format!("<w:highlight w:val=\"{name}\"/>")) }
+        if self.underline { out.push_str("<w:u w:val=\"single\"/>") }
+        if let Some(rgb) = self.shade { out.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{rgb:06X}\"/>")) }
+        match (self.sup, self.sub) {
+            (true, _) => out.push_str("<w:vertAlign w:val=\"superscript\"/>"),
+            (_, true) => out.push_str("<w:vertAlign w:val=\"subscript\"/>"),
+            _ => {}
+        }
+        out
+    }
 }
 
 /// The font code is set in.
@@ -1971,6 +2017,12 @@ fn with_look(rpr: &str, look: Look) -> String {
     let mut kids: Vec<(String, String)> = children(inside(rpr)).into_iter().map(|(name, piece)| (name.to_string(), piece.to_string())).collect();
     let align = if look.sup { Some("superscript") } else if look.sub { Some("subscript") } else { None };
     let add = [(look.mono, "w:rFonts", format!("<w:rFonts w:ascii=\"{MONO}\" w:hAnsi=\"{MONO}\"/>")), (look.bold, "w:b", "<w:b/>".to_string()), (look.italic, "w:i", "<w:i/>".to_string()), (look.small_caps, "w:smallCaps", "<w:smallCaps/>".to_string()), (look.strike, "w:strike", "<w:strike/>".to_string()), (look.underline, "w:u", "<w:u w:val=\"single\"/>".to_string()), (align.is_some(), "w:vertAlign", format!("<w:vertAlign w:val=\"{}\"/>", align.unwrap_or_default()))];
+    let painted = [
+        (look.color.is_some(), "w:color", format!("<w:color w:val=\"{:06X}\"/>", look.color.unwrap_or_default())),
+        (look.highlight.is_some(), "w:highlight", format!("<w:highlight w:val=\"{}\"/>", look.highlight.unwrap_or_default())),
+        (look.shade.is_some(), "w:shd", format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{:06X}\"/>", look.shade.unwrap_or_default())),
+    ];
+    let add = add.into_iter().chain(painted);
     for (on, name, xml) in add {
         if !on { continue }
         kids.retain(|(kid, _)| kid != name);

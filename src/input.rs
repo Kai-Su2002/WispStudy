@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use wisp_core::selection::{self, Unit};
+use wisp_core::tint::Paint;
 use unicode_segmentation::UnicodeSegmentation;
 
-actions!(text_input, [Backspace, Delete, Left, Right, SelectLeft, SelectRight, Home, End, SelectHome, SelectEnd, SelectAll, Copy, Cut, Paste, Enter, ShiftEnter, SubmitNow, Escape, Up, Down, Complete, Undo, Redo, Bold, Italic]);
+actions!(text_input, [Backspace, Delete, Left, Right, SelectLeft, SelectRight, Home, End, SelectHome, SelectEnd, SelectAll, Copy, Cut, Paste, Enter, ShiftEnter, SubmitNow, Escape, Up, Down, Complete, Undo, Redo, Bold, Italic, Underline]);
 
 pub fn bind_keys(cx: &mut App) {
     let c = Some("TextInput");
@@ -495,6 +496,30 @@ impl TextInput {
         let Some(edit) = wisp_core::markdown::emphasize(&self.text, self.sel.clone(), strong) else { return };
         if !edit.range.is_empty() || !edit.text.is_empty() { self.replace_range(edit.range, &edit.text, cx) }
         self.select_range(edit.select, cx);
+    }
+
+    /// A colour, a colour under the words or an underline (`tint::Paint`) for what is selected, in a field drawn as
+    /// Markdown (`markdown::paint`): `None` takes it off. One step of Undo; the words stay selected.
+    pub fn paint(&mut self, paint: Paint, value: Option<&str>, cx: &mut Context<Self>) {
+        if !self.markdown || self.masked || self.marked.is_some() { return }
+        let Some(edit) = wisp_core::markdown::paint(&self.text, self.sel.clone(), paint, value) else { return };
+        if !edit.range.is_empty() || !edit.text.is_empty() { self.replace_range(edit.range, &edit.text, cx) }
+        self.select_range(edit.select, cx);
+    }
+
+    /// What every word selected has of `paint`: a colour's key or `tint::UNDERLINE`, `Some(None)` when none has any,
+    /// `None` when they differ (`markdown::painted`).
+    pub fn painted(&self, paint: Paint) -> Option<Option<String>> {
+        if self.sel.is_empty() { return None }
+        wisp_core::markdown::painted(&self.text, self.sel.clone(), paint)
+    }
+
+    /// ⌘U in a field drawn as Markdown: what is selected is underlined, or stops being so when all of it is.
+    /// Elsewhere the key goes on.
+    fn underline(&mut self, cx: &mut Context<Self>) {
+        if !self.markdown || self.masked { return cx.propagate() }
+        let on = !matches!(self.painted(Paint::Underline), Some(Some(_)));
+        self.paint(Paint::Underline, on.then_some(wisp_core::tint::UNDERLINE), cx);
     }
 
     /// What an empty field says; it changes with what the field is for at the moment.
@@ -1093,6 +1118,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(|this, _: &Bold, _, cx| this.emphasize(true, cx)))
             .on_action(cx.listener(|this, _: &Italic, _, cx| this.emphasize(false, cx)))
+            .on_action(cx.listener(|this, _: &Underline, _, cx| this.underline(cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_down))
             .on_mouse_move(cx.listener(Self::on_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
@@ -1411,17 +1437,22 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
             let color = match piece.part {
                 Part::Syntax => Theme::text_tertiary(),
                 Part::Bullet => Theme::text_secondary(),
-                // A picture's caption is set a little back from the text.
-                Part::Text if line.picture.is_some() && marks.link.is_none() && !piece.cite => Theme::text_secondary(),
                 Part::Text if marks.link.is_some() || piece.cite => Theme::accent(),
+                // Words the person gave a colour (`[words]{color=red}`).
+                Part::Text if marks.color.is_some() => Theme::written_ink(marks.color.as_deref().unwrap_or_default()),
+                // A picture's caption is set a little back from the text.
+                Part::Text if line.picture.is_some() => Theme::text_secondary(),
                 Part::Text => base_color,
             };
             let run = TextRun {
                 len: 0,
                 font,
                 color,
-                background_color: (marks.code && !line.code).then(Theme::groove),
-                underline: marks.link.as_ref().map(|_| UnderlineStyle { color: Some(Theme::accent().opacity(0.5)), thickness: px(1.), wavy: false }),
+                background_color: (marks.code && !line.code).then(Theme::groove).or_else(|| marks.background.as_deref().map(Theme::written_marker)),
+                underline: match &marks.link {
+                    Some(_) => Some(UnderlineStyle { color: Some(Theme::accent().opacity(0.5)), thickness: px(1.), wavy: false }),
+                    None => marks.underline.then_some(UnderlineStyle { color: None, thickness: px(1.), wavy: false }),
+                },
                 strikethrough: marks.strike.then(|| StrikethroughStyle { thickness: px(1.), color: None }),
             };
             // Words not written stand inside words drawn as written; before anything else (a citation drawn as read, a mark).
@@ -1730,7 +1761,14 @@ impl Element for InputElement {
         let rows = std::mem::take(&mut prepaint.rows);
         let focused = focus.is_focused(window);
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            for quad in prepaint.decor.drain(..).chain(prepaint.marks.drain(..)) {
+            for quad in prepaint.decor.drain(..) {
+                window.paint_quad(quad);
+            }
+            // What the runs lay under their words (a span marked with a colour, code), under a comment's tint.
+            for row in &rows {
+                let _ = row.line.paint_background(origin + point(row.x, row.top), row.line_height, TextAlign::Left, None, window, cx);
+            }
+            for quad in prepaint.marks.drain(..) {
                 window.paint_quad(quad);
             }
             for (at, image) in prepaint.pictures.drain(..) {
