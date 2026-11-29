@@ -26,6 +26,7 @@
 //! - `bilingual` 译文对照: a manuscript's blocks set beside their translation, citations kept out of what is sent
 //! - `glossary` 术语表: the library's terms and how each is translated, the ones a text holds put into its request, a translation looked over with no model
 //! - `versions` 换个说法 and 译成…: three versions of the words in one answer, read back whatever shape the model gives them
+//! - `discuss`  讨论本句: a sentence of a version talked over with a model, what each turn tells it, the sentences it wrote anew read from its answer
 //! - `changes`  署名: members, devices and the change record of every write to what is shared, each block signed
 //! - `comment`  批注: remarks on words of a manuscript, the person's, the assistant's and those a Word file came with
 //! - `roundtrip` 稿件往返包: one manuscript with what it cites and its change records, sent out and taken back as signed proposals
@@ -71,6 +72,7 @@ pub mod complete;
 pub mod compose;
 pub mod connector;
 pub mod csl;
+pub mod discuss;
 pub mod docx;
 pub mod export;
 pub mod excerpt;

@@ -1777,7 +1777,14 @@ fn bare_labels(text: &str) -> Vec<String> {
 /// A single question with its own instructions and no library in front of
 /// the model: what the guide's query suggestions are asked with.
 pub fn plain_request(profile: &Profile, system: &str, prompt: &str) -> Result<HttpRequest, String> {
-    let mut request = chat_request(profile, &Context { instructions: system.into(), ..Default::default() }, &[user_message(prompt)], &[])?;
+    talk_request(profile, system, &[prompt])
+}
+
+/// A short talk with its own instructions and no library in front of the model: what was said so far, the
+/// person's words and the model's by turns, the first and the last the person's (讨论本句, `discuss`).
+pub fn talk_request(profile: &Profile, system: &str, turns: &[&str]) -> Result<HttpRequest, String> {
+    let wire: Vec<Value> = turns.iter().enumerate().map(|(n, said)| if n % 2 == 0 { user_message(said) } else { assistant_message(said) }).collect();
+    let mut request = chat_request(profile, &Context { instructions: system.into(), ..Default::default() }, &wire, &[])?;
     match profile.protocol {
         // No documents to cache, and an empty text block would be refused.
         Protocol::Anthropic => {
@@ -3004,6 +3011,9 @@ mod tests {
         let other = plain_request(&Profile { protocol: Protocol::OpenAI, base_url: "http://x/v1".into(), api_key: "k".into(), model: "m".into(), ..Default::default() }, "S", "Q").unwrap();
         assert_eq!(other.body["messages"], json!([{"role": "system", "content": "S"}, {"role": "user", "content": "Q"}]));
         assert!(plain_request(&Profile::default(), "S", "Q").is_err());
+        // A talk: the person's words and the model's by turns, under the same instructions.
+        let talk = talk_request(&claude, "S", &["Q", "A", "Q2"]).unwrap();
+        assert_eq!((talk.body["system"].clone(), talk.body["messages"].clone()), (json!("S"), json!([{"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"}, {"role": "user", "content": "Q2"}])));
     }
 
     #[test]
