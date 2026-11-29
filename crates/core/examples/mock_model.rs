@@ -429,6 +429,12 @@ fn answer(mut stream: TcpStream, delay: u64) {
                 let drawn = "\n\n这些作者之间的合作：\n\n```mermaid\ngraph LR\n  A[\"张伟 (中科院遗传所)\"] -->|共同通讯 3 篇| B[李娜]\n  A --> C[Dolf Weijers]\n  B --> D[王芳]\n  C -->|合作| D\n  subgraph 瓦赫宁根大学\n    C\n    E[Ben Scheres]\n  end\n  E -.-> A\n  D ==> F((单细胞图谱))\n```\n\n按年份：\n\n```mermaid\npie title 文献按年份\n  \"2021\" : 4\n  \"2022\" : 9\n  \"2023\" : 14\n```\n\n师承与任职（比栏宽的一张）：\n\n```mermaid\ntimeline\n  title 师承与任职时间线\n  2010–2014 : 南京大学 学士\n  2014–2019 : OIST 博士 · Satoh 与 Economo\n  2019–2022 : UW 博后 · Eichler 实验室\n  2022–2024 : 中科院遗传所 副研究员\n  2024–2026 : 中科院遗传所 研究员 · 课题组长\n  2026– : 单细胞图谱项目 首席\n```\n\n写错的一张：\n\n```mermaid\ngraph LR\n  A --> \n  ][ what\n```\n\n图后面的一段文字。";
                 events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(drawn).replace('\n', "\\n"))));
             }
+            // Citations in a table, two in one pair of brackets, one with a quoted sentence and one the conversation does not
+            // have: for the card under the citation the pointer rests on.
+            if request.contains("试试引用卡片") {
+                let cited = "\n\n| 标签 | 年份 | 说法 |\n|---|---|---|\n| [P1] | 2017 | 只用注意力 |\n| [P2, P3] | 2019 / 1997 | 预训练与循环网络 |\n| [P4] | 2020 | 少样本 |\n\n原文里的一句 [P1 p.1 \"The dominant sequence transduction models are based on complex recurrent networks.\"]，和一篇不在对话里的 [P99]。";
+                events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(cited).replace('\n', "\\n"))));
+            }
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if let Some(note) = request.rfind("【写作模式】").filter(|at| request.rfind("\"role\":\"user\"").is_some_and(|user| user < *at)) {
             // The conversation that writes a manuscript (助手写): a new outline when asked to try one, else a paragraph at the end of the section on show.

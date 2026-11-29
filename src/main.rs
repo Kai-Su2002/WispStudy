@@ -27,6 +27,7 @@ mod background;
 mod bell;
 mod chat;
 mod cite;
+mod cite_card;
 mod cite_styles;
 mod comments;
 mod compare;

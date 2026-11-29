@@ -627,50 +627,13 @@ impl Workspace {
                 let Some(paper) = one.paper.as_deref().and_then(|id| lib.paper(id)) else {
                     return div().text_size(text_px(12.)).text_color(Theme::danger()).child(tf!("@{} · 库里没有这个引用键", "@{} · No paper has this key", one.key)).into_any_element();
                 };
-                let about = [paper.journal.trim().to_string(), paper.year.map(|year| year.to_string()).unwrap_or_default()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(div().flex().items_baseline().gap(px(6.)).text_size(text_px(11.)).child(div().flex_none().text_color(Theme::accent()).child(format!("@{}", one.key))).child(div().min_w_0().text_color(Theme::text_tertiary()).child(paper.citation())))
-                    .child(div().text_size(text_px(13.)).line_height(text_px(18.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(paper.title.clone()))
-                    .when(!about.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(about)))
-                    .when_some(one.sentence.clone(), |d, (sentence, page)| {
-                        let shown: String = if sentence.chars().count() > 320 { format!("{}…", sentence.chars().take(320).collect::<String>()) } else { sentence };
-                        d.child(
-                            div()
-                                .mt(px(4.))
-                                .pl(px(8.))
-                                .border_l_2()
-                                .border_color(Theme::accent())
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(shown))
-                                .when(page > 0, |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(tf!("第 {} 页", "Page {}", page)))),
-                        )
-                    })
-                    .into_any_element()
+                crate::cite_card::paper_head(&format!("@{}", one.key), paper).when_some(one.sentence.clone(), |d, (sentence, page)| d.child(crate::cite_card::sentence(sentence, page))).into_any_element()
             })
             .collect();
         let named = pointed.iter().any(|one| one.paper.is_some());
         let hint = if opens_pdf { tf!("{}+点击：在右侧打开原文，定位到这句", "{}+click: open the paper on the right at this sentence", follow_key()) } else { tf!("{}+点击：在右侧打开这篇文献", "{}+click: open the paper on the right", follow_key()) };
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .w(px(380.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(Theme::line_strong())
-            .bg(Theme::bg_body())
-            .shadow(crate::theme::shadow_panel())
-            .children(rows)
-            .when(named, |d| d.child(div().pt(px(6.)).border_t_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(hint)));
-        // Under the line the pointer is on, so the card never covers the words pointed at.
-        Some(deferred(anchored().position(point(line.left(), line.bottom() + px(4.))).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())
+        // Under the line the pointer is on (over it, near the window's bottom), so the card never covers the words pointed at.
+        Some(crate::cite_card::placed(crate::cite_card::frame(rows, named.then_some(hint)), line))
     }
 
     /// ⌘ or Ctrl and a click on a citation: the paper it names opens on the right, at the sentence the citation rests on when its page is known.

@@ -2498,5 +2498,7 @@
   "仍然替换主稿里选中的文字": "Replace the selection in the primary anyway",
   "点一个版本复制 · 主稿不动": "Click a version to copy it · the primary is not changed",
   "从主稿译来 · 在上面选中它要换掉的地方，再点采用": "From the primary · select what it replaces above, then Take",
-  "去放": "Place it"
+  "去放": "Place it",
+  "点击：打开原文，定位到这句": "Click: open the paper at this sentence",
+  "点击：打开这篇文献": "Click: open this paper"
 }
