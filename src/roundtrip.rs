@@ -84,7 +84,7 @@ impl Workspace {
         self.comments_arrived(cx);
         let from = if taken.from.is_empty() { t("对方").to_string() } else { taken.from.clone() };
         let said = if taken.opened {
-            tf!("已收回 {from} 发来的「{}」：所引文献新增 {}、合并 {}。接着写，写完从「稿件」菜单导出发回去。", "Took in “{}” from {from}: {} cited papers added, {} joined. Write on, then send it back from the Manuscript menu.", taken.title, taken.papers_added, taken.papers_joined)
+            tf!("已收回 {from} 发来的「{}」：所引文献新增 {}、合并 {}。接着写，写完从「导出」里的「稿件往返包」发回去。", "Took in “{}” from {from}: {} cited papers added, {} joined. Write on, then send it back with Export › Manuscript package.", taken.title, taken.papers_added, taken.papers_joined)
         } else if taken.proposals == 0 && taken.applied == 0 {
             tf!("{from} 发来的稿件没有新的改动。", "Nothing new from {from}.")
         } else if taken.both > 0 {

@@ -269,6 +269,9 @@ impl Store {
 
     /// Keep a comment as it now is: its words, what it proposes or replaced, where it stands.
     pub fn save_comment(&mut self, comment: &Comment) -> Result<()> {
+        let was: Option<(String, String)> = rusqlite::OptionalExtension::optional(self.db.query_row("SELECT origin, state FROM manuscript_comments WHERE id = ?1", [&comment.id], |r| Ok((r.get(0)?, r.get(1)?))))?;
+        // Another member's proposal taken back: their words no longer count for them (署名).
+        if let Some((origin, state)) = was && origin == MEMBER && state == APPLIED && comment.state == OPEN { self.proposal_taken_back(&comment.id)? }
         let changed = self.db.execute("UPDATE manuscript_comments SET quote = ?2, body = ?3, suggestion = ?4, replaced = ?5, state = ?6 WHERE id = ?1", params![comment.id, comment.quote, comment.body, comment.suggestion, comment.replaced, comment.state])?;
         if changed == 0 { bail!("这条批注已经不在了。") }
         Ok(())

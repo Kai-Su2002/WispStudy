@@ -310,6 +310,8 @@ impl Store {
             self.take_package(&manifest, package, &staging)
         });
         let _ = std::fs::remove_dir_all(&staging);
+        // A manuscript taken in is the first real one: the empty one 写作 opened the library with gives way to it.
+        if let Ok(taken) = &taken && taken.opened { self.retire_blank_manuscripts(&taken.manuscript)?; }
         taken
     }
 
@@ -483,6 +485,8 @@ struct Proposals {
     made: Vec<Comment>,
     /// The proposal that changes a block, by the block's id.
     edits: HashMap<String, usize>,
+    /// The blocks whose records wait in a proposal: theirs, not in the text, so counting for nobody until taken.
+    waiting: HashSet<String>,
 }
 
 impl Proposals {
@@ -499,8 +503,11 @@ impl Proposals {
         self.made[at].blocks = serde_json::to_string(&held).unwrap_or_default();
     }
 
-    fn write(&self, tx: &rusqlite::Transaction) -> Result<()> {
+    fn write(&self, tx: &rusqlite::Transaction, fresh: &[&Change]) -> Result<()> {
         for made in &self.made { comment::insert_comment(tx, made)? }
+        for change in fresh.iter().filter(|c| c.entity == BLOCK && self.waiting.contains(&c.entity_id)) {
+            tx.execute("UPDATE changes SET aside = 1 WHERE device = ?1 AND seq = ?2", params![change.device, change.seq])?;
+        }
         Ok(())
     }
 }
@@ -509,7 +516,7 @@ impl Proposals {
 fn merge(tx: &rusqlite::Transaction, package: &Package, fresh: &[Change], taken: &mut TakenBack) -> Result<()> {
     let m = &package.manuscript;
     let now = now_iso();
-    let mut proposals = Proposals { manuscript: m.id.clone(), names: package.members.iter().map(|member| (member.id.clone(), member.name.clone())).collect(), made: vec![], edits: HashMap::new() };
+    let mut proposals = Proposals { manuscript: m.id.clone(), names: package.members.iter().map(|member| (member.id.clone(), member.name.clone())).collect(), made: vec![], edits: HashMap::new(), waiting: HashSet::new() };
     // Their records by what they are about, oldest first.
     let mut fresh: Vec<&Change> = fresh.iter().collect();
     // In the records' own order (`changes::ORDER`), not their computers' clocks.
@@ -594,6 +601,7 @@ fn merge(tx: &rusqlite::Transaction, package: &Package, fresh: &[Change], taken:
                 let kind = if base == Some(changes::key(&here.text)) { EDIT } else { BOTH };
                 let made = proposals.put(&by(&records), id, kind, &here.text, &block.text, "");
                 proposals.edits.insert(block.id.clone(), made);
+                proposals.waiting.insert(block.id.clone());
                 j += 1;
                 continue;
             }
@@ -602,6 +610,7 @@ fn merge(tx: &rusqlite::Transaction, package: &Package, fresh: &[Change], taken:
             while j < mine.len() && !mine[j].id.is_empty() && !ours.iter().any(|b| b.id == mine[j].id) && !of(BLOCK, &mine[j].id).is_empty() { j += 1 }
             let run: Vec<&str> = mine[start..j].iter().map(|b| changes::key(&b.text)).collect();
             let ids: Vec<(String, String)> = mine[start..j].iter().map(|b| (changes::key(&b.text).to_string(), b.id.clone())).collect();
+            proposals.waiting.extend(ids.iter().map(|(_, id)| id.clone()));
             let member = by(&of(BLOCK, &mine[j - 1].id));
             let before = mine[..start].iter().rev().find_map(|b| ours.iter().find(|o| o.id == b.id));
             let after = mine[j..].iter().find_map(|b| ours.iter().find(|o| o.id == b.id));
@@ -623,6 +632,7 @@ fn merge(tx: &rusqlite::Transaction, package: &Package, fresh: &[Change], taken:
             if here.id.is_empty() || mine.iter().any(|b| b.id == here.id) { continue }
             let removed = of(BLOCK, &here.id).into_iter().filter(|c| c.op == changes::REMOVE || c.op == changes::MOVE).collect::<Vec<_>>();
             let Some(last) = removed.last() else { continue };
+            proposals.waiting.insert(here.id.clone());
             // Moved into another section of theirs: there it comes as an addition, here it goes as a removal.
             let unchanged = removed.iter().find(|c| c.op == changes::REMOVE).and_then(|c| c.before.as_deref()).map(changes::key) == Some(changes::key(&here.text));
             if !unchanged && last.op == changes::REMOVE {
@@ -696,7 +706,7 @@ fn merge(tx: &rusqlite::Transaction, package: &Package, fresh: &[Change], taken:
             }
         }
     }
-    proposals.write(tx)?;
+    proposals.write(tx, &fresh)?;
     taken.proposals = proposals.made.len();
     taken.both = proposals.made.iter().filter(|made| made.proposal == BOTH).count();
     Ok(())
@@ -751,6 +761,66 @@ mod tests {
         store.credit_proposal(comment).unwrap();
         store.save_section_body(&comment.section_id, &now).unwrap();
         store.save_comment(&comment.taken()).unwrap();
+    }
+
+    /// Take a proposal back as the window does: the comment waits again, then the words it replaced are put back.
+    fn take_back(store: &mut Store, taken: &Comment) {
+        let text = body(store, &taken.section_id);
+        let range = comment::locate(&text, &taken.quote, None).unwrap();
+        let mut now = text.clone();
+        now.replace_range(range, &taken.replaced);
+        store.save_comment(&taken.taken_back()).unwrap();
+        store.save_section_body(&taken.section_id, &now).unwrap();
+    }
+
+    #[test]
+    fn a_proposal_counts_for_its_author_only_while_it_is_taken() {
+        let (mut ann, mut ben, id, intro, file) = two();
+        ann.export_manuscript_package(&id, &file, false).unwrap();
+        ben.take_manuscript_package(&file).unwrap();
+        // Ben adds a paragraph after the first and rewrites the second; meanwhile Ann rewrote her second too.
+        ben.save_section_body(&intro, "Roots sense water [@Zhang2021].\n\nBen's new paragraph about roots.\n\nDrought changes branching, as Ben found in rice.\n\nThe question is open.").unwrap();
+        let back = folder("states").join("roots.wispms");
+        ben.export_manuscript_package(&id, &back, false).unwrap();
+        ann.save_section_body(&intro, "Roots sense water [@Zhang2021].\n\nDrought changes branching, as Ann wrote.\n\nThe question is open.").unwrap();
+        ann.take_manuscript_package(&back).unwrap();
+        let signs = |store: &Store| store.block_signs(&intro).unwrap().into_iter().map(|s| s.member).collect::<Vec<_>>();
+        let ben_of = |store: &Store| store.contributions(&id).unwrap().shares.into_iter().find(|s| s.member == "U-ben" && s.agent.is_empty()).unwrap_or_default();
+        let names_ben = |store: &Store| changes::credit_statement(&store.contributions(&id).unwrap(), "en").contains("Ben");
+        let proposals = |store: &Store| store.comments(&id).unwrap().into_iter().filter(|c| c.origin == comment::MEMBER).collect::<Vec<_>>();
+        let nothing_of_ben = |store: &Store, state: &str| {
+            assert_eq!(signs(store), vec!["U-ann"; 3], "{state}: Ann's text is Ann's");
+            let share = ben_of(store);
+            assert_eq!((share.standing, share.blocks, share.wrote, share.edited), (0, 0, 0, 0), "{state}: {share:?}");
+            assert!(!names_ben(store), "{state}: {}", changes::credit_statement(&store.contributions(&id).unwrap(), "en"));
+            assert_eq!(store.manuscript_people(&id).unwrap(), vec!["U-ann".to_string()], "{state}");
+            // The records of what Ben proposed, and that they are his, stay.
+            assert!(store.manuscript_changes(&id).unwrap().iter().any(|c| c.member == "U-ben" && c.entity == BLOCK), "{state}");
+        };
+        let all_of_ben = |store: &Store, state: &str| {
+            assert_eq!(signs(store), vec!["U-ann", "U-ben", "U-ben", "U-ann"], "{state}");
+            let share = ben_of(store);
+            assert_eq!((share.blocks, share.wrote, share.edited), (2, 1, 1), "{state}: {share:?}");
+            assert!(share.standing > 0 && names_ben(store), "{state}");
+        };
+        // Waiting: nothing of Ben's stands in the text, and nothing counts as his.
+        assert_eq!(proposals(&ann).len(), 2);
+        nothing_of_ben(&ann, "waiting");
+        // Taken: his from that moment.
+        for proposal in proposals(&ann) { take(&mut ann, &proposal) }
+        all_of_ben(&ann, "taken");
+        // Taken back: no longer his.
+        for taken in proposals(&ann) { take_back(&mut ann, &taken) }
+        assert_eq!(body(&ann, &intro), "Roots sense water [@Zhang2021].\n\nDrought changes branching, as Ann wrote.\n\nThe question is open.");
+        nothing_of_ben(&ann, "taken back");
+        // Taken again: his once, not twice.
+        for proposal in proposals(&ann) { take(&mut ann, &proposal) }
+        all_of_ben(&ann, "taken again");
+        for taken in proposals(&ann) { take_back(&mut ann, &taken) }
+        // Dismissed: never his.
+        for proposal in proposals(&ann) { ann.keep_mine(&proposal).unwrap() }
+        assert!(proposals(&ann).is_empty());
+        nothing_of_ben(&ann, "dismissed");
     }
 
     #[test]
@@ -887,6 +957,24 @@ mod tests {
         take(&mut ann, removal);
         assert_eq!(body(&ann, &intro), "Roots sense water [@Zhang2021].\n\nThe question is open.");
         assert!(taken.applied >= 1);
+    }
+
+    #[test]
+    fn a_manuscript_taken_in_puts_the_blank_one_away() {
+        let (ann, mut ben, id, _, file) = two();
+        // Ben opened 写作 before: the empty manuscript it makes, never written in.
+        let blank = ben.create_manuscript("", "en").unwrap();
+        assert!(ben.manuscript_blank(&blank.id).unwrap());
+        ann.export_manuscript_package(&id, &file, false).unwrap();
+        assert!(ben.take_manuscript_package(&file).unwrap().opened);
+        assert_eq!(ben.manuscripts().unwrap().iter().map(|m| m.id.clone()).collect::<Vec<_>>(), vec![id.clone()]);
+        // One he wrote in stays.
+        let (ann, mut ben, id, _, file) = two();
+        let own = ben.create_manuscript("", "en").unwrap();
+        ben.save_section_body(&own.sections[0].id, "Ben's own start.").unwrap();
+        ann.export_manuscript_package(&id, &file, false).unwrap();
+        ben.take_manuscript_package(&file).unwrap();
+        assert_eq!(ben.manuscripts().unwrap().len(), 2);
     }
 
     #[test]

@@ -2561,5 +2561,6 @@
   "本地文本文件已不存在或无法读取。": "The local text file no longer exists or cannot be read.",
   "点击预览内容；发送时保存为本地文本文件以节省上下文": "Click to preview; saved as a local text file on send to save context",
   "转回输入框作为全文发送": "Put back into the box to send as full text",
-  "内容非常长，这里只显示开头部分；发送后保存的本地文件包含完整内容。": "This content is very long, so only the beginning is shown here; the local file saved on send holds all of it."
+  "内容非常长，这里只显示开头部分；发送后保存的本地文件包含完整内容。": "This content is very long, so only the beginning is shown here; the local file saved on send holds all of it.",
+  "只读：改动不发出": "read only: changes are not sent"
 }

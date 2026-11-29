@@ -361,7 +361,7 @@ impl Workspace {
                 Err(err) => errors.push(err),
             }
         }
-        let done = tf!("导入 {} 篇{}", "Imported {} papers{}", added.len(), if skipped > 0 { tf!("，跳过 {skipped} 篇已有的", ", skipped {skipped} existing") } else { String::new() });
+        let done = tn!("导入 {n} 篇{}", "Imported {n}{}", added.len(), "paper", if skipped > 0 { tf!("，跳过 {skipped} 篇已有的", ", skipped {skipped} existing") } else { String::new() });
         if !errors.is_empty() {
             self.fail(errors.join("；"), cx);
         } else if !left_out.is_empty() {

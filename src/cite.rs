@@ -55,6 +55,9 @@ pub struct Read {
     pub here: Vec<(std::ops::Range<usize>, String)>,
     /// The same for every section in the manuscript's order, as of when the formatter was made: what 预览 reads.
     pub whole: Vec<Vec<(std::ops::Range<usize>, String)>>,
+    /// The words of the comments' cards that cite (quote, proposal, what it replaced), as the manuscript reads them
+    /// (`cite::Formatter::beside`): read before a frame, by the words as written.
+    pub beside: std::collections::HashMap<String, String>,
 }
 
 impl Read {
@@ -189,6 +192,14 @@ fn read_here(lib: &mut Library, key: &str, root: &std::path::Path, cx: &App) -> 
     lib.citing.read.formatter.as_ref().map(|formatter| formatter.labels(current, &index(lib))).unwrap_or_default()
 }
 
+/// The comments' words that cite, as the manuscript reads them: a card says a citation as the page around it does.
+fn beside(lib: &Library) -> std::collections::HashMap<String, String> {
+    let texts: Vec<&str> = lib.writing.comments.list.iter().flat_map(|comment| [comment.quote.as_str(), comment.suggestion.as_str(), comment.replaced.as_str()]).filter(|text| text.contains("[@")).collect();
+    let Some(formatter) = lib.citing.read.formatter.as_ref().filter(|_| !texts.is_empty()) else { return Default::default() };
+    let (index, language) = (index(lib), lib.writing.language());
+    texts.into_iter().map(|text| (text.to_string(), formatter.beside(text, &index, language))).collect()
+}
+
 /// What the manuscript on show cites, section by section.
 fn listed(lib: &Library, cx: &App) -> Listed {
     let Some(manuscript) = lib.writing.current() else { return Listed::default() };
@@ -261,6 +272,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         lib.citing.listed = listed(lib, cx);
         lib.citing.read.here = read_here(lib, &style, &root, cx);
+        lib.citing.read.beside = beside(lib);
     }
 
     /// 引用: the paper's key at the caret, kept so it stays the paper's.
