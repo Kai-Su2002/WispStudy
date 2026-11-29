@@ -13,7 +13,8 @@
 //! are not there yet waiting at the gap; a record whose paper, section or file has not come yet waits too; one of
 //! a newer form stops its device, refused rather than guessed at. Replaying twice, or files arriving late, half
 //! written or out of order, changes nothing that was right: a record is put in once, by its device and number.
-//! A paper's field goes to the last writer (by when, then device); a section's text merges by block, and a block
+//! A paper's field goes to the last writer (in the records' order, `changes::ORDER`: a logical clock, then the
+//! device; never by when, since two computers' clocks disagree); a section's text merges by block, and a block
 //! both sides changed keeps both: this side's in the text, the other's as a proposal (`roundtrip::BOTH`).
 //! Shared: papers' records, tags and notes, their files, figures, the glossary, manuscripts and comments. Each
 //! person's own: screening, reading state and star, reading places, PDF marks, conversations, settings.
@@ -146,12 +147,13 @@ fn put_alias(db: &Connection, entity: &str, theirs: &str, ours: &str) -> Result<
     Ok(())
 }
 
-/// No later record says otherwise of the same field: this one's value is the one to stand (the last writer wins,
-/// by when, then by device, then by number).
+/// No later record says otherwise of the same field: this one's value is the one to stand. Later is in the records'
+/// order (`changes::ORDER`: their logical clock, then device, then number), so a change made after seeing another's
+/// stands over it whatever either computer's clock said.
 fn wins(db: &Connection, change: &Change) -> Result<bool> {
     let later: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM changes WHERE entity = ?1 AND entity_id = ?2 AND field = ?3 AND op IN ('add', 'set') AND (at > ?4 OR (at = ?4 AND device > ?5) OR (at = ?4 AND device = ?5 AND seq > ?6)))",
-        params![change.entity, change.entity_id, change.field, change.at, change.device, change.seq],
+        "SELECT EXISTS(SELECT 1 FROM changes WHERE entity = ?1 AND entity_id = ?2 AND field = ?3 AND op IN ('add', 'set') AND (clock > ?4 OR (clock = ?4 AND device > ?5) OR (clock = ?4 AND device = ?5 AND seq > ?6)))",
+        params![change.entity, change.entity_id, change.field, change.clock, change.device, change.seq],
         |r| r.get(0),
     )?;
     Ok(!later)
@@ -434,7 +436,7 @@ impl Store {
                         let tx = store.db.transaction()?;
                         let applied = apply(&tx, &root, folder, change, &names)?;
                         if matches!(applied, Applied::Waits) { drop(tx); break }
-                        tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after])?;
+                        tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock])?;
                         tx.commit()?;
                         if matches!(applied, Applied::Proposed) { proposals += 1 }
                         received += 1;
@@ -456,7 +458,7 @@ impl Store {
 }
 
 fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
-    Ok(Change { device: r.get(0)?, seq: r.get(1)?, member: r.get(2)?, agent: r.get(3)?, at: r.get(4)?, format: r.get(5)?, entity: r.get(6)?, entity_id: r.get(7)?, op: r.get(8)?, field: r.get(9)?, parent: r.get(10)?, manuscript: r.get(11)?, place: r.get(12)?, before: r.get(13)?, after: r.get(14)? })
+    changes::read_change(r)
 }
 
 /// Put one record of another's into this library.
@@ -802,6 +804,46 @@ mod tests {
         ann.sync_share().unwrap();
         ben.sync_share().unwrap();
         assert_eq!(ben.get_paper(&paper).unwrap().journal, "The Plant Cell");
+    }
+
+    #[test]
+    fn a_change_made_after_seeing_another_stands_whatever_the_clocks_say() {
+        let (mut ann, mut ben, _, paper, _) = shared();
+        let mut record = ann.get_paper(&paper).unwrap();
+        record.journal = "Ann's journal".into();
+        ann.save_paper(&mut record).unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        assert_eq!(ben.get_paper(&paper).unwrap().journal, "Ann's journal");
+        // Ben changes it after seeing Ann's change, on a computer whose clock is an hour behind.
+        let mut record = ben.get_paper(&paper).unwrap();
+        record.journal = "Ben's journal".into();
+        ben.save_paper(&mut record).unwrap();
+        ben.settle_changes().unwrap();
+        let hers: String = ann.db.query_row("SELECT at FROM changes WHERE entity = 'paper' AND field = 'journal'", [], |r| r.get(0)).unwrap();
+        let behind = (chrono::DateTime::parse_from_rfc3339(&hers).unwrap() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        ben.db.execute("UPDATE changes SET at = ?1 WHERE entity = 'paper' AND field = 'journal' AND device = 'D-U-ben'", [&behind]).unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        assert_eq!(ann.get_paper(&paper).unwrap().journal, "Ben's journal");
+        assert_eq!(ben.get_paper(&paper).unwrap().journal, "Ben's journal");
+    }
+
+    #[test]
+    fn two_changes_of_one_field_in_the_same_millisecond_settle_alike_on_both_sides() {
+        let (mut ann, mut ben, _, paper, _) = shared();
+        for (store, journal) in [(&mut ann, "A"), (&mut ben, "B")] {
+            let mut record = store.get_paper(&paper).unwrap();
+            record.journal = journal.into();
+            store.save_paper(&mut record).unwrap();
+            store.settle_changes().unwrap();
+            store.db.execute("UPDATE changes SET at = '2026-01-01T00:00:00.000Z' WHERE entity = 'paper' AND field = 'journal'", []).unwrap();
+        }
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        ann.sync_share().unwrap();
+        // Made apart, they stand in the same order on both sides: the same value wins on each.
+        assert_eq!(ann.get_paper(&paper).unwrap().journal, ben.get_paper(&paper).unwrap().journal);
     }
 
     #[test]
