@@ -379,6 +379,10 @@ mod tests {
         for task in Task::ALL { assert_ne!(translate(Language::En, task.label()), task.label()) }
         for shortcut in &crate::shortcuts::SHORTCUTS { assert_ne!(translate(Language::En, shortcut.label), shortcut.label) }
         for kind in wisp_core::retrieval::KINDS { assert_ne!(translate(Language::En, kind), kind, "missing translation: {kind}") }
+        // The headings of versions, a translation's and a rewording's.
+        for (_, translated, _, reworded, _) in wisp_core::versions::KINDS {
+            for label in [translated, reworded] { assert_ne!(translate(Language::En, label), label, "missing translation: {label}") }
+        }
     }
 
     #[test]

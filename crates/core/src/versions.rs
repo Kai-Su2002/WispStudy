@@ -15,25 +15,26 @@ pub enum Kind {
     Other,
 }
 
-/// The kinds asked for, in order: the heading the model writes (a key of the interface's labels too), and what it
-/// is asked to make of a translation and of a rewording.
-pub const KINDS: [(Kind, &str, &str, &str); 3] = [
-    (Kind::Close, "贴近原文", "紧跟原文的结构和用词，意思一点不差。", "只换个别词语和句子的衔接，结构基本不动。"),
-    (Kind::Idiomatic, "学术惯用", "用这个领域的学术论文惯用的说法和句式，读起来像母语作者写的。", "用这个领域的学术论文惯用的说法和句式重写。"),
-    (Kind::Concise, "更简洁", "不丢任何信息，尽量简短。", "去掉冗余，尽量简短，不丢信息。"),
+/// The kinds asked for, in order: the heading the model writes for a translation (a key of the interface's labels
+/// too) and what it is asked to make of one, then the same for a rewording. A rewording's first kind is not
+/// 贴近原文: in a version, 原文 is the primary the version is translated from, and a rewording does not look at it.
+pub const KINDS: [(Kind, &str, &str, &str, &str); 3] = [
+    (Kind::Close, "贴近原文", "紧跟原文的结构和用词，意思一点不差。", "改动最少", "只改语法错误、生硬的用词和句子的衔接，结构基本不动。"),
+    (Kind::Idiomatic, "学术惯用", "用这个领域的学术论文惯用的说法和句式，读起来像母语作者写的。", "学术惯用", "用这个领域的学术论文惯用的说法和句式重写。"),
+    (Kind::Concise, "更简洁", "不丢任何信息，尽量简短。", "更简洁", "去掉冗余，尽量简短，不丢信息。"),
 ];
 
 /// Other names a model gives the headings, in small letters: it may answer them in English.
 const ALSO: [(Kind, &[&str]); 3] = [
-    (Kind::Close, &["close to the original", "close", "faithful", "literal", "贴近原意", "忠实原文", "直译"]),
+    (Kind::Close, &["close to the original", "close", "faithful", "literal", "minimal changes", "minimal change", "fewest changes", "贴近原意", "忠实原文", "直译", "改动最小"]),
     (Kind::Idiomatic, &["idiomatic", "academic", "academic idiom", "conventional", "学术习惯", "地道"]),
     (Kind::Concise, &["concise", "more concise", "shorter", "简洁", "精简"]),
 ];
 
 impl Kind {
-    /// Its heading, a key of the interface's labels; empty for `Other`.
-    pub fn label(self) -> &'static str {
-        KINDS.iter().find(|(kind, ..)| *kind == self).map_or("", |(_, label, ..)| label)
+    /// Its heading in a translation or a rewording, a key of the interface's labels; empty for `Other`.
+    pub fn label(self, translating: bool) -> &'static str {
+        KINDS.iter().find(|(kind, ..)| *kind == self).map_or("", |(_, translated, _, reworded, _)| if translating { translated } else { reworded })
     }
 }
 
@@ -87,9 +88,9 @@ pub fn single_system() -> String {
         .to_string()
 }
 
-/// The instructions of a request for versions: how the answer is laid out.
-pub fn system() -> String {
-    let headings: Vec<String> = KINDS.iter().map(|(_, label, ..)| format!("【{label}】\n……")).collect();
+/// The instructions of a request for versions of a translation or a rewording: how the answer is laid out.
+pub fn system(translating: bool) -> String {
+    let headings: Vec<String> = KINDS.iter().map(|(kind, ..)| format!("【{}】\n……", kind.label(translating))).collect();
     format!(
         "你是学术写作助手，帮用户处理他正在写的论文稿件里的文字。\n\
          按用户要的格式输出：每个版本前一行是用【】括起来的标题，标题下面只写这个版本的文字，不加解释、引号或 Markdown。格式如下：\n{}\n\
@@ -101,7 +102,7 @@ pub fn system() -> String {
 /// The message of a request: what is asked (`task`, a sentence), how each version differs (`translating` picks the
 /// kinds' descriptions), then the terms, the requirements, the context and the text.
 fn message(task: &str, translating: bool, text: &str, ask: &Ask) -> String {
-    let kinds: Vec<String> = KINDS.iter().map(|(_, label, translated, reworded)| format!("【{label}】{}", if translating { translated } else { reworded })).collect();
+    let kinds: Vec<String> = KINDS.iter().map(|(kind, _, translated, _, reworded)| format!("【{}】{}", kind.label(translating), if translating { translated } else { reworded })).collect();
     let mut out = if ask.single { task.to_string() } else { format!("{task}给出三个版本，每个都是完整的一份，彼此要有明显的差别：\n{}", kinds.join("\n")) };
     let terms = crate::glossary::terms_said(&ask.terms);
     if !terms.is_empty() { out.push_str(&format!("\n\n{terms}")) }
@@ -130,7 +131,7 @@ fn heading(line: &str) -> Option<(Kind, &str)> {
     let bare = if digits > 0 && bare[digits..].starts_with(['.', ')', '、', '．', ' ']) { bare[digits + 1..].trim_start() } else { bare };
     let bare = bare.trim_start_matches(['*', '【', '[', '〔', '(', '（', '「']).trim_start();
     let lower = bare.to_lowercase();
-    let names = KINDS.iter().map(|(kind, label, ..)| (*kind, *label)).chain(ALSO.iter().flat_map(|(kind, names)| names.iter().map(move |name| (*kind, *name))));
+    let names = KINDS.iter().flat_map(|(kind, translated, _, reworded, _)| [(*kind, *translated), (*kind, *reworded)]).chain(ALSO.iter().flat_map(|(kind, names)| names.iter().map(move |name| (*kind, *name))));
     // The longest name that leads the line: `学术惯用` before nothing shorter, `more concise` before `concise`.
     let (kind, name) = names.filter(|(_, name)| lower.starts_with(name)).max_by_key(|(_, name)| name.len())?;
     let rest = bare.get(name.len()..)?;
@@ -197,7 +198,9 @@ mod tests {
             Version { kind: Kind::Idiomatic, text: "Compacted soil shortens root hairs.".into() },
             Version { kind: Kind::Concise, text: "Root hairs shorten in compacted soil.".into() },
         ];
-        for reply in [plain, marked, inline, english] { assert_eq!(parse(reply), wanted, "{reply}") }
+        // A rewording's headings, as it is asked for them.
+        let reworded = "【改动最少】\nRoot hairs become shorter in compacted soil.\n【学术惯用】\nCompacted soil shortens root hairs.\n**Concise**: Root hairs shorten in compacted soil.";
+        for reply in [plain, marked, inline, english, reworded] { assert_eq!(parse(reply), wanted, "{reply}") }
     }
 
     #[test]
@@ -225,8 +228,8 @@ mod tests {
             assert!(message.contains(part), "{part}\n{message}");
         }
         let bare = reword_message("英文", "Roots grow.", &Ask { context: "Roots grow.".into(), ..Default::default() });
-        assert!(bare.contains("仍用英文") && bare.contains("【贴近原文】只换") && !bare.contains("上下文") && !bare.contains("要求"));
-        assert!(system().contains("【学术惯用】\n……"));
+        assert!(bare.contains("仍用英文") && bare.contains("【改动最少】只改语法") && !bare.contains("贴近原文") && !bare.contains("上下文") && !bare.contains("要求"));
+        assert!(system(true).contains("【贴近原文】\n……") && system(false).contains("【改动最少】\n……") && !system(false).contains("贴近原文"));
         // A model of a comparison is asked for one version, with all the rest the same.
         let single = Ask { single: true, ..ask.clone() };
         let one = translate_message("中文", "英文", "这说明微环境很重要。", &single);
