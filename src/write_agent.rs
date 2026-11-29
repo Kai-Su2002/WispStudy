@@ -351,7 +351,10 @@ impl Workspace {
     /// The two ways of writing, to choose between, as two icons: beside the outline's title, or among the manuscript's buttons while the outline is away.
     pub(crate) fn render_mode_switch(&self, cx: &mut Context<Self>) -> Div {
         let on = self.settings.agent_writing;
+        // The key that goes from one to the other, said by the one it would go to.
+        let key = crate::shortcuts::pretty(&crate::shortcuts::key_of("write-mode", &self.settings.shortcuts));
         let tab = |id: &'static str, icon: &'static str, name: &'static str, tip: &'static str, lit: bool, to: bool, this: &Self, cx: &mut Context<Self>| {
+            let named = if lit || key.is_empty() { t(name).to_string() } else { format!("{} {key}", t(name)) };
             div()
                 .id(id)
                 .flex()
@@ -366,7 +369,7 @@ impl Workspace {
                 .when(!lit, |d| d.hover(|s| s.bg(Theme::hover())))
                 .on_click(this.on(Cmd::Agent(Do::Mode(to)), cx))
                 // Icons alone, so the name is said with what the mode does.
-                .tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(format!("{} — {}", t(name), t(tip)))).into())
+                .tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(format!("{named} — {}", t(tip)))).into())
                 .child(ui::icon(icon, 14., if lit { Theme::accent() } else { Theme::text_tertiary() }))
         };
         div()

@@ -2629,7 +2629,7 @@ impl Workspace {
             // a manuscript the manuscript's; a PDF with the keyboard looks in itself in any layout (pdf.rs).
             "search" if self.lib.as_ref().is_some_and(|l| l.selected.is_some() && l.pdf.is_some() && l.pdf_on_show() && (l.reading || !matches!(l.page, Page::Papers | Page::Write))) || (pdf_shown && self.asking(window)) => Cmd::PdfFind(true),
             // A conversation not yet made a library has no list to search or add to, no sidebar and no manuscript to find for.
-            "search" | "add" | "import-pdf" | "ask" | "sidebar" | "write-find" | "write-figures" if self.in_draft() => return,
+            "search" | "add" | "import-pdf" | "ask" | "sidebar" | "write-find" | "write-figures" | "write-mode" if self.in_draft() => return,
             // On the writing page the words are looked for in the manuscript, not among the papers.
             "search" if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && !l.reading) => return self.seek_open(window, cx),
             "search" => {
@@ -2661,6 +2661,8 @@ impl Workspace {
             "write-find" if !self.settings.agent_writing && self.lib.as_ref().is_some_and(|l| l.page == Page::Write) => Cmd::WriteFind,
             // 资料库, as its row of the outline and its tool on the manuscript's bar open it: what is picked goes in at the caret.
             "write-figures" if self.lib.as_ref().is_some_and(|l| l.page == Page::Write) => Cmd::WriteFigures(crate::write_figures::Do::Open),
+            // The two ways of writing, as the switch beside the outline's title has them: only where the manuscript is in view.
+            "write-mode" if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && !l.reading) => Cmd::Agent(crate::write_agent::Do::Mode(!self.settings.agent_writing)),
             // What is selected in an answer: the paper's conversation first, when both have something.
             "copy-picked" if self.picked.is_some() => Cmd::CopySelected,
             "copy-picked" if self.read_picked_text().is_some() => Cmd::Read(crate::write_read::Do::Copy),

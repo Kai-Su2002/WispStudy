@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideRelated, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, AskAssistant, TickSuggestion, PaperBack, PaperForward, OpenWriteFigures]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideRelated, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, AskAssistant, TickSuggestion, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -40,7 +40,7 @@ pub const GROUPS: [&str; 3] = ["应用", "文献库", "写作"];
 
 /// What each one does is in `Workspace::shortcut` (commands.rs), but for bold and italic, which the manuscript's
 /// text field does itself (`TextInput::emphasize`).
-pub const SHORTCUTS: [Shortcut; 21] = [
+pub const SHORTCUTS: [Shortcut; 22] = [
     Shortcut { id: "palette", label: "命令面板", group: 0, default: "secondary-k" },
     Shortcut { id: "settings", label: "打开设置", group: 0, default: "secondary-," },
     Shortcut { id: "home", label: "回到所有文献库", group: 0, default: "secondary-shift-h" },
@@ -62,6 +62,7 @@ pub const SHORTCUTS: [Shortcut; 21] = [
     Shortcut { id: "italic", label: "斜体", group: 2, default: "secondary-i" },
     Shortcut { id: "write-figures", label: "打开资料库，插入图片", group: 2, default: "secondary-shift-i" },
     Shortcut { id: "write-find", label: "查找候选句", group: 2, default: "secondary-enter" },
+    Shortcut { id: "write-mode", label: "切换写作方式：自己写 / 助手写", group: 2, default: "secondary-shift-m" },
 ];
 
 /// The shortcuts heard only while the manuscript's text has the keyboard. There they come before a shortcut of the
@@ -191,6 +192,7 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
             "zoom-fit" => KeyBinding::new(&key, ZoomFit, context),
             "write-find" => KeyBinding::new(&key, FindCandidates, context),
             "write-figures" => KeyBinding::new(&key, OpenWriteFigures, context),
+            "write-mode" => KeyBinding::new(&key, SwitchWriteMode, context),
             // Heard in the manuscript's field, deeper than the workspace: before a window shortcut on the same key.
             "bold" => KeyBinding::new(&key, crate::input::Bold, Some("Markdown")),
             "italic" => KeyBinding::new(&key, crate::input::Italic, Some("Markdown")),
