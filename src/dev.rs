@@ -620,7 +620,8 @@ impl Workspace {
                 "zotero-report" => Some(Cmd::ShowZotero),
                 // `screen` starts the assistant on the pending papers, `screen:decided` on the decided ones, `screen:included` on the included ones;
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
-                // `screen:single`, `screen:confirm` and `screen:batch` are the page's three faces; `screen:go;<n>` the n-th paper of a round;
+                // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
+                // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones;
                 // `screen:close` the × of 确认's row in full under the list; `screen:undo` takes the visit's last step back, as Z does.
                 // 筛选记录 is `menu:record`.
                 "screen" => Some(match arg {
@@ -628,6 +629,9 @@ impl Workspace {
                     "included" => Cmd::ScreenRecheck(true),
                     "unincluded" => Cmd::AskTrashUnincluded,
                     "single" => Cmd::ScreenMode(ScreenMode::Single),
+                    "titles" => Cmd::ScreenMode(ScreenMode::Titles),
+                    "tickall" => Cmd::Titles(crate::screen_titles::Do::TickAll(true)),
+                    "include" => Cmd::Titles(crate::screen_titles::Do::Decide("included".into())),
                     "confirm" => Cmd::ScreenMode(ScreenMode::Confirm),
                     "batch" => Cmd::ScreenMode(ScreenMode::Batch),
                     "apply" => Cmd::ConfirmApply,
@@ -640,6 +644,12 @@ impl Workspace {
                 // 提取: `extract` is the dialog for the list on show (`extract:marked` for the marked papers), `submit` starts it;
                 // the rest are the steps of `Workspace::extract_dev` (extract.rs).
                 "extract" => self.extract_dev(arg),
+                // `titlewords:<words>` narrows 过标题's rows to titles holding them, as if typed into its field.
+                "titlewords" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.screen.titles_find.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    cx.notify();
+                    return;
+                }
                 // `goal:<text>` writes the screening goal, as if typed.
                 "goal" => {
                     if let Some(lib) = self.lib.as_mut() {
@@ -851,7 +861,7 @@ impl Workspace {
                 }
                 // `try:0` runs the first saved search as a trial.
                 "try" => self.lib.as_ref().and_then(|l| l.searches.get(arg.parse::<usize>().unwrap_or(0)).map(|s| Cmd::TrySearch(s.id.clone()))),
-                // `runsearch:0` is 运行并导入 of the first saved search, `takeall:0` its 取回全部, `editsearch:0` its dialog.
+                // `runsearch:0` is 运行 of the first saved search, `takeall:0` its 取回全部, `editsearch:0` its dialog.
                 "runsearch" | "takeall" | "editsearch" => self.lib.as_ref().and_then(|l| l.searches.get(arg.parse::<usize>().unwrap_or(0))).map(|s| match name {
                     "runsearch" => Cmd::RunSearch(s.id.clone()),
                     "takeall" => Cmd::TakeAllHits(s.id.clone()),

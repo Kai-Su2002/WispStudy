@@ -147,6 +147,13 @@ CREATE TABLE IF NOT EXISTS batch_papers (
 );
 -- A paper leaving looks here for its rows: without it, each looked through every batch's papers.
 CREATE INDEX IF NOT EXISTS idx_batch_papers_paper ON batch_papers(paper_id);
+-- A paper a search brought in, kept outside the list until the person decides it (`INBOX`): while it waits it is
+-- 筛选's alone. Made beside the library's tables, no version bump: an older build lists these papers as before.
+CREATE TABLE IF NOT EXISTS inbox_papers (
+    paper_id TEXT PRIMARY KEY NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+    batch_id TEXT NOT NULL DEFAULT '',
+    added_at TEXT NOT NULL
+);
 
 -- What an assistant thinks the screening decision should be. A suggestion
 -- only: the decision in `papers` is made by the person. One per paper; a new
@@ -321,6 +328,10 @@ CREATE TABLE IF NOT EXISTS filed_files (
 pub const NOTE_MAX: usize = 2000;
 
 const HOLDING: &str = "(sha256 = ?1 OR id IN (SELECT resource_id FROM former_files WHERE sha256 = ?1))";
+
+/// A paper in the inbox of the search that brought it in: still waiting for a decision. Any decision lets it into
+/// the list (one judged irrelevant is hidden there as any is); a decision taken back to waiting puts it back.
+const INBOX: &str = "(screening_status = 'pending' AND id IN (SELECT paper_id FROM inbox_papers))";
 
 const PAPER_COLUMNS: &str = "id, title, abstract, authors_json, journal, year, publication_state, url, source, \
     screening_status, screening_reason, reviewed_at, reading_status, starred, tags_json, notes, first_seen_at, updated_at, volume, issue, pages";
@@ -567,6 +578,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("figures", "file_name", "TEXT NOT NULL DEFAULT ''"),
     // What the person wrote about a file (备注, #359).
     ("resources", "note", "TEXT NOT NULL DEFAULT ''"),
+    // The face of 筛选 a write was made on where `kind` cannot say it (`screening_record::FACES`).
+    ("screening_writes", "face", "TEXT NOT NULL DEFAULT ''"),
 ];
 
 /// Add the columns added to a table after it was first made: `CREATE TABLE IF NOT
@@ -678,18 +691,44 @@ impl Store {
         &self.root
     }
 
-    /// How many papers the database at `path` holds outside the trash,
+    /// How many papers the database at `path` holds outside the trash and the inbox,
     /// without creating or changing anything; 0 when it cannot be read.
     pub fn count_papers(path: &Path) -> usize {
         let Ok(db) = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return 0 };
-        db.query_row("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers)", [], |r| r.get::<_, i64>(0)).map(|n| n as usize).unwrap_or(0)
+        let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).map(|n| n as usize);
+        // A database no build of this kind has opened since has no inbox.
+        count(&format!("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND NOT {INBOX}")).or_else(|_| count("SELECT count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers)")).unwrap_or(0)
     }
 
     // ---- papers
 
-    /// Every paper outside the trash, newest first.
+    /// Every paper of the library outside the trash, newest first. Those a search brought in that wait for a
+    /// decision are not among them: they are the `inbox`, 筛选's until the person decides them.
     pub fn list_papers(&self) -> Result<Vec<Paper>> {
-        self.read_papers("WHERE id NOT IN (SELECT paper_id FROM trashed_papers) ORDER BY first_seen_at DESC, id")
+        self.read_papers(&format!("WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND NOT {INBOX} ORDER BY first_seen_at DESC, id"))
+    }
+
+    /// The papers searches brought in that wait for a decision outside the list (`INBOX`), newest first.
+    pub fn inbox(&self) -> Result<Vec<Paper>> {
+        self.read_papers(&format!("WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND {INBOX} ORDER BY first_seen_at DESC, id"))
+    }
+
+    /// Of the papers in the inbox, the run that brought each in (its import batch).
+    pub fn inbox_batches(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self.db.prepare(&format!("SELECT id, (SELECT batch_id FROM inbox_papers WHERE paper_id = papers.id) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) AND {INBOX}"))?;
+        Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether a paper waits in the inbox of the search that brought it in.
+    pub fn in_inbox(&self, id: &str) -> Result<bool> {
+        Ok(self.db.query_row(&format!("SELECT 1 FROM papers WHERE id = ?1 AND {INBOX}"), [id], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// A paper of the inbox the person asked for another way (an import that found it, a file given it) is
+    /// the library's from now on, decided or not.
+    pub fn let_in(&mut self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM inbox_papers WHERE paper_id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn get_paper(&self, id: &str) -> Result<Paper> {
@@ -775,6 +814,10 @@ impl Store {
     /// as `import_papers` takes them. A list of fifty with one bad DOI is
     /// forty-nine papers and a sentence, not nothing.
     pub fn import_records(&mut self, papers: Vec<Paper>) -> Result<ImportResult> {
+        self.take_records(papers, true)
+    }
+
+    fn take_records(&mut self, papers: Vec<Paper>, asked: bool) -> Result<ImportResult> {
         let (mut valid, mut invalid) = (vec![], vec![]);
         for (i, mut paper) in papers.into_iter().enumerate() {
             paper.normalize();
@@ -783,7 +826,7 @@ impl Store {
                 Err(why) => invalid.push(Invalid { n: i + 1, title: paper.title, why }),
             }
         }
-        let mut result = self.import_papers(valid)?;
+        let mut result = self.take_papers_in(valid, asked)?;
         result.invalid = invalid;
         Ok(result)
     }
@@ -791,7 +834,13 @@ impl Store {
     /// Insert a batch in one transaction: an invalid record rolls everything
     /// back (one paper at a time, the caller shows why; a list goes through
     /// `import_records`), a known paper is skipped and reported, so rerunning an import is safe.
+    /// A known paper of the inbox is let in: the person asked for it by this import.
     pub fn import_papers(&mut self, papers: Vec<Paper>) -> Result<ImportResult> {
+        self.take_papers_in(papers, true)
+    }
+
+    /// `import_papers`, by the person (`asked`) or by a search, whose finding a paper of the inbox again does not let it in.
+    fn take_papers_in(&mut self, papers: Vec<Paper>, asked: bool) -> Result<ImportResult> {
         let tx = self.db.transaction()?;
         let mut result = ImportResult::default();
         for (i, mut paper) in papers.into_iter().enumerate() {
@@ -799,6 +848,7 @@ impl Store {
             paper.validate().map_err(|e| anyhow!("第 {} 条：{e}", i + 1))?;
             if let Some(existing) = existing_paper(&tx, &paper)? {
                 let in_trash = tx.query_row("SELECT 1 FROM trashed_papers WHERE paper_id = ?1", [&existing], |_| Ok(())).optional()?.is_some();
+                if asked { tx.execute("DELETE FROM inbox_papers WHERE paper_id = ?1", [&existing])?; }
                 result.skipped.push(Skipped { title: paper.title, existing_id: existing, in_trash });
                 continue;
             }
@@ -1064,7 +1114,7 @@ impl Store {
     /// Copy `source` into `papers/` and attach it to the paper. The original
     /// stays where it is. The stored name is the resource id, so odd file
     /// names survive a move between systems; the same content attached to
-    /// the same paper twice is stored once.
+    /// the same paper twice is stored once. A paper of the inbox that is given a file is the library's (`let_in`).
     pub fn import_file(&mut self, paper_id: &str, source: &Path, kind: &str) -> Result<PaperFile> {
         if !["fulltext", "supplement", "other"].contains(&kind) { bail!("不支持的附件类型：{kind}") }
         self.db.query_row("SELECT 1 FROM papers WHERE id = ?1", [paper_id], |_| Ok(())).optional()?.ok_or_else(|| anyhow!("文献不存在：{paper_id}"))?;
@@ -1078,6 +1128,7 @@ impl Store {
         let same: Option<String> = self.db.query_row(&format!("SELECT id FROM resources WHERE paper_id = ?2 AND {HOLDING}"), params![sha, paper_id], |r| r.get(0)).optional()?;
         if let Some(same) = same {
             let _ = std::fs::remove_file(&target);
+            self.let_in(paper_id)?;
             return self.read_files("WHERE id = ?1", [same])?.pop().ok_or_else(|| anyhow!("附件记录丢失"));
         }
         // The paper's files are in the order they came (`read_files`): one that comes in the same millisecond as the
@@ -1093,6 +1144,7 @@ impl Store {
             let _ = std::fs::remove_file(&target);
             return Err(err.into());
         }
+        self.let_in(paper_id)?;
         Ok(file)
     }
 
@@ -1294,15 +1346,18 @@ impl Store {
     /// Import what a search asked for its newest `limit` records brought
     /// back, as one batch that can be undone. The records the search passed
     /// over because the library holds them count as retrieved and skipped.
-    pub fn import_batch(&mut self, search_id: &str, label: &str, found: crate::sources::Found, limit: usize) -> Result<(ImportBatch, ImportResult)> {
+    /// With `to_inbox`, the papers new to the library wait outside the list until the person decides them (`INBOX`).
+    pub fn import_batch(&mut self, search_id: &str, label: &str, found: crate::sources::Found, limit: usize, to_inbox: bool) -> Result<(ImportBatch, ImportResult)> {
         let fetched = found.papers.len() + found.passed;
-        let result = self.import_records(found.papers)?;
+        let result = self.take_records(found.papers, false)?;
         let depth = if found.stopped.is_none() { limit } else { 0 };
         let batch = ImportBatch { id: new_id("B"), search_id: search_id.into(), label: label.into(), started_at: now_iso(), remote_total: found.total, fetched, added: result.added.len(), skipped: result.skipped.len() + found.passed, error: found.stopped.unwrap_or_default(), depth, ..Default::default() };
         let tx = self.db.transaction()?;
         write_batch(&tx, &batch)?;
+        let at = now_iso();
         for paper in &result.added {
             tx.execute("INSERT INTO batch_papers(batch_id, paper_id) VALUES (?1, ?2)", params![batch.id, paper.id])?;
+            if to_inbox { tx.execute("INSERT OR IGNORE INTO inbox_papers(paper_id, batch_id, added_at) VALUES (?1, ?2, ?3)", params![paper.id, batch.id, at])?; }
         }
         tx.commit()?;
         Ok((batch, result))
@@ -2113,6 +2168,60 @@ mod tests {
     }
 
     #[test]
+    fn a_search_puts_what_it_brings_in_the_inbox_until_it_is_decided() {
+        let dir = temp_dir("inbox");
+        let mut store = Store::open(&dir).unwrap();
+        let mut search = SavedSearch { kind: "pubmed".into(), query: "root[Title]".into(), max_results: 50, enabled: true, ..Default::default() };
+        store.save_search(&mut search).unwrap();
+        let known = store.add_paper(paper("Known", "10.1000/known")).unwrap();
+        let found = |papers: Vec<Paper>| crate::sources::Found { total: Some(3), papers, ..Default::default() };
+        let (batch, result) = store.import_batch(&search.id, "PubMed: root[Title]", found(vec![paper("One", "10.1000/1"), paper("Two", "10.1000/2"), paper("Three", "10.1000/3"), paper("Known again", "10.1000/known")]), 50, true).unwrap();
+        assert_eq!((batch.added, batch.skipped), (3, 1));
+        let ids = |papers: Vec<Paper>| papers.into_iter().map(|p| p.title).collect::<Vec<_>>();
+        let (one, two, three) = (result.added[0].clone(), result.added[1].clone(), result.added[2].clone());
+        // Waiting for a decision, they are not the library's list, nor counted on its card.
+        assert_eq!(ids(store.list_papers().unwrap()), ["Known"]);
+        let mut waiting = ids(store.inbox().unwrap());
+        waiting.sort();
+        assert_eq!(waiting, ["One", "Three", "Two"]);
+        assert_eq!(store.inbox_batches().unwrap().get(&one.id), Some(&batch.id));
+        assert!(store.in_inbox(&one.id).unwrap() && !store.in_inbox(&known.id).unwrap());
+        assert_eq!(Store::count_papers(&dir.join(DB_FILE)), 1);
+        // The known paper the run found again was the library's already: a search does not take it back.
+        assert!(!store.in_inbox(&known.id).unwrap());
+        // Found again by a later run, a paper of the inbox stays there.
+        store.import_batch(&search.id, "PubMed: root[Title]", found(vec![paper("One", "10.1000/1")]), 50, true).unwrap();
+        assert!(store.in_inbox(&one.id).unwrap());
+        // A decision lets it in; taken back to waiting, it is in the inbox again.
+        let mut two = store.get_paper(&two.id).unwrap();
+        two.decide("included", "");
+        store.save_paper(&mut two).unwrap();
+        assert!(ids(store.list_papers().unwrap()).contains(&"Two".to_string()) && !store.in_inbox(&two.id).unwrap());
+        two.decide("pending", "");
+        store.save_paper(&mut two).unwrap();
+        assert!(store.in_inbox(&two.id).unwrap() && !ids(store.list_papers().unwrap()).contains(&"Two".to_string()));
+        // One judged irrelevant is out of the inbox: the list hides it as it hides any.
+        two.decide("irrelevant", "");
+        store.save_paper(&mut two).unwrap();
+        assert!(!store.in_inbox(&two.id).unwrap() && store.list_papers().unwrap().iter().any(|p| p.id == two.id));
+        // Asked for by an import of the person's, or given a file, a paper of the inbox is the library's, still undecided.
+        store.import_papers(vec![paper("One", "10.1000/1")]).unwrap();
+        assert!(!store.in_inbox(&one.id).unwrap() && store.get_paper(&one.id).unwrap().screening == "pending");
+        let pdf = dir.join("three.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 three").unwrap();
+        store.import_file(&three.id, &pdf, "fulltext").unwrap();
+        assert!(!store.in_inbox(&three.id).unwrap() && store.inbox().unwrap().is_empty());
+        // A run without an inbox (a conversation not yet made a library) adds to the list.
+        let (_, open) = store.import_batch(&search.id, "PubMed: root[Title]", found(vec![paper("Four", "10.1000/4")]), 50, false).unwrap();
+        assert!(!store.in_inbox(&open.added[0].id).unwrap());
+        // Undoing a run takes the untouched papers of its inbox away with their row.
+        let (last, taken) = store.import_batch(&search.id, "PubMed: root[Title]", found(vec![paper("Five", "10.1000/5")]), 50, true).unwrap();
+        assert_eq!(store.inbox().unwrap().len(), 1);
+        assert_eq!(store.undo_batch(&last.id).unwrap().removed, 1);
+        assert!(store.inbox().unwrap().is_empty() && !store.in_inbox(&taken.added[0].id).unwrap());
+    }
+
+    #[test]
     fn searches_and_batches() {
         let dir = temp_dir("batches");
         let mut store = Store::in_memory(&dir).unwrap();
@@ -2135,7 +2244,7 @@ mod tests {
         assert!(store.list_searches().unwrap()[0].last_run.is_none());
 
         let existing = store.add_paper(paper("Known", "10.1000/known")).unwrap();
-        let (batch, result) = store.import_batch(&search.id, "PubMed: root[Title]", crate::sources::Found { total: Some(120), papers: vec![paper("One", "10.1000/1"), paper("Two", "10.1000/2"), paper("Known again", "10.1000/known")], ..Default::default() }, 50).unwrap();
+        let (batch, result) = store.import_batch(&search.id, "PubMed: root[Title]", crate::sources::Found { total: Some(120), papers: vec![paper("One", "10.1000/1"), paper("Two", "10.1000/2"), paper("Known again", "10.1000/known")], ..Default::default() }, 50, true).unwrap();
         assert_eq!((batch.remote_total, batch.fetched, batch.added, batch.skipped, result.added.len()), (Some(120), 3, 2, 1, 2));
         store.record_failed_run(&search.id, "PubMed: root[Title]", "网络请求失败").unwrap();
         let listed = store.list_searches().unwrap();

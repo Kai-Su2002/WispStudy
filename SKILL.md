@@ -131,7 +131,7 @@ $SearchId = $Saved.id
 $ImportedJson = & $Wisp run_search -l $Library --id $SearchId
 if ($LASTEXITCODE -ne 0) { throw '导入失败，请查看 stderr 和 list_imports。' }
 $Imported = $ImportedJson | ConvertFrom-Json
-$Imported | Select-Object batchId, total, fetched, added, skipped
+$Imported | Select-Object batchId, total, fetched, added, skipped, inbox
 
 & $Wisp list_imports -l $Library --limit 10
 & $Wisp library_status -l $Library
@@ -139,7 +139,7 @@ $Imported | Select-Object batchId, total, fetched, added, skipped
 
 `save_search` 只保存，不执行检索。`search_online --limit` 最大 100；`save_search --max-results` 默认 50、最大 200，每次取回最新的有限条记录，不代表下载全部命中。`total` 是数据库命中总数，`fetched` 是取回数，`added` 是新增数，`skipped` 是跳过数。`addedPapers` 最多列出 50 篇，不能当作本批次完整清单。
 
-导入按 DOI、PMID、题目去重，回收站内已有条目也会阻止重复导入；新文献的收录判断为 `pending`。这一步主要导入元数据和摘要，PDF 另用 `find_pdf` 获取。
+导入按 DOI、PMID、题目去重，回收站内已有条目也会阻止重复导入；新文献的收录判断为 `pending`，并先放在桌面「筛选」里等用户判断（`inbox` 是篇数）：判断之前 `list_papers` 不列出它们，要看用 `list_papers --screening pending`（这些行带 `inbox: true`）。可以用 `suggest_screening` 为它们提建议，纳入与否由用户在窗口里决定。这一步主要导入元数据和摘要，PDF 另用 `find_pdf` 获取。
 
 保存 `batchId`，用户要求撤销这次在线导入时使用：
 

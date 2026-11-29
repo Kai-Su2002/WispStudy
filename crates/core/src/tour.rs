@@ -21,7 +21,7 @@ pub enum Step {
     Read,
     /// The library's assistant.
     Ask,
-    /// A review's path down the sidebar: 检索与导入, 筛选, 提取, 写作.
+    /// A review's path down the sidebar: 检索, 筛选, 提取, 写作.
     Path,
 }
 

@@ -112,7 +112,7 @@ impl Workspace {
             fixed.extend(crate::library::VIEWS.into_iter().map(|(_, icon, label, view)| (icon, label, "", Cmd::SetView(view))));
             fixed.extend([
                 ("sparkle", "助手", "ask", Cmd::SetPage(Page::Ask)),
-                ("search", "检索与导入", "", Cmd::SetPage(Page::Sources)),
+                ("search", "检索", "", Cmd::SetPage(Page::Sources)),
                 ("list-todo", "筛选", "", Cmd::SetPage(Page::Screen)),
                 ("scan-text", "提取", "", Cmd::SetPage(Page::Extract)),
                 ("pen-line", "写作", "", Cmd::SetPage(Page::Write)),

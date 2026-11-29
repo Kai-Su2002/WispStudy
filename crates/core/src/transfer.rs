@@ -177,6 +177,8 @@ impl Store {
         let (file_names, files) = rows(&from.db, "resources", "paper_id", id)?;
         // The paper here: the same record, or one holding one of the same files.
         let held = self.held_here(&paper, &file_names, &files, keep)?;
+        // Brought here by the person, a paper waiting in this library's inbox is the library's.
+        if let Some(held) = &held { self.let_in(held)? }
         let over = held.is_some() && held_as == Held::Overwrite;
         let mut target = match &held {
             Some(held) if over => {

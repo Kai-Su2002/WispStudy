@@ -756,7 +756,7 @@ impl Workspace {
             .child(div().flex().flex_col().gap(px(1.)).children(view_rows))
             // The assistant, then a review's path in its order: 检索, 筛选, 提取 (the number is how many proposals wait), 写作.
             // 助手 has a key of its own from any page of the library: the row says it, faintly, while the pointer is on it.
-            .child(div().flex().flex_col().gap(px(1.)).child(nav("page-ask", "sparkle", t("助手"), None, lib.page == Page::Ask, Cmd::SetPage(Page::Ask), self, cx).group("page-ask").when(!ask_key.is_empty(), |d| d.child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).invisible().group_hover("page-ask", |s| s.visible()).child(ask_key)))).child(nav("page-sources", "search", t("检索与导入"), (!lib.searches.is_empty()).then_some(lib.searches.len()), matches!(lib.page, Page::Sources | Page::Guide), Cmd::SetPage(Page::Sources), self, cx)).child(nav("page-screen", "list-todo", t("筛选"), Some(lib.papers.iter().filter(|p| p.screening == "pending").count()).filter(|n| *n > 0), lib.page == Page::Screen, Cmd::SetPage(Page::Screen), self, cx)).child(nav("page-extract", "scan-text", t("提取"), Some(lib.extract_rows().len()).filter(|n| *n > 0), lib.page == Page::Extract, Cmd::SetPage(Page::Extract), self, cx)).child(nav("page-write", "pen-line", t("写作"), None, lib.page == Page::Write, Cmd::SetPage(Page::Write), self, cx)))
+            .child(div().flex().flex_col().gap(px(1.)).child(nav("page-ask", "sparkle", t("助手"), None, lib.page == Page::Ask, Cmd::SetPage(Page::Ask), self, cx).group("page-ask").when(!ask_key.is_empty(), |d| d.child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).invisible().group_hover("page-ask", |s| s.visible()).child(ask_key)))).child(nav("page-sources", "search", t("检索"), (!lib.searches.is_empty()).then_some(lib.searches.len()), matches!(lib.page, Page::Sources | Page::Guide), Cmd::SetPage(Page::Sources), self, cx)).child(nav("page-screen", "list-todo", t("筛选"), Some(lib.screenable().filter(|p| p.screening == "pending").count()).filter(|n| *n > 0), lib.page == Page::Screen, Cmd::SetPage(Page::Screen), self, cx)).child(nav("page-extract", "scan-text", t("提取"), Some(lib.extract_rows().len()).filter(|n| *n > 0), lib.page == Page::Extract, Cmd::SetPage(Page::Extract), self, cx)).child(nav("page-write", "pen-line", t("写作"), None, lib.page == Page::Write, Cmd::SetPage(Page::Write), self, cx)))
             .child(
                 div()
                     .group("tags-area")
@@ -1097,7 +1097,12 @@ impl Workspace {
         // Of the papers on show, those without a PDF that have a number to be looked up by.
         let lookable = if lib.filters.view == View::NoPdf { lib.shown.iter().filter(|&&i| wisp_core::openaccess::lookable(&lib.papers[i])).count() } else { 0 };
         let body = if shown == 0 {
-            if lib.papers.is_empty() {
+            if lib.papers.is_empty() && !lib.inbox.is_empty() {
+                // Only what searches brought in, all of it waiting: the list fills as it is decided.
+                ui::empty_state("list-todo", t("文献都还在筛选里"), &tf!("检索带来的 {} 篇在「筛选」里等你判断，判断为已纳入、相关或证据不足的会出现在这里。", "The {} papers from searches wait in Screening; those you include, mark related or uncertain appear here.", lib.inbox.len()))
+                    .child(ui::primary_button("empty-titles", t("过标题")).on_click(self.on(Cmd::ScreenMode(crate::app::ScreenMode::Titles), cx)))
+                    .into_any_element()
+            } else if lib.papers.is_empty() {
                 ui::empty_state("library", t("这个文献库还是空的"), t("点击左侧「添加文献」：粘贴 DOI 或 PMID、导入 BibTeX / RIS，或者直接把 PDF 或整个文件夹拖进窗口（子文件夹的名字会成为标签）。")).into_any_element()
             } else {
                 ui::empty_state("search", t("没有匹配的文献"), t("调整搜索词或筛选条件。"))

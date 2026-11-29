@@ -629,6 +629,8 @@ pub enum Cmd {
     /// Write what is ticked; take that back.
     ConfirmApply,
     ConfirmUndo,
+    /// 过标题 (`screen_titles.rs`).
+    Titles(crate::screen_titles::Do),
     /// How often the open library runs its searches on its own, in hours; 0 turns it off.
     SetAutoSync(u32),
     ToggleSearch(String),
@@ -1830,6 +1832,7 @@ impl Workspace {
             }
 
             Cmd::Extract(what) => self.run_extract(what, window, cx),
+            Cmd::Titles(what) => self.run_titles(what, window, cx),
             Cmd::Excerpt(what) => self.run_excerpts(what, window, cx),
             Cmd::ManageFields => self.fields_dialog(None, window, cx),
             Cmd::EditField(id) => self.fields_dialog(Some(id), window, cx),
@@ -2588,6 +2591,9 @@ impl Workspace {
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Extract && l.selected.is_none() && l.extract_detail_shown()) {
             // 提取's row in full under the list, once no paper stands beside it: the list gets its room back.
             self.run(Cmd::Extract(crate::extract::Do::Close), window, cx);
+        } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Screen && l.screen.mode == ScreenMode::Titles && !l.screen.titles.ticked.is_empty()) {
+            // 过标题's ticks go before the page is left for the queue.
+            if let Some(lib) = self.lib.as_mut() { (lib.screen.titles.ticked, lib.screen.titles.anchor) = (Default::default(), None) }
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Trash && !l.trash_chosen.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { (lib.trash_chosen, lib.trash_anchor) = (vec![], None) }
         } else if self.lib.as_ref().is_some_and(|l| !l.marked.is_empty()) {

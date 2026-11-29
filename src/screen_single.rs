@@ -73,6 +73,11 @@ impl Workspace {
                         lib.screen.confirmed = None;
                         lib.screen.confirm_scroll = UniformListScrollHandle::new();
                     }
+                    // The titles afresh, the keys on the paper that was open.
+                    ScreenMode::Titles => {
+                        lib.screen.titles = crate::screen_titles::Titles { cursor: lib.selected.clone(), ..Default::default() };
+                        lib.screen.titles_scroll = UniformListScrollHandle::new();
+                    }
                     ScreenMode::Batch => {}
                 }
                 lib.screen.mode = mode;
@@ -87,6 +92,7 @@ impl Workspace {
                         self.select(None, window, cx);
                         window.focus(&self.focus);
                     }
+                    ScreenMode::Titles => window.focus(&self.focus),
                     ScreenMode::Batch => {}
                 }
             }
@@ -103,8 +109,11 @@ impl Workspace {
                 // In the queue, the paper after this one comes up next; the one before when it was the last.
                 let queue: Vec<&str> = lib.screen_view().0.iter().map(|p| p.id.as_str()).collect();
                 let next = queue.iter().position(|p| *p == id).and_then(|at| queue.get(at + 1).or(at.checked_sub(1).and_then(|before| queue.get(before)))).map(|p| p.to_string());
+                let titles = (lib.screen.mode == ScreenMode::Titles).then(|| self.titles_after(&id, cx));
                 if !self.record_decision(decision, cx) { return }
-                if single {
+                if let Some(next) = titles {
+                    self.titles_moved(&id, next, window, cx);
+                } else if single {
                     if let Some(lib) = self.lib.as_mut() { lib.screen.round.decided(&id) }
                     self.round_moved(window, cx);
                 } else {
@@ -121,6 +130,7 @@ impl Workspace {
                 let id = match lib.screen.mode {
                     ScreenMode::Single => lib.screen.round.current().map(str::to_string),
                     ScreenMode::Confirm => lib.screen.confirm.cursor.clone(),
+                    ScreenMode::Titles => lib.screen.titles.cursor.clone(),
                     ScreenMode::Batch => lib.selected.clone(),
                 };
                 let Some(id) = id else { return };
@@ -171,6 +181,7 @@ impl Workspace {
         // Z takes back the last step of this visit to the page, on any of its faces (`screen_record.rs`).
         if key == "z" { return self.run(Cmd::ScreenUndo, window, cx) }
         if lib.screen.mode == ScreenMode::Confirm { return self.confirm_key(key, window, cx) }
+        if lib.screen.mode == ScreenMode::Titles { return self.titles_key(key, window, cx) }
         let single = lib.screen.mode == ScreenMode::Single;
         let paper = if single { lib.round_paper() } else { lib.selected_paper().filter(|paper| lib.screen_view().0.iter().any(|queued| queued.id == paper.id)) };
         let Some(id) = paper.map(|paper| paper.id.clone()) else { return };
@@ -195,6 +206,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return };
         if nav == Nav::Open { return self.run(Cmd::ScreenBeside, window, cx) }
         if lib.screen.mode == ScreenMode::Confirm { return self.confirm_nav(nav, window, cx) }
+        if lib.screen.mode == ScreenMode::Titles { return self.titles_nav(nav, window, cx) }
         let (at, count) = (lib.screen.round.at, lib.screen.round.ids.len());
         let to = match nav {
             Nav::Up | Nav::Left | Nav::PageUp => at.saturating_sub(1),
@@ -210,7 +222,7 @@ impl Workspace {
         let lib = self.lib.as_ref().unwrap();
         let round = &lib.screen.round;
         let (at, total) = (round.at, round.ids.len());
-        let by_id: HashMap<&str, &Paper> = lib.papers.iter().map(|p| (p.id.as_str(), p)).collect();
+        let by_id: HashMap<&str, &Paper> = lib.screenable().map(|p| (p.id.as_str(), p)).collect();
         let counts = screening::tally(round.ids.iter().filter_map(|id| by_id.get(id.as_str())).map(|p| p.screening.as_str()));
         let decided = total - counts[0];
         let place = if round.ended() { tf!("共 {total} 篇 · 已判断 {decided}", "{total} papers · {decided} screened") } else { tf!("第 {} / {total} 篇 · 已判断 {decided}", "Paper {} / {total} · {decided} screened", at + 1) };

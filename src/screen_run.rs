@@ -1,6 +1,6 @@
 //! 筛选 at work: the state of the page (`Screen`), the queue the assistant reads through, and its run
 //! (`screen_start`, `screen_next`): a few papers at a time, each answer a suggestion the person decides on.
-//! The three faces of the page are `screen.rs`, `screen_single.rs` and `screen_confirm.rs`.
+//! The faces of the page are `screen.rs`, `screen_single.rs`, `screen_titles.rs` and `screen_confirm.rs`.
 
 use crate::app::{Library, Step, Workspace};
 use crate::i18n::t;
@@ -39,6 +39,10 @@ pub struct Screen {
     pub round: Round,
     /// 确认: what the person changed in the list of suggestions (`screen_confirm.rs`).
     pub confirm: Confirming,
+    /// 过标题: the rows ticked and the one the keys are on (`screen_titles.rs`); its field narrows the rows by words of their titles.
+    pub titles: crate::screen_titles::Titles,
+    pub titles_find: Entity<TextInput>,
+    pub titles_scroll: UniformListScrollHandle,
     /// What the last confirmation wrote, until the page is left: shown in place of the list, and how it is taken back.
     pub confirmed: Option<Confirmed>,
     /// The write of 筛选记录 that decisions go into: this round's of 逐篇, or this visit's to the queue (`screen_record.rs`).
@@ -50,7 +54,7 @@ pub struct Screen {
     pub paper_scroll: ScrollHandle,
 }
 
-/// The three faces of 筛选.
+/// The faces of 筛选.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScreenMode {
     /// The queue as a list, with the assistant's run over it.
@@ -58,6 +62,8 @@ pub enum ScreenMode {
     Batch,
     /// One paper at a time, decided with a key.
     Single,
+    /// The waiting papers by their titles, many decided at once.
+    Titles,
     /// The assistant's suggestions looked over and written together.
     Confirm,
 }
@@ -74,7 +80,8 @@ pub struct Confirmed {
 impl Screen {
     pub(crate) fn new(criteria: &str, cx: &mut App) -> Screen {
         let criteria = cx.new(|cx| TextInput::new("例如：只收以人类样本做单细胞测序的原始研究；综述、方法学文章不收。留空则按文献库的主题判断。", cx).multiline(3).with_text(criteria));
-        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), confirmed: None, open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
+        let titles_find = cx.new(|cx| TextInput::new("题目里有这些词", cx));
+        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), confirmed: None, open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
     }
 
     /// Whether the assistant is working through the papers right now.
@@ -113,7 +120,7 @@ impl Library {
             "none" => (99, 0.),
             verdict => (SCREENINGS.iter().position(|(key, _)| *key == verdict).unwrap_or(9), -self.suggestions[&p.id].confidence.unwrap_or(0.)),
         };
-        let mut queue: Vec<&Paper> = self.papers.iter().filter(|p| p.screening == "pending" || self.rechecking(p)).collect();
+        let mut queue: Vec<&Paper> = self.screenable().filter(|p| p.screening == "pending" || self.rechecking(p)).collect();
         // Stable: within a group the library's own order holds.
         queue.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal));
         queue
@@ -133,7 +140,7 @@ impl Library {
     /// goal as it is now: those waiting for a decision, or, with `decided`,
     /// those the person has decided.
     pub fn screen_unasked(&self, decided: bool) -> Vec<&Paper> {
-        self.papers.iter().filter(|p| (p.screening != "pending") == decided && self.current_suggestion(&p.id).is_none()).collect()
+        self.screenable().filter(|p| (p.screening != "pending") == decided && self.current_suggestion(&p.id).is_none()).collect()
     }
 
     /// The decided papers that are not included (相关, 证据不足, 不相关):

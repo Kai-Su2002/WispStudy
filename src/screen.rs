@@ -27,10 +27,14 @@ pub(crate) fn progress_bar(done: usize, total: usize) -> Div {
 }
 
 impl Workspace {
-    /// The two ways of working through the queue, as a switch at the page's top.
+    /// The ways of working through the queue, as a switch at the page's top.
     pub(crate) fn render_screen_modes(&self, cx: &mut Context<Self>) -> Div {
-        let single = self.lib.as_ref().is_some_and(|lib| lib.screen.mode == ScreenMode::Single);
-        crate::settings::segmented("screen-mode", vec![(t("批量"), Cmd::ScreenMode(ScreenMode::Batch)), (t("逐篇"), Cmd::ScreenMode(ScreenMode::Single))], single as usize, self, cx)
+        let on = match self.lib.as_ref().map(|lib| lib.screen.mode) {
+            Some(ScreenMode::Single) => 1,
+            Some(ScreenMode::Titles) => 2,
+            _ => 0,
+        };
+        crate::settings::segmented("screen-mode", vec![(t("批量"), Cmd::ScreenMode(ScreenMode::Batch)), (t("逐篇"), Cmd::ScreenMode(ScreenMode::Single)), (t("过标题"), Cmd::ScreenMode(ScreenMode::Titles))], on, self, cx)
     }
 
     /// What the assistant made of a paper, in full: its verdict, how sure
@@ -80,6 +84,7 @@ impl Workspace {
     pub fn render_screen(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.lib.as_ref().map_or(ScreenMode::Batch, |lib| lib.screen.mode) {
             ScreenMode::Single => return self.render_screen_single(width, cx),
+            ScreenMode::Titles => return self.render_screen_titles(width, window, cx),
             ScreenMode::Confirm => return self.render_screen_confirm(width, cx),
             ScreenMode::Batch => {}
         }
@@ -121,6 +126,9 @@ impl Workspace {
         let next = (confirming > 0 && !screen.running() && screen.total > 0).then(|| div().id("screen-run-confirm").flex().flex_none().items_center().gap(px(2.)).cursor_pointer().text_size(text_px(12.)).text_color(Theme::accent()).hover(|s| s.underline()).on_click(self.on(Cmd::ScreenMode(ScreenMode::Confirm), cx)).child(t("助手读完了，去确认它的建议")).child(ui::icon("chevron-right", 13., Theme::accent())));
         let configured = self.screen_configured();
         let mut status = if pending == 0 { t("没有待判断的文献。").to_string() } else { tf!("待判断 {pending} 篇，其中 {suggested} 篇已有按当前目标的建议。", "{pending} pending papers, {suggested} with suggestions under the current criteria.") };
+        // What a search brought in waits here, outside the list, until it is decided.
+        let inbox = lib.inbox.len();
+        if inbox > 0 { status.push_str(&tf!("检索带来的 {inbox} 篇在这里等你判断，判断之后才进入文献列表。", " {inbox} papers from searches wait here and join the list once decided.")) }
         if stale > 0 { status.push_str(&tf!("{stale} 篇的建议是按旧目标给出的。", "{stale} suggestions were made under previous criteria.")) }
         if differs > 0 { status.push_str(&tf!("已判断的文献里，{differs} 篇按当前目标看与你的判断不同，可以和建议一起确认。", "The assistant disagrees with your decisions on {differs} papers under the current criteria; they can be confirmed with the suggestions.")) }
         let start = match (waiting, stale) {
@@ -222,7 +230,7 @@ impl Workspace {
     /// 540 → 100 → 23 篇已纳入」, each round in full on hover. Nothing before the first round.
     fn render_funnel(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let lib = self.lib.as_ref()?;
-        let stages = screening::funnel(&lib.rounds, screening::tally(lib.papers.iter().map(|p| p.screening.as_str())));
+        let stages = screening::funnel(&lib.rounds, screening::tally(lib.screenable().map(|p| p.screening.as_str())));
         let first = stages.first()?;
         let chain: Vec<String> = std::iter::once(first.entered).chain(stages.iter().map(|s| s.included)).map(|n| n.to_string()).collect();
         let line = tf!("第 {} 轮 · {} 篇已纳入", "Round {} · {} included", stages.len(), chain.join(" → "));
