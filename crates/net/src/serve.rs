@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use wisp_core::serve::{self, Carrier, PROTOCOL, PROTOCOL_HEADER, Request, Response, Server};
 
@@ -66,13 +66,19 @@ pub fn listen(listener: TcpListener, server: Arc<Server>, heard: Arc<dyn Fn(&str
 
 /// `listen`, each connection within `bounds`.
 pub fn listen_within(listener: TcpListener, server: Arc<Server>, heard: Arc<dyn Fn(&str, &str, u16) + Send + Sync>, bounds: Bounds) {
-    let gate = Arc::new(Gate { places: Mutex::default(), bounds });
+    let gate = Arc::new(Gate { places: Mutex::default(), freed: Condvar::new(), bounds });
     for (id, stream) in (1u64..).zip(listener.incoming().flatten()) {
         let gone = Arc::new(AtomicBool::new(false));
         {
             let mut places = gate.places();
-            // A connection let go ends within a tick; past this many threads a new connection is closed unread.
-            if places.alive >= 2 * (bounds.waiting + bounds.admitted) { continue }
+            // Past this many threads a new connection is closed unread. Those of connections just let go end within
+            // a tick, sooner where shutting a socket wakes the read at it (not everywhere: Windows), so one that
+            // comes in a burst waits that long for a thread to end before it is turned away.
+            let most = 2 * (bounds.waiting + bounds.admitted);
+            if places.alive >= most {
+                places = gate.freed.wait_timeout_while(places, 2 * TICK, |places| places.alive >= most).map_or_else(|poisoned| poisoned.into_inner().0, |(places, _)| places);
+                if places.alive >= most { continue }
+            }
             if places.waiting.len() >= bounds.waiting.max(1) && let Some(oldest) = places.waiting.pop_front() { oldest.let_go() }
             places.waiting.push_back(Waiter { id, gone: gone.clone(), stream: stream.try_clone().ok() });
             places.alive += 1;
@@ -94,6 +100,8 @@ pub fn bind(address: &str) -> Result<(TcpListener, SocketAddr), String> {
 /// Who holds a place on the server.
 struct Gate {
     places: Mutex<Places>,
+    /// Told whenever a connection's thread ends (`Place::drop`).
+    freed: Condvar,
     bounds: Bounds,
 }
 
@@ -160,6 +168,7 @@ impl Drop for Place {
         let mut places = self.gate.places();
         places.alive -= 1;
         if self.admitted { places.admitted -= 1 } else { places.waiting.retain(|w| w.id != self.id) }
+        self.gate.freed.notify_all();
     }
 }
 
