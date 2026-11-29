@@ -568,11 +568,17 @@ impl Workspace {
                     // (`MenuKind::PaperMore`), so the row stays one line and the PDF and attachments stay in sight.
                     .child(ui::ghost_button("detail-more", Some("ellipsis"), None).h(text_px(32.)).min_w(text_px(32.)).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::PaperMore(id.clone()), cx))),
             )
-            .child(section(t("标签")).child(if p.tags.is_empty() {
-                div().text_color(Theme::text_placeholder()).child(t("没有标签"))
-            } else {
-                div().flex().flex_wrap().gap(px(4.)).children(p.tags.iter().map(|t| ui::chip(format!("#{t}"), Theme::accent(), Theme::accent_soft())))
-            }))
+            // Each tag is a menu (only its papers, or off this one); the + after them opens 添加标签 for this paper, where
+            // the library's tags are to be taken with a click (#412). With no tag yet the entrance says what it is.
+            .child(section(t("标签")).child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(p.tags.iter().enumerate().map(|(i, tag)| ui::chip(format!("#{tag}"), Theme::accent(), Theme::accent_soft()).id(("detail-tag", i)).cursor_pointer().hover(|s| s.opacity(0.8)).on_click(self.on_menu(MenuKind::PaperTag(id.clone(), tag.clone()), cx))))
+                    .child(ui::ghost_button("detail-tag-add", Some("plus"), p.tags.is_empty().then(|| t("添加标签").into())).h(text_px(22.)).min_w(text_px(22.)).rounded(px(11.)).when(!p.tags.is_empty(), |d| d.tooltip(ui::tip(t("添加标签")))).on_click(self.on(Cmd::TagPapers(vec![id.clone()]), cx))),
+            ))
             .child(section(t("自定义词条")).child(if has_fields {
                 div().flex().flex_col().gap(px(8.)).children(field_rows)
             } else {

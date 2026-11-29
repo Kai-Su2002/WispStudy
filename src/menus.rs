@@ -96,6 +96,8 @@ pub enum MenuKind {
     TrashedMany(Vec<String>),
     File(String),
     Tag(String),
+    /// A tag of the paper in the detail panel, clicked there: the paper, the tag.
+    PaperTag(String, String),
     Conversation(Talk, String),
     Text(String),
     Answer(Talk, String),
@@ -475,6 +477,14 @@ impl Workspace {
                 let zone = format!("{}-asc", crate::library::zone_sort(&self.settings));
                 items.push(MenuItem { label: t("影响因子 ↓").into(), checked: current == "impact-desc", note: None, cmd: Cmd::SetSort("impact-desc".into()) });
                 items.push(MenuItem { label: t("分区 1→4").into(), checked: current == zone, note: None, cmd: Cmd::SetSort(zone) });
+            }
+            // What the sidebar's row of this tag does with a click, by the same name, and the tag taken off this paper.
+            MenuKind::PaperTag(id, tag) => {
+                let Some(lib) = self.lib.as_ref() else { return };
+                let only = lib.page == crate::app::Page::Papers && lib.filters.tags.len() == 1 && lib.filters.chosen(&tag);
+                items.push(MenuItem { label: (if only { t("不再只看这个标签") } else { t("只看这个标签") }).into(), checked: false, note: None, cmd: Cmd::ClickTag(tag.clone(), false) });
+                breaks.push(items.len());
+                items.push(MenuItem { label: t("从这篇文献上去掉").into(), checked: false, note: None, cmd: Cmd::DropTag(id.clone(), tag.clone()) });
             }
             MenuKind::Reading(id) => {
                 let Some(current) = self.lib.as_ref().and_then(|l| l.paper(&id)).map(|p| p.reading.clone()) else { return };

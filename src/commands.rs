@@ -294,8 +294,10 @@ pub enum Cmd {
     TagPapers(Vec<String>),
     /// 给这 N 篇加标签: that dialog for every paper the search and the filters left in the list (`tagging.rs`).
     TagShown,
-    /// A tag the library has, clicked under the dialog's box: it joins what is written there.
+    /// A tag the library has, clicked under a box of tags (添加标签's, a paper's own 标签 field): it joins what is written there.
     OfferTag(String),
+    /// A tag taken off the one paper that holds it, from its menu in the detail panel: the paper, the tag.
+    DropTag(String, String),
     /// 去掉标签: the tags the marked papers hold (the dialog), and one of them chosen to go or let stay.
     UntagPapers(Vec<String>),
     ChooseUntag(String),
@@ -1500,7 +1502,7 @@ impl Workspace {
             }
             Cmd::Select(id) => self.select(Some(id), window, cx),
             Cmd::AskPapers(_) | Cmd::StarPapers(..) | Cmd::ReadPapers(..) | Cmd::FindPdfsOf(_) | Cmd::AskTrashPapers(_) | Cmd::TrashPapers(_) => self.run_batch(cmd, window, cx),
-            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::UntagPapers(_) | Cmd::ChooseUntag(_) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
+            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::UntagPapers(_) | Cmd::ChooseUntag(_) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
             Cmd::OpenPaper(id, tab) => {
                 self.select(Some(id), window, cx);
                 self.run(Cmd::SetTab(tab), window, cx);
