@@ -142,6 +142,13 @@ impl Workspace {
         let who = synced.from.join(if crate::i18n::is_english() { ", " } else { "、" });
         let came = if let Some(refused) = synced.refused.clone() {
             Some(refused)
+        } else if who.is_empty() && synced.theirs > 0 {
+            // Only what the library held before it kept records came: nobody's to name.
+            Some(if synced.proposals > 0 {
+                tf!("已同步 {} 处改动；其中 {} 段你们都改过，你的还在原处，对方的在批注里等你决定。", "Synced {} changes; you both changed {} paragraphs: yours stay, theirs wait in Comments.", synced.theirs, synced.proposals)
+            } else {
+                tf!("已同步 {} 处改动。", "Synced {} changes.", synced.theirs)
+            })
         } else if synced.proposals > 0 && synced.theirs > 0 {
             Some(tf!("已同步 {who} 的 {} 处改动；其中 {} 段你们都改过，你的还在原处，对方的在批注里等你决定。", "Synced {} changes from {who}; you both changed {} paragraphs: yours stay, theirs wait in Comments.", synced.theirs, synced.proposals))
         } else if synced.theirs > 0 {

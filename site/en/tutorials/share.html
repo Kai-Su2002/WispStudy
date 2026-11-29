@@ -137,8 +137,8 @@
         <p>On Lin Xia's next round, the paragraph is one only he changed since, so it is simply replaced by the merged words. The card of his she still had now says “This text has changed; the comment no longer points to a place in the manuscript.” and only offers “Dismiss”; click it.</p>
 
         <figure class="shot">
-          <img src="../../img/t/share-08-settled.jpg" width="1372" height="870" loading="lazy" alt="Lin Xia's Writing page: a notice that 2 changes from 周远 and 林夏 were synced; the second paragraph of the introduction now holds the merged words with an amber margin line; on the right Zhou Yuan's card with an orange line saying the text has changed and the comment no longer points to the manuscript, and only dismiss.">
-          <figcaption><b>Figure 8</b> The merged paragraph reaches Lin Xia. The notice names Lin Xia herself too: Zhou Yuan applied her words, so those changes are recorded as hers.</figcaption>
+          <img src="../../img/t/share-08-settled.jpg" width="1372" height="870" loading="lazy" alt="Lin Xia's Writing page: a notice that 1 change from 周远 was synced; the second paragraph of the introduction now holds the merged words with an amber margin line; on the right Zhou Yuan's card with an orange line saying the text has changed and the comment no longer points to the manuscript, and only dismiss.">
+          <figcaption><b>Figure 8</b> The merged paragraph reaches Lin Xia. The notice counts Zhou Yuan's one change only: he applied her own words, which come back to her as hers, not as someone else's change, and her name is not among the senders.</figcaption>
         </figure>
 
         <p>If someone deletes a paragraph or section you changed, you only get a note; nothing is deleted. Changes written by a newer Wisp Study are refused, with a word that you need to update. To stop syncing, click “Stop sharing…” in “Export”: only the link goes, the library and the folder stay. From the command line: <code>share_folder</code> and <code>sync_shared_folder</code>.</p>
@@ -175,12 +175,12 @@ wisp_cc52da45dd4e4cace288b365aa80c87497bbc2e6a6b5fb03
           <figcaption><b>Figure 9</b> “Connect to the group's server”. The token in the picture was made for this run and has been revoked since.</figcaption>
         </figure>
 
-        <blockquote><cite>Notice</cite><p>Connected: you are 林夏 (owner). 0 changes came in.</p></blockquote>
+        <blockquote><cite>Notice</cite><p>Connected: you are 林夏 (owner).</p></blockquote>
         <p>Her library already had 29 papers and a manuscript; connecting sent all of it to the server, and the empty library there now holds it. Zhou Yuan does not use her library: he makes a new empty library, “<span lang="zh-CN">组里的文献库</span>” (the group's library), chooses “Connect to the group's server…” in the same way and enters his own token. Once connected:</p>
 
         <figure class="shot">
-          <img src="../../img/t/share-10-member.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's group library: a notice that 65 changes from 林夏 were synced; 29 papers in the list, those with PDFs marked as saved, every one pending in screening.">
-          <figcaption><b>Figure 10</b> Zhou Yuan's empty library received Lin Xia's 65 changes: the 29 papers, their PDFs and the manuscript.</figcaption>
+          <img src="../../img/t/share-10-member.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's group library: a notice that he is connected as 周远 (can write) and that 65 changes from 林夏 were synced; 29 papers in the list, those with PDFs marked as saved, every one pending in screening.">
+          <figcaption><b>Figure 10</b> One sentence says first who Zhou Yuan is on the server and with what role, then that his empty library received Lin Xia's 65 changes: the 29 papers, their PDFs and the manuscript. The role stays written to the right of the server's line in the “Export” menu.</figcaption>
         </figure>
 
         <p>While both are on the Writing page, each tells the server which section they are writing. Zhou Yuan is writing the methods; in the outline there is a small blue dot by “Introduction”, and with the pointer on it:</p>
@@ -192,7 +192,7 @@ wisp_cc52da45dd4e4cace288b365aa80c87497bbc2e6a6b5fb03
 
         <p>On Lin Xia's side there is likewise an amber dot of Zhou Yuan's by “Methods”. Once the other person leaves the Writing page or closes the library, the dot stays for a minute and a half at most.</p>
         <ul>
-          <li>Prof. Zhang (张老师), connected with the reader token, receives everyone's changes; what he changes in his own copy stays on his computer and is not sent, and nothing tells him so (tried in this run from the command line: he added a paper and <code>wisp sync-server</code> reported 0 changes sent; the server did not get it). Tell him first.</li>
+          <li>Prof. Zhang (张老师), connected with the reader token, receives everyone's changes; what he changes in his own copy stays on his computer and is not sent. The window tells him so: on connecting, “Connected: you are 张老师 (read only). What you change here stays on this computer and is not sent to the group. Synced 65 changes from 林夏.”; after he changed a paragraph and synced by hand, “You can only read on this server: 1 change made here stayed on this computer; nothing is sent to the group.”; and the server's line in the “Export” menu carries “read only: changes are not sent”. <code>wisp sync-server</code> says it too: its answer has <code>role</code> <code>reader</code>, <code>kept</code> (the changes left on this computer) and a one-sentence <code>note</code>.</li>
           <li>A library uses one of the two ways only: one already shared through a folder answers a connection with “这个文献库已经和一个共享文件夹同步；先停止那个共享，再连服务器。” (this library is already kept in step with a shared folder; stop that share first).</li>
           <li>When the two sides speak different versions of the sync protocol, both say plainly to update to the same version rather than half sync. A group is best on one version of Wisp Study.</li>
           <li>The command line connects too: <code>wisp connect --url &lt;address&gt; --token &lt;token&gt;</code>, <code>wisp sync-server</code>.</li>
@@ -256,7 +256,7 @@ wisp_cc52da45dd4e4cace288b365aa80c87497bbc2e6a6b5fb03
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, in November 2026 on macOS with a development build after v0.23.0 (these features come with the next release); the labels quoted here are those of the English interface. Lin Xia, Zhou Yuan and the server were three data folders on one computer; the shared folder was an ordinary local folder standing in for a cloud drive, and the server listened on <code>127.0.0.1</code>. The tokens in the pictures and commands were made for this run.</p>
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, in November 2026 on macOS with a development build after v0.23.0 (these features come with the next release); the labels quoted here are those of the English interface. Lin Xia, Zhou Yuan and the server were three data folders on one computer; the shared folder was an ordinary local folder standing in for a cloud drive, and the server listened on <code>127.0.0.1</code>. The tokens in the pictures and commands were made for this run. Figure 8 was taken again on the same data with a later development build that corrected the notices; Figure 10 and the reader's notices come from doing the server connection again with that build (other tokens, revoked afterwards).</p>
       <p><b>Back up first.</b> Before you share for the first time, keep a copy with “Whole library, with PDFs (.wispstudy)…” in “Export”.</p>
     </div>
   </div>
