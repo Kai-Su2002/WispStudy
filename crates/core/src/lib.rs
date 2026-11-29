@@ -64,6 +64,7 @@ pub mod asr;
 pub mod bilingual;
 pub mod changes;
 pub mod cite;
+pub mod citekeys;
 pub mod collected;
 pub mod citefind;
 pub mod comment;

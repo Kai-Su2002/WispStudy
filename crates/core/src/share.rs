@@ -220,6 +220,11 @@ fn needs(change: &Change) -> Vec<(String, String)> {
         _ => {}
     }
     out.extend(also.into_iter().filter(|(_, id)| !id.is_empty()).map(|(entity, id)| (entity.to_string(), id)));
+    // The papers its words cite (`Change::keys`): read in this copy's keys once they are here (`citekeys::awaited`).
+    for paper in change.keys.values().filter(|paper| !paper.is_empty()) {
+        let wanted = (PAPER.to_string(), paper.clone());
+        if !out.contains(&wanted) { out.push(wanted) }
+    }
     out
 }
 
@@ -551,35 +556,41 @@ fn later(tries: i64) -> String {
 /// its blocks under the ids their records last gave them, at the end of its manuscript (where the other side, whose
 /// copy kept it, puts it after this side's outline). Its manuscript's id, or none when no record says what it was.
 fn restore_section(db: &Connection, section: &str) -> Result<Option<String>> {
-    let removal: Option<(Option<String>, String)> = db.query_row(&format!("SELECT before, manuscript FROM changes WHERE entity = 'section' AND entity_id = ?1 AND op = 'remove' ORDER BY {} LIMIT 1", changes::ORDER_LAST), [section], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    let Some((before, manuscript)) = removal else { return Ok(None) };
+    let removal: Option<(Option<String>, String, String)> = db.query_row(&format!("SELECT before, manuscript, keys FROM changes WHERE entity = 'section' AND entity_id = ?1 AND op = 'remove' ORDER BY {} LIMIT 1", changes::ORDER_LAST), [section], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    let Some((before, manuscript, keys)) = removal else { return Ok(None) };
     let Some(row) = before.and_then(|b| serde_json::from_str::<Value>(&b).ok()) else { return Ok(None) };
     let held: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM manuscripts WHERE id = ?1)", [&manuscript], |r| r.get(0))?;
     if !held { return Ok(None) }
     let position: i64 = db.query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM manuscript_sections WHERE manuscript_id = ?1", [&manuscript], |r| r.get(0))?;
     let kind = Some(text(&row, "kind")).filter(|k| crate::manuscript::is_kind(k)).unwrap_or_else(|| "other".into());
     db.execute("INSERT INTO manuscript_sections(id, manuscript_id, position, name, kind, body, updated_at, bare, level) VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8)", params![section, manuscript, position, text(&row, "name"), kind, now_iso(), number(&row, "bare"), number(&row, "level").max(1)])?;
-    // Each block the records last left in it, with its words then, in the order they were first put in.
-    let mut stmt = db.prepare(&format!("SELECT entity_id, op, parent, after FROM changes WHERE entity = 'block' AND aside = 0 AND entity_id IN (SELECT entity_id FROM changes WHERE entity = 'block' AND parent = ?1) ORDER BY {}", changes::ORDER))?;
-    let rows: Vec<(String, String, String, Option<String>)> = stmt.query_map([section], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+    // Each block the records last left in it, with its words then (in this copy's keys), in the order they were first put in.
+    let mut stmt = db.prepare(&format!("SELECT entity_id, op, parent, after, keys FROM changes WHERE entity = 'block' AND aside = 0 AND entity_id IN (SELECT entity_id FROM changes WHERE entity = 'block' AND parent = ?1) ORDER BY {}", changes::ORDER))?;
+    let rows: Vec<(String, String, String, Option<String>, String)> = stmt.query_map([section], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut here = crate::citekeys::Here::new(db);
     let mut last: Vec<(String, String, String)> = vec![];
-    for (id, op, parent, after) in rows {
+    for (id, op, parent, after, keys) in rows {
         let at = last.iter().position(|(held, ..)| *held == id);
+        let words = changes::key(after.as_deref().unwrap_or_default());
         match (op.as_str(), at) {
-            (ADD | SET, Some(at)) => (last[at].1, last[at].2) = (parent, changes::key(after.as_deref().unwrap_or_default()).to_string()),
-            (ADD | SET, None) => last.push((id, parent, changes::key(after.as_deref().unwrap_or_default()).to_string())),
+            (ADD | SET, Some(at)) => (last[at].1, last[at].2) = (parent, crate::citekeys::local(&mut here, words, &changes::keys_read(&keys))?),
+            (ADD | SET, None) => { let words = crate::citekeys::local(&mut here, words, &changes::keys_read(&keys))?; last.push((id, parent, words)) }
             (MOVE, Some(at)) => last[at].1 = parent,
             (REMOVE, Some(at)) => { last.remove(at); }
             _ => {}
         }
     }
     let mut free: Vec<(String, String)> = last.into_iter().filter(|(_, parent, _)| parent == section).map(|(id, _, words)| (id, words)).collect();
-    let body = text(&row, "body");
-    let pieces: Vec<(String, String)> = changes::pieces(&body).into_iter().map(|range| {
+    // The text it had, in this copy's keys: the removal may be another's.
+    let body = crate::citekeys::local(&mut here, &text(&row, "body"), &changes::keys_read(&keys))?;
+    let mut pieces: Vec<(String, String)> = vec![];
+    for range in changes::pieces(&body) {
         let piece = body[range].to_string();
-        let id = match free.iter().position(|(_, words)| words == changes::key(&piece)) { Some(n) => free.remove(n).0, None => new_id("B") };
-        (id, piece)
-    }).collect();
+        let mut found = None;
+        for (n, (_, words)) in free.iter().enumerate() { if crate::citekeys::same(&mut here, words, changes::key(&piece))? { found = Some(n); break } }
+        let id = match found { Some(n) => free.remove(n).0, None => new_id("B") };
+        pieces.push((id, piece));
+    }
     write_pieces(db, section, &pieces)?;
     Ok(Some(manuscript))
 }
@@ -597,11 +608,21 @@ fn bring_back(db: &Connection, section: &str, change: &Change, names: &HashMap<S
 /// Their proposals of this block still waiting here (`roundtrip::BOTH`, open), oldest first: known by their words,
 /// those of their records of it set aside as proposals.
 fn standing(db: &Connection, change: &Change, section: &str) -> Result<Vec<String>> {
-    let mut stmt = db.prepare("SELECT after FROM changes WHERE entity = 'block' AND entity_id = ?1 AND member = ?2 AND op = 'set' AND aside = 1")?;
-    let theirs: BTreeSet<String> = stmt.query_map(params![change.entity_id, change.member], |r| r.get::<_, Option<String>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|after| changes::key(after.as_deref().unwrap_or_default()).to_string()).collect();
+    let mut stmt = db.prepare("SELECT after, keys FROM changes WHERE entity = 'block' AND entity_id = ?1 AND member = ?2 AND op = 'set' AND aside = 1")?;
+    let rows: Vec<(Option<String>, String)> = stmt.query_map(params![change.entity_id, change.member], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    // Their words in this copy's keys, as the proposals made of them were written.
+    let mut here = crate::citekeys::Here::new(db);
+    let mut theirs: Vec<String> = vec![];
+    for (after, keys) in rows { theirs.push(crate::citekeys::local(&mut here, changes::key(after.as_deref().unwrap_or_default()), &changes::keys_read(&keys))?) }
     let mut stmt = db.prepare("SELECT id, suggestion FROM manuscript_comments WHERE section_id = ?1 AND member = ?2 AND origin = ?3 AND proposal = ?4 AND state = ?5 ORDER BY created_at, id")?;
     let open: Vec<(String, String)> = stmt.query_map(params![section, change.member, comment::MEMBER, roundtrip::BOTH, comment::OPEN], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-    Ok(open.into_iter().filter(|(_, suggestion)| theirs.contains(suggestion.trim())).map(|(id, _)| id).collect())
+    let mut out = vec![];
+    for (id, suggestion) in open {
+        let mut found = false;
+        for words in &theirs { if crate::citekeys::same(&mut here, words, suggestion.trim())? { found = true; break } }
+        if found { out.push(id) }
+    }
+    Ok(out)
 }
 
 /// Proposals their latest words leave with nothing to propose.
@@ -631,7 +652,7 @@ fn sha256_of(bytes: &[u8]) -> String {
 fn due_records(db: &Connection) -> Result<Vec<(Change, String)>> {
     let columns = changes::CHANGE_COLUMNS.split(", ").map(|c| format!("c.{c}")).collect::<Vec<_>>().join(", ");
     let mut stmt = db.prepare(&format!("SELECT {columns}, d.after FROM changes c JOIN share_due d ON d.device = c.device AND d.seq = c.seq"))?;
-    Ok(stmt.query_map([], |r| Ok((read_change(r)?, r.get(16)?)))?.collect::<rusqlite::Result<_>>()?)
+    Ok(stmt.query_map([], |r| Ok((read_change(r)?, r.get(17)?)))?.collect::<rusqlite::Result<_>>()?)
 }
 
 fn text(value: &Value, field: &str) -> String {
@@ -655,6 +676,7 @@ fn paper_from(id: &str, view: &Value) -> Paper {
         year: text(view, "year").parse().ok(), publication_status: Some(text(view, "publication_state")).filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".into()),
         url: text(view, "url"), source: text(view, "source"), tags: serde_json::from_str(&text(view, "tags")).unwrap_or_default(), notes: text(view, "notes"),
         volume: text(view, "volume"), issue: text(view, "issue"), pages: text(view, "pages"), doi: text(view, "doi"), pmid: text(view, "pmid"),
+        // When it came here: a paper that comes later never takes a key from one already here (`cite::Index`).
         screening: "pending".into(), reading: "unread".into(), added_at: now.clone(), updated_at: now, ..Default::default()
     }
 }
@@ -779,8 +801,14 @@ impl Store {
     /// manuscripts written before records were kept (with their sections, blocks and comments).
     pub(crate) fn record_everything(&mut self) -> Result<()> {
         self.settle_changes()?;
+        // What the keys written before it was shared name here goes with it (`citekeys::hold_written`), and so does a
+        // paper a record written then cites, whether or not it waits in this person's inbox.
+        crate::citekeys::hold_written(&self.db)?;
         let device = self.me().device.clone();
         let now = now_iso();
+        for paper in crate::citekeys::named_by_records(&self.db)? {
+            self.db.execute("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op) SELECT ?1, '', ?2, '', 'paper', ?3, 'cited' WHERE EXISTS(SELECT 1 FROM papers WHERE id = ?3) AND ?3 NOT IN (SELECT paper_id FROM paper_views)", params![now, device, paper])?;
+        }
         let queue = |sql: &str| -> Result<()> { self.db.execute(sql, params![now, device])?; Ok(()) };
         queue("INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op) SELECT ?1, '', ?2, '', 'paper', id, 'touch' FROM papers WHERE id NOT IN (SELECT paper_id FROM paper_views)")?;
         let json = |columns: &[&str]| -> String { format!("json_object({})", columns.iter().map(|c| format!("'{c}', {c}")).collect::<Vec<_>>().join(", ")) };
@@ -1053,7 +1081,8 @@ impl Store {
                             if matches!(applied, Applied::Waits) { return Ok(applied) }
                             // One that waits as a proposal counts for nobody here until it is taken (`changes.aside`).
                             let aside = matches!(applied, Applied::Proposed) as i64;
-                            tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed, aside) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1, ?17)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock, aside])?;
+                            // Kept as it came, in its writer's keys: it is sent on as it is.
+                            tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed, aside) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 1, ?18)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock, changes::keys_column(&change.keys), aside])?;
                             tx.execute("DELETE FROM share_waiting WHERE device = ?1 AND seq = ?2", params![change.device, change.seq])?;
                             tx.commit()?;
                             Ok(applied)
@@ -1196,6 +1225,13 @@ pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
 
 /// Put one record of another's into this library. A paper new to it waits in its inbox, unless the library is `joining`.
 fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change, names: &HashMap<String, String>, joining: bool) -> Result<Applied> {
+    // A paper its words cite that is on its way: it waits for it, and is then read as this copy cites that paper.
+    if crate::citekeys::awaited(tx, change, |paper| settled(tx, PAPER, paper))? { return Ok(Applied::Waits) }
+    // Its words as this copy writes them: each key as this copy cites the paper it named where it was written
+    // (`citekeys`). What is compared below and what goes into the text and the proposals is in this copy's keys.
+    let translated = crate::citekeys::translated(tx, change)?;
+    let change = &translated;
+    let mut reading = crate::citekeys::Here::new(tx);
     let after: Value = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
     let before: Value = change.before.as_deref().and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null);
     let exists = |table: &str, id: &str| -> Result<bool> { Ok(tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"), [id], |r| r.get(0))?) };
@@ -1238,7 +1274,9 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             let pieces = arrange(tx, &change.entity_id, pieces)?;
             let here: Vec<&str> = pieces.iter().map(|(_, t)| changes::key(t)).filter(|t| !t.is_empty()).collect();
             let theirs: Vec<String> = changes::pieces(&text(&before, "body")).into_iter().map(|r| changes::key(&text(&before, "body")[r]).to_string()).filter(|t| !t.is_empty()).collect();
-            if here.iter().copied().eq(theirs.iter().map(String::as_str)) {
+            let mut alike = here.len() == theirs.len();
+            for (mine, theirs) in here.iter().zip(&theirs) { alike = alike && crate::citekeys::same(&mut reading, mine, theirs)? }
+            if alike {
                 tx.execute("DELETE FROM section_blocks WHERE section_id = ?1", [&change.entity_id])?;
                 tx.execute("DELETE FROM manuscript_sections WHERE id = ?1", [&change.entity_id])?;
             } else {
@@ -1278,8 +1316,8 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             let (here, was, now) = (changes::key(&pieces[at].1).to_string(), changes::key(change.before.as_deref().unwrap_or_default()).to_string(), changes::key(change.after.as_deref().unwrap_or_default()).to_string());
             // What they proposed of it before and is still waiting: this record says what they stand by now.
             let waiting = standing(tx, change, &home)?;
-            if here == now { forget(tx, &waiting)?; return Ok(Applied::Done) }
-            if here == was {
+            if crate::citekeys::same(&mut reading, &here, &now)? { forget(tx, &waiting)?; return Ok(Applied::Done) }
+            if crate::citekeys::same(&mut reading, &here, &was)? {
                 let gap = pieces[at].1[pieces[at].1.trim_end().len()..].to_string();
                 pieces[at].1 = format!("{now}{gap}");
                 write_pieces(tx, &home, &pieces)?;
@@ -1302,7 +1340,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             let Some(home) = block_home(tx, &change.entity_id, &change.parent)? else { forget(tx, &proposed_back(tx, &change.member, &change.entity_id)?)?; return Ok(Applied::Done) };
             let Some(mut pieces) = section_pieces(tx, &home)? else { return Ok(Applied::Done) };
             let Some(at) = pieces.iter().position(|(id, _)| *id == change.entity_id) else { return Ok(Applied::Done) };
-            if changes::key(&pieces[at].1) == changes::key(change.before.as_deref().unwrap_or_default()) {
+            if crate::citekeys::same(&mut reading, changes::key(&pieces[at].1), changes::key(change.before.as_deref().unwrap_or_default()))? {
                 pieces.remove(at);
                 write_pieces(tx, &home, &pieces)?;
             } else {
@@ -1367,8 +1405,9 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
             if exists("papers", &ours)? { return Ok(Applied::Done) }
             let paper = paper_from(&change.entity_id, &after);
             match crate::store::existing_paper(tx, &paper)? {
-                // The same paper added on both sides: one record here, their id leading to it.
-                Some(held) => put_alias(tx, PAPER, &change.entity_id, &held)?,
+                // The same paper added on both sides: one record here, their id leading to it. A key held for their
+                // id names it from now on (`citekeys::joining`).
+                Some(held) => { crate::citekeys::joining(tx, &change.entity_id, &held)?; put_alias(tx, PAPER, &change.entity_id, &held)? }
                 None => {
                     crate::store::write_paper(tx, &paper)?;
                     if !joining { tx.execute("INSERT OR IGNORE INTO inbox_papers(paper_id, batch_id, added_at) VALUES (?1, '', ?2)", params![paper.id, now])?; }
@@ -1566,7 +1605,7 @@ mod tests {
 
     /// The record of the block whose text is `text` now, as `store` holds it, and whether it is sealed.
     fn block_record(store: &Store, text: &str) -> (Change, bool) {
-        store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((read_change(r)?, r.get::<_, i64>(16)? == 1))).unwrap()
+        store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((read_change(r)?, r.get::<_, i64>(17)? == 1))).unwrap()
     }
 
     #[test]

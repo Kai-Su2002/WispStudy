@@ -431,7 +431,12 @@ impl Store {
             let mut stmt = self.db.prepare("SELECT device, seq FROM changes WHERE manuscript = ?1")?;
             stmt.query_map([&package.manuscript.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
         };
-        let fresh: Vec<Change> = package.changes.iter().filter(|change| !known.contains(&(change.device.clone(), change.seq))).cloned().collect();
+        // Their records name the papers their keys meant by the ids of the copy they come from: kept with this
+        // library's ids, so that sent on through a share (`Change::keys`) they name papers the others know.
+        let fresh: Vec<Change> = package.changes.iter().filter(|change| !known.contains(&(change.device.clone(), change.seq))).cloned().map(|mut change| {
+            for paper in change.keys.values_mut() { if let Some(ours) = here.get(paper.as_str()) { *paper = ours.clone() } }
+            change
+        }).collect();
         taken.changes = fresh.len();
         let me = self.me().member.clone();
         self.quietly(|store| {
@@ -442,12 +447,14 @@ impl Store {
             }
             for change in &fresh {
                 tx.execute(
-                    &format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)", changes::CHANGE_COLUMNS),
-                    params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock],
+                    &format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, 1)", changes::CHANGE_COLUMNS),
+                    params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock, changes::keys_column(&change.keys)],
                 )?;
             }
             if held_here {
-                merge(&tx, &package, &fresh, &mut taken)?;
+                // Measured against this library's words in its keys, as the package's text was (`rekeyed`).
+                let read: Vec<Change> = fresh.iter().map(|change| crate::citekeys::read_here(&tx, change)).collect::<Result<_>>()?;
+                merge(&tx, &package, &read, &mut taken)?;
             } else {
                 open_new(&tx, &package)?;
                 taken.opened = true;

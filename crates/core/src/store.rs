@@ -559,6 +559,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // A record that counts for nobody here (another's change waiting, dismissed or taken back), and the proposal whose taking wrote one.
     ("changes", "aside", "INTEGER NOT NULL DEFAULT 0"),
     ("changes", "proposal", "TEXT NOT NULL DEFAULT ''"),
+    // What the citation keys a record's words cite named where it was written (`Change::keys`, JSON; empty for none).
+    ("changes", "keys", "TEXT NOT NULL DEFAULT ''"),
     ("change_credits", "proposal", "TEXT NOT NULL DEFAULT ''"),
     // How deep in the outline a section stands: 1 a section, 2 a subsection of the one before it, 3 a subsection of a subsection (`Section::level`).
     ("manuscript_sections", "level", "INTEGER NOT NULL DEFAULT 1"),
@@ -684,6 +686,7 @@ impl Store {
         db.execute_batch(crate::changes::SCHEMA)?;
         db.execute_batch(crate::share::SCHEMA)?;
         db.execute_batch(crate::serve::SCHEMA)?;
+        db.execute_batch(crate::citekeys::SCHEMA)?;
         add_columns(&db)?;
         crate::manuscript::migrate_drafts(&mut db)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -857,6 +860,9 @@ impl Store {
 
     /// `import_papers`, by the person (`asked`) or by a search, whose finding a paper of the inbox again does not let it in.
     fn take_papers_in(&mut self, papers: Vec<Paper>, asked: bool) -> Result<ImportResult> {
+        // A paper that keeps the time it came into another library (a package's, one moved here) can stand before
+        // papers here and move their keys: what was written is recorded first, with what its keys name (`citekeys`).
+        self.settle_changes()?;
         let tx = self.db.transaction()?;
         let mut result = ImportResult::default();
         for (i, mut paper) in papers.into_iter().enumerate() {
@@ -880,6 +886,9 @@ impl Store {
 
     /// Save an edited paper. The identifiers must not belong to another paper.
     pub fn save_paper(&mut self, paper: &mut Paper) -> Result<()> {
+        // A changed author, year or title can move the keys papers are cited by: what was written is recorded first,
+        // with what its keys name before (`citekeys`).
+        self.settle_changes()?;
         paper.normalize();
         paper.validate().map_err(|e| anyhow!(e))?;
         let tx = self.db.transaction()?;
@@ -961,6 +970,8 @@ impl Store {
     /// Remove a paper and its records for good. Its files move to `removed/`
     /// inside the library folder rather than being unlinked.
     pub fn delete_paper(&mut self, id: &str) -> Result<()> {
+        // A paper gone for good can move the keys others are cited by: what was written is recorded first.
+        self.settle_changes()?;
         let paths = self.paper_paths(id)?;
         delete_rows(&self.db, id)?;
         for path in &paths {
@@ -997,6 +1008,8 @@ impl Store {
     /// is unlinked only after that, only inside the library folder and only
     /// when no remaining paper holds it, and one that cannot be is left.
     fn purge(&mut self, ids: &[String]) -> Result<usize> {
+        // As `delete_paper`: what was written is recorded with what its keys name while these are here.
+        self.settle_changes()?;
         let mut paths = vec![];
         for id in ids { paths.extend(self.paper_paths(id)?) }
         let tx = self.db.transaction()?;
@@ -1422,6 +1435,8 @@ impl Store {
             if touched { undone.kept.push((paper.id, paper.title)) } else { leaving.push(paper) }
         }
         if !leaving.is_empty() {
+            // As `delete_paper`: what was written is recorded with what its keys name while these are here.
+            self.settle_changes()?;
             // Kept before anything goes: a record that cannot be set aside is not removed either.
             let relative = format!("removed/undone-import-{id}.bib");
             let dir = self.root.join("removed");
@@ -1817,16 +1832,16 @@ impl Store {
 
     // ---- citation keys
 
-    /// The keys papers have been cited by: key → paper id (`cite::Index`).
+    /// The keys papers have been cited by: key → paper id (`cite::Index`). With them the keys a shared library's
+    /// records hold to their papers (`citekeys`), each paper as this copy has it.
     pub fn cite_keys(&self) -> Result<BTreeMap<String, String>> {
-        let mut stmt = self.db.prepare("SELECT key, paper_id FROM cite_keys")?;
-        Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?)
+        crate::citekeys::kept(&self.db)
     }
 
-    /// Keep the key a paper was cited by, so it stays the paper's; a key already kept is left as it is.
+    /// Keep the key a paper was cited by, so it stays the paper's; a key already kept or held is left as it is. A key
+    /// of its own for a paper holds the paper's key as it stood too, so no other paper's key moves (`citekeys::keep`).
     pub fn keep_cite_key(&mut self, paper_id: &str, key: &str) -> Result<()> {
-        self.db.execute("INSERT OR IGNORE INTO cite_keys(key, paper_id, made_at) VALUES (?1, ?2, ?3)", params![key, paper_id, now_iso()])?;
-        Ok(())
+        crate::citekeys::keep(&self.db, paper_id, key)
     }
 
     /// The full-text files that gave no text, with why: (file, paper, reason).

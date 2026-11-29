@@ -295,8 +295,13 @@ fn parse_chat_group(inner: &str) -> Option<Vec<(String, Option<usize>)>> {
     (!citations.is_empty()).then_some(citations)
 }
 
+/// A kept key whose paper id follows this mark is held only so that it goes on naming the paper (`citekeys`): it
+/// names it, but the paper is shown by a key it was given, when it has one.
+pub const HELD: &str = "\u{1}";
+
 /// Every paper of a library with its key: the open papers and those in the
-/// trash, and the keys kept from earlier citations (key → paper id).
+/// trash, and the keys kept from earlier citations (key → paper id, `HELD` before
+/// it for a key only held).
 pub struct Index<'a> {
     papers: HashMap<&'a str, (&'a Paper, bool)>,
     key_of: HashMap<&'a str, String>,
@@ -313,8 +318,14 @@ impl<'a> Index<'a> {
         let mut key_of: HashMap<&str, String> = HashMap::new();
         for (key, id) in kept {
             if by_key.contains_key(&key.to_lowercase()) { continue }
-            by_key.insert(key.to_lowercase(), id.clone());
-            if let Some((paper, _)) = all.get(id.as_str()) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
+            let (id, held) = match id.strip_prefix(HELD) { Some(id) => (id, true), None => (id.as_str(), false) };
+            by_key.insert(key.to_lowercase(), id.to_string());
+            if !held && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
+        }
+        // A key only held shows a paper that was given none.
+        for (key, id) in kept {
+            let Some(id) = id.strip_prefix(HELD) else { continue };
+            if by_key.get(&key.to_lowercase()).is_some_and(|named| named == id) && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
         }
         // The rest in the order they came into the library: a later paper never takes a key from an earlier one.
         let mut rest: Vec<&Paper> = all.values().map(|(paper, _)| *paper).filter(|paper| !key_of.contains_key(paper.id.as_str())).collect();
@@ -441,6 +452,11 @@ pub fn find(text: &str, index: &Index) -> Vec<Cited> {
 
 /// `[… @key …; @key …]`: Pandoc's bracketed citations.
 fn keyed(text: &str, index: &Index) -> Vec<Cited> {
+    bracketed(text).into_iter().map(|(group, range)| Cited { written: text[range.clone()].to_string(), found: index.resolve(&text[range.start + 1..range.end]), range, group, old: false }).collect()
+}
+
+/// Each key of a text's bracketed citations: the brackets it stands in, and where it is written with its `@`.
+fn bracketed(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let mut out = vec![];
     let mut from = 0;
     while let Some(open) = text[from..].find('[').map(|at| from + at) {
@@ -449,14 +465,16 @@ fn keyed(text: &str, index: &Index) -> Vec<Cited> {
             from = close;
             continue;
         }
-        let group = open..close + 1;
-        for (at, key) in key_starts(&text[open + 1..close]) {
-            let range = open + 1 + at..open + 2 + at + key.len();
-            out.push(Cited { written: text[range.clone()].to_string(), range, group: group.clone(), old: false, found: index.resolve(key) });
-        }
+        for (at, key) in key_starts(&text[open + 1..close]) { out.push((open..close + 1, open + 1 + at..open + 2 + at + key.len())) }
         from = close + 1;
     }
     out
+}
+
+/// Where the keys a text cites stand, without their `@`, whatever paper each names: what `citekeys` keeps and
+/// rewrites.
+pub fn keys_in(text: &str) -> Vec<Range<usize>> {
+    bracketed(text).into_iter().map(|(_, at)| at.start + 1..at.end).collect()
 }
 
 /// Where the keys stand in what a pair of brackets holds, each `@` with the
@@ -1450,6 +1468,13 @@ mod tests {
         // A sentence's full stop after a key is not part of it.
         assert_eq!(key_at("Zhang2024."), "Zhang2024");
         assert_eq!(key_at("a:b-c_d]"), "a:b-c_d");
+    }
+
+    #[test]
+    fn the_keys_a_text_cites_whatever_they_name() {
+        let text = "As shown [@Zhang2024, p. 5; @Li2019b] and (Smith, 2019), not @Here, [see @open\nnor a mail [x@y.z].";
+        let keys: Vec<&str> = keys_in(text).into_iter().map(|range| &text[range]).collect();
+        assert_eq!(keys, ["Zhang2024", "Li2019b"]);
     }
 
     #[test]
