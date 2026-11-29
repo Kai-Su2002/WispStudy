@@ -266,6 +266,14 @@ impl Workspace {
                     if let Some((url, token)) = arg.split_once(';') { self.server_connect(url.into(), token.into(), cx) }
                     return;
                 }
+                // `serverdialog:<address>;<token>` writes them into the open dialog of 连接小组的服务器 (`submit` is its 连接).
+                "serverdialog" => {
+                    if let (Some(Modal::Server { url, token }), Some((address, key))) = (&self.modal, arg.split_once(';')) {
+                        url.update(cx, |input, cx| input.set_text(address, cx));
+                        token.update(cx, |input, cx| input.set_text(key, cx));
+                    }
+                    return;
+                }
                 "packagein" => {
                     self.package_in_from(arg.into(), cx);
                     return;
