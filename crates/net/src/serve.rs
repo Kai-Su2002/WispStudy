@@ -5,12 +5,15 @@
 //!
 //! A request is read by its head first, each line and all of them bounded, and the engine says from the head alone
 //! whether its body is read and how long it may be (`Server::admit`): nobody without a token makes the server read
-//! or hold a byte of a body. How many connections are answered at once, and how long each may take, are `Bounds`.
+//! or hold a byte of a body. A connection waits for its head among a bounded few, the oldest let go when another
+//! comes, and only one let in by its token takes one of the places requests are answered in (`Bounds`): those who
+//! hold no token can crowd each other out, never a member.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use wisp_core::serve::{self, Carrier, PROTOCOL, PROTOCOL_HEADER, Request, Response, Server};
 
@@ -22,24 +25,37 @@ const HEAD_MOST: usize = 64 << 10;
 /// How long, and how much, the rest of a request refused unread is let go of before its connection closes.
 const LINGER: Duration = Duration::from_secs(2);
 const LINGER_MOST: usize = 1 << 20;
+/// How often a connection that waits at its socket looks whether it was let go.
+const TICK: Duration = Duration::from_millis(250);
+/// A body or an answer may take 30 s, and a second more for every this many bytes (`allowance`).
+const SLOWEST: usize = 64 << 10;
 
 /// What one connection may take of the server.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
-    /// Connections answered at once; one more is told the server is busy (503).
-    pub connections: usize,
+    /// Connections whose head has not been let in yet; one more lets the oldest of them go.
+    pub waiting: usize,
+    /// Connections let in by their token (`Server::admit`) and answered at once; one more is told the server is
+    /// busy (503). No connection without a valid token takes one.
+    pub admitted: usize,
     /// The longest any one read or write waits.
     pub idle: Duration,
     /// By when, after a connection began, its request line and headers have come.
     pub head: Duration,
-    /// By when, after a connection began, its body has come; the answer has as long from when it starts.
+    /// The longest a body, or an answer, may take to go across (`allowance`).
     pub whole: Duration,
 }
 
 impl Default for Bounds {
     fn default() -> Bounds {
-        Bounds { connections: 32, idle: Duration::from_secs(30), head: Duration::from_secs(10), whole: Duration::from_secs(600) }
+        Bounds { waiting: 64, admitted: 32, idle: Duration::from_secs(30), head: Duration::from_secs(5), whole: Duration::from_secs(600) }
     }
+}
+
+/// How long a body or an answer of `length` bytes may take: 30 s, a second more for every `SLOWEST` bytes, at most
+/// `bounds.whole`.
+fn allowance(bounds: Bounds, length: usize) -> Duration {
+    (Duration::from_secs(30) + Duration::from_secs((length / SLOWEST) as u64)).min(bounds.whole)
 }
 
 /// Answer requests on `listener` until the process ends; `heard` is told of each one (method, path, status), the
@@ -50,19 +66,21 @@ pub fn listen(listener: TcpListener, server: Arc<Server>, heard: Arc<dyn Fn(&str
 
 /// `listen`, each connection within `bounds`.
 pub fn listen_within(listener: TcpListener, server: Arc<Server>, heard: Arc<dyn Fn(&str, &str, u16) + Send + Sync>, bounds: Bounds) {
-    let open = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming().flatten() {
-        if open.load(Ordering::SeqCst) >= bounds.connections {
-            busy(stream);
-            continue;
+    let gate = Arc::new(Gate { places: Mutex::default(), bounds });
+    for (id, stream) in (1u64..).zip(listener.incoming().flatten()) {
+        let gone = Arc::new(AtomicBool::new(false));
+        {
+            let mut places = gate.places();
+            // A connection let go ends within a tick; past this many threads a new connection is closed unread.
+            if places.alive >= 2 * (bounds.waiting + bounds.admitted) { continue }
+            if places.waiting.len() >= bounds.waiting.max(1) && let Some(oldest) = places.waiting.pop_front() { oldest.let_go() }
+            places.waiting.push_back(Waiter { id, gone: gone.clone(), stream: stream.try_clone().ok() });
+            places.alive += 1;
         }
-        let place = Place::taken(&open);
+        let place = Place { gate: gate.clone(), id, admitted: false };
         let (server, heard) = (server.clone(), heard.clone());
         // A thread that cannot be made drops its connection, and gives its place back with it.
-        let _ = std::thread::Builder::new().name("wisp-serve".into()).spawn(move || {
-            let _place = place;
-            answer(stream, &server, &*heard, bounds);
-        });
+        let _ = std::thread::Builder::new().name("wisp-serve".into()).spawn(move || answer(stream, gone, place, &server, &*heard));
     }
 }
 
@@ -73,57 +91,125 @@ pub fn bind(address: &str) -> Result<(TcpListener, SocketAddr), String> {
     Ok((listener, at))
 }
 
-/// A connection's place among those answered at once, given back when it ends.
-struct Place(Arc<AtomicUsize>);
+/// Who holds a place on the server.
+struct Gate {
+    places: Mutex<Places>,
+    bounds: Bounds,
+}
+
+#[derive(Default)]
+struct Places {
+    /// The connections not let in yet, oldest first.
+    waiting: VecDeque<Waiter>,
+    /// How many are let in.
+    admitted: usize,
+    /// How many connections have a thread.
+    alive: usize,
+}
+
+/// A connection not let in yet, and how to let it go: its thread told, its socket shut so a wait at it ends now.
+struct Waiter {
+    id: u64,
+    gone: Arc<AtomicBool>,
+    stream: Option<TcpStream>,
+}
+
+impl Waiter {
+    fn let_go(self) {
+        self.gone.store(true, Ordering::SeqCst);
+        if let Some(stream) = self.stream { let _ = stream.shutdown(Shutdown::Both); }
+    }
+}
+
+impl Gate {
+    fn places(&self) -> MutexGuard<'_, Places> {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One connection's hold on the server, given back when its thread ends.
+struct Place {
+    gate: Arc<Gate>,
+    id: u64,
+    admitted: bool,
+}
+
+/// Why a connection its token lets in is not answered after all.
+enum Unplaced {
+    /// Every place for an answer is taken.
+    Full,
+    /// It waited too long and was let go for another.
+    Gone,
+}
 
 impl Place {
-    fn taken(open: &Arc<AtomicUsize>) -> Place {
-        open.fetch_add(1, Ordering::SeqCst);
-        Place(open.clone())
+    /// From waiting to let in.
+    fn admit(&mut self) -> Result<(), Unplaced> {
+        let mut places = self.gate.places();
+        let Some(at) = places.waiting.iter().position(|w| w.id == self.id) else { return Err(Unplaced::Gone) };
+        if places.admitted >= self.gate.bounds.admitted { return Err(Unplaced::Full) }
+        places.waiting.remove(at);
+        places.admitted += 1;
+        self.admitted = true;
+        Ok(())
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut places = self.gate.places();
+        places.alive -= 1;
+        if self.admitted { places.admitted -= 1 } else { places.waiting.retain(|w| w.id != self.id) }
     }
 }
 
-/// A connection past the bound, answered on the listening thread: what it sent at once let go of, a sentence, closed.
-fn busy(mut stream: TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-    let _ = stream.read(&mut [0; 4 << 10]);
-    let _ = write_response(&mut stream, &said(503, "服务器正忙：同时连着的人太多，请稍后再试。"));
-    let _ = stream.shutdown(Shutdown::Write);
-}
-
-/// A connection whose every read and write waits at most `idle`, and none goes on past `until`.
+/// A connection whose waits at its socket end at `until`, after `idle` without a byte, or when it is let go.
 struct Timed {
     stream: TcpStream,
     idle: Duration,
     until: Instant,
+    gone: Arc<AtomicBool>,
 }
 
 impl Timed {
-    fn wait(&self) -> std::io::Result<Duration> {
-        let left = self.until.saturating_duration_since(Instant::now());
+    /// How long the next wait at the socket may be, for a read or a write that began at `began`.
+    fn wait(&self, began: Instant) -> std::io::Result<Duration> {
+        if self.gone.load(Ordering::SeqCst) { return Err(std::io::Error::new(ErrorKind::ConnectionAborted, "连接让给了别人。")) }
+        let now = Instant::now();
+        let left = self.until.saturating_duration_since(now).min(self.idle.saturating_sub(now - began));
         if left.is_zero() { return Err(std::io::Error::new(ErrorKind::TimedOut, "连接用时太久。")) }
-        Ok(left.min(self.idle))
+        Ok(left.min(TICK))
     }
+}
+
+/// A wait at a socket that ended without a byte; nothing was read or written.
+fn waited(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
 }
 
 impl Read for Timed {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.stream.set_read_timeout(Some(self.wait()?))?;
-        self.stream.read(buf)
+        let began = Instant::now();
+        loop {
+            self.stream.set_read_timeout(Some(self.wait(began)?))?;
+            match self.stream.read(buf) {
+                Err(error) if waited(&error) => continue,
+                done => return done,
+            }
+        }
     }
 }
 
 impl Write for Timed {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.stream.set_write_timeout(Some(self.wait()?))?;
-        self.stream.write(buf)
+        let began = Instant::now();
+        loop {
+            self.stream.set_write_timeout(Some(self.wait(began)?))?;
+            match self.stream.write(buf) {
+                Err(error) if waited(&error) => continue,
+                done => return done,
+            }
+        }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -131,10 +217,10 @@ impl Write for Timed {
     }
 }
 
-/// One connection: its head, its body if the engine lets it in, the answer, and the connection closed.
-fn answer(stream: TcpStream, server: &Server, heard: &dyn Fn(&str, &str, u16), bounds: Bounds) {
-    let began = Instant::now();
-    let mut reader = BufReader::new(Timed { stream, idle: bounds.idle, until: began + bounds.head });
+/// One connection: its head, its body if its token and a place let it in, the answer, and the connection closed.
+fn answer(stream: TcpStream, gone: Arc<AtomicBool>, mut place: Place, server: &Server, heard: &dyn Fn(&str, &str, u16)) {
+    let bounds = place.gate.bounds;
+    let mut reader = BufReader::new(Timed { stream, idle: bounds.idle.min(bounds.head), until: Instant::now() + bounds.head, gone });
     // Whether everything the request said it sends was read: if not, the rest is let go of before closing.
     let mut whole = false;
     let response = match read_head(&mut reader) {
@@ -142,23 +228,28 @@ fn answer(stream: TcpStream, server: &Server, heard: &dyn Fn(&str, &str, u16), b
         Ok(Head { mut request, length, asks }) => {
             let response = match server.admit(&request, length) {
                 Err(refused) => refused,
-                Ok(()) => {
-                    reader.get_mut().until = began + bounds.whole;
-                    match read_body(&mut reader, length, asks) {
-                        Ok(body) => {
-                            (whole, request.body) = (true, body);
-                            server.handle(&request)
+                Ok(()) => match place.admit() {
+                    Err(Unplaced::Gone) => return,
+                    Err(Unplaced::Full) => said(503, "服务器正忙：同时在同步的人太多，请稍后再试。"),
+                    Ok(()) => {
+                        let timed = reader.get_mut();
+                        (timed.idle, timed.until) = (bounds.idle, Instant::now() + allowance(bounds, length));
+                        match read_body(&mut reader, length, asks) {
+                            Ok(body) => {
+                                (whole, request.body) = (true, body);
+                                server.handle(&request)
+                            }
+                            Err(refused) => refused,
                         }
-                        Err(refused) => refused,
                     }
-                }
+                },
             };
             heard(&request.method, &request.path, response.status);
             response
         }
     };
     let mut timed = reader.into_inner();
-    timed.until = Instant::now() + bounds.whole;
+    (timed.idle, timed.until) = (bounds.idle, Instant::now() + allowance(bounds, response.body.len()));
     let _ = write_response(&mut timed, &response);
     if !whole { linger(&mut timed) }
 }
@@ -179,6 +270,11 @@ fn line(reader: &mut impl BufRead, most: usize) -> std::io::Result<Option<String
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// A letter a header's name may have (RFC 9110's `tchar`).
+fn name_letter(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
 fn read_head(reader: &mut BufReader<Timed>) -> Result<Head, Response> {
     let first = line(reader, LINE_MOST).map_err(unread)?.ok_or_else(|| said(414, "请求的地址太长。"))?;
     let mut parts = first.split_whitespace();
@@ -186,18 +282,28 @@ fn read_head(reader: &mut BufReader<Timed>) -> Result<Head, Response> {
     if method.is_empty() || !target.starts_with('/') { return Err(said(400, "请求读不出来。")) }
     let (path, query) = target.split_once('?').map_or((target.clone(), String::new()), |(p, q)| (p.to_string(), q.to_string()));
     let (mut length, mut token, mut protocol, mut asks) = (0usize, String::new(), None, false);
+    let protocol_header = PROTOCOL_HEADER.to_ascii_lowercase();
+    // What a request says once: said twice, which of the two holds would be a guess.
+    let mut given: Vec<String> = vec![];
     let mut seen = 0;
     loop {
         let Some(header) = line(reader, LINE_MOST.min(HEAD_MOST - seen)).map_err(unread)? else { return Err(said(431, "请求头太长。")) };
         seen += header.len();
         if header.trim().is_empty() { break }
-        let Some((name, value)) = header.split_once(':') else { continue };
-        let (name, value) = (name.trim().to_ascii_lowercase(), value.trim());
+        // A name is letters right up to its colon: no space before it, no line folded onto the one above.
+        let (name, value) = header.split_once(':').filter(|(name, _)| !name.is_empty() && name.bytes().all(name_letter)).ok_or_else(|| said(400, "请求头读不出来。"))?;
+        let (name, value) = (name.to_ascii_lowercase(), value.trim());
+        if ["content-length", "authorization", "transfer-encoding", protocol_header.as_str()].contains(&name.as_str()) {
+            if given.contains(&name) { return Err(said(400, &format!("请求里的 {name} 给了两次。"))) }
+            given.push(name.clone());
+        }
         match name.as_str() {
-            "content-length" => length = value.parse().map_err(|_| said(400, "请求的长度读不出来。"))?,
-            "authorization" => token = value.strip_prefix("Bearer ").unwrap_or(value).trim().to_string(),
+            "content-length" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => length = value.parse().map_err(|_| said(413, "请求太大。"))?,
+            "content-length" => return Err(said(400, "请求的长度读不出来。")),
+            "transfer-encoding" => return Err(said(501, "这个服务器不收分块传送（Transfer-Encoding）的请求：请给出 Content-Length。")),
+            "authorization" => token = value.split_once(' ').filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")).map_or(value, |(_, rest)| rest).trim().to_string(),
             "expect" => asks = value.eq_ignore_ascii_case("100-continue"),
-            name if name == PROTOCOL_HEADER.to_ascii_lowercase() => protocol = value.parse().ok(),
+            name if name == protocol_header => protocol = Some(value.parse().map_err(|_| said(426, &format!("这个服务器用的是 Wisp Study 同步协议第 {PROTOCOL} 版，读不出请求说的版本「{value}」：请先把两边升级到同一个版本。")))?),
             _ => {}
         }
     }
@@ -240,7 +346,7 @@ fn said(status: u16, sentence: &str) -> Response {
 }
 
 fn write_response(stream: &mut impl Write, response: &Response) -> std::io::Result<()> {
-    let reason = match response.status { 200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 414 => "URI Too Long", 426 => "Upgrade Required", 431 => "Request Header Fields Too Large", 500 => "Internal Server Error", 503 => "Service Unavailable", _ => "Error", };
+    let reason = match response.status { 200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 408 => "Request Timeout", 413 => "Content Too Large", 414 => "URI Too Long", 426 => "Upgrade Required", 431 => "Request Header Fields Too Large", 500 => "Internal Server Error", 501 => "Not Implemented", 503 => "Service Unavailable", _ => "Error" };
     write!(stream, "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{PROTOCOL_HEADER}: {PROTOCOL}\r\nConnection: close\r\n\r\n", response.status, response.content_type, response.body.len())?;
     stream.write_all(&response.body)?;
     stream.flush()
@@ -431,38 +537,89 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
-    #[test]
-    fn connections_past_the_bound_are_told_the_server_is_busy() {
-        let (at, ..) = listening(Bounds { connections: 2, idle: Duration::from_millis(500), head: Duration::from_secs(1), ..Bounds::default() });
-        // Two that connect and say nothing take both places; a third is told, in a sentence.
-        let holders: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(&at).unwrap()).collect();
-        let busy = exchange(&at, b"", Duration::from_secs(5));
-        assert!(busy.starts_with("HTTP/1.1 503") && busy.contains("正忙"), "{busy}");
-        // Their heads never come, so their places come back.
+    /// Ask `bytes` again and again until the answer begins with `status`, for at most `within`; the last answer.
+    fn until_answered(at: &str, bytes: &[u8], status: &str, within: Duration) -> String {
         let started = std::time::Instant::now();
-        let freed = std::iter::repeat_with(|| exchange(&at, b"GET /v1/hello HTTP/1.1\r\n\r\n", Duration::from_secs(5))).take(100).find(|answer| { std::thread::sleep(Duration::from_millis(50)); !answer.starts_with("HTTP/1.1 503") });
-        assert!(freed.as_deref().is_some_and(|answer| answer.starts_with("HTTP/1.1 401")), "{freed:?}");
-        assert!(started.elapsed() < Duration::from_secs(6));
-        drop(holders);
+        loop {
+            let answer = exchange(at, bytes, Duration::from_secs(5));
+            if answer.starts_with(status) || started.elapsed() > within { return answer }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn outsiders_never_crowd_a_member_out() {
+        let (at, _, writer, _) = listening(Bounds { waiting: 2, admitted: 1, idle: Duration::from_secs(5), ..Bounds::default() });
+        let hello = format!("GET /v1/hello HTTP/1.1\r\nAuthorization: Bearer {writer}\r\n\r\n");
+        // A member is let in and takes their time over the body: the one place for an answer is theirs.
+        let body = br#"{"member": {"id": "U-ann"}, "manuscript": "m", "section": ""}"#;
+        let mut slow = TcpStream::connect(&at).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        slow.write_all(format!("POST /v1/presence HTTP/1.1\r\nAuthorization: Bearer {writer}\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).unwrap();
+        let busy = until_answered(&at, hello.as_bytes(), "HTTP/1.1 503", Duration::from_secs(5));
+        assert!(busy.starts_with("HTTP/1.1 503") && busy.contains("正忙"), "{busy}");
+        // Many come after and say nothing; each lets the oldest of those waiting go, so another member still gets in to be heard.
+        let silent: Vec<TcpStream> = (0..10).map(|_| TcpStream::connect(&at).unwrap()).collect();
+        let busy = exchange(&at, hello.as_bytes(), Duration::from_secs(5));
+        assert!(busy.starts_with("HTTP/1.1 503"), "{busy}");
+        let first = &silent[0];
+        first.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let read = { let mut first = first; first.read(&mut [0; 64]) };
+        assert!(matches!(read, Ok(0)) || read.as_ref().is_err_and(|e| !waited(e)), "the first who said nothing was let go: {read:?}");
+        // The member let in is answered once their body comes, and their place is free again for the next.
+        slow.write_all(body).unwrap();
+        let mut answer = vec![];
+        let _ = slow.read_to_end(&mut answer);
+        let answer = String::from_utf8_lossy(&answer);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        let next = until_answered(&at, hello.as_bytes(), "HTTP/1.1 200", Duration::from_secs(5));
+        assert!(next.starts_with("HTTP/1.1 200"), "{next}");
+        drop(silent);
     }
 
     #[test]
     fn a_client_that_does_not_read_its_answer_gives_its_place_back() {
-        let (at, central, writer, _) = listening(Bounds { connections: 1, idle: Duration::from_millis(500), head: Duration::from_secs(2), whole: Duration::from_secs(3) });
+        let (at, central, writer, _) = listening(Bounds { admitted: 1, idle: Duration::from_millis(500), whole: Duration::from_secs(3), ..Bounds::default() });
         let name = format!("{}.pdf", "a".repeat(64));
         let files = serve::files_dir(&central).join("files");
         std::fs::create_dir_all(&files).unwrap();
         std::fs::write(files.join(&name), vec![0u8; 32 << 20]).unwrap();
+        let hello = format!("GET /v1/hello HTTP/1.1\r\nAuthorization: Bearer {writer}\r\n\r\n");
         // A client asks for a large file and never reads it: while the answer waits on it, the one place is taken.
         let mut stuck = TcpStream::connect(&at).unwrap();
         stuck.write_all(format!("GET /v1/files/{name} HTTP/1.1\r\nAuthorization: Bearer {writer}\r\n\r\n").as_bytes()).unwrap();
-        let busy = exchange(&at, b"", Duration::from_secs(5));
+        let busy = until_answered(&at, hello.as_bytes(), "HTTP/1.1 503", Duration::from_secs(5));
         assert!(busy.starts_with("HTTP/1.1 503"), "{busy}");
         // The answer gives up on it, and the place is free again.
         let started = std::time::Instant::now();
-        let freed = std::iter::repeat_with(|| exchange(&at, b"GET /v1/hello HTTP/1.1\r\n\r\n", Duration::from_secs(5))).take(100).find(|answer| { std::thread::sleep(Duration::from_millis(50)); !answer.starts_with("HTTP/1.1 503") });
-        assert!(freed.as_deref().is_some_and(|answer| answer.starts_with("HTTP/1.1 401")), "{freed:?}");
-        assert!(started.elapsed() < Duration::from_secs(6));
+        let next = until_answered(&at, hello.as_bytes(), "HTTP/1.1 200", Duration::from_secs(8));
+        assert!(next.starts_with("HTTP/1.1 200") && started.elapsed() < Duration::from_secs(8), "{next}");
         drop(stuck);
+    }
+
+    #[test]
+    fn a_head_is_read_strictly() {
+        let (at, _, writer, _) = listening(Bounds::default());
+        let ask = |head: String| exchange(&at, head.as_bytes(), Duration::from_secs(10));
+        let hello = |headers: String| ask(format!("GET /v1/hello HTTP/1.1\r\n{headers}\r\n"));
+        // A bearer's token, whatever the case of the word.
+        for scheme in ["bearer", "BEARER", "Bearer"] {
+            let answer = hello(format!("authorization: {scheme} {writer}\r\n"));
+            assert!(answer.starts_with("HTTP/1.1 200"), "{scheme}: {answer}");
+        }
+        // Chunks, two lengths, a space before a colon, a folded line, a line with no colon, a length not in digits: refused, never guessed at.
+        let chunked = ask(format!("POST /v1/presence HTTP/1.1\r\nAuthorization: Bearer {writer}\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n"));
+        assert!(chunked.starts_with("HTTP/1.1 501"), "{chunked}");
+        let twice = ask(format!("POST /v1/presence HTTP/1.1\r\nAuthorization: Bearer {writer}\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{{}}"));
+        assert!(twice.starts_with("HTTP/1.1 400"), "{twice}");
+        for headers in [format!("Authorization : Bearer {writer}\r\n"), format!("Authorization: Bearer\r\n {writer}\r\n"), "Content-Length 0\r\n".into(), "Content-Length: +0\r\n".into()] {
+            let answer = hello(headers.clone());
+            assert!(answer.starts_with("HTTP/1.1 400"), "{headers:?}: {answer}");
+        }
+        // A protocol that cannot be read is another protocol, not none.
+        let other = hello(format!("Authorization: Bearer {writer}\r\nWisp-Protocol: one\r\n"));
+        assert!(other.starts_with("HTTP/1.1 426") && other.contains("升级"), "{other}");
+        let same = hello(format!("Authorization: Bearer {writer}\r\nWisp-Protocol: {PROTOCOL}\r\n"));
+        assert!(same.starts_with("HTTP/1.1 200"), "{same}");
     }
 }

@@ -46,10 +46,11 @@ const _: () = assert!(TOKEN_BYTES * 8 >= 128, "a token carries at least 128 bits
 /// The most a request's body carries (`Server::body_limit`): any request but the two below, a reader's included,
 /// says little more than where its sender writes.
 pub const SMALL_BODY: usize = 64 << 10;
-/// A writer's push: the first round of a large library sends every record of it at once.
-pub const PUSH_BODY: usize = 256 << 20;
 /// A writer's file: a paper's full text is the largest thing sent.
 pub const FILE_BODY: usize = 512 << 20;
+/// A writer's push: the first round of a large library sends every record of it at once, so until a push is paged
+/// it may be as large as anything sent was before there were bounds.
+pub const PUSH_BODY: usize = FILE_BODY;
 
 pub const OWNER: &str = "owner";
 pub const WRITER: &str = "writer";
@@ -220,7 +221,7 @@ impl Server {
         let writing = (head.method == "POST" && head.path == "/v1/push") || (head.method == "PUT" && head.path.starts_with("/v1/files/"));
         if writing && grant.role != OWNER && grant.role != WRITER { return Err(Response::said(403, "这个令牌只能读，不能写：请向服务器的主人要一个能写的令牌。")) }
         let bound = if most >= 1 << 20 { format!("{} MB", most >> 20) } else { format!("{} KB", most >> 10) };
-        Err(Response::said(413, &format!("请求太大：这里一次最多收 {bound}。")))
+        Err(Response::said(413, &format!("请求太大：这个服务器一次最多收 {bound}，这是服务器定的上限。")))
     }
 
     /// The grant of a request's token, or the answer that refuses it: another protocol first, then no token or a
@@ -231,6 +232,15 @@ impl Server {
         }
         let grants = read_grants(&self.tokens).map_err(|error| Response::said(500, &format!("{error:#}")))?;
         grants.into_iter().find(|grant| !request.token.is_empty() && grant.hash == hashed(&request.token)).ok_or_else(|| Response::said(401, "这个令牌不对，或已被收回：请向服务器的主人要一个。"))
+    }
+
+    /// The name and colour the central library knows `member` by (`bind` keeps them as the member last pushed),
+    /// read on a connection of its own without the writing lock (a read in WAL does not wait for a push), and
+    /// never making a database where there is none.
+    fn known_as(&self, member: &str) -> Option<(String, String)> {
+        let db = rusqlite::Connection::open_with_flags(self.library.join(crate::store::DB_FILE), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()?;
+        db.busy_timeout(std::time::Duration::from_secs(5)).ok()?;
+        db.query_row("SELECT name, color FROM members WHERE id = ?1", [member], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok()?
     }
 
     pub fn handle(&self, request: &Request) -> Response {
@@ -287,15 +297,16 @@ impl Server {
             }
             ("POST", "/v1/presence") => {
                 let said: Member = serde_json::from_value(body["member"].clone()).unwrap_or_default();
-                // A token says where its own holder is. Once it wrote it is that member's and speaks as no other;
-                // before (a reader never writes) it is shown by the name the owner gave it, as no member another
-                // token is.
+                // A token says where its own holder is, never who that is: once it wrote, it is that member's, shown
+                // as the central library knows them; before (a reader never writes), as the owner named the token,
+                // and as no member another token is. A name or colour in the request is not taken.
                 let me = if !grant.member.is_empty() {
-                    if !said.id.is_empty() && said.id != grant.member { return Ok(Response::said(403, &format!("这个令牌属于另一位成员，不能用来说「{}」在写哪一节。", said.name))) }
-                    Member { id: grant.member.clone(), name: said.name, color: said.color }
+                    if !said.id.is_empty() && said.id != grant.member { return Ok(Response::said(403, "这个令牌属于另一位成员，不能用来说别人在写哪一节。")) }
+                    let (name, color) = self.known_as(&grant.member).unwrap_or_default();
+                    Member { id: grant.member.clone(), name: if name.trim().is_empty() { grant.name.clone() } else { name }, color: if color.is_empty() { changes::color_for(&grant.member).into() } else { color } }
                 } else {
                     let taken = !said.id.is_empty() && read_grants(&self.tokens)?.iter().any(|g| g.hash != grant.hash && g.member == said.id);
-                    Member { id: if taken { String::new() } else { said.id }, name: grant.name.clone(), color: said.color }
+                    Member { id: if taken { String::new() } else { said.id }, name: grant.name.clone(), color: changes::color_for(&grant.hash).into() }
                 };
                 let mut presence = self.presence.lock().map_err(|_| anyhow!("服务器忙不过来，稍后再试。"))?;
                 // Each token's word replaces its own last one, never another token's.
@@ -704,6 +715,25 @@ mod tests {
         assert_eq!(others["present"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Ann"]);
         say(&ben_token, "U-cy", "Cy", "").unwrap();
         assert_eq!(shown(), BTreeSet::from([("Ann".to_string(), intro.clone()), ("Cy".to_string(), "discussion".to_string())]));
+        // Nor does Ann's token make her shown as Ben: no id, Ben's name, and she is still Ann.
+        say(&ann_token, "", "Ben", intro.as_str()).unwrap();
+        assert_eq!(shown(), BTreeSet::from([("Ann".to_string(), intro.clone()), ("Cy".to_string(), "discussion".to_string())]));
+        // A member is shown as the central library knows them, whatever the request calls them: before their first
+        // push by the name the owner gave the token, after it as their records name them.
+        let dee_token = make_token(&server.tokens, "D.", WRITER).unwrap();
+        let to_dee = with(&dee_token);
+        say(&dee_token, "U-dee", "Ben", "methods").unwrap();
+        assert!(shown().contains(&("D.".to_string(), "methods".to_string())), "{:?}", shown());
+        let mut dee = Store::open(&folder("dee")).unwrap();
+        dee.act_as(&Me { member: "U-dee".into(), name: "Dee".into(), color: "violet".into(), device: "D-dee".into() }).unwrap();
+        dee.set_agent("").unwrap();
+        dee.connect_server("http://central", &to_dee).unwrap();
+        dee.save_section_body(&intro, "Roots sense water, Dee says.").unwrap();
+        dee.sync_server(&to_dee, None).unwrap();
+        say(&dee_token, "", "Ben", "methods").unwrap();
+        let present: Vec<Presence> = serde_json::from_value(with(&cy_token).get("/v1/presence").unwrap()["present"].clone()).unwrap();
+        let shown_dee = present.iter().find(|p| p.member == "U-dee").unwrap();
+        assert_eq!((shown_dee.name.as_str(), shown_dee.color.as_str(), shown_dee.section.as_str()), ("Dee", "violet", "methods"));
         // Whose each word is stays on the server.
         let raw = String::from_utf8(with(&cy_token).ask("GET", "/v1/presence", vec![]).body).unwrap();
         assert!(!raw.contains(&hashed(&ann_token)) && !raw.contains(&hashed(&cy_token)) && !raw.contains("token"), "{raw}");
@@ -726,15 +756,15 @@ mod tests {
         assert_eq!((refused(&ann_token, "POST", "/v1/push", PUSH_BODY), refused(&ann_token, "PUT", &file, FILE_BODY)), (None, None));
         assert_eq!((refused(&ann_token, "POST", "/v1/push", PUSH_BODY + 1), refused(&ann_token, "PUT", &file, FILE_BODY + 1)), (Some(413), Some(413)));
         assert_eq!(refused(&ann_token, "POST", "/v1/presence", SMALL_BODY + 1), Some(413));
-        // The refusal says how much is taken.
+        // A push may be as large as anything sent was before there were bounds, and the refusal says the bound is the server's.
         let said = String::from_utf8(server.admit(&head(&ann_token, "POST", "/v1/push"), PUSH_BODY + 1).unwrap_err().body).unwrap();
-        assert!(said.contains("256 MB"), "{said}");
+        assert!(said.contains("512 MB") && said.contains("服务器"), "{said}");
         // What is admitted is still answered by `handle`, as it was.
         assert_eq!(Local { server: &server, token: cy_token, protocol: PROTOCOL }.ask("POST", "/v1/push", b"{}".to_vec()).status, 403);
     }
 
     #[test]
-    fn a_token_is_the_systems_randomness() {
+    fn tokens_keep_their_spelling_are_each_new_and_old_ones_stay_good() {
         let tokens = folder("random").join(TOKENS_FILE);
         let made: Vec<String> = (0..200).map(|n| make_token(&tokens, &format!("M{n}"), READER).unwrap()).collect();
         // Spelled as before, `wisp_` and lowercase hex, each digit the system's randomness (at least 128 bits of it, held at compile time).
