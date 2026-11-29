@@ -166,24 +166,30 @@ impl Workspace {
     /// What a round brought, in 写作: the manuscripts are read again (the outline, the other sections, a title), and
     /// the section being written takes only what came into it (`write_keep`). One that nothing came into stays as it
     /// is, and one that changed keeps its caret, selection, Undo and view; a comment being written and the
-    /// assistant's work on it stay either way. Only when another took the section or its manuscript away is what
-    /// stands shown, as after any change of shape.
+    /// assistant's work on it stay either way. What reads the manuscript is read again (出处, the versions to step
+    /// through, the candidates). Only when another took the section or its manuscript away is what stands shown, as
+    /// after any change of shape.
     fn share_into_writing(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let list = match lib.store.manuscripts() {
             Ok(list) => list,
             Err(error) => return self.fail(format!("{error:#}"), cx),
         };
+        if let Ok(mark) = lib.store.others_mark() { lib.writing.others_seen = mark }
         let writing = &mut lib.writing;
         let (manuscript, section) = (writing.manuscript.clone(), writing.section_id.clone());
         let titled = writing.current().map(|m| m.title.clone());
         let there = list.iter().find(|m| m.id == manuscript).is_some_and(|m| m.section(&section).is_some());
         writing.manuscripts = list;
         if !there { return self.write_show(manuscript, section, cx) }
-        // A title another changed; the one being typed here otherwise stays as typed.
-        if let Some(title) = writing.current().map(|m| m.title.clone()).filter(|now| Some(now) != titled.as_ref()) { writing.title.update(cx, |input, cx| input.set_text(&title, cx)) }
-        let text = writing.editor.read(cx).text().to_string();
+        // A title another changed comes in as a section's words do, the caret in the field staying with its words.
+        if let Some(title) = writing.current().map(|m| m.title.clone()).filter(|now| Some(now) != titled.as_ref()) { writing.title.update(cx, |input, cx| input.absorb(&title, cx)) }
+        // 出处 another kept come with the manuscript; a lookup under way goes on.
+        lib.citing.sources.kept = lib.store.passages(&manuscript).unwrap_or_default();
+        let text = lib.writing.editor.read(cx).text().to_string();
         self.write_keep(&text, cx);
+        self.agent_versions(cx);
+        self.write_texts_changed(cx);
     }
 
     /// 共享到文件夹…: an empty folder becomes a share of this library, one already shared is joined.

@@ -329,6 +329,8 @@ impl Workspace {
             Ok(list) => lib.writing.manuscripts = list,
             Err(err) => return self.fail(format!("{err:#}"), cx),
         }
+        // What came from elsewhere is read now (`manuscripts_synced`).
+        if let Ok(mark) = lib.store.others_mark() { lib.writing.others_seen = mark }
         let (manuscript, section) = (lib.writing.manuscript.clone(), section_id.unwrap_or_else(|| lib.writing.section_id.clone()));
         // Already left: the snapshot of the section left was taken by the caller.
         lib.writing.section_id = section.clone();
@@ -421,7 +423,8 @@ impl Workspace {
     /// Keep `text` as the section being written: saved as the editor has it, put together first with what another's
     /// round (or any other connection) put into the section since the editor last agreed with the library
     /// (`Store::save_typed`), so that is not undone. The editor then takes what was put together, its caret, its
-    /// selection and its Undo staying with their words (`TextInput::absorb`). False when nothing could be saved.
+    /// selection and its Undo staying with their words (`TextInput::absorb`). Where both changed the same words the
+    /// editor's stayed and the other's wait in 批注, which is said. False when nothing could be saved.
     pub(crate) fn write_keep(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let Some(lib) = self.lib.as_mut() else { return false };
         let section = lib.writing.section_id.clone();
@@ -435,11 +438,15 @@ impl Workspace {
             }
         };
         let writing = &mut lib.writing;
-        match &kept.came {
-            Some(came) => writing.editor.update(cx, |input, cx| input.absorb(&kept.text, |held| wisp_core::threeway::merge(&base, held, came), cx)),
-            None => writing.editor.update(cx, |input, _| input.set_saved(&kept.text)),
+        // Another's change came: the editor takes it, as no step of its Undo.
+        if kept.came.is_some() { writing.editor.update(cx, |input, cx| input.absorb(&kept.text, cx)) } else { writing.editor.update(cx, |input, _| input.set_saved(&kept.text)) }
+        if let Some(shown) = writing.section_mut() { shown.body = kept.text.clone() }
+        if !kept.proposed.is_empty() {
+            writing.signing.stale = true;
+            self.comments_load();
+            let who = kept.proposed.join(if crate::i18n::is_english() { ", " } else { "、" });
+            self.say(tf!("{who} 刚改过你正在写的同一处：你的字留在原处，对方的在批注里等你决定。", "{who} just changed the words you are writing: yours stay, theirs wait in Comments for you to decide."), cx);
         }
-        if let Some(shown) = writing.section_mut() { shown.body = kept.text }
         true
     }
 
@@ -568,6 +575,10 @@ impl Workspace {
                 self.write_reload(staying, cx);
             }
             Cmd::SplitSection(cut) => {
+                // What is typed is saved as it is typed; this is the text the store cuts, put together first with
+                // another's change that came into the section meanwhile, so the cut does not undo it.
+                let Some(typed) = self.lib.as_ref().map(|lib| lib.writing.editor.read(cx).text().to_string()) else { return };
+                if !self.write_keep(&typed, cx) { return }
                 let Some(lib) = self.lib.as_mut() else { return };
                 let writing = &lib.writing;
                 let (text, caret) = {
@@ -576,8 +587,6 @@ impl Workspace {
                 };
                 let at = wisp_core::ai::paragraph_at(&text, caret);
                 let section = writing.section_id.clone();
-                // What is typed is saved as it is typed; this is the text the store cuts.
-                if let Err(err) = lib.store.save_section_body(&section, &text) { return self.fail(format!("{err:#}"), cx) }
                 match lib.store.split_section(&section, at, cut) {
                     Ok(made) => {
                         lib.writing.search.asked = None;

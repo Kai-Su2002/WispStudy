@@ -175,6 +175,10 @@ impl Workspace {
             Err(err) => return self.fail(format!("{err:#}"), cx),
         };
         if now == lib.writing.manuscripts { return }
+        // Sections a round put another's words into while the tool ran (records from other devices the window has
+        // not read yet): what changed there is not all the assistant's, so none of it is lit or said as its.
+        let elsewhere = lib.store.others_since(lib.writing.others_seen).unwrap_or_default();
+        if let Ok(mark) = lib.store.others_mark() { lib.writing.others_seen = mark }
         let before = std::mem::replace(&mut lib.writing.manuscripts, now);
         // A manuscript begun on the home page is listed under its title, the one the assistant gave it too.
         let titled = lib.writing.current().filter(|now| before.iter().find(|was| was.id == now.id).is_some_and(|was| was.title != now.title)).map(|now| now.title.clone());
@@ -193,7 +197,7 @@ impl Workspace {
         let mut said: Vec<(String, String, String)> = vec![];
         for section in &current.sections {
             let old = was.and_then(|was| was.section(&section.id)).map_or("", |s| s.body.as_str());
-            if old == section.body { continue }
+            if old == section.body || elsewhere.contains(&section.id) { continue }
             writing.agent.changed.entry(section.id.clone()).or_insert_with(|| old.to_string());
             touched.push(section.id.clone());
             said.extend(compose::hunks(old, &section.body).into_iter().map(|hunk| (section.id.clone(), old[hunk.before].to_string(), section.body[hunk.after].to_string())));
@@ -207,6 +211,11 @@ impl Workspace {
         let body = current.section(&showing).map(|s| s.body.clone());
         let following = self.settings.agent_writing && lib.page == crate::app::Page::Write && !lib.writing.reading;
         match body {
+            // The section on show with another's words in it: the editor takes them as any change from elsewhere.
+            Some(_) if elsewhere.contains(&showing) => {
+                let text = lib.writing.editor.read(cx).text().to_string();
+                self.write_keep(&text, cx);
+            }
             // The section on show: its editor takes the changes from the last to the first, so each stays where it belongs.
             Some(body) if touched.contains(&showing) || !following || touched.is_empty() => {
                 let text = lib.writing.editor.read(cx).text().to_string();
