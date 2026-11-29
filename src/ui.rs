@@ -206,8 +206,11 @@ pub fn keycap(key: impl Into<SharedString>) -> Div {
 
 /// The bordered shell around a text input.
 pub fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
-    let focused = input.focus_handle(cx).is_focused(window);
-    let multiline = input.read(cx).multiline;
+    field_shell(input.focus_handle(cx).is_focused(window), input.read(cx).multiline).child(input.clone())
+}
+
+/// The box a text field is drawn in, for what stands in a field's place: notes folded to their first lines (`folds.rs`).
+pub fn field_shell(focused: bool, multiline: bool) -> Div {
     div()
         .flex()
         .w_full()
@@ -220,7 +223,6 @@ pub fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
         .text_size(text_px(13.))
         .line_height(text_px(20.))
         .text_color(Theme::text())
-        .child(input.clone())
 }
 
 /// A labelled row of a form.

@@ -193,6 +193,8 @@ pub enum Cmd {
     ResetReadingAppearance,
     ToggleHighContrast,
     ToggleWorkAnimation,
+    /// 设置 › 外观: long abstracts and notes in 信息 start folded, or whole (`Settings::fold_long`).
+    ToggleFoldLong,
     ResetAppearance,
     RecordShortcut(String),
     ClearShortcut(String),
@@ -441,6 +443,8 @@ pub enum Cmd {
     FloatChat(bool),
     /// Fold the floating conversation into its button, or open it again.
     FoldChat(bool),
+    /// A long section of the paper on show's 信息 opened or folded, for that paper (`folds.rs`).
+    ToggleFold(crate::app::Fold),
     /// Show the selected paper's title and abstract translated, or stop showing it.
     ToggleTranslation,
     RetryTranslation,
@@ -1064,6 +1068,7 @@ impl Workspace {
                 self.save_settings(cx);
                 self.apply_appearance(window);
             }
+            Cmd::ToggleFoldLong => self.toggle_fold_long(cx),
             Cmd::ResetAppearance => {
                 self.settings.reset_appearance();
                 self.dismiss_font_picker(window, cx);
@@ -1838,6 +1843,7 @@ impl Workspace {
                     .carried(lib.zoom);
                 }
             }
+            Cmd::ToggleFold(fold) => self.toggle_fold(fold, window, cx),
             Cmd::ToggleTranslation => {
                 if let Some(lib) = self.lib.as_mut() { lib.show_translation = !lib.show_translation }
                 self.load_title_translations();

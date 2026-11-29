@@ -2,7 +2,8 @@
 //! fields, notes, files), PDF (preview) and 提问 (questions about this paper).
 
 use crate::i18n::{label, t};
-use crate::app::{Cmd, Edge, MenuKind, Tab, Talk, Translated, Workspace};
+use crate::app::{Cmd, Edge, Fold, MenuKind, Tab, Talk, Translated, Workspace};
+use crate::folds::{self, FOLDED_LINES};
 use crate::read_aloud::Kind;
 use crate::pdf::{Split, Tool, Zoom, ZoomTo};
 use crate::theme::{self, Theme, text_px};
@@ -267,7 +268,7 @@ impl Workspace {
                 let pdf = div().flex_1().min_w_0().h_full().child(pdf);
                 div().relative().flex().size_full().map(|d| if pdf_first { d.child(pdf).child(chat) } else { d.child(chat).child(pdf) }).child(between).into_any_element()
             }
-            Tab::Info => self.render_info(window, cx),
+            Tab::Info => self.render_info(width, window, cx),
             Tab::Pdf => self.render_paper_area(width, window, cx),
             Tab::Ask => self.render_chat(Talk::Paper, window, cx),
         };
@@ -304,39 +305,35 @@ impl Workspace {
         div().relative().flex().flex_col().flex_none().w(px(width)).h_full().bg(Theme::bg_body()).when(edged, |d| d.border_l_1().border_color(Theme::line())).when(!in_strip, |d| d.child(ui::title_strip())).child(header).child(div().flex().flex_col().flex_1().min_h_0().child(body)).when(edged, |d| d.child(edge)).into_any_element()
     }
 
-    /// The translated abstract replaces its source in place. Until it is
-    /// ready, keep the source readable alongside progress or a retry.
-    fn render_translation(&self, p: &Paper, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let lib = self.lib.as_ref().filter(|l| l.show_translation)?;
-        let prompt = ai::translation_prompt(&self.settings.translation_prompt);
-        let texts: Vec<(String, &Translated)> = [&p.title, &p.abstract_text].into_iter().filter(|text| !text.trim().is_empty()).filter_map(|text| {
-            let key = translation_key(text, prompt);
-            lib.translations.get(&key).map(|state| (key, state))
-        }).collect();
-        if texts.is_empty() { return None }
-        let abstract_key = translation_key(&p.abstract_text, prompt);
-        let abstract_text = match lib.translations.get(&abstract_key) {
-            Some(Translated::Done(text)) => text,
-            _ => &p.abstract_text,
-        };
-        let mut card = div().flex().flex_col().gap(px(6.)).child(if abstract_text.is_empty() {
-            div().text_color(Theme::text_placeholder()).child(t("没有摘要"))
-        } else {
-            self.selectable("detail-abstract", abstract_text.clone(), cx).text_color(Theme::text_secondary()).line_height(theme::body_line(21.))
+    /// The abstract as 信息 shows it: the translation in place of its source while 显示译文 is on and it is ready;
+    /// until then the source, readable beside the progress or a retry (`translation_status`).
+    fn abstract_shown(&self, p: &Paper) -> String {
+        let translated = self.lib.as_ref().filter(|lib| lib.show_translation).and_then(|lib| match lib.translations.get(&translation_key(&p.abstract_text, ai::translation_prompt(&self.settings.translation_prompt))) {
+            Some(Translated::Done(text)) => Some(text.clone()),
+            _ => None,
         });
-        if texts.iter().any(|(_, state)| matches!(state, Translated::Busy)) {
-            card = card.child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::accent()).child(ui::spinner("translating", 13., Theme::accent())).child(t("正在翻译…")));
+        translated.unwrap_or_else(|| p.abstract_text.clone())
+    }
+
+    /// Under the abstract while 显示译文 is on: the title or abstract being translated, or why it was not.
+    fn translation_status(&self, p: &Paper, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(lib) = self.lib.as_ref().filter(|l| l.show_translation) else { return vec![] };
+        let prompt = ai::translation_prompt(&self.settings.translation_prompt);
+        let states: Vec<&Translated> = [&p.title, &p.abstract_text].into_iter().filter(|text| !text.trim().is_empty()).filter_map(|text| lib.translations.get(&translation_key(text, prompt))).collect();
+        let mut lines = vec![];
+        if states.iter().any(|state| matches!(state, Translated::Busy)) {
+            lines.push(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::accent()).child(ui::spinner("translating", 13., Theme::accent())).child(t("正在翻译…")).into_any_element());
         }
-        if let Some(error) = texts.iter().find_map(|(_, state)| match state {
+        if let Some(error) = states.iter().find_map(|state| match state {
             Translated::Failed(error) => Some(error.clone()),
             _ => None,
         }) {
-            card = card.child(div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(ui::error_line(&error))).child(ui::ghost_button("translate-retry", None, Some(t("重试").into())).on_click(self.on(Cmd::RetryTranslation, cx))));
+            lines.push(div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(ui::error_line(&error))).child(ui::ghost_button("translate-retry", None, Some(t("重试").into())).on_click(self.on(Cmd::RetryTranslation, cx))).into_any_element());
         }
-        Some(card.into_any_element())
+        lines
     }
 
-    fn render_info(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_info(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let Some(p) = lib.selected_paper() else { return div().into_any_element() };
         let id = p.id.clone();
@@ -498,20 +495,74 @@ impl Workspace {
         let (main_rows, attachment_rows): (Vec<AnyElement>, Vec<AnyElement>) = (main_rows.into_iter().map(|(_, row)| row).collect(), attachment_rows.into_iter().map(|(_, row)| row).collect());
         let has_fields = !lib.fields.is_empty();
         let translating = lib.show_translation;
-        let abstract_body = self.render_translation(p, cx).unwrap_or_else(|| {
-            if p.abstract_text.is_empty() { div().text_color(Theme::text_placeholder()).child(t("没有摘要")) } else { self.selectable("detail-abstract", p.abstract_text.clone(), cx).text_color(Theme::text_secondary()).line_height(theme::body_line(21.)) }.into_any_element()
+        // A long abstract and long notes are folded to their first lines (#413, `folds.rs`), measured at the width they
+        // are drawn at: the column less its padding and its line at the left, the notes less their field's box too.
+        let column = px((width - 33.).max(80.));
+        let fold_long = self.settings.fold_long;
+        let abstract_text = self.abstract_shown(p);
+        let abstract_fold = if abstract_text.is_empty() { None } else { folds::folded_text(&abstract_text, column, text_px(13.), FOLDED_LINES, window) };
+        let abstract_state = abstract_fold.as_ref().map(|_| (lib.fold_open(&id, Fold::Abstract, fold_long), crate::write::length_label(&abstract_text)));
+        let notes_text = lib.notes.read(cx).text().to_string();
+        let notes_fold = folds::folded_text(&notes_text, column - px(22.), text_px(13.), FOLDED_LINES, window);
+        // Notes being written in stay open, whatever their length comes to.
+        let notes_state = notes_fold.as_ref().map(|_| (lib.notes.focus_handle(cx).is_focused(window) || lib.fold_open(&id, Fold::Notes, fold_long), crate::write::length_label(&notes_text)));
+        let mut abstract_body = div().flex().flex_col().gap(px(6.)).child(match abstract_fold.filter(|_| abstract_state.as_ref().is_some_and(|(open, _)| !open)) {
+            _ if abstract_text.is_empty() => div().text_color(Theme::text_placeholder()).child(t("没有摘要")),
+            // Folded, a click on its lines opens it; a drag over them still selects.
+            Some(folded) => self.selectable_marked_or_click("detail-abstract-folded", folded, vec![], Cmd::ToggleFold(Fold::Abstract), cx).text_color(Theme::text_secondary()).line_height(theme::body_line(21.)),
+            None => self.selectable("detail-abstract", abstract_text.clone(), cx).text_color(Theme::text_secondary()).line_height(theme::body_line(21.)),
         });
+        abstract_body = abstract_body.children(self.translation_status(p, cx));
+        // Folded notes are the field showing its first lines: a click there opens them with the caret where it was.
+        let notes_body = match notes_fold.filter(|_| notes_state.as_ref().is_some_and(|(open, _)| !open)) {
+            Some(folded) => {
+                let shown = StyledText::new(folded.clone());
+                let layout = shown.layout().clone();
+                let kept = folded.len() - '…'.len_utf8();
+                ui::field_shell(false, true)
+                    .id("notes-folded")
+                    .cursor_text()
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // A text not laid out in this frame has no place to be found in (`select.rs`).
+                        let at = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout.index_for_position(event.position()).unwrap_or_else(|at| at))).unwrap_or(kept);
+                        let at = (0..=at.min(kept)).rev().find(|at| folded.is_char_boundary(*at)).unwrap_or(0);
+                        this.write_notes(at, window, cx);
+                    }))
+                    .child(shown)
+                    .into_any_element()
+            }
+            None => ui::field(&lib.notes, window, cx).into_any_element(),
+        };
+        // The caption of a section that folds is the switch, its mark hanging in the margin before it (design rule 39):
+        // the caption stands where the others do, and a section too short to fold has neither. Folded, how long it is.
+        let fold_caption = |id: &'static str, title: &'static str, fold: Fold, state: &Option<(bool, String)>, this: &Self, cx: &mut Context<Self>| match state {
+            None => div().flex_1().min_w_0().child(ui::caption(title)).into_any_element(),
+            Some((open, length)) => div()
+                .id(id)
+                .group(id)
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .ml(px(-15.))
+                .cursor_pointer()
+                .child(div().flex().flex_none().w(px(15.)).justify_center().child(ui::icon(if *open { "chevron-down" } else { "chevron-right" }, 12., if *open { Theme::text_secondary() } else { Theme::text_tertiary() })))
+                .child(ui::caption(title).group_hover(id, |s| s.text_color(Theme::text_secondary())))
+                .when(!open, |d| d.child(div().ml(px(6.)).text_size(text_px(11.)).text_color(Theme::text_placeholder()).child(length.clone())))
+                .on_click(this.on(Cmd::ToggleFold(fold), cx))
+                .into_any_element(),
+        };
         let abstract_head = div()
             .flex()
             .items_center()
-            .justify_between()
-            .child(ui::caption(t("摘要")))
+            .gap(px(4.))
+            .child(fold_caption("fold-abstract", t("摘要"), Fold::Abstract, &abstract_state, self, cx))
             .child(ui::ghost_button("translate", None, Some(if translating { t("显示原文").into() } else { t("显示译文").into() })).h(text_px(22.)).text_size(text_px(12.)).when(translating, |d| d.text_color(Theme::accent())).on_click(self.on(Cmd::ToggleTranslation, cx)));
         let notes_head = div()
             .flex()
             .items_center()
             .gap(px(4.))
-            .child(div().flex_1().min_w_0().child(ui::caption(t("我的笔记"))))
+            .child(fold_caption("fold-notes", t("我的笔记"), Fold::Notes, &notes_state, self, cx))
             .when_some(lib.note_links.get(&id).cloned(), |d, url| d.child(
                 ui::ghost_button("note-link", Some("link"), Some("Notion".into()))
                     .h(text_px(22.)).px(px(6.)).text_size(text_px(12.))
@@ -585,7 +636,7 @@ impl Workspace {
                 div().text_color(Theme::text_placeholder()).child(t("这个文献库还没有自定义词条。在左下角「自定义词条」里添加，例如物种、研究方法、所属课题。"))
             }))
             .child(div().flex().flex_col().gap(px(6.)).child(abstract_head).child(abstract_body))
-            .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(ui::field(&lib.notes, window, cx)))
+            .child(div().flex().flex_col().gap(px(6.)).child(notes_head).child(notes_body))
             // The paper itself and what comes with it, each with its own way to add one.
             .child(section(t("正文 PDF")).child(div().flex().flex_col().gap(px(6.)).children(main_rows).child(div().flex().child(ui::secondary_button("attach-main", t("添加正文 PDF")).on_click(self.on(Cmd::AttachAs(id.clone(), "fulltext"), cx))))))
             .child(section(t("附件／补充材料")).child(div().flex().flex_col().gap(px(6.)).children(attachment_rows).when(files.iter().all(|f| f.kind == "fulltext"), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("补图、补表、补充方法等文件放在这里；PDF 附件可以在阅读器里打开，提问时会和正文一起读。")))).child(div().flex().child(ui::secondary_button("attach-more", t("添加附件")).on_click(self.on(Cmd::AttachAs(id.clone(), "supplement"), cx))))))

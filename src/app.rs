@@ -32,6 +32,7 @@ use wisp_core::{archive, time};
 pub use crate::chat_state::{Chat, ChatImage, ChatItem, Consent, Picture, Spent};
 pub use crate::commands::{Cmd, ExportKind, FilterKey, ReviewDo, ReviewText, ScopeDo};
 pub use crate::fetch::{FetchRow, FetchRun};
+pub use crate::folds::Fold;
 pub use crate::guide::Guide;
 pub use crate::importing::{ImportRow, ImportRun, Imported, ZoteroRun};
 pub(crate) use crate::listening::{podcast_files, podcast_list};
@@ -310,6 +311,9 @@ pub struct Library {
     pub unfolded: HashSet<String>,
     /// The papers that have something to unfold: an attachment, or more files than one.
     pub folding: HashSet<String>,
+    /// The folds of 信息 the person turned, by paper and section: open (true) or folded, where the habit
+    /// (`Settings::fold_long`) has it the other way (`folds.rs`). For as long as the library is open.
+    pub info_folds: HashMap<(String, Fold), bool>,
     /// What the sidebar counts beside its views and tags, under the search and filters set (`filter::counts`).
     pub counts: filter::Counts,
     pub search: Entity<TextInput>,
@@ -1146,6 +1150,8 @@ impl Workspace {
                 if *event == InputEvent::Changed {
                     let text = input.read(cx).text().to_string();
                     if let Some(id) = this.lib.as_ref().and_then(|l| l.selected.clone()) {
+                        // Notes written in stay open for the paper: what was just typed does not fold away when the field lets go.
+                        if let Some(lib) = this.lib.as_mut() { lib.keep_open(&id, Fold::Notes) }
                         this.edit_paper(&id, cx, |p| p.notes = text);
                     }
                 }
@@ -1245,6 +1251,7 @@ impl Workspace {
             rows: vec![],
             unfolded: HashSet::new(),
             folding: HashSet::new(),
+            info_folds: HashMap::new(),
             counts: filter::Counts::default(),
             search,
             tag_find,
