@@ -302,7 +302,7 @@ impl Server {
                 store.log_records()?;
                 self.keep_files(&store)?;
                 let mut stmt = store.db.prepare(&format!("SELECT l.n, {} FROM serve_log l JOIN changes c ON c.device = l.device AND c.seq = l.seq WHERE l.n > ?1 ORDER BY l.n LIMIT ?2", changes::CHANGE_COLUMNS.split(", ").map(|c| format!("c.{c}")).collect::<Vec<_>>().join(", ")))?;
-                let rows: Vec<(i64, Change)> = stmt.query_map(params![after, PAGE], |r| Ok((r.get(0)?, Change { device: r.get(1)?, seq: r.get(2)?, member: r.get(3)?, agent: r.get(4)?, at: r.get(5)?, format: r.get(6)?, entity: r.get(7)?, entity_id: r.get(8)?, op: r.get(9)?, field: r.get(10)?, parent: r.get(11)?, manuscript: r.get(12)?, place: r.get(13)?, before: r.get(14)?, after: r.get(15)?, clock: r.get(16)? })))?.collect::<rusqlite::Result<_>>()?;
+                let rows: Vec<(i64, Change)> = stmt.query_map(params![after, PAGE], |r| Ok((r.get(0)?, Change { device: r.get(1)?, seq: r.get(2)?, member: r.get(3)?, agent: r.get(4)?, at: r.get(5)?, format: r.get(6)?, entity: r.get(7)?, entity_id: r.get(8)?, op: r.get(9)?, field: r.get(10)?, parent: r.get(11)?, manuscript: r.get(12)?, place: r.get(13)?, before: r.get(14)?, after: r.get(15)?, clock: r.get(16)?, keys: changes::keys_read(&r.get::<_, String>(17)?) })))?.collect::<rusqlite::Result<_>>()?;
                 let next = rows.last().map_or(after, |(n, _)| *n);
                 let more: bool = store.db.query_row("SELECT EXISTS(SELECT 1 FROM serve_log WHERE n > ?1)", [next], |r| r.get(0))?;
                 Ok(Response::json(200, json!({ "records": rows.into_iter().map(|(_, c)| c).collect::<Vec<_>>(), "next": next, "more": more, "members": store.members()? })))
@@ -737,7 +737,7 @@ mod tests {
         to_ann.down.set(true);
         assert!(ann.sync_server(&to_ann, None).is_err());
         // What the round read was sealed before it was pushed: what she types on is a record of its own.
-        let record = |store: &Store, text: &str| -> (Change, bool) { store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((share::read_change(r)?, r.get::<_, i64>(16)? == 1))).unwrap() };
+        let record = |store: &Store, text: &str| -> (Change, bool) { store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((share::read_change(r)?, r.get::<_, i64>(17)? == 1))).unwrap() };
         let (read, sealed) = record(&ann, "Drought changes branching, and");
         assert!(sealed);
         ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and so does the angle of the roots.").unwrap();
@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(to_ben.files.get(), asked + 1);
         // A server newer than Ben has a record of a newer form in its order: refused, not kept, and taken again next time.
         let central = Store::open(&server.library).unwrap();
-        central.db.execute(&format!("INSERT INTO changes({}) VALUES ('D-newer', 1, 'U-new', '', ?1, ?2, 'term', 'x|en', 'add', '', '', '', '', NULL, '{{}}', 99999)", changes::CHANGE_COLUMNS), params![now_iso(), changes::FORMAT + 1]).unwrap();
+        central.db.execute(&format!("INSERT INTO changes({}) VALUES ('D-newer', 1, 'U-new', '', ?1, ?2, 'term', 'x|en', 'add', '', '', '', '', NULL, '{{}}', 99999, '')", changes::CHANGE_COLUMNS), params![now_iso(), changes::FORMAT + 1]).unwrap();
         let before: i64 = ben.db.query_row("SELECT pulled FROM serve_link", [], |r| r.get(0)).unwrap();
         let round = ben.sync_server(&to_ben, None).unwrap();
         assert!(round.synced.refused.is_some(), "{round:?}");

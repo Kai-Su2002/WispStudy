@@ -34,7 +34,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::RwLock;
 
@@ -244,6 +244,11 @@ pub struct Change {
     pub after: Option<String>,
     /// Where it stands among the records (`ORDER`): a logical clock, one more than the highest its writer held.
     pub clock: i64,
+    /// What each citation key its words cite named where it was written: the key as written → the paper, by that
+    /// copy's id (`citekeys`). A copy that reads it writes the keys as it cites those papers. None for a key that
+    /// named no paper there, or a record with no words a citation stands in.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Change {
@@ -613,10 +618,20 @@ pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
         before: r.get(13)?,
         after: r.get(14)?,
         clock: r.get(15)?,
+        keys: keys_read(&r.get::<_, String>(16)?),
     })
 }
 
-pub(crate) const CHANGE_COLUMNS: &str = "device, seq, member, agent, at, format, entity, entity_id, op, field, parent, manuscript, place, before, after, clock";
+pub(crate) const CHANGE_COLUMNS: &str = "device, seq, member, agent, at, format, entity, entity_id, op, field, parent, manuscript, place, before, after, clock, keys";
+
+/// A record's `keys` as its column holds them: JSON, or empty for none.
+pub(crate) fn keys_column(keys: &BTreeMap<String, String>) -> String {
+    if keys.is_empty() { String::new() } else { serde_json::to_string(keys).unwrap_or_default() }
+}
+
+pub(crate) fn keys_read(column: &str) -> BTreeMap<String, String> {
+    if column.is_empty() { BTreeMap::new() } else { serde_json::from_str(column).unwrap_or_default() }
+}
 
 /// The order of the records, wherever one is decided (whose a block is, the outline, the last writer of a field):
 /// by their logical clock, then by device, then by number; never by `at`. A change made after seeing another's
@@ -664,13 +679,16 @@ struct Pending {
 
 /// What of a paper is shared, as it now stands (`PAPER_FIELDS`); none when the paper is gone for good.
 pub(crate) fn paper_view(db: &Connection, id: &str) -> Result<Option<Value>> {
-    let row = db.query_row("SELECT title, abstract, authors_json, journal, year, publication_state, url, source, tags_json, notes, volume, issue, pages FROM papers WHERE id = ?1", [id], |r| {
+    let row = db.query_row("SELECT title, abstract, authors_json, journal, year, publication_state, url, source, tags_json, notes, volume, issue, pages, first_seen_at FROM papers WHERE id = ?1", [id], |r| {
         let text = |n: usize| -> rusqlite::Result<Value> { Ok(Value::String(r.get::<_, String>(n)?)) };
         Ok(json!({
             "title": text(0)?, "abstract": text(1)?, "authors": text(2)?, "journal": text(3)?,
             "year": r.get::<_, Option<i64>>(4)?.map(|year| Value::String(year.to_string())).unwrap_or(Value::Null),
             "publication_state": text(5)?, "url": text(6)?, "source": text(7)?, "tags": text(8)?, "notes": text(9)?,
             "volume": text(10)?, "issue": text(11)?, "pages": text(12)?,
+            // When it came into the library: not a field anyone changes, but what a copy that receives it orders its
+            // keys by (`cite::Index`), so the copies give it the same key more often.
+            "added_at": text(13)?,
         }))
     }).optional()?;
     let Some(mut view) = row else { return Ok(None) };
@@ -891,7 +909,7 @@ fn write(tx: &Connection, actor: &Actor, change: &Change, proposal: &str) -> Res
         let last = tx.query_row(
             &format!("SELECT {CHANGE_COLUMNS}, sealed, aside, proposal FROM changes WHERE entity = ?1 AND entity_id = ?2 ORDER BY {ORDER_LAST} LIMIT 1"),
             params![change.entity, change.entity_id],
-            |r| Ok((read_change(r)?, r.get::<_, i64>(16)?, r.get::<_, i64>(17)?, r.get::<_, String>(18)?)),
+            |r| Ok((read_change(r)?, r.get::<_, i64>(17)?, r.get::<_, i64>(18)?, r.get::<_, String>(19)?)),
         ).optional()?;
         if let Some((last, sealed, aside, taking)) = last {
             let same = last.member == actor.member && last.device == actor.device && last.agent == actor.agent && sealed == 0 && aside == 0 && taking.is_empty() && last.field == change.field && (last.op == SET || last.op == ADD);
@@ -900,15 +918,16 @@ fn write(tx: &Connection, actor: &Actor, change: &Change, proposal: &str) -> Res
                 // clock is where the block stands among its neighbours on every copy (`share::arrange`), and a word
                 // typed in the paragraph later does not move the paragraph.
                 let clock = if last.op == ADD { last.clock } else { next_clock(tx)? };
-                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, clock])?;
+                let keys = crate::citekeys::folded(&last, change);
+                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5, keys = ?6 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, clock, keys_column(&keys)])?;
                 return Ok(());
             }
         }
     }
     let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&actor.device], |r| r.get(0))?;
     tx.execute(
-        &format!("INSERT INTO changes({CHANGE_COLUMNS}, proposal) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"),
-        params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(tx)?, proposal],
+        &format!("INSERT INTO changes({CHANGE_COLUMNS}, proposal) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"),
+        params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(tx)?, keys_column(&change.keys), proposal],
     )?;
     Ok(())
 }
@@ -1005,11 +1024,18 @@ impl Store {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let agent: String = tx.query_row("SELECT agent FROM temp.wisp_acting", [], |r| r.get(0))?;
         let actor = Actor { member: self.me.member.clone(), device: self.me.device.clone(), agent, at: now_iso() };
+        // Its words are this copy's: what their keys name here goes with them, as with any record written here.
+        let keys = {
+            let mut here = crate::citekeys::Here::new(&tx);
+            let keys = crate::citekeys::meant(&mut here, change)?;
+            if !keys.is_empty() && crate::citekeys::shared(&tx)? { crate::citekeys::hold_meant(&mut here, &keys)? }
+            keys
+        };
         // Never folded into what was there: it answers another's change.
         let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&actor.device], |r| r.get(0))?;
         tx.execute(
-            &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
-            params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(&tx)?],
+            &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"),
+            params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(&tx)?, keys_column(&keys)],
         )?;
         tx.commit()?;
         Ok(())
@@ -1035,6 +1061,8 @@ impl Store {
         let mut settling = Settling { tx: &tx, root: self.root().to_path_buf(), touched: vec![], out: vec![], blocks: HashMap::new(), gone: BTreeSet::new(), dirty: BTreeSet::new() };
         let mut last = 0;
         let mut outline_actor: HashMap<String, Actor> = HashMap::new();
+        // Papers a text cites that wait unrecorded in this person's inbox: recorded all the same, the inbox left as it is.
+        let mut cited: BTreeSet<String> = BTreeSet::new();
         for (id, actor, entity, entity_id, op, old, new) in &rows {
             last = *id;
             let old: Option<Value> = old.as_deref().and_then(|text| serde_json::from_str(text).ok());
@@ -1082,6 +1110,8 @@ impl Store {
                 PAPER => {
                     settling.touched.retain(|(id, _)| id != entity_id);
                     settling.touched.push((entity_id.clone(), actor.clone()));
+                    // Queued by a library being shared (`Store::record_everything`): a record written before cites it.
+                    if op == "cited" { cited.insert(entity_id.clone()); }
                 }
                 FILE | FIGURE => {
                     let fields: &[&str] = if entity == FILE { &FILE_FIELDS } else { &FIGURE_FIELDS };
@@ -1117,6 +1147,20 @@ impl Store {
                 _ => {}
             }
         }
+        // What the keys each record's words cite name here (`citekeys::meant`). A shared copy holds them so they go
+        // on naming it, and sends a cited paper that waits unrecorded in this person's inbox with the words.
+        {
+            let shared = crate::citekeys::shared(&tx)?;
+            let mut here = crate::citekeys::Here::new(&tx);
+            for pending in &mut settling.out {
+                pending.change.keys = crate::citekeys::meant(&mut here, &pending.change)?;
+                if pending.change.keys.is_empty() || !shared { continue }
+                crate::citekeys::hold_meant(&mut here, &pending.change.keys)?;
+                for paper in crate::citekeys::waiting_cited(&tx, &pending.change.keys)? {
+                    if cited.insert(paper.clone()) && !settling.touched.iter().any(|(id, _)| *id == paper) { settling.touched.push((paper, pending.actor.clone())) }
+                }
+            }
+        }
         // Each paper touched: what of it is shared, against what was last recorded. Its records go first: a file
         // or a figure of a paper added in the same writes names it.
         let rest = std::mem::take(&mut settling.out);
@@ -1125,7 +1169,8 @@ impl Store {
             let stored: Option<Value> = tx.query_row("SELECT view FROM paper_views WHERE paper_id = ?1", [&paper], |r| r.get::<_, String>(0)).optional()?.and_then(|text| serde_json::from_str(&text).ok());
             // A paper never recorded that waits in this person's inbox (a search brought it, nobody has decided it)
             // is not the others' yet: it is recorded when it leaves the inbox, a decision or `let_in` touching it.
-            if stored.is_none() && tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM papers WHERE id = ?1 AND {})", crate::store::INBOX), [&paper], |r| r.get::<_, bool>(0))? { continue }
+            // One a text cites goes with the text (`cited`), and stays in the inbox.
+            if stored.is_none() && !cited.contains(&paper) && tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM papers WHERE id = ?1 AND {})", crate::store::INBOX), [&paper], |r| r.get::<_, bool>(0))? { continue }
             let base = Change { entity: PAPER.into(), entity_id: paper.clone(), ..Default::default() };
             match (&stored, &now) {
                 (None, Some(now)) => settling.push(&actor, Change { op: ADD.into(), after: Some(now.to_string()), ..base }),
@@ -1145,6 +1190,8 @@ impl Store {
         }
         settling.out.extend(rest);
         settling.moves();
+        // A move says where a block went, not its words.
+        for pending in &mut settling.out { if pending.change.op == MOVE { pending.change.keys.clear() } }
         let mut outlines = vec![];
         for manuscript in settling.dirty.iter().filter(|m| !m.is_empty()) {
             let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM manuscripts WHERE id = ?1)", [manuscript], |r| r.get(0))?;
@@ -1455,6 +1502,37 @@ mod tests {
         store.db.execute("UPDATE changes SET at = '2000-01-01T00:00:00.000Z' WHERE field = 'outline' AND clock = (SELECT MAX(clock) FROM changes WHERE field = 'outline')", []).unwrap();
         let outline = recorded_outline(&store.db, &manuscript.id).unwrap().unwrap();
         assert!(outline.contains(&store.manuscript(&manuscript.id).unwrap().unwrap().sections.last().unwrap().id));
+    }
+
+    #[test]
+    fn a_record_says_what_the_keys_its_words_cite_name_and_a_fold_keeps_both_sides() {
+        let ann = person("U-ann", "Ann", "D-1");
+        let (_dir, mut store) = store(&ann);
+        let zhang = |title: &str, doi: &str| crate::model::Paper { title: title.into(), doi: doi.into(), authors: "Zhang, Wei".into(), year: Some(2021), ..Default::default() };
+        let roots = store.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
+        let leaves = store.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        store.db.execute("UPDATE papers SET first_seen_at = CASE id WHEN ?1 THEN '2020-01-01T00:00:00.000Z' ELSE '2020-01-02T00:00:00.000Z' END", [&roots.id]).unwrap();
+        let manuscript = store.create_manuscript("Draft", "en").unwrap();
+        let section = manuscript.sections[0].id.clone();
+        store.save_section_body(&section, "Roots [@Zhang2021].\n\nNot a key: @Here, [@Nobody1999].").unwrap();
+        let last = |store: &Store| -> Change { store.manuscript_changes(&manuscript.id).unwrap().into_iter().rfind(|c| c.entity == BLOCK).unwrap() };
+        let blocks: Vec<Change> = store.manuscript_changes(&manuscript.id).unwrap().into_iter().filter(|c| c.entity == BLOCK).collect();
+        assert_eq!(blocks[0].keys, BTreeMap::from([("Zhang2021".to_string(), roots.id.clone())]));
+        assert!(blocks[1].keys.is_empty(), "a key that names no paper is not said");
+        // Sent, then changed twice in a run: one record, which says what its words before and after cite.
+        store.db.execute("UPDATE changes SET sealed = 1", []).unwrap();
+        store.save_section_body(&section, "Roots and more [@Zhang2021].\n\nNot a key: @Here, [@Nobody1999].").unwrap();
+        store.settle_changes().unwrap();
+        store.save_section_body(&section, "Leaves [@Zhang2021b].\n\nNot a key: @Here, [@Nobody1999].").unwrap();
+        let folded = last(&store);
+        assert_eq!((folded.before.as_deref(), folded.after.as_deref()), (Some("Roots [@Zhang2021].\n\n"), Some("Leaves [@Zhang2021b].\n\n")));
+        assert_eq!(folded.keys, BTreeMap::from([("Zhang2021".to_string(), roots.id.clone()), ("Zhang2021b".to_string(), leaves.id.clone())]));
+        // A key no longer in its words is no longer said.
+        store.save_section_body(&section, "Leaves alone.\n\nNot a key: @Here, [@Nobody1999].").unwrap();
+        assert_eq!(last(&store).keys, BTreeMap::from([("Zhang2021".to_string(), roots.id.clone())]));
+        // Not shared: nothing kept or held for it.
+        let rows: i64 = store.db.query_row("SELECT (SELECT COUNT(*) FROM cite_keys) + (SELECT COUNT(*) FROM cite_held)", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
     }
 
     #[test]

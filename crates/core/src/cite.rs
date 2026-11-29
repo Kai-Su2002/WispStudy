@@ -441,6 +441,11 @@ pub fn find(text: &str, index: &Index) -> Vec<Cited> {
 
 /// `[… @key …; @key …]`: Pandoc's bracketed citations.
 fn keyed(text: &str, index: &Index) -> Vec<Cited> {
+    bracketed(text).into_iter().map(|(group, range)| Cited { written: text[range.clone()].to_string(), found: index.resolve(&text[range.start + 1..range.end]), range, group, old: false }).collect()
+}
+
+/// Each key of a text's bracketed citations: the brackets it stands in, and where it is written with its `@`.
+fn bracketed(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
     let mut out = vec![];
     let mut from = 0;
     while let Some(open) = text[from..].find('[').map(|at| from + at) {
@@ -449,14 +454,16 @@ fn keyed(text: &str, index: &Index) -> Vec<Cited> {
             from = close;
             continue;
         }
-        let group = open..close + 1;
-        for (at, key) in key_starts(&text[open + 1..close]) {
-            let range = open + 1 + at..open + 2 + at + key.len();
-            out.push(Cited { written: text[range.clone()].to_string(), range, group: group.clone(), old: false, found: index.resolve(key) });
-        }
+        for (at, key) in key_starts(&text[open + 1..close]) { out.push((open..close + 1, open + 1 + at..open + 2 + at + key.len())) }
         from = close + 1;
     }
     out
+}
+
+/// Where the keys a text cites stand, without their `@`, whatever paper each names: what `citekeys` keeps and
+/// rewrites.
+pub fn keys_in(text: &str) -> Vec<Range<usize>> {
+    bracketed(text).into_iter().map(|(_, at)| at.start + 1..at.end).collect()
 }
 
 /// Where the keys stand in what a pair of brackets holds, each `@` with the
@@ -1450,6 +1457,13 @@ mod tests {
         // A sentence's full stop after a key is not part of it.
         assert_eq!(key_at("Zhang2024."), "Zhang2024");
         assert_eq!(key_at("a:b-c_d]"), "a:b-c_d");
+    }
+
+    #[test]
+    fn the_keys_a_text_cites_whatever_they_name() {
+        let text = "As shown [@Zhang2024, p. 5; @Li2019b] and (Smith, 2019), not @Here, [see @open\nnor a mail [x@y.z].";
+        let keys: Vec<&str> = keys_in(text).into_iter().map(|range| &text[range]).collect();
+        assert_eq!(keys, ["Zhang2024", "Li2019b"]);
     }
 
     #[test]

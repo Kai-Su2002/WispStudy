@@ -559,6 +559,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     // A record that counts for nobody here (another's change waiting, dismissed or taken back), and the proposal whose taking wrote one.
     ("changes", "aside", "INTEGER NOT NULL DEFAULT 0"),
     ("changes", "proposal", "TEXT NOT NULL DEFAULT ''"),
+    // What the citation keys a record's words cite named where it was written (`Change::keys`, JSON; empty for none).
+    ("changes", "keys", "TEXT NOT NULL DEFAULT ''"),
     ("change_credits", "proposal", "TEXT NOT NULL DEFAULT ''"),
     // How deep in the outline a section stands: 1 a section, 2 a subsection of the one before it, 3 a subsection of a subsection (`Section::level`).
     ("manuscript_sections", "level", "INTEGER NOT NULL DEFAULT 1"),
@@ -684,6 +686,7 @@ impl Store {
         db.execute_batch(crate::changes::SCHEMA)?;
         db.execute_batch(crate::share::SCHEMA)?;
         db.execute_batch(crate::serve::SCHEMA)?;
+        db.execute_batch(crate::citekeys::SCHEMA)?;
         add_columns(&db)?;
         crate::manuscript::migrate_drafts(&mut db)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -1817,16 +1820,16 @@ impl Store {
 
     // ---- citation keys
 
-    /// The keys papers have been cited by: key → paper id (`cite::Index`).
+    /// The keys papers have been cited by: key → paper id (`cite::Index`). With them the keys a shared library's
+    /// records hold to their papers (`citekeys`), each paper as this copy has it.
     pub fn cite_keys(&self) -> Result<BTreeMap<String, String>> {
-        let mut stmt = self.db.prepare("SELECT key, paper_id FROM cite_keys")?;
-        Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<BTreeMap<_, _>>>()?)
+        crate::citekeys::kept(&self.db)
     }
 
-    /// Keep the key a paper was cited by, so it stays the paper's; a key already kept is left as it is.
+    /// Keep the key a paper was cited by, so it stays the paper's; a key already kept or held is left as it is. A key
+    /// of its own for a paper holds the paper's key as it stood too, so no other paper's key moves (`citekeys::keep`).
     pub fn keep_cite_key(&mut self, paper_id: &str, key: &str) -> Result<()> {
-        self.db.execute("INSERT OR IGNORE INTO cite_keys(key, paper_id, made_at) VALUES (?1, ?2, ?3)", params![key, paper_id, now_iso()])?;
-        Ok(())
+        crate::citekeys::keep(&self.db, paper_id, key)
     }
 
     /// The full-text files that gave no text, with why: (file, paper, reason).
