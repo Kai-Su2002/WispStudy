@@ -223,7 +223,7 @@ impl Store {
         let state = ManuscriptState { id: manuscript.id.clone(), title: manuscript.title.clone(), language: manuscript.language.clone(), cite_style: manuscript.cite_style.clone(), requirement: manuscript.requirement.clone(), created_at: manuscript.created_at.clone(), sections };
         let comments: Vec<CommentState> = self.comments(manuscript_id)?.into_iter().filter(|c| c.origin != comment::MEMBER).map(|c| CommentState { id: c.id, section_id: c.section_id, quote: c.quote, body: c.body, author: c.author, origin: c.origin, suggestion: c.suggestion, replaced: c.replaced, state: c.state, created_at: c.created_at }).collect();
         // The papers it cites, by the keys it cites them with.
-        let (open, trash, kept) = (self.list_papers()?, self.list_trash()?, self.cite_keys()?);
+        let (open, trash, kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
         let index = crate::cite::Index::new(&open, trash.iter().map(|entry| &entry.paper), &kept);
         let mut papers: Vec<CitedPaper> = vec![];
         let mut files: Vec<(String, std::path::PathBuf)> = vec![];
@@ -353,7 +353,7 @@ impl Store {
         let mut renamed: HashMap<String, String> = HashMap::new();
         for cited in &package.papers {
             let Some(paper) = here.get(&cited.paper.id) else { continue };
-            let (ours, our_trash, our_kept) = (self.list_papers()?, self.list_trash()?, self.cite_keys()?);
+            let (ours, our_trash, our_kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
             let our_index = crate::cite::Index::new(&ours, our_trash.iter().map(|entry| &entry.paper), &our_kept);
             let now = match our_index.holder(&cited.key) {
                 Some(holder) if holder != paper => our_index.key(paper).map(str::to_string).unwrap_or_else(|| (2..).map(|n| format!("{}{n}", cited.key)).find(|key| our_index.holder(key).is_none()).unwrap_or_default()),

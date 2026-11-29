@@ -238,7 +238,7 @@ impl Workspace {
         let top = ui::column_head()
             .gap(px(12.))
             .child(div().flex_none().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("筛选")))
-            .child(ui::hint("titles-hint", t("只看题目，一次过很多篇：勾选几篇一起纳入或标为不相关，也可以用按键一篇篇判断。判断过的文献离开这张表；检索带来的文献判断之后才进入文献列表。每一步都记在筛选记录里，按 Z 撤销。")))
+            .child(ui::hint("titles-hint", t("只看题目，一次过很多篇：勾选几篇一起纳入或标为不相关，也可以用按键一篇篇判断。判断过的文献离开这张表；检索或共享带来的文献判断之后才进入文献列表。每一步都记在筛选记录里，按 Z 撤销。")))
             .child(self.render_screen_modes(cx));
 
         // Where the rows come from, and the words they are narrowed to.
@@ -278,7 +278,7 @@ impl Workspace {
             let (title, hint) = match (words.trim().is_empty(), titles.batch.is_some()) {
                 (false, _) => (t("没有题目里有这些词的文献"), t("换几个词，或清空上面的输入框。")),
                 (true, true) => (t("这次检索带来的都判断过了"), t("判断过的文献已经离开这张表；判为不相关以外的，都在文献列表里。")),
-                (true, false) => (t("没有待判断的文献"), t("检索带来的新文献会先出现在这里，判断之后才进入文献列表。")),
+                (true, false) => (t("没有待判断的文献"), t("检索或共享带来的新文献会先出现在这里，判断之后才进入文献列表。")),
             };
             let all = titles.batch.is_some().then(|| ui::secondary_button("titles-empty-all", t("看全部待判断的文献")).on_click(self.on(Cmd::Titles(Do::AllRuns), cx)));
             return div().flex().flex_col().size_full().child(top).child(tools).child(div().flex().flex_col().flex_1().items_center().justify_center().gap(px(4.)).border_t_1().border_color(Theme::line()).child(ui::empty_state("check", title, hint).flex_none()).children(all)).into_any_element();

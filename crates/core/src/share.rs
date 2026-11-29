@@ -18,6 +18,9 @@
 //! both sides changed keeps both: this side's in the text, the other's as a proposal (`roundtrip::BOTH`).
 //! Shared: papers' records, tags and notes, their files, figures, the glossary, manuscripts and comments. Each
 //! person's own: screening, reading state and star, reading places, PDF marks, conversations, settings.
+//! A paper another member brings in after this library joined waits in its inbox (`store::INBOX`), as one a search
+//! brought in here does: screening is each person's own, so the list is too. What arrives in the round that joins
+//! the library (it holds nobody else's records yet) is the library as it was, and goes straight in.
 
 use crate::changes::{self, ADD, BLOCK, COMMENT, Change, FIGURE, FILE, MANUSCRIPT, MOVE, Member, PAPER, REMOVE, SECTION, SET, TERM};
 use crate::comment::{self, Comment};
@@ -441,6 +444,8 @@ impl Store {
         let mut from: BTreeSet<String> = BTreeSet::new();
         let (mut refused, mut proposals, mut received) = (None, 0, 0);
         let root = self.root().to_path_buf();
+        // The round that joins the library: what comes is the library as it was, not something new to decide on.
+        let joining = !self.db.query_row("SELECT EXISTS(SELECT 1 FROM changes WHERE device != ?1)", [&me.device], |r| r.get::<_, bool>(0))?;
         self.quietly(|store| {
             loop {
                 let mut moved = false;
@@ -455,7 +460,7 @@ impl Store {
                         let seen = known.entry(device.clone()).or_default();
                         if ordered.contains(device) && (1..seq).any(|n| !seen.contains(&n)) { break }
                         let tx = store.db.transaction()?;
-                        let applied = apply(&tx, &root, files, change, names)?;
+                        let applied = apply(&tx, &root, files, change, names, joining)?;
                         if matches!(applied, Applied::Waits) { drop(tx); break }
                         tx.execute(&format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)", changes::CHANGE_COLUMNS), params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock])?;
                         tx.commit()?;
@@ -479,8 +484,8 @@ pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
     changes::read_change(r)
 }
 
-/// Put one record of another's into this library.
-fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change, names: &HashMap<String, String>) -> Result<Applied> {
+/// Put one record of another's into this library. A paper new to it waits in its inbox, unless the library is `joining`.
+fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change, names: &HashMap<String, String>, joining: bool) -> Result<Applied> {
     let after: Value = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
     let before: Value = change.before.as_deref().and_then(|b| serde_json::from_str(b).ok()).unwrap_or(Value::Null);
     let exists = |table: &str, id: &str| -> Result<bool> { Ok(tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?1)"), [id], |r| r.get(0))?) };
@@ -621,6 +626,7 @@ fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change
                 Some(held) => put_alias(tx, PAPER, &change.entity_id, &held)?,
                 None => {
                     crate::store::write_paper(tx, &paper)?;
+                    if !joining { tx.execute("INSERT OR IGNORE INTO inbox_papers(paper_id, batch_id, added_at) VALUES (?1, '', ?2)", params![paper.id, now])?; }
                     if text(&after, "trashed") == "1" { set_paper_field(tx, &paper.id, "trashed", Some("1"))? }
                     refresh_view(tx, &paper.id)?;
                 }
@@ -771,6 +777,31 @@ mod tests {
         assert_eq!(joined.id, info.id);
         assert!(synced.received > 0 && synced.waiting == 0, "{synced:?}");
         (ann, ben, place, paper.id, intro)
+    }
+
+    #[test]
+    fn a_paper_another_brings_in_later_waits_in_the_inbox() {
+        let (mut ann, mut ben, _, paper, intro) = shared();
+        // What the library held when Ben joined is his list.
+        assert!(!ben.in_inbox(&paper).unwrap() && ben.list_papers().unwrap().iter().any(|p| p.id == paper));
+        // Later Ann adds a paper and cites it.
+        let later = ann.add_paper(Paper { title: "Roots under drought".into(), doi: "10.1000/drought".into(), authors: "Li, Na".into(), year: Some(2022), ..Default::default() }).unwrap();
+        ann.save_section_body(&intro, "Roots sense water [@Li2022].\n\nDrought changes branching.\n\nThe question is open.").unwrap();
+        ann.sync_share().unwrap();
+        ben.sync_share().unwrap();
+        // Hers on her side; on his it waits in 筛选, out of his list, as one his own search brought would.
+        assert!(!ann.in_inbox(&later.id).unwrap());
+        assert!(ben.in_inbox(&later.id).unwrap() && !ben.list_papers().unwrap().iter().any(|p| p.id == later.id));
+        // The citation still names it there.
+        let papers = ben.papers_with_inbox().unwrap();
+        let index = crate::cite::Index::new(&papers, [], &ben.cite_keys().unwrap());
+        let cited: Vec<String> = crate::cite::find(&body(&ben, &intro), &index).into_iter().filter_map(|one| one.found.paper().map(str::to_string)).collect();
+        assert_eq!(cited, vec![later.id.clone()]);
+        // His decision takes it into his list.
+        let mut record = ben.get_paper(&later.id).unwrap();
+        record.decide("included", "");
+        ben.save_paper(&mut record).unwrap();
+        assert!(!ben.in_inbox(&later.id).unwrap() && ben.list_papers().unwrap().iter().any(|p| p.id == later.id));
     }
 
     #[test]

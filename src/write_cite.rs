@@ -340,7 +340,7 @@ impl Workspace {
             writing.side_open = true;
             return cx.notify();
         }
-        let index = wisp_core::cite::Index::new(&lib.papers, lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept);
+        let index = wisp_core::cite::Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept);
         let keys: BTreeMap<String, String> = lib.papers.iter().filter_map(|paper| Some((paper.id.clone(), index.key(&paper.id)?.to_string()))).collect();
         let papers_in = citefind::library_language(&lib.papers);
         let (section, library, info, text) = (card.section.clone(), lib.info.id.clone(), lib.info.clone(), card.original.clone());

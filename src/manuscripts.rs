@@ -184,7 +184,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let known = match lib.store.cite_keys() { Ok(keys) => keys, Err(err) => return self.fail(tf!("无法读取引用记录：{err:#}", "Cannot read citation records: {err:#}"), cx) };
         let part = {
-            let index = wisp_core::cite::Index::new(&lib.papers, lib.trash.iter().map(|entry| &entry.paper), &known);
+            let index = wisp_core::cite::Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &known);
             wisp_core::cite::convert_ai_citations(&text, lib.library_chat.sources(), &index)
         };
         let body = match lib.store.append_to_section(&section_id, &part.text, &part.keys) {
@@ -223,7 +223,7 @@ impl Workspace {
         // Conversion does not verify a claim or page.
         let known = match lib.store.cite_keys() { Ok(keys) => keys, Err(err) => return self.fail(tf!("无法读取引用记录：{err:#}", "Cannot read citation records: {err:#}"), cx) };
         let converted = {
-            let index = wisp_core::cite::Index::new(&lib.papers, lib.trash.iter().map(|entry| &entry.paper), &known);
+            let index = wisp_core::cite::Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &known);
             sections.iter().map(|(name, body)| (name.clone(), wisp_core::cite::convert_ai_citations(body, &sources, &index))).collect::<Vec<_>>()
         };
         let keys: Vec<(String, String)> = converted.iter().flat_map(|(_, part)| part.keys.clone()).collect();

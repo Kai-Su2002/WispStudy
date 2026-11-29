@@ -380,7 +380,7 @@ impl Store {
             let mut renamed: HashMap<String, String> = HashMap::new();
             for (key, paper) in &cited {
                 let Some(here) = ids.get(paper) else { continue };
-                let (ours, our_trash, our_kept) = (self.list_papers()?, self.list_trash()?, self.cite_keys()?);
+                let (ours, our_trash, our_kept) = (self.papers_with_inbox()?, self.list_trash()?, self.cite_keys()?);
                 let our_index = crate::cite::Index::new(&ours, our_trash.iter().map(|entry| &entry.paper), &our_kept);
                 let now = match our_index.holder(key) {
                     Some(holder) if holder != here => our_index.key(here).unwrap_or(key).to_string(),
