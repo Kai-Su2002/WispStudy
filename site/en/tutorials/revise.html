@@ -38,11 +38,11 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 16 · Write</p>
     <h1>Revise with co-authors: Word comments and tracked changes</h1>
-    <p class="lead">Your co-author has sent the first draft back with a column of Word comments in the margin. This tutorial imports the .docx into the Writing page, works through the comments one by one, and lets the assistant review it once more; you decide which changes to apply. Finally you export a Word file with tracked changes, your co-author accepts or rejects them one by one in Word, and the layout stays as it was.</p>
+    <p class="lead">Your advisor has sent the first draft back with a column of Word comments in the margin, and places in the text he changed with Track Changes on. This tutorial imports the .docx into the Writing page: your advisor's tracked changes are accepted or rejected one by one in track changes, the comments are worked through, and the assistant reviews it once more; you decide which changes to apply. Finally you export a Word file with tracked changes, your advisor accepts or rejects them one by one in Word, and the layout stays as it was.</p>
     <dl class="facts">
-      <div><dt>Scenario</dt><dd>The introduction and methods of a paper on single-nucleus RNA sequencing of the Arabidopsis root under osmotic stress, with 5 comments from a co-author, M. Reviewer.</dd></div>
+      <div><dt>Scenario</dt><dd>The introduction and methods of a paper on a single-nucleus atlas of the Arabidopsis root tip under osmotic stress, with 5 comments and four tracked changes from your advisor, Zhang Ming.</dd></div>
       <div><dt>Needs</dt><dd>A .docx manuscript; a model provider (for the review and the rewriting).</dd></div>
-      <div><dt>Time</dt><dd>About 15 minutes, of which less than 2 minutes waiting for the model.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes, of which less than a minute waiting for the model.</dd></div>
     </dl>
   </header>
 
@@ -50,152 +50,179 @@
     <nav class="toc" aria-label="Sections of this tutorial">
       <h2>Contents</h2>
       <ol>
-        <li><a href="#s1">Import the Word manuscript your co-author returned</a></li>
-        <li><a href="#s2">Go through the co-author's comments</a></li>
-        <li><a href="#s3">Let the assistant review this section</a></li>
-        <li><a href="#s4">Apply, undo or dismiss</a></li>
-        <li><a href="#s5">Revise one spot as you tell it</a></li>
-        <li><a href="#s6">Export Word with tracked changes</a></li>
+        <li><a href="#s1">Import the Word manuscript your advisor returned</a></li>
+        <li><a href="#s2">Your advisor's tracked changes: accept or reject each</a></li>
+        <li><a href="#s3">Go through your advisor's comments</a></li>
+        <li><a href="#s4">Let the assistant review this section</a></li>
+        <li><a href="#s5">Apply, undo or dismiss</a></li>
+        <li><a href="#s6">Revise one spot as you tell it</a></li>
+        <li><a href="#s7">Export Word with tracked changes</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
 
     <article class="prose">
       <section id="s1">
-        <h2><i>1</i>Import the Word manuscript your co-author returned</h2>
-        <p>The manuscript is <code>root-snRNA-draft.docx</code>: a title, two top-level headings, “Introduction” and “Methods”, three second-level headings under Methods, and one sample table. Your co-author left 5 comments in Word.</p>
+        <h2><i>1</i>Import the Word manuscript your advisor returned</h2>
+        <p>The manuscript is <code>root-atlas-draft_ZM.docx</code>: a title, two top-level headings, “Introduction” and “Methods”, three second-level headings under Methods, and one sample table. Your advisor, Zhang Ming, left 5 comments in Word, and with Track Changes on also changed four places directly: he added a few words to the introduction, changed sterilised to sterilized in the methods, deleted a sentence, and inserted the version number after Cell Ranger. He accepted none of these four.</p>
         <p>Open the library, go to “Writing”, click “Manuscript” at the bottom of the outline on the left, and choose “Import a Word / Markdown file…”. You can also drag the .docx into the window, or onto the paper list; after the import you land on the Writing page.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/revise-01-import.jpg" width="1372" height="870" loading="lazy" alt="The Writing page. The outline on the left has two sections, Introduction with 4 open comments and Methods with 1. The introduction text is in the middle with the commented passages shaded, and the “Comments” tab on the right lists four comments by M. Reviewer, each marked “From the Word file”. A notice at the top reads: Imported “root-snRNA-draft.docx”: 2 sections, 5 comments. 1 tables and 0 pictures stay in the Word file and return on export.">
-          <figcaption><b>Figure 1.</b> The notice after the import says what was read in and what stays in the Word file. Commented text is shaded, and the number in the outline is the count of comments still open in each section.</figcaption>
+          <img src="../../img/en/t/revise-01-import.jpg" width="1372" height="870" loading="lazy" alt="The Writing page: the notice at the top says 5 sections and 5 comments were imported and that the file's revisions not accepted yet stay open, the manuscript opening in track changes; the outline on the left has Introduction and Methods, with subsections 2.1, 2.2 and 2.3 under Methods, each reading “1 change”; in the middle the introduction, “of whole roots” on a light green tint and three commented passages shaded yellow; on the right the Comments tab lists Zhang Ming's three comments; under the manuscript the line “1 change” with “Accept all” and “Reject all”.">
+          <figcaption><b>Figure 1.</b> The notice after the import says what was read in and what stays in the Word file. Commented text is shaded yellow and your advisor's added words light green; the number in the outline is the count of comments still open in each section.</figcaption>
         </figure>
 
         <p>The notice this time reads:</p>
-        <blockquote><cite>Notice</cite><p>Imported “root-snRNA-draft.docx”: 2 sections, 5 comments. 1 tables and 0 pictures stay in the Word file and return on export</p></blockquote>
+        <blockquote><cite>Notice</cite><p>Imported “root-atlas-draft_ZM.docx”: 5 sections, 5 comments. 1 tables and 0 pictures stay in the Word file and return on export. The file's revisions not accepted yet stay open: the manuscript opens in track changes, each to accept or reject</p></blockquote>
         <ul>
-          <li>Only the highest heading level starts a section. The three second-level headings stay in the body of “Methods”, one line each.</li>
+          <li>The highest heading level starts a section and the next one a subsection: the three second-level headings under “Methods” became the subsections 2.1, 2.2 and 2.3. The “5 sections” are the two sections and three subsections.</li>
           <li>Tables and pictures do not enter the text of the manuscript; the table caption line stays as an ordinary paragraph. On export the table returns to its place.</li>
-          <li>Tracked changes in a Word file are read as if they were accepted, so their text becomes body text.</li>
+          <li>The four tracked changes your advisor did not accept all stay open, and the manuscript opens in track changes; see the next section.</li>
           <li>Wisp Study keeps a copy of the Word file in <code>manuscripts/</code> in the library folder and uses it as the base on export. Moving or deleting the original does not matter.</li>
         </ul>
         <p>If the file does not use Word's heading styles (the headings are just bold paragraphs), the import first asks “Which paragraphs start a section?”. It lists the paragraphs that look like headings and says why: “Common section name”, “Bold”, and so on. Each ticked paragraph starts a section; the others stay in the body.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/revise-02-headings.jpg" width="1372" height="870" loading="lazy" alt="The “Which paragraphs start a section?” dialog with five candidate paragraphs. Introduction and Methods are marked “Common section name” and ticked; Plant material and treatment, Nuclei isolation and sequencing and Data analysis are marked “Bold” and not ticked. The buttons are “Don't import” and “Import at 2 headings”.">
-          <figcaption><b>Figure 2.</b> The same manuscript with the heading styles removed. The three bold subheadings are unticked, so the import makes 2 sections. When you export back to Word they are still the paragraphs they were in the file.</figcaption>
+          <img src="../../img/en/t/revise-02-headings.jpg" width="1372" height="870" loading="lazy" alt="The “Which paragraphs start a section?” dialog with five candidate paragraphs, all ticked: Introduction and Methods marked Common section name, three subheadings marked Bold; “Select all” and “Deselect all” above, and the buttons “Don't import” and “Import at 5 headings”.">
+          <figcaption><b>Figure 2.</b> The same manuscript with the heading styles removed: all five paragraphs are ticked. A paragraph you untick stays in the body, and when you export back to Word they are still the paragraphs they were in the file.</figcaption>
         </figure>
-        <aside class="note"><b>Tip</b>The old .doc format cannot be read; save it as .docx in Word first. After the import you can also put the cursor in a paragraph under the manuscript and choose “Make heading”, or “New section from here”.</aside>
+        <aside class="note"><b>Tip</b>The old .doc format cannot be read; save it as .docx in Word first. After the import you can also put the cursor in a paragraph and, from the section's menu in the outline (the arrow beside its name), make that paragraph a heading or start a new section there.</aside>
       </section>
 
       <section id="s2">
-        <h2><i>2</i>Go through the co-author's comments</h2>
-        <p>The “Comments” tab on the right lists this section's comments by position, each with the original text it refers to. Click the quote in a comment and the manuscript jumps to that text and selects it; click shaded text in the manuscript, or the small marker on the right, and the matching comment comes up.</p>
-        <p>In the Methods your co-author asks “Check this number against Table 1.” You compare it with the sample table: the four time points (11,874, 12,305, 12,418 and 11,715 nuclei) add up to exactly 48,312, so nothing needs changing, and you click “Mark resolved” on this comment. A comment that came from Word can only be marked resolved, not deleted; resolved ones are counted as “1 resolved” at the bottom of the list, and you can “Reopen” them.</p>
-        <p>You can leave comments yourself too: in the Methods, select “sequenced on an Illumina instrument”, click “Comment on the selection”, write what needs adding (here “Add the instrument model and the read depth.”), and click “Save” (or press Enter).</p>
+        <h2><i>2</i>Your advisor's tracked changes: accept or reject each</h2>
+        <p>The track changes icon (a page with a plus and a minus) left of “History” in the manuscript's bar is lit: this manuscript is in track changes. Words your advisor added sit on a light green tint, words he deleted stay where they stood, struck through, and the lines that changed have a thin line in the left margin. A section with changes says so in the outline (“1 change”), and the status line at the very bottom gives the count in this section and in the whole manuscript: right after the import, “Track changes · 1 here · 4 in the manuscript”.</p>
+        <p>The line under the manuscript says how many changes this section has. Click a change in the manuscript (new words or struck words), or step through them with ↑ ↓, and the line shows what changed, with “Accept” and “Reject” beside it. Accept keeps the text as it is now and stops marking it; Reject puts the original words back. “Accept all” and “Reject all” settle the whole section.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/revise-03-comment.jpg" width="1372" height="870" loading="lazy" alt="The Methods section on the Writing page. The top of the Comments tab on the right is the comment being written: it quotes the selected words “sequenced on an Illumina instrument”, the input box holds “Add the instrument model and the read depth.”, and below are “Cancel” and “Save”. At the bottom of the tab it shows “1 resolved”.">
-          <figcaption><b>Figure 3.</b> Writing a comment on the selected text. The “1 resolved” at the bottom is the comment whose number you just checked.</figcaption>
-        </figure>
-        <aside class="note warn"><b>Note</b>“Mark resolved” only counts inside Wisp Study. Your co-author's 5 comments stay in the exported Word file as they were, including the ones you marked resolved. Whether to “resolve” them in Word is up to your co-author.</aside>
-      </section>
-
-      <section id="s3">
-        <h2><i>3</i>Let the assistant review this section</h2>
-        <p>The result of “Review this section” is like a Word review: a list of comments, each pointing at a passage of the original, with “Suggested change” attached where the wording should change. The input box above lets you say what you want it to look at, or you can leave it empty. This time you wrote:</p>
-        <blockquote><cite>What should the assistant look at?</cite><p>Answer my co-author's comments first; then check whether the research gap is clearly stated</p></blockquote>
-        <p>Click into the body first to make sure no text is selected, then click “Review this section”. With text selected the button becomes “Review the selection” and reviews only that passage. The notice says “The assistant left 5 comments.” Four of them answer comments by M. Reviewer, and the fifth is about the sentence that states the aim.</p>
-
-        <figure class="shot">
-          <img src="../../img/en/t/revise-04-review.jpg" width="1372" height="870" loading="lazy" alt="The Introduction on the Writing page after the review. Above the comments, the notice “The assistant left 5 comments.” and “Apply all 3 changes”. The first card is a comment by the assistant on the sentence that begins “Osmotic stress alters the growth of the root”: a reply to M. Reviewer, then “Suggested change” with a rewritten sentence, and the buttons “Apply” and “Dismiss”. Below it are M. Reviewer's comments, among them “The research gap is too vague here. Say what exactly is unknown.”">
-          <figcaption><b>Figure 4.</b> M. Reviewer says the research gap is too vague, and the assistant's comment sits right next to it with a rewritten sentence. “Apply all 3 changes” at the top accepts every comment that carries a suggestion in one go.</figcaption>
-        </figure>
-
-        <p>The reply to the comment that asks for the two original single-nucleus papers gives no fix:</p>
-        <blockquote><cite>Assistant</cite><p>Reply to M. Reviewer: a citation is needed here. No bibliographic entry was given, so no citation marker is made up; add the paper in the manuscript's citation format.</p></blockquote>
-        <p>It does not invent citations. Where something needs checking, it says so in the comment.</p>
-        <aside class="note warn"><b>Note</b>For a review, the text of this section (or of the selected part), what you wrote as the request, and this section's open comments (with the authors' names) are sent to the model provider you configured in Settings.</aside>
-      </section>
-
-      <section id="s4">
-        <h2><i>4</i>Apply, undo or dismiss</h2>
-        <p>The assistant's comments never change the manuscript on their own. Only when you click “Apply” is that passage in the manuscript replaced. The comment then moves to the new text and reads “Changed. The original was” followed by the old sentence, with an “Undo change” button beside it.</p>
-
-        <figure class="shot">
-          <img src="../../img/en/t/revise-05-applied.jpg" width="1372" height="870" loading="lazy" alt="The Introduction after two changes were applied: the first sentence of the first paragraph now reads “Osmotic stress alters the growth of the root, yet which cell types respond first is still unknown, because bulk measurements average over them.”, and the first sentence of the third paragraph has been replaced too. In the first assistant comment on the right, “Changed. The original was” is followed by the old sentence, with the buttons “Undo change” and “Mark resolved”.">
-          <figcaption><b>Figure 5.</b> After you apply a change, the old sentence stays in the comment and you can undo it at any time.</figcaption>
+          <img src="../../img/en/t/revise-09-track.jpg" width="1372" height="870" loading="lazy" alt="Subsection 2.1: in the text sterilised is struck through in red, followed by sterilized on a light green tint, with a thin line in the left margin; under the manuscript the line “1/1 sterilised → sterilized” with a blue “Accept”, “Reject”, “Accept all” and “Reject all”; the status line “43 words · Saved · Track changes · 1 here · 3 in the manuscript”; on the right your advisor's comment about the sampling times.">
+          <figcaption><b>Figure 3.</b> Subsection 2.1 open on one of your advisor's changes: the struck words were deleted, the tinted ones added.</figcaption>
         </figure>
 
         <p>What you did this time:</p>
         <ul>
-          <li>The research-gap sentence: applied. Your co-author's comment “The research gap is too vague here” was then marked resolved.</li>
-          <li>The comment on “the response is restricted to the endodermis and the xylem pole pericycle”: applied. The sentence now reads “Previous studies detected the response mainly in the endodermis and the xylem pole pericycle; whether other cell types are affected is less clear.” The assistant's reason is that “restricted” claims that other cell types do not respond, which goes beyond what the sentence can support.</li>
-          <li>The comment suggesting that the sentence stating the aim be rewritten as “Here we describe the transcriptional changes in each cell type of the root at four time points after treatment.”: “Dismiss”, which removes that comment.</li>
-          <li>The comments that only remind you to add a citation and change no wording: left in place, to be marked resolved once you have added the papers.</li>
+          <li>“of whole roots” added in the introduction: accepted.</li>
+          <li>sterilised changed to sterilized in 2.1: accepted.</li>
+          <li>“The samples are summarised in Table 1.” deleted in 2.2: rejected. It is the only sentence in the text that points to Table 1, so without it readers would not know to look at the table; the sentence is back in its place.</li>
+          <li>“(version 7.1)” inserted in 2.3, the only change there: “Accept all”, and the notice “Accepted the 1 change in this section” offers “Undo”.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/en/t/revise-10-track-deleted.jpg" width="1372" height="870" loading="lazy" alt="Subsection 2.2: the last sentence, “The samples are summarised in Table 1.”, is struck through in red on a pale red tint; under the manuscript the line “1/1”, the same sentence struck through, and “Accept”, “Reject”, “Accept all” and “Reject all”.">
+          <figcaption><b>Figure 4.</b> A sentence your advisor deleted stays in its place, struck through; “Reject” brings it back.</figcaption>
+        </figure>
+
+        <p>With all four settled, the status line reads “Track changes · no changes yet”. Track changes stays on: from now on your changes and the assistant's are marked the same way, and on export they become Word's tracked changes (section 7).</p>
+        <aside class="note"><b>Tip</b>A manuscript written from scratch can use track changes too: turn it on with the icon left of “History”, and the changes from then on are marked in the manuscript.</aside>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Go through your advisor's comments</h2>
+        <p>The “Comments” tab on the right lists this section's comments by position, each with the original text it refers to. Click the quote in a comment and the manuscript jumps to that text and selects it; click shaded text in the manuscript, or the small marker on the right, and the matching comment comes up.</p>
+        <p>Your advisor asks “Check this number against Table 1.” You compare it with the sample table: the four time points add up to exactly 48,312, so nothing needs changing, and you click “Mark resolved” on this comment. A comment that came from Word can only be marked resolved, not deleted; resolved ones are counted as “1 resolved” at the bottom of the list, and you can “Reopen” them.</p>
+        <p>You can leave comments yourself too: select “recent work has combined it with chromatin accessibility in the same cell”, click “Comment on the selection”, write what needs adding, and click “Save” (or press Enter).</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/revise-03-comment.jpg" width="1372" height="870" loading="lazy" alt="At the top of the Comments tab the comment being written: it quotes the selected sentence, and the box reads “Add the original paper that measured the transcriptome and chromatin accessibility together”, with “Cancel” and “Save” below; at the bottom “1 resolved”; the manuscript's status line reads “Track changes · no changes yet”.">
+          <figcaption><b>Figure 5.</b> Writing a comment on the selected text. The “1 resolved” at the bottom is the comment whose number you just checked.</figcaption>
+        </figure>
+        <aside class="note warn"><b>Note</b>“Mark resolved” only counts inside Wisp Study. Your advisor's 5 comments stay in the exported Word file as they were, including the ones you marked resolved. Whether to “resolve” them in Word is up to your advisor.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Let the assistant review this section</h2>
+        <p>The result of “Review this section” is like a Word review: a list of comments, each pointing at a passage of the original, with “Suggested change” attached where the wording should change. The input box above lets you say what you want it to look at, or you can leave it empty. This time you wrote:</p>
+        <blockquote><cite>What should the assistant look at?</cite><p>Answer my advisor's comments first; then check whether the research gap is clearly stated</p></blockquote>
+        <p>Click into the body first to make sure no text is selected, then click “Review this section”. With text selected the button becomes “Review the selection” and reviews only that passage. In under half a minute the notice says “The assistant left 5 comments.” Three of them answer comments, two your advisor's and one yours; the other two ask for citations for claims nobody had commented on.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/revise-04-review.jpg" width="1372" height="870" loading="lazy" alt="The Comments tab: under Zhang Ming's comment that the research gap is too vague is a comment by the assistant with a “Suggested change” giving a new English sentence, and the buttons “Apply” and “Dismiss”; at the top of the tab is “Apply all 2 changes”. In the manuscript the research-gap sentence is selected.">
+          <figcaption><b>Figure 6.</b> Your advisor says the research gap is too vague, and the assistant's comment sits right next to it with a rewritten sentence. “Apply all 2 changes” at the top accepts every comment that carries a suggestion in one go.</figcaption>
+        </figure>
+
+        <p>The answer to your advisor's first comment (cite Denyer 2019 and Shulse 2019) suggests adding the words “(Denyer et al., 2019; Shulse et al., 2019)” and asks you to match the reference style of the manuscript. The answer to your own comment gives no fix: it says it cannot supply this reference reliably, so please add it. Neither paper is in the library, and applying a suggestion like that only writes a string of text into the manuscript: take the papers into the library first, then insert them with “Find citations”.</p>
+        <aside class="note warn"><b>Note</b>For a review, the text of this section (or of the selected part), what you wrote as the request, and this section's open comments (with the authors' names) are sent to the model provider you configured in Settings.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Apply, undo or dismiss</h2>
+        <p>The assistant's comments never change the manuscript on their own. Only when you click “Apply” is that passage in the manuscript replaced. Track changes is on, so this change is marked like your advisor's: the words replaced stay struck through where they stood, and the new words are tinted. The comment moves to the new text and reads “Changed. The original was” followed by the old sentence, with an “Undo change” button beside it.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/revise-05-applied.jpg" width="1372" height="870" loading="lazy" alt="The last sentence of the second paragraph of the introduction: Very few studies have, follow how individual and respond to struck through in red, the new words of To our knowledge, no study has used snRNA-seq to resolve … on a light green tint; under the manuscript the line “6 changes”; on the right the assistant's comment shows “Changed. The original was” and the old sentence, with “Undo change” and “Mark resolved”.">
+          <figcaption><b>Figure 7.</b> After you apply a change it is marked word by word in track changes; the old sentence also stays in the comment, and you can undo it at any time.</figcaption>
+        </figure>
+
+        <p>What you did this time:</p>
+        <ul>
+          <li>The research-gap sentence: applied. Your advisor's comment “Too vague” was then marked resolved.</li>
+          <li>The suggestion to add Denyer and Shulse as text: left in place for now, to give way to real citations once the papers are in the library. A comment you do not want at all goes with “Dismiss”, which removes it.</li>
+          <li>The three comments that only ask for citations and change no wording: left in place, to be marked resolved once you have added the papers.</li>
         </ul>
         <p>If you review again, the assistant comments from the previous round that you have not dealt with are replaced by the new round; the ones you applied stay. The revised sentences were written by a model; whether the data and conclusions hold up is for you to check against the results.</p>
       </section>
 
-      <section id="s5">
-        <h2><i>5</i>Revise one spot as you tell it</h2>
-        <p>The methods give no reason for the four time points. To have the assistant change the manuscript from one sentence of yours, switch to “Assistant writes”: of the two icons beside the outline's title on the left, it is the one on the right. The conversation with the assistant takes the middle and the manuscript moves to the right. In the input box under the conversation, write:</p>
+      <section id="s6">
+        <h2><i>6</i>Revise one spot as you tell it</h2>
+        <p>In 2.1 your advisor asks why these four time points. To have the assistant change the manuscript from one sentence of yours, switch to “Assistant writes”: of the two icons beside the outline's title on the left, it is the one on the right, or press <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> on Windows). The conversation with the assistant takes the middle and the manuscript moves to the right. Open 2.1 in the outline first, then write in the input box under the conversation:</p>
         <blockquote><cite>Assistant writes</cite><p>In the Methods section after the sentence about sampling times add one sentence explaining why these four time points were chosen; do not make up references or data</p></blockquote>
-        <p>After you send it, the assistant reads the manuscript, then writes, and the change lands directly in it: the right side turns to “Methods”, the new sentence is shaded and has a vertical bar on its left, and the section gets a dot in the outline. Under the manuscript it lists how many places changed in this section; each can be undone with “Undo”, or you can choose “Undo all” or “Keep”. “Version 2/2” above the manuscript steps back to how it was before. In under half a minute the assistant added one sentence after the sampling sentence:</p>
-        <blockquote><cite>Assistant</cite><p>These four time points were chosen to provide an unstressed baseline (0 h) and to span the response from its earliest phase (1 h) through an intermediate stage (6 h) to a full day of exposure (24 h).</p></blockquote>
-        <p>In the conversation it says that it added no citation or data: the sentence only describes the design the time points already imply. If you had a more specific reason, such as a known timing of the osmotic response, tell it and it will revise the sentence and look for a supporting reference in the library.</p>
+        <p>After you send it, the assistant reads the manuscript, then writes. In under half a minute a sentence followed the sampling sentence in 2.1, tinted, with a bar on its left; in the outline 2.1 reads “1 change” with a dot beside it, the line under the manuscript is track changes' “1 change”, and “Version 2/2” above the manuscript steps back to how it was before. The assistant added:</p>
+        <blockquote><cite>Assistant</cite><p>These four time points were chosen to cover the untreated baseline together with the early, intermediate and late phases of the response to osmotic stress.</p></blockquote>
+        <p>In the conversation it says the manuscript does not record your actual reason for picking 0, 3, 12 and 24 hours, so it kept the wording general and added no references and no data; if you had a more specific reason, such as a known timing of stress-marker induction, tell it and it will rewrite the sentence, and it can cite a library paper you point it to.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/revise-06-agent.jpg" width="1372" height="870" loading="lazy" alt="Assistant writes: the conversation in the middle, with the line “Read manuscript · Edit manuscript” and the assistant's explanation under the request. On the right the manuscript is at Methods: after the sentence “Roots were sampled at 0, 1, 6 and 24 hours after transfer.” there is a new shaded sentence with a bar on its left. Under it: “The assistant made 1 change in this section”, with “Undo all” and “Keep”.">
-          <figcaption><b>Figure 6.</b> Say it in “Assistant writes”: the change lands in the manuscript on the right, and the places it changed are listed under it.</figcaption>
+          <img src="../../img/en/t/revise-06-agent.jpg" width="1372" height="870" loading="lazy" alt="Assistant writes: the conversation in the middle, with the line “Read manuscript · Edit manuscript” under the question and the assistant's explanation; the manuscript on the right is at 2.1, where a new sentence on a light green tint follows the sampling sentence, with a bar on its left; above the manuscript “Version 2/2”, below it the line “1 change” with “Accept all” and “Reject all”; in the outline 2.1 reads “68 words · 1 change” with a dot.">
+          <figcaption><b>Figure 8.</b> Say it in “Assistant writes”: the change lands in the manuscript on the right, marked in track changes like any other.</figcaption>
         </figure>
-        <p>Switch back to “I write” (the left one of the two icons beside the outline's title). The list of changes is still under the manuscript, so you can go on reviewing them, and the “Comments” tab on the right has a new comment by the assistant:</p>
+        <p>Switch back to “I write” (the left one of the two icons beside the outline's title, or <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> again), and the “Comments” tab on the right has a new comment by the assistant:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/revise-06-agent-comment.jpg" width="1372" height="870" loading="lazy" alt="I write: the Methods section, the new sentence still shaded and the list of changes under the manuscript. At the top of the Comments tab on the right, the assistant's comment quotes the paragraph, records the request and, after “Changed. The original was”, the paragraph as it was, with “Undo change” and “Mark resolved”. Below it is the comment by M. Reviewer from the Word file on “sequenced on an Illumina instrument”.">
-          <figcaption><b>Figure 7.</b> In a manuscript imported from Word, every spot the assistant changes gets a comment that records your request and the text as it was before.</figcaption>
+          <img src="../../img/en/t/revise-06-agent-comment.jpg" width="1372" height="870" loading="lazy" alt="I write: subsection 2.1, the new sentence still tinted, the line “1 change” under the manuscript; at the top of the Comments tab the assistant's comment, quoting the paragraph, with your request, and under “Changed. The original was” the whole paragraph before the change, with “Undo change” and “Mark resolved”; below it Zhang Ming's comment from the Word file.">
+          <figcaption><b>Figure 9.</b> In a manuscript imported from Word, every spot the assistant changes gets a comment that records your request and the text as it was before.</figcaption>
         </figure>
-        <p>This comment is left automatically, so after the export your co-author can see what was changed here. Selecting a passage in “I write” and replacing it with “Polish” or “Rewrite by example” beside the selection leaves one as well.</p>
-        <aside class="note"><b>Note</b>“I write” has no box for telling the assistant what to change: since v0.20.0, changing the manuscript from a sentence of yours is done in “Assistant writes”. In “I write” the assistant is a set of tools beside the selection, and what they give back is yours to take or leave.</aside>
+        <p>This comment is left automatically, so after the export your advisor can see what was changed here. Selecting a passage in “I write” and replacing it with “Polish” or “Rewrite by example” beside the selection leaves one as well.</p>
+        <aside class="note"><b>Note</b>“I write” has no box for telling the assistant what to change: since v0.20.0, changing the manuscript from a sentence of yours is done in “Assistant writes”. In “I write” the assistant is a set of tools beside the selection, and what they give back is yours to take or leave. With track changes off, what the assistant changed is not marked as tracked changes but shaded with a bar, and listed under the manuscript, each to “Undo”, or all with “Undo all” or “Keep”.</aside>
       </section>
 
-      <section id="s6">
-        <h2><i>6</i>Export Word with tracked changes</h2>
-        <p>Click “Export” above the manuscript. A manuscript that came from Word has two Word exports:</p>
+      <section id="s7">
+        <h2><i>7</i>Export Word with tracked changes</h2>
+        <p>Click “Export” above the manuscript. A manuscript that came from Word has two Word exports, and with track changes on they are:</p>
         <ul>
           <li>“Word (.docx): original layout, with comments”: the changes are written straight into the body, with no tracked-change record.</li>
-          <li>“Word (.docx): changes as tracked revisions, with comments”: each change is recorded as a Word tracked change, and your co-author can accept or reject them one by one in Word.</li>
+          <li>“Word (.docx): track changes as revisions, with comments”: each change is recorded as a Word tracked change, and your advisor can accept or reject them one by one in Word.</li>
         </ul>
 
         <figure class="shot">
-          <img src="../../img/en/t/revise-07-export.jpg" width="1372" height="870" loading="lazy" alt="The open “Export” menu: Markdown (.md), Word (.docx): original layout, with comments, Word (.docx): changes as tracked revisions, with comments, and Copy manuscript, followed by a list of citation styles with a check mark at “Citations in Word: author–year”.">
-          <figcaption><b>Figure 8.</b> The “Export” menu. A manuscript written from scratch has only one Word export.</figcaption>
+          <img src="../../img/en/t/revise-07-export.jpg" width="1372" height="870" loading="lazy" alt="The open “Export” menu: Markdown (.md), Word (.docx): original layout, with comments, Word (.docx): track changes as revisions, …, Copy manuscript; the cited papers as BibTeX and EndNote; the two manuscript packages; Citation style…. Behind it the introduction in track changes, its second paragraph with struck and tinted words.">
+          <figcaption><b>Figure 10.</b> The “Export” menu in track changes. A manuscript written from scratch has “track changes as revisions” too while track changes is on.</figcaption>
         </figure>
 
-        <p>Choose the second one. After the export the notice reads “Exported to … (3 paragraphs changed, all as tracked changes, 6 comments)”. The 6 are the comments you and the assistant left; your co-author's 5 were already in the file. Unzip the exported file and compare it with the original:</p>
+        <p>Choose the second one. After the export the notice reads “Exported to … (2 paragraphs changed, all as tracked changes, 7 comments)”. The 7 are the comments you and the assistant left; your advisor's 5 were already in the file. Unzip the exported file and compare it with the original:</p>
         <ul>
-          <li>Paragraphs you did not change, headings, the sample table and the style sheet are byte for byte the same as in the original. A changed paragraph has only its text replaced; the formatting stays.</li>
-          <li>The tracked changes are word by word: deleted words are struck through and added words are recorded separately. The author is the “Author name” you filled in under “Settings › General › Writing”. If it is empty, the user name of this computer is used.</li>
-          <li>Your comments carry your name. The assistant's comments carry “<span lang="zh-CN">Wisp Study 助手</span>” (the Wisp Study assistant), and a suggestion you did not apply is written in the comment as “Suggested change: …”.</li>
-          <li>A tracked change that was already in the file you imported stays a tracked change in the exported file.</li>
+          <li>The style sheet is byte for byte the same as in the original; paragraphs you did not change, the headings and the sample table stay as they were.</li>
+          <li>Your advisor's tracked changes that you accepted or rejected are written as settled: “of whole roots”, sterilized and the version number are ordinary text, the deleted sentence is still there, and none of them is a tracked change any more.</li>
+          <li>Your changes and the assistant's are tracked changes, word by word: deleted words are struck through and added words are recorded separately. The author is the “Author name” you filled in under “Settings › Writing” (here “A. Author”). If it is empty, the user name of this computer is used.</li>
+          <li>Your comments carry your name. The assistant's comments carry “Wisp Study Assistant”, and a suggestion you did not apply is written into its comment after “<span lang="zh-CN">建议改为：</span>” (Chinese for “Suggested change:”), which the export writes in Chinese even from the English interface.</li>
         </ul>
 
         <figure class="shot">
-          <img src="../../img/t/revise-08-word.jpg" width="1140" height="1010" loading="lazy" alt="The exported Word file rendered in LibreOffice: in the last sentence of the second paragraph of the introduction the old words are struck through and the new words underlined; in the third paragraph “restricted to” is replaced by “with osmotic stress responses detected specifically in”, and “and” by “or”.">
-          <figcaption><b>Figure 9.</b> The introduction of the exported file opened in LibreOffice. Deletions and insertions are marked word by word, waiting for your advisor to accept or reject them one by one.</figcaption>
+          <img src="../../img/t/revise-08-word.jpg" width="970" height="766" loading="lazy" alt="The top of the first page of the exported Word file as LibreOffice lays it out: in the last sentence of the second paragraph of the introduction, words such as Very few studies have, follow how individual and respond are struck through and the new words underlined; in methods 2.1 the whole new sentence after the sampling sentence is underlined; of whole roots and sterilized are ordinary text.">
+          <figcaption><b>Figure 11.</b> The exported file opened in LibreOffice, from the run of the Chinese page. Deletions and insertions are marked word by word, waiting for your advisor to accept or reject them one by one; your advisor's own changes are settled as you decided.</figcaption>
         </figure>
-        <aside class="note"><b>Tip</b>With the first export the changes leave no trace, and the old sentence survives only in the record of the assistant's comment. For a manuscript you send to your co-author for review, use the second.</aside>
+        <aside class="note"><b>Tip</b>With the first export the changes leave no trace, and the old sentence survives only in the record of the assistant's comment. For a manuscript you send to your advisor for review, use the second.</aside>
       </section>
 
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
-          <li>Import the Word manuscript: top-level headings start sections, your co-author's comments are read in together with the text they point to, and tables and pictures stay in the file.</li>
-          <li>Check your co-author's comments one by one and mark them resolved; write your own reminders on selected text.</li>
-          <li>In a review the assistant answers your co-author first and then gives a “Suggested change”; you decide whether to apply it, and an applied change can be undone.</li>
-          <li>To change the manuscript from a sentence of yours, switch to “Assistant writes”; every spot it changes gets a comment automatically. On export the changes are recorded as tracked changes, and paragraphs you did not change stay exactly as they were.</li>
+          <li>Import the Word manuscript: top-level headings start sections and the next level subsections, your advisor's comments are read in together with the text they point to, and tables and pictures stay in the file.</li>
+          <li>Tracked changes your advisor did not accept stay open and the manuscript opens in track changes: added words tinted, deleted words struck through, each to “Accept” or “Reject”.</li>
+          <li>Check your advisor's comments one by one and mark them resolved; write your own reminders on selected text.</li>
+          <li>In a review the assistant answers your advisor first and then gives a “Suggested change”; you decide whether to apply it, and an applied change can be undone. A citation it cannot supply it says so, and does not invent.</li>
+          <li>To change the manuscript from a sentence of yours, switch to “Assistant writes” (<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd>); every spot it changes gets a comment automatically.</li>
+          <li>With track changes on, export “track changes as revisions”: your changes and the assistant's are tracked changes under your name, your advisor's are settled as you decided, and paragraphs you did not change stay exactly as they were.</li>
           <li>If the manuscript is not written yet, see <a href="write.html">Write a paper: candidate sentences, citations and sources</a>; once it is revised and you want to follow newly published papers, see <a href="follow.html">Keep up with new papers, and hand the library to other tools</a>.</li>
-          <li>If your co-author uses Wisp Study too, Word is not needed: a manuscript package goes back and forth with everyone's name on their changes, see <a href="coauthor.html">Write one manuscript with a co-author</a>.</li>
+          <li>If your advisor uses Wisp Study too, Word is not needed: a manuscript package goes back and forth with everyone's name on their changes, see <a href="coauthor.html">Write one manuscript with a co-author</a>.</li>
         </ul>
       </section>
     </article>
@@ -219,7 +246,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 9 still shows the Chinese interface and the earlier run. Figures 6 and 7 were taken again with v0.20.0 and Claude Sonnet 5.5, because the box in “I write” for telling the assistant what to change is gone and this step is now done in “Assistant writes”; the row of tools under the manuscript in Figures 1 to 5 now appears beside a selection instead. A real model answers differently each time, so the wording will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots and numbers come from one real run on November 29, 2026 on macOS with the build released as v0.24.0, with the English interface and a real model, Claude Sonnet 5.5, called through a local gateway; the Chinese page is a run of its own with the same file. Your advisor's Word file was written by a script, its comments and tracked changes in the form Word writes them (<code>w:comment</code>, <code>w:ins</code>, <code>w:del</code>, author “Zhang Ming”). Figure 2 imports the same file with its heading styles removed. Figure 11 is the first page of the file exported in the run of the Chinese page, laid out by LibreOffice; it shows another application, not the interface. A model answers differently each time, so the wording will differ when you follow along; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
     </div>
   </div>
