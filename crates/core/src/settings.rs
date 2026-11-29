@@ -675,11 +675,23 @@ impl Settings {
         self.profile_for(task).filter(|profile| !profile.judges()).or_else(|| self.profile_for(Task::Chat)).unwrap_or_default()
     }
 
-    /// The models a comparison of versions asks (`compare_models`): those chosen that answer in words and can be
-    /// asked (a key and a model name), at most `COMPARE_MOST`. Fewer than two is no comparison.
+    /// The models chosen to write versions (`compare_models`): those that answer in words and can be asked (a key
+    /// and a model name), at most `COMPARE_MOST`. Who that makes write them is `versions_by`'s.
     pub fn compare_profiles(&self) -> Vec<Profile> {
         let all = self.profiles();
         self.compare_models.iter().filter_map(|id| all.iter().find(|profile| profile.id == *id && profile.missing().is_none())).take(COMPARE_MOST).cloned().collect()
+    }
+
+    /// Who writes the versions a task asks for (译成…, 换个说法, 重译本句), and whether each writes one of them:
+    /// two or more models chosen are compared, a version each (`true`); one chosen writes the three kinds in the
+    /// task's model's place; with none, the task's own model writes them.
+    pub fn versions_by(&self, task: Task) -> (bool, Vec<Profile>) {
+        let chosen = self.compare_profiles();
+        match chosen.len() {
+            0 => (false, vec![self.profile_for_or_default(task)]),
+            1 => (false, chosen),
+            _ => (true, chosen),
+        }
     }
 
     /// The model a task uses; without any model at all, the built-in
@@ -1049,6 +1061,14 @@ mod tests {
         assert!(s.compare_profiles().is_empty());
         s.providers[0].api_key = "k".into();
         assert_eq!(s.compare_profiles().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["m1", "m2", "m2"]);
+        // Two or more chosen write a version each; one alone writes the three kinds in the task's model's place; none, the task's own.
+        let by = |s: &Settings| { let (single, profiles) = s.versions_by(Task::Translate); (single, profiles.into_iter().map(|p| p.model).collect::<Vec<_>>()) };
+        assert!(by(&s).0);
+        let chosen = std::mem::replace(&mut s.compare_models, vec!["m1".into()]);
+        assert_eq!(by(&s), (false, vec![s.profile("m1").unwrap().model]));
+        s.compare_models.clear();
+        assert_eq!(by(&s), (false, vec![uses(&s, Task::Translate)]));
+        s.compare_models = chosen;
         s.remove_model(0, 1);
         assert_eq!((s.tasks.translate.as_str(), uses(&s, Task::Translate).as_str()), ("", "deepseek-flash"));
         assert_eq!(s.compare_models, ["m1"]);
