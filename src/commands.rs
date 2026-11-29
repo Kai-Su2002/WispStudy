@@ -704,6 +704,10 @@ pub enum Cmd {
     AskCiteStyle(String),
     /// The section's earlier versions.
     WriteHistory,
+    /// 署名与贡献: who wrote what of the manuscript, and the statements written from it (`signing.rs`).
+    Credits,
+    /// The colour this person's part of a manuscript is marked in, by a key of `libraries::COLORS`.
+    MemberColor(String),
     HistoryPick(usize),
     /// Cite a paper (by id) at the caret: its key, `[@Zhang2024]` (`src/cite.rs`).
     WriteCite(String),
@@ -2128,6 +2132,12 @@ impl Workspace {
             Cmd::RemoveReviewEvidence(id) => {
                 self.review_apply(wisp_core::review::ReviewAction::RemoveEvidence { id }, t("证据记录已删除"), cx);
                 self.run(Cmd::CloseModal, window, cx);
+            }
+            Cmd::Credits => self.open_credits(cx),
+            Cmd::MemberColor(color) => {
+                self.settings.member_color = color;
+                self.save_settings(cx);
+                self.me_changed();
             }
             Cmd::CopyText(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));

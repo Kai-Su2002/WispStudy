@@ -239,6 +239,8 @@ pub struct Writing {
     pub assist: crate::write_assist::Assisting,
     /// What the assistant that writes changed in the section on show, lit and listed (`revise.rs`).
     pub revise: crate::revise::Revising,
+    /// Whose each block of the section on show is (`signing.rs`).
+    pub signing: crate::signing::Signing,
     /// The comments on the manuscript, and the assistant's review (`comments.rs`).
     pub comments: crate::comments::Commenting,
     /// Where the manuscript's editor is scrolled to.
@@ -769,6 +771,7 @@ impl Library {
 
     /// Read everything again after a change.
     pub fn reload(&mut self) -> anyhow::Result<()> {
+        self.writing.signing.stale = true;
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
         self.fields = self.store.list_fields()?;
@@ -828,10 +831,14 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings_path = settings_file();
         let mut toast = None;
-        let settings = Settings::load(&settings_path).unwrap_or_else(|err| {
+        let mut settings = Settings::load(&settings_path).unwrap_or_else(|err| {
             toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None });
             Settings::default()
         });
+        // Who writes here, for the change records of every library (`changes`): made once, kept in the settings.
+        // A file that could not be read is not written over.
+        if settings.ensure_member() && toast.is_none() { let _ = settings.save(&settings_path); }
+        wisp_core::changes::set_me(settings.me());
         crate::i18n::set_language(settings.language);
         wisp_net::set_proxy(&settings.global_proxy());
         wisp_net::set_contact(settings.contact());
@@ -1159,7 +1166,7 @@ impl Workspace {
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);

@@ -1397,7 +1397,6 @@
   "Word（.docx）：改动记为修订，带批注": "Word (.docx): changes as tracked revisions, with comments",
   "Word（.docx），带批注": "Word (.docx), with comments",
   "署名": "Author name",
-  "导出到 Word 的批注和修订用这个名字；留空用这台电脑的用户名。": "Used for comments and tracked changes in Word exports; empty uses this computer's user name.",
   "常见章节名": "Common section name",
   "有编号": "Numbered",
   "以图号结尾": "Ends with a figure number",
@@ -2500,5 +2499,14 @@
   "从主稿译来 · 在上面选中它要换掉的地方，再点采用": "From the primary · select what it replaces above, then Take",
   "去放": "Place it",
   "点击：打开原文，定位到这句": "Click: open the paper at this sentence",
-  "点击：打开这篇文献": "Click: open this paper"
+  "点击：打开这篇文献": "Click: open this paper",
+  "署名颜色": "Signing colour",
+  "你写的段落、批注，和导出到 Word 的修订，都署这个名字；留空用这台电脑的用户名。": "Your paragraphs, your comments and the tracked changes of a Word export carry this name; empty uses this computer's user name.",
+  "和别人合写一份稿件时，你写的段落在页边用这个颜色标出。": "When you write a manuscript with others, your paragraphs are marked in this colour in the margin.",
+  "署名与贡献…": "Authors and contributions…",
+  "署名与贡献": "Authors and contributions",
+  "按改动记录统计：一段文字算在最后写它的人名下。构思、方法、经费等记录看不出的角色，请自己补上。": "Counted from the change records: a paragraph counts for whoever last wrote it. Roles the records cannot see (the idea, the methods, the funding) are yours to add.",
+  "这份稿件还没有署名的改动。": "No signed changes in this manuscript yet.",
+  "作者贡献声明（CRediT）": "Author contributions (CRediT)",
+  "AI 使用声明": "Statement on the use of AI"
 }

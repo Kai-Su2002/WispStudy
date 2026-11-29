@@ -140,6 +140,8 @@ pub enum Modal {
     Headings(Box<crate::comments::HeadingsForm>),
     /// 写作's 资料库: the figures to bring in and to put into the manuscript. Its state is `Library::write_figures`.
     WriteFigures,
+    /// 署名与贡献 (`signing.rs`).
+    Credits(Box<crate::signing::Credits>),
     /// 移到文献库: the papers, and the library chosen for them (`transfer.rs`); 复制到文献库 when `copy`. `held`: those
     /// of the papers the library chosen holds already, read when it was chosen.
     MoveTo { papers: Vec<String>, to: Option<String>, copy: bool, held: Vec<String> },
@@ -493,6 +495,7 @@ impl Workspace {
             Modal::Figure(_) => self.submit_figure(window, cx),
             Modal::Excerpt(_) => self.submit_excerpt(window, cx),
             Modal::WriteFigures => {}
+            Modal::Credits(_) => self.run(Cmd::CloseModal, window, cx),
             Modal::Complete(form) => {
                 if form.chosen.is_some() { self.complete_apply(window, cx) } else if form.by_id { self.complete_lookup(cx) } else { self.complete_find(cx) }
             }

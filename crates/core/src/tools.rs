@@ -581,6 +581,13 @@ pub fn catalog() -> Vec<ToolDef> {
         ),
         scoped("list_manuscripts", "稿件列表", "列出用户在写作页的稿件：题目、语言、各节的名称、属于论文的哪一部分和字数。只读。", json!({}), &[]),
         scoped(
+            "manuscript_contributions",
+            "署名与贡献",
+            "一份稿件的署名，按改动记录统计：每位成员（以及应其请求写作的助手）在现稿里最后写成的文字占多少、起草和改过别人的多少段、写了多少条批注，和据此写成的作者贡献声明（CRediT）与 AI 使用声明。只读。",
+            json!({ "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"} }),
+            &[],
+        ),
+        scoped(
             "read_manuscript",
             "读取稿件",
             "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。",
@@ -685,12 +692,16 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
     }
     tools
 }
+
+/// The tools for `wisp` and MCP whose work the window does in a dialog of its own (署名与贡献): its assistant is not
+/// given them, so its tool table stays as it was.
+pub const WINDOW_HAS: [&str; 1] = ["manuscript_contributions"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
@@ -1099,6 +1110,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "read_slides" => local::read_slides(args),
         "list_manuscripts" => list_manuscripts(store),
         "read_manuscript" => read_manuscript(store, args),
+        "manuscript_contributions" => manuscript_contributions(store, args),
         "comment_manuscript" => comment_manuscript(store, args),
         "edit_section" => crate::compose::edit(store, args),
         "write_section" => crate::compose::write(store, args),
@@ -2284,6 +2296,26 @@ fn comment_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
     }))
 }
 
+fn manuscript_contributions(store: &mut Store, args: &Value) -> Result<Value> {
+    let manuscripts = store.manuscripts()?;
+    let manuscript = named_manuscript(&manuscripts, args)?;
+    let contributions = store.contributions(&manuscript.id)?;
+    let shares: Vec<Value> = contributions.shares.iter().map(|share| json!({
+        "member": share.member, "name": contributions.name(&share.member), "assistant": share.agent,
+        "standing": share.standing, "blocks": share.blocks, "wrote": share.wrote, "edited": share.edited, "comments": share.comments,
+    })).collect();
+    Ok(json!({
+        "id": manuscript.id,
+        "title": manuscript.shown_title(),
+        "members": contributions.members,
+        "shares": shares,
+        "length": contributions.total,
+        "unsigned": contributions.unsigned,
+        "credit": crate::changes::credit_statement(&contributions, &manuscript.language),
+        "aiStatement": crate::changes::ai_statement(&contributions, &manuscript.language),
+    }))
+}
+
 fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
     let manuscripts = store.manuscripts()?;
     let manuscript = named_manuscript(&manuscripts, args)?;
@@ -3352,7 +3384,24 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4);
+        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len());
+        assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
+    }
+
+    #[test]
+    fn contributions_are_read_by_the_tool() {
+        let root = std::env::temp_dir().join(format!("wisp-tools-{}", new_id("T")));
+        let info = crate::libraries::create(&root, "合写", "", "blue").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        store.act_as(&crate::changes::Me { member: "U-a".into(), name: "Ann".into(), color: "rose".into(), device: "D-a".into() }).unwrap();
+        // Another test's MCP client may have set the process's agent.
+        store.set_agent("").unwrap();
+        let manuscript = store.create_manuscript("Roots", "en").unwrap();
+        store.save_section_body(&manuscript.sections[0].id, "Ann's first paragraph.").unwrap();
+        let read = call_in(&mut store, &info, "manuscript_contributions", &json!({}), &|_| Err("offline".into()), &|_| Err("offline".into())).unwrap();
+        assert_eq!(read["shares"][0]["name"], "Ann");
+        assert!(read["credit"].as_str().unwrap().contains("Ann: Writing – original draft"), "{read:#}");
+        assert!(read["aiStatement"].is_null());
     }
 
     #[test]

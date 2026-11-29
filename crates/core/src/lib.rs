@@ -26,6 +26,7 @@
 //! - `bilingual` 译文对照: a manuscript's blocks set beside their translation, citations kept out of what is sent
 //! - `glossary` 术语表: the library's terms and how each is translated, the ones a text holds put into its request, a translation looked over with no model
 //! - `versions` 换个说法 and 译成…: three versions of the words in one answer, read back whatever shape the model gives them
+//! - `changes`  署名: members, devices and the change record of every write to what is shared, each block signed
 //! - `comment`  批注: remarks on words of a manuscript, the person's, the assistant's and those a Word file came with
 //! - `revise`   an assistant's changes to a section of a manuscript: where each goes, and the words to light up
 //! - `markdown` the Markdown of an answer → blocks to draw
@@ -56,6 +57,7 @@ pub mod annotpdf;
 pub mod archive;
 pub mod asr;
 pub mod bilingual;
+pub mod changes;
 pub mod cite;
 pub mod collected;
 pub mod citefind;

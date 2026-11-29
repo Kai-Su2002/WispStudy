@@ -82,9 +82,12 @@ fn serve(root: &Path, server: &mcp::Server, input: impl BufRead, mut output: imp
 fn main() {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     // The proxy chosen in the app's settings holds here too; a settings file that cannot be read is reported by `data_root`.
-    if let Ok(settings) = Settings::load(&settings_file()) {
+    if let Ok(mut settings) = Settings::load(&settings_file()) {
         wisp_net::set_proxy(&settings.global_proxy());
         wisp_net::set_contact(settings.contact());
+        // What is written here is this person's, from this installation, as in the window (`changes`).
+        if settings.ensure_member() { let _ = settings.save(&settings_file()); }
+        wisp_core::changes::set_me(settings.me());
     }
     let result = take_data_dir(&mut words).and_then(data_root).and_then(|root| {
         if words.first().map(String::as_str) == Some("mcp") {

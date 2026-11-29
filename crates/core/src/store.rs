@@ -530,6 +530,8 @@ fn row_to_batch(r: &rusqlite::Row) -> rusqlite::Result<ImportBatch> {
 pub struct Store {
     root: PathBuf,
     pub(crate) db: Connection,
+    /// Who the writes through this store are recorded as (`changes`).
+    pub(crate) me: crate::changes::Me,
 }
 
 /// Table, column and type of each column added after its table was first made.
@@ -653,10 +655,15 @@ impl Store {
         db.execute_batch(crate::excerpt::SCHEMA)?;
         db.execute_batch(crate::screening_record::SCHEMA)?;
         db.execute_batch(crate::glossary::SCHEMA)?;
+        db.execute_batch(crate::changes::SCHEMA)?;
         add_columns(&db)?;
         crate::manuscript::migrate_drafts(&mut db)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        Ok(Store { root, db })
+        let me = crate::changes::me();
+        crate::changes::watch(&db, &me)?;
+        let store = Store { root, db, me };
+        store.keep_member()?;
+        Ok(store)
     }
 
     pub fn root(&self) -> &Path {
