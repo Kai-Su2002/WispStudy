@@ -308,8 +308,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
     // A manuscript with a version is asked about with the two on show side by side, as the window says it.
     let languages = ["en".to_string()];
-    let beside = case.versed().then_some(Beside { languages: &languages, showing: "en", editing: None, selection: "" });
-    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, selection: "", beside })) };
+    let beside = case.versed().then_some(Beside { languages: &languages, showing: "en", editing: None });
+    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, quoted: false, beside })) };
     let seeded = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
     let catalog = tools::library_catalog();

@@ -20,6 +20,7 @@ use std::ops::Range;
 use wisp_core::compose;
 use wisp_core::follow::Part;
 use wisp_core::manuscript::{self, Snapshot};
+use wisp_core::quoting::Passage;
 
 /// The least the manuscript and the conversation are given of the page's width, and the share the manuscript comes with.
 const MANUSCRIPT_MIN: f32 = 340.;
@@ -43,6 +44,9 @@ pub struct Agent {
     /// A section the assistant wants to write anew and that would lose most of its words, while its conversation waits
     /// for a yes: shown in the section's place, what it would hold and what it holds (`render_proposal`).
     pub proposal: Option<compose::Proposed>,
+    /// What 复制 last took from the manuscript read through: the words as they read, which is what was copied, and
+    /// the passage they are (as the section writes them). Pasted into the conversation, they are that passage.
+    pub copied: Option<(String, Passage)>,
 }
 
 /// The earlier versions of the section on show, to be looked at in its place.
@@ -60,6 +64,20 @@ impl Versions {
     }
 }
 
+/// Where words selected at the right of the conversation that writes stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The section being written, in its editor.
+    Editor,
+    /// The manuscript read through (预览), or the primary beside its translation.
+    Read,
+    /// The translation of the paragraph open in a version.
+    Version,
+}
+
+/// A paste shorter than this is words for the sentence being typed (a term, a name), not a passage to quote.
+const PASSAGE_LEAST: usize = 12;
+
 /// What the mode can be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Do {
@@ -71,6 +89,10 @@ pub enum Do {
     Now,
     /// Put the version on show back into the section.
     Restore,
+    /// 引用到对话: what is selected there goes with the next question, as a passage over the box.
+    Quote(Source),
+    /// A passage a paste was made into is words in the box after all: its text.
+    PasteAsText(String),
 }
 
 impl Workspace {
@@ -115,6 +137,14 @@ impl Workspace {
                     Err(err) => self.fail(format!("{err:#}"), cx),
                 }
             }
+            Do::Quote(source) => self.agent_quote(source, window, cx),
+            Do::PasteAsText(text) => {
+                let Some(lib) = self.lib.as_mut() else { return };
+                lib.write_chat.passages.retain(|passage| passage.text != text);
+                lib.write_chat.input.update(cx, |input, cx| input.paste_text(&text, cx));
+                lib.write_chat.input.read(cx).focus(window);
+                self.toast = None;
+            }
         }
         cx.notify();
     }
@@ -152,35 +182,141 @@ impl Workspace {
         lib.writing.agent.changed.clear();
         // So has what it changed in the versions.
         lib.writing.translate.assisted.clear();
-        lib.writing.agent.asked = question.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The person's own words: a passage that went with them is what they are about, not what was asked.
+        lib.writing.agent.asked = wisp_core::quoting::words(question).split_whitespace().collect::<Vec<_>>().join(" ");
         lib.writing.agent.versions.at = None;
         lib.writing.revise.leave();
     }
 
-    /// What a question of that conversation tells the model about the manuscript (`compose::note`).
-    pub(crate) fn agent_note(&self, cx: &App) -> Option<String> {
+    /// The section's own text is what stands at the right: not the manuscript read through, an earlier version of
+    /// the section, or a rewriting of it that waits for a yes (`render_manuscript_column` draws those in its place).
+    pub(crate) fn agent_editing(&self) -> bool {
+        let Some(lib) = self.lib.as_ref() else { return false };
+        let writing = &lib.writing;
+        let proposed = writing.agent.proposal.as_ref().is_some_and(|proposal| proposal.section == writing.section_id && lib.write_chat.pending.is_some());
+        let earlier = writing.agent.versions.shown().is_some_and(|version| version.section_id == writing.section_id);
+        !writing.reading && !proposed && !earlier
+    }
+
+    /// The paragraph whose translation the person has open in the version on show beside the manuscript the
+    /// conversation is about: its section, its number there as `facing::read` counts (0 is the section's name),
+    /// and the version's language.
+    fn agent_translation(&self) -> Option<(String, usize, String)> {
+        let lib = self.lib.as_ref()?;
+        let about = &lib.writing.agent.about;
+        let language = self.translate_shown().filter(|(id, _)| id == about).map(|(_, language)| language)?;
+        let translate = &lib.writing.translate;
+        let editing = translate.editing.as_ref().filter(|editing| editing.manuscript == *about && editing.language == language)?;
+        let units = &translate.kept.get(&(editing.manuscript.clone(), editing.language.clone()))?.units;
+        let unit = units.get(editing.unit).filter(|unit| unit.sent == editing.sent && unit.part != Part::Title)?;
+        let paragraph = if unit.part == Part::Name { 0 } else { units[..=editing.unit].iter().filter(|other| other.section == unit.section && other.part == Part::Text).count() };
+        Some((unit.section.clone(), paragraph, language))
+    }
+
+    /// The conversation that writes is about the manuscript on show: only then is what stands at the right its to quote.
+    pub(crate) fn agent_beside(&self) -> bool {
+        self.settings.agent_writing && self.lib.as_ref().is_some_and(|lib| !lib.writing.manuscript.is_empty() && lib.writing.agent.about == lib.writing.manuscript)
+    }
+
+    /// What is selected at the right of that conversation, as a passage that can be quoted in it: in the section
+    /// being written, in the manuscript read through (预览, or beside its translation), or in the translation open
+    /// for editing. Nothing is taken from a selection unasked: the person quotes it (`agent_quote`).
+    pub(crate) fn agent_selected(&self, source: Source, cx: &App) -> Option<Passage> {
+        let lib = self.lib.as_ref().filter(|_| self.agent_beside())?;
+        let writing = &lib.writing;
+        let manuscript = writing.current()?;
+        let name = |section: &str| manuscript.section(section).map_or(String::new(), |s| s.name.clone());
+        let from = |section: &str| tf!("选自稿件「{}」", "From “{}” of the manuscript", name(section));
+        let (from, text) = match source {
+            Source::Editor if self.agent_editing() => (from(&writing.section_id), writing.editor.read(cx).selected().to_string()),
+            Source::Editor => return None,
+            Source::Read => {
+                writing.read.pick.as_ref().filter(|pick| writing.reading && pick.selects())?;
+                // As the section writes them, so that a change is made to these very words; as they read where that cannot be told.
+                let written = self.read_written().and_then(|(section, range)| Some((from(&section), manuscript.section(&section)?.body.get(range)?.to_string())));
+                written.or_else(|| Some((from(&writing.read.pick.as_ref()?.section), self.read_picked_text()?)))?
+            }
+            Source::Version => {
+                let (section, paragraph, language) = self.agent_translation()?;
+                (self.agent_version_from(&language, &name(&section), paragraph), writing.translate.editor.read(cx).selected().to_string())
+            }
+        };
+        (!text.trim().is_empty()).then(|| Passage { from, text: text.trim().to_string() })
+    }
+
+    /// Where a passage of a version is from, as the person and the model are told.
+    fn agent_version_from(&self, language: &str, section: &str, paragraph: usize) -> String {
+        let language = t(&wisp_core::ai::language_name(language)).to_string();
+        if paragraph == 0 { tf!("选自{}译稿「{}」的节名", "From the {} version, the name of “{}”", language, section) } else { tf!("选自{}译稿「{}」第 {} 段", "From the {} version, “{}”, paragraph {}", language, section, paragraph) }
+    }
+
+    /// 引用到对话: what is selected there stands over the box as a passage, to go with the next question, and the
+    /// keyboard goes to the box. The same passage is not held twice.
+    fn agent_quote(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(passage) = self.agent_selected(source, cx) else { return };
+        let Some(lib) = self.lib.as_mut() else { return };
+        // The stretch of the manuscript read through was selected to be quoted: its tools go with it.
+        if source == Source::Read { lib.writing.read.unpick(); }
+        if !lib.write_chat.passages.contains(&passage) { lib.write_chat.passages.push(passage) }
+        lib.write_chat.input.read(cx).focus(window);
+    }
+
+    /// Text pasted into the box of that conversation: when it is words of the manuscript (a sentence or more, not a
+    /// term for the sentence being typed), it becomes a passage over the box that says where it stands, and true is
+    /// returned; the toast puts it into the box as words after all. Found by what 复制 last took from the manuscript
+    /// read through (which reads otherwise than it is written), then word for word in the sections, then in the
+    /// translations of the versions the window has read.
+    pub(crate) fn agent_pasted(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let pasted = text.trim();
+        if !self.agent_beside() || pasted.chars().filter(|c| !c.is_whitespace()).count() < PASSAGE_LEAST { return false }
+        let Some(lib) = self.lib.as_ref() else { return false };
+        let writing = &lib.writing;
+        let Some(manuscript) = writing.current() else { return false };
+        // Line ends as the clipboard of another system writes them are the same words.
+        let same = |a: &str, b: &str| a.replace("\r\n", "\n").trim() == b.replace("\r\n", "\n").trim();
+        let pasted = pasted.replace("\r\n", "\n");
+        let copied = writing.agent.copied.as_ref().filter(|(read, _)| same(read, &pasted)).map(|(_, passage)| passage.clone());
+        let written = || manuscript.sections.iter().find(|section| section.body.contains(&pasted)).map(|section| Passage { from: tf!("选自稿件「{}」", "From “{}” of the manuscript", section.name), text: pasted.clone() });
+        let translated = || {
+            writing.translate.kept.iter().filter(|((id, _), _)| *id == manuscript.id).find_map(|((_, language), version)| {
+                let at = (0..version.units.len()).find(|&at| version.units[at].part != Part::Title && version.kept_at(at).is_some_and(|kept| kept.text.contains(&pasted)))?;
+                let unit = &version.units[at];
+                let paragraph = if unit.part == Part::Name { 0 } else { version.units[..=at].iter().filter(|other| other.section == unit.section && other.part == Part::Text).count() };
+                Some(Passage { from: self.agent_version_from(language, manuscript.section(&unit.section).map_or("", |s| s.name.as_str()), paragraph), text: pasted.clone() })
+            })
+        };
+        let Some(passage) = copied.or_else(written).or_else(translated) else { return false };
+        let (from, text) = (passage.from.clone(), passage.text.clone());
+        let Some(lib) = self.lib.as_mut() else { return false };
+        if !lib.write_chat.passages.contains(&passage) { lib.write_chat.passages.push(passage) }
+        self.say_with(tf!("粘贴的是稿件里的文字，已作为引文放在输入框上方（{from}）", "The pasted words are the manuscript's: quoted over the box ({from})"), t("贴成文字"), Cmd::Agent(Do::PasteAsText(text)), cx);
+        true
+    }
+
+    /// What a question of that conversation tells the model about the manuscript (`compose::note`); `quoted` when
+    /// the question begins with passages of it.
+    pub(crate) fn agent_note(&self, quoted: bool) -> Option<String> {
         let lib = self.lib.as_ref()?;
         let writing = &lib.writing;
         let manuscript = writing.manuscripts.iter().find(|m| m.id == writing.agent.about)?;
-        // What is on show and selected is said only of the manuscript the conversation is about.
+        // What is on show is said only of the manuscript the conversation is about.
         let on_show = writing.manuscript == manuscript.id;
         let here = on_show && !writing.reading;
-        let selection = if here { writing.editor.read(cx).selected().to_string() } else { String::new() };
         // The versions it keeps of itself, the one on show beside it and the paragraph whose translation is open there.
         let languages = lib.store.version_languages().ok().and_then(|mut all| all.remove(&manuscript.id)).unwrap_or_default();
         let facing = self.translate_shown().filter(|(id, _)| *id == manuscript.id).map(|(_, language)| language).unwrap_or_default();
-        let translate = &writing.translate;
-        let open = translate.editing.as_ref().filter(|editing| !facing.is_empty() && editing.manuscript == manuscript.id && editing.language == facing).and_then(|editing| {
-            let units = &translate.kept.get(&(editing.manuscript.clone(), editing.language.clone()))?.units;
-            let unit = units.get(editing.unit).filter(|unit| unit.sent == editing.sent && unit.part != Part::Title)?;
-            let paragraph = if unit.part == Part::Name { 0 } else { units[..=editing.unit].iter().filter(|other| other.section == unit.section && other.part == Part::Text).count() };
-            Some((unit.section.as_str(), paragraph))
-        });
-        let picked = if open.is_some() { translate.editor.read(cx).selected().to_string() } else { String::new() };
-        let beside = compose::Beside { languages: &languages, showing: &facing, editing: open, selection: &picked };
+        let open = self.agent_translation();
+        let beside = compose::Beside { languages: &languages, showing: &facing, editing: open.as_ref().map(|(section, paragraph, _)| (section.as_str(), *paragraph)) };
         // Read beside its translation over a section, that section is the one on show.
         let showing = if here || (on_show && !facing.is_empty() && writing.facing_section()) { writing.section_id.as_str() } else { "" };
-        Some(compose::note(&compose::Asked { manuscript, showing, selection: &selection, beside: Some(beside) }))
+        Some(compose::note(&compose::Asked { manuscript, showing, quoted, beside: Some(beside) }))
+    }
+
+    /// The tool beside what is selected in the section's text in this mode: one, 引用到对话 (the others are said to the assistant).
+    pub(crate) fn render_quote_bar(&self, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_none().p(px(4.)).text_color(Theme::text()).child(
+            ui::ghost_button("agent-quote", Some("quote"), Some(t("引用到对话").into())).h(text_px(26.)).text_size(text_px(12.)).text_color(Theme::accent()).tooltip(ui::tip(t("把选中的文字放到输入框上方，随下一句话带给助手"))).on_click(self.on(Cmd::Agent(Do::Quote(Source::Editor)), cx)),
+        )
     }
 
     /// A tool wrote a manuscript: the window reads them again. The editor of the section on show takes each

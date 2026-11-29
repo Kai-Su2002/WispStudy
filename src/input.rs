@@ -56,6 +56,8 @@ pub enum InputEvent {
     Images,
     /// Very long text was pasted (a field that `accepts_long_paste`); the owner takes it with `take_long_pastes`.
     LongPaste,
+    /// Text was pasted into a field that `asks_paste`; the owner takes it with `take_pasted`.
+    Pasted,
     /// A click (not a drag) inside one of the stretches `set_marks` gave: its place in that list.
     MarkClicked(usize),
     /// The pointer came onto one of the stretches `set_links` gave, or left it: `hovered_link` says which.
@@ -204,6 +206,9 @@ pub struct TextInput {
     pub accepts_images: bool,
     /// Pasting very long text hands it to the owner (to turn into a local file) instead of filling the box.
     pub accepts_long_paste: bool,
+    /// Pasted text is handed to the owner first (`InputEvent::Pasted`, `take_pasted`), who may keep it as something
+    /// else than words in the box (a passage of the manuscript, quoted) or put it in after all (`paste_text`).
+    pub asks_paste: bool,
     /// Draw the text as the Markdown in it says (headings, emphasis, lists,
     /// quotes, code), its syntax shown only on the lines being edited. The
     /// text itself stays the Markdown as written.
@@ -213,6 +218,7 @@ pub struct TextInput {
     reveal_held: Option<Range<usize>>,
     pasted: Vec<Image>,
     pasted_long: Vec<String>,
+    pasted_text: Vec<String>,
     layout: Option<Layout>,
     selecting: bool,
     /// A press that selected a word, sentence or paragraph: what it selected,
@@ -294,6 +300,8 @@ impl TextInput {
             choosing: false,
             accepts_images: false,
             accepts_long_paste: false,
+            asks_paste: false,
+            pasted_text: vec![],
             markdown: false,
             reveal_held: None,
             pasted: vec![],
@@ -576,6 +584,20 @@ impl TextInput {
         std::mem::take(&mut self.pasted_long)
     }
 
+    /// The texts pasted since this was last asked (`asks_paste`).
+    pub fn take_pasted(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pasted_text)
+    }
+
+    /// Pasted text goes in where the selection is, or to the owner as a very long one.
+    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.accepts_long_paste && wisp_core::pasted::is_very_long(text) {
+            self.pasted_long.push(wisp_core::pasted::normalize(text));
+            return cx.emit(InputEvent::LongPaste);
+        }
+        self.replace(self.sel.clone(), text, cx)
+    }
+
     pub fn focus(&self, window: &mut Window) {
         window.focus(&self.focus);
     }
@@ -799,11 +821,11 @@ impl TextInput {
             }
         }
         if let Some(t) = item.text() {
-            if self.accepts_long_paste && wisp_core::pasted::is_very_long(&t) {
-                self.pasted_long.push(wisp_core::pasted::normalize(&t));
-                return cx.emit(InputEvent::LongPaste);
+            if self.asks_paste {
+                self.pasted_text.push(t);
+                return cx.emit(InputEvent::Pasted);
             }
-            self.replace(self.sel.clone(), &t, cx)
+            self.paste_text(&t, cx)
         }
     }
 

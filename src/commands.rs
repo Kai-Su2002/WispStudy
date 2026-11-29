@@ -524,6 +524,8 @@ pub enum Cmd {
     TogglePastedFile(Talk, usize, usize),
     /// Take a passage quoted for the next question away again.
     RemoveQuote(Talk, usize),
+    /// A passage of the manuscript quoted for the next question is taken back.
+    RemovePassage(Talk, usize),
     /// The person's answer to the assistant wanting to change the library.
     AnswerTools(Talk, Consent),
     /// Unfold or fold the tool calls that start at this place in the conversation.
@@ -2139,6 +2141,14 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() {
                     let chat = lib.chat_mut(paper);
                     if at < chat.quotes.len() { chat.quotes.remove(at); }
+                }
+            }
+            Cmd::RemovePassage(talk, at) => {
+                if let Some(lib) = self.lib.as_mut() {
+                    let chat = lib.chat_mut(talk);
+                    if at < chat.passages.len() { chat.passages.remove(at); }
+                    // The question goes on being typed.
+                    chat.input.read(cx).focus(window);
                 }
             }
             Cmd::AnswerTools(paper, consent) => {

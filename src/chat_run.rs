@@ -278,6 +278,16 @@ impl Workspace {
                 let texts = chat.input.update(cx, |input, _| input.take_long_pastes());
                 return self.attach_long_pastes(crate::mention::Place::Chat(talk), texts, cx);
             }
+            // Words of the manuscript pasted into the conversation that writes it are a passage quoted, with where
+            // they stand (write_agent.rs); anything else pasted is words in the box.
+            InputEvent::Pasted => {
+                let input = chat.input.clone();
+                for text in input.update(cx, |input, _| input.take_pasted()) {
+                    if talk == Talk::Write && self.agent_pasted(&text, cx) { continue }
+                    input.update(cx, |input, cx| input.paste_text(&text, cx));
+                }
+                return cx.notify();
+            }
             _ => {}
         }
         // While the list is on show the arrow keys and Tab are its keys.
@@ -475,8 +485,13 @@ impl Workspace {
     fn send_question(&mut self, talk: Talk, again: Option<(String, Vec<ChatImage>, Vec<String>)>, cx: &mut Context<Self>) -> bool {
         let profile = self.settings.profile_for_or_default(Task::Chat);
         // The conversation that writes says of its manuscript what it is and where it stands.
+        // Whether passages of the manuscript are quoted before its words: over the box, or in a question asked again.
+        let quoting = self.lib.as_ref().is_some_and(|lib| match &again {
+            Some((text, ..)) => !wisp_core::quoting::read(text).passages.is_empty(),
+            None => !lib.chat(talk).passages.is_empty(),
+        });
         let composing = if talk == Talk::Write {
-            let Some(note) = self.agent_note(cx) else {
+            let Some(note) = self.agent_note(quoting) else {
                 self.fail(t("先在写作里打开一份稿件。"), cx);
                 return false;
             };
@@ -697,6 +712,11 @@ impl Workspace {
         } else {
             (format!("我在文献的 PDF 里选中了下面的原文，问题是就它提的；引用它时沿用这里的出处写法。\n{}\n\n{prompt}", quoted.join("\n")), [quoted.join("\n"), question].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n"))
         };
+        // The passages of the manuscript quoted for the question stand before its words (`quoting`), each under the line
+        // that says where it is from: so the model reads them, the bubble shows them, and a question taken back or asked
+        // again still has them. One asked again has them in its words already; the box's stay for the box.
+        let passages = if asked_again { vec![] } else { std::mem::take(&mut chat.passages) };
+        let (prompt, question) = if passages.is_empty() { (prompt, question) } else { (wisp_core::quoting::write(&passages, &prompt), wisp_core::quoting::write(&passages, &question)) };
         // The record, not what the model says of itself, is where the review stands: each question of a review's conversation says so.
         // Only what steers the writing goes along (the sections by name: sending their text with every question would send it many times over),
         // except with the question that asks for the saved sections to be checked, which is about that text.
@@ -790,6 +810,7 @@ impl Workspace {
                 if !asked_again {
                     if let Some(ChatItem::User { images, text, .. }) = popped { chat.attachments = crate::mention::box_pictures(&mut lib.figure_cuts, &text, images) }
                     chat.quotes = quotes;
+                    chat.passages = passages;
                     chat.documents = documents;
                     chat.pastes = pending_pastes;
                 }

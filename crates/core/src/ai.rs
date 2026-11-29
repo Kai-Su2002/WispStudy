@@ -1713,9 +1713,12 @@ impl Transcript {
     }
 
     /// `title` with the first question's words as `shown` writes them: the window names a mention by its short name.
+    /// A passage the question begins with (`quoting`) is what it was about, not what it asked: the title is the
+    /// person's words after it, and the passage only where nothing was said.
     pub fn title_by(&self, shown: impl Fn(&str) -> String) -> String {
+        let said = |text: &str| Some(crate::quoting::words(text)).filter(|words| !words.trim().is_empty()).map_or_else(|| shown(text), &shown);
         let first = self.items.iter().find_map(|item| match item {
-            Said::User { text, images, files, .. } => Some((shown(text).split_whitespace().collect::<Vec<_>>().join(" "), !images.is_empty(), files.as_slice())),
+            Said::User { text, images, files, .. } => Some((said(text).split_whitespace().collect::<Vec<_>>().join(" "), !images.is_empty(), files.as_slice())),
             _ => None,
         });
         match first {

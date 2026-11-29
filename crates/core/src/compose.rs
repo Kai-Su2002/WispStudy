@@ -343,8 +343,9 @@ pub struct Asked<'a> {
     pub manuscript: &'a Manuscript,
     /// The section on show beside the conversation: its id.
     pub showing: &'a str,
-    /// What is selected in it.
-    pub selection: &'a str,
+    /// The question begins with passages of the manuscript the person quoted for it (`quoting`), each under a
+    /// line that says where it stands.
+    pub quoted: bool,
     /// The versions the manuscript keeps of itself in other languages (`follow`), when it keeps any.
     pub beside: Option<Beside<'a>>,
 }
@@ -359,8 +360,6 @@ pub struct Beside<'a> {
     /// The paragraph whose translation the person has open there: its section (an id) and its number in it, as
     /// `facing::read` counts (0 is the section's name).
     pub editing: Option<(&'a str, usize)>,
-    /// What is selected in that translation.
-    pub selection: &'a str,
 }
 
 pub fn note(asked: &Asked) -> String {
@@ -377,10 +376,8 @@ pub fn note(asked: &Asked) -> String {
         let indent = "  ".repeat(section.level.saturating_sub(1) as usize);
         out.push_str(&format!("{indent}{number} {} · {} · {kind} · {}{}\n", section.id, section.name, if length == 0 { "未写".to_string() } else { format!("{length} 字") }, if section.id == asked.showing { " ← 右边正显示这一节" } else { "" }));
     }
-    let selection = asked.selection.trim();
-    if !selection.is_empty() {
-        let name = manuscript.section(asked.showing).map_or("", |s| s.name.as_str());
-        out.push_str(&format!("用户在「{name}」里选中了下面这段文字，这次的要求多半是针对它的：\n{selection}\n"));
+    if asked.quoted {
+        out.push_str("用户这次的话前面引了稿件里的文字：每段上面一行写着它选自哪一节（或哪种语言的译稿的哪一段），下面以 > 开头的几行是原文。这次的要求多半是针对这些文字的；要改时在所注的那一节里找到它们，别处不动。\n");
     }
     // The versions it keeps: what the outline and `read_manuscript` say is the primary alone, and the person may mean the other language.
     let beside = asked.beside.filter(|beside| !beside.languages.is_empty());
@@ -392,8 +389,7 @@ pub fn note(asked: &Asked) -> String {
         if let Some((section, paragraph)) = beside.editing {
             let name = manuscript.section(section).map_or("", |s| s.name.as_str());
             let place = if paragraph == 0 { "节名".to_string() } else { format!("第 {paragraph} 段") };
-            let picked = beside.selection.trim();
-            out.push_str(&format!("用户正在改「{name}」{place}的{}译文{}，这次的要求多半是针对这一段译文的。\n", crate::ai::language_name(beside.showing), if picked.is_empty() { String::new() } else { format!("，选中了其中的「{picked}」") }));
+            out.push_str(&format!("用户正在改「{name}」{place}的{}译文，这次的要求多半是针对这一段译文的。\n", crate::ai::language_name(beside.showing)));
         }
     }
     // The sentences to write after are asked for in the manuscript's language, where `find_sentences` knows it.
@@ -855,7 +851,7 @@ mod tests {
         outline(&mut store, &json!({"sections": [{"name": "方法"}, {"name": "细胞培养"}, {"name": "成像"}, {"name": "共聚焦"}, {"name": "结果"}, {"name": "根长"}, {"name": "Discussion"}]})).unwrap();
         let now = store.manuscript(&made.id).unwrap().unwrap();
         assert_eq!(now.sections.iter().map(|s| s.level).collect::<Vec<_>>(), [1, 2, 2, 3, 1, 2, 1]);
-        let told = note(&Asked { manuscript: &now, showing: "", selection: "", beside: None });
+        let told = note(&Asked { manuscript: &now, showing: "", quoted: false, beside: None });
         assert!(told.contains(&format!("  1.2.1 {} · 共聚焦 · 方法", now.sections[3].id)) && told.contains("最多三级"), "{told}");
         assert!(outline(&mut store, &json!({"sections": [{"name": "方法", "level": 4}]})).unwrap_err().to_string().contains("level 是 1 到 3"));
     }
@@ -1012,28 +1008,29 @@ mod tests {
         let (mut store, made, _) = library();
         store.save_section_body(&made.sections[1].id, "写了 六个字。").unwrap();
         let now = store.manuscript(&made.id).unwrap().unwrap();
-        let said = note(&Asked { manuscript: &now, showing: &now.sections[1].id, selection: " 六个字 ", beside: None });
+        let said = note(&Asked { manuscript: &now, showing: &now.sections[1].id, quoted: true, beside: None });
         assert!(said.contains(&format!("（ID {}）", now.id)) && said.contains("正文用中文写"));
         assert!(said.contains(&format!("2 {} · {} · 导言 · 6 字 ← 右边正显示这一节", now.sections[1].id, now.sections[1].name)));
         assert!(said.contains(&format!("1 {} · {} · 摘要 · 未写\n", now.sections[0].id, now.sections[0].name)));
-        assert!(said.contains(&format!("用户在「{}」里选中了下面这段文字", now.sections[1].name)) && said.contains("\n六个字\n"));
-        assert!(!note(&Asked { manuscript: &now, showing: "", selection: "", beside: None }).contains("选中了"));
+        // Passages quoted before the question: the note says how to read them, and only then.
+        assert!(said.contains("用户这次的话前面引了稿件里的文字") && said.contains("以 > 开头的几行是原文"));
+        assert!(!note(&Asked { manuscript: &now, showing: "", quoted: false, beside: None }).contains("引了稿件里的文字"));
         // How to write: after the library's sentences of the same part, asked for in the manuscript's language when the tool knows it.
         assert!(said.contains("先用 find_sentences 看文献库里的论文在同一部分是怎么写的") && said.contains("language 用 \"zh\"") && said.contains("用户写的句子，要求之外的一字不动") && said.contains("\n- 用自己的话写：") && said.contains("结果里有 copied 时"));
         let odd = Manuscript { language: "la".into(), ..now.clone() };
-        let said = note(&Asked { manuscript: &odd, showing: "", selection: "", beside: None });
+        let said = note(&Asked { manuscript: &odd, showing: "", quoted: false, beside: None });
         assert!(said.contains("写法要有参照") && !said.contains("language 用"));
         // A manuscript that keeps no version is told nothing of versions: its note is what it was.
-        let plain = note(&Asked { manuscript: &now, showing: "", selection: "", beside: None });
-        assert!(!plain.contains("译稿") && plain == note(&Asked { manuscript: &now, showing: "", selection: "", beside: Some(Beside::default()) }));
+        let plain = note(&Asked { manuscript: &now, showing: "", quoted: false, beside: None });
+        assert!(!plain.contains("译稿") && plain == note(&Asked { manuscript: &now, showing: "", quoted: false, beside: Some(Beside::default()) }));
         // One that keeps a version: which languages, which is on show, the paragraph the person has open, and which tools are the version's.
         let languages = ["en".to_string(), "ja".to_string()];
-        let said = note(&Asked { manuscript: &now, showing: &now.sections[1].id, selection: "", beside: Some(Beside { languages: &languages, showing: "en", editing: Some((&now.sections[1].id, 2)), selection: " root hairs " }) });
+        let said = note(&Asked { manuscript: &now, showing: &now.sections[1].id, quoted: false, beside: Some(Beside { languages: &languages, showing: "en", editing: Some((&now.sections[1].id, 2)) }) });
         assert!(said.contains("这份稿件另有英文、日文译稿") && said.contains("都是主稿（中文）。右边正开着主稿和英文译稿的对照。\n"));
-        assert!(said.contains(&format!("用户正在改「{}」第 2 段的英文译文，选中了其中的「root hairs」", now.sections[1].name)));
+        assert!(said.contains(&format!("用户正在改「{}」第 2 段的英文译文，这次的要求", now.sections[1].name)));
         assert!(said.ends_with("只按用户说的改，别的一字不动。") && said.contains("edit_section、write_section 不动译稿"));
         // Nothing on show: only that the version is there.
-        let said = note(&Asked { manuscript: &now, showing: "", selection: "", beside: Some(Beside { languages: &languages[..1], ..Default::default() }) });
+        let said = note(&Asked { manuscript: &now, showing: "", quoted: false, beside: Some(Beside { languages: &languages[..1], ..Default::default() }) });
         assert!(said.contains("这份稿件另有英文译稿") && !said.contains("右边正开着") && !said.contains("用户正在改"));
     }
 
