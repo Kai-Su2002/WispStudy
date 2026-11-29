@@ -88,9 +88,12 @@ CREATE TABLE IF NOT EXISTS changes (
     after TEXT,
     -- It has left this device (sent, shared): never folded into again.
     sealed INTEGER NOT NULL DEFAULT 0,
+    -- Its place among the records (`ORDER`): one more than the highest this library held when it was written,
+    -- whoever wrote that. `at` is only when, by the writer's clock, which can be wrong.
+    clock INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (device, seq)
 );
-CREATE INDEX IF NOT EXISTS idx_changes_entity ON changes(entity, entity_id);
+CREATE INDEX IF NOT EXISTS idx_changes_entity ON changes(entity, entity_id, clock);
 CREATE INDEX IF NOT EXISTS idx_changes_manuscript ON changes(manuscript);
 -- The blocks of each section's text as it now stands, in order, each with the id its records name.
 CREATE TABLE IF NOT EXISTS section_blocks (
@@ -189,6 +192,8 @@ pub struct Change {
     pub place: String,
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Where it stands among the records (`ORDER`): a logical clock, one more than the highest its writer held.
+    pub clock: i64,
 }
 
 impl Change {
@@ -464,10 +469,22 @@ fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
         place: r.get(12)?,
         before: r.get(13)?,
         after: r.get(14)?,
+        clock: r.get(15)?,
     })
 }
 
-pub(crate) const CHANGE_COLUMNS: &str = "device, seq, member, agent, at, format, entity, entity_id, op, field, parent, manuscript, place, before, after";
+pub(crate) const CHANGE_COLUMNS: &str = "device, seq, member, agent, at, format, entity, entity_id, op, field, parent, manuscript, place, before, after, clock";
+
+/// The order of the records, wherever one is decided (whose a block is, the outline, the last writer of a field):
+/// by their logical clock, then by device, then by number; never by `at`. A change made after seeing another's
+/// has a higher clock than it, whatever either computer's clock said.
+pub(crate) const ORDER: &str = "clock, device, seq";
+pub(crate) const ORDER_LAST: &str = "clock DESC, device DESC, seq DESC";
+
+/// The clock a record written now takes: after everything this library holds.
+pub(crate) fn next_clock(db: &Connection) -> Result<i64> {
+    Ok(db.query_row("SELECT COALESCE(MAX(clock), 0) + 1 FROM changes", [], |r| r.get(0))?)
+}
 
 /// Who did a queued write.
 #[derive(Clone)]
@@ -671,7 +688,7 @@ impl Settling<'_> {
 
 /// The outline a manuscript's records last gave it.
 fn recorded_outline(db: &Connection, manuscript: &str) -> Result<Option<String>> {
-    Ok(db.query_row("SELECT after FROM changes WHERE entity = 'manuscript' AND entity_id = ?1 AND field = 'outline' ORDER BY at DESC, seq DESC LIMIT 1", [manuscript], |r| r.get(0)).optional()?.flatten())
+    Ok(db.query_row(&format!("SELECT after FROM changes WHERE entity = 'manuscript' AND entity_id = ?1 AND field = 'outline' ORDER BY {ORDER_LAST} LIMIT 1"), [manuscript], |r| r.get(0)).optional()?.flatten())
 }
 
 /// Write a record, or fold it into the last record of the same thing when that is the same person's on this
@@ -679,22 +696,23 @@ fn recorded_outline(db: &Connection, manuscript: &str) -> Result<Option<String>>
 fn write(tx: &Connection, actor: &Actor, change: &Change) -> Result<()> {
     if change.op == SET {
         let last = tx.query_row(
-            &format!("SELECT {CHANGE_COLUMNS}, sealed FROM changes WHERE entity = ?1 AND entity_id = ?2 ORDER BY at DESC, seq DESC LIMIT 1"),
+            &format!("SELECT {CHANGE_COLUMNS}, sealed FROM changes WHERE entity = ?1 AND entity_id = ?2 ORDER BY {ORDER_LAST} LIMIT 1"),
             params![change.entity, change.entity_id],
-            |r| Ok((read_change(r)?, r.get::<_, i64>(15)?)),
+            |r| Ok((read_change(r)?, r.get::<_, i64>(16)?)),
         ).optional()?;
         if let Some((last, sealed)) = last {
             let same = last.member == actor.member && last.device == actor.device && last.agent == actor.agent && sealed == 0 && last.field == change.field && (last.op == SET || last.op == ADD);
             if same && seconds_between(&last.at, &actor.at).is_some_and(|gap| gap < FOLD_SECS) {
-                tx.execute("UPDATE changes SET after = ?3, at = ?4 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at])?;
+                // Folded, it is as late as the write it now holds: after everything held.
+                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, next_clock(tx)?])?;
                 return Ok(());
             }
         }
     }
     let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&actor.device], |r| r.get(0))?;
     tx.execute(
-        &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
-        params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after],
+        &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
+        params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(tx)?],
     )?;
     Ok(())
 }
@@ -836,7 +854,7 @@ impl Store {
     /// The records of a manuscript (its own, its sections', blocks' and comments'), oldest first, the empty ones left out.
     pub fn manuscript_changes(&self, manuscript: &str) -> Result<Vec<Change>> {
         self.settle_changes()?;
-        let mut stmt = self.db.prepare(&format!("SELECT {CHANGE_COLUMNS} FROM changes WHERE manuscript = ?1 ORDER BY at, device, seq"))?;
+        let mut stmt = self.db.prepare(&format!("SELECT {CHANGE_COLUMNS} FROM changes WHERE manuscript = ?1 ORDER BY {ORDER}"))?;
         let list: Vec<Change> = stmt.query_map([manuscript], read_change)?.collect::<rusqlite::Result<_>>()?;
         Ok(list.into_iter().filter(|change| !change.empty()).collect())
     }
@@ -857,7 +875,7 @@ impl Store {
         let mut stmt = self.db.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
         let ids: Vec<String> = stmt.query_map([section], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
         if ids.len() != ranges.len() { return Ok(vec![]) }
-        let mut records = self.db.prepare("SELECT member, agent, at, op FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'set') AND NOT (op = 'set' AND before IS after) ORDER BY at, seq")?;
+        let mut records = self.db.prepare(&format!("SELECT member, agent, at, op FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'set') AND NOT (op = 'set' AND before IS after) ORDER BY {ORDER}"))?;
         let mut signs = vec![];
         for (block, range) in ids.into_iter().zip(ranges) {
             let rows: Vec<(String, String, String, String)> = records.query_map([&block], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -1024,6 +1042,37 @@ mod tests {
         let ai = ai_statement(&contributions, "zh").unwrap();
         assert!(ai.contains("Ben") && ai.contains("claude-sonnet-5-5"), "{ai}");
         assert!(ai_statement(&Contributions::default(), "en").is_none());
+    }
+
+    #[test]
+    fn the_order_is_the_records_not_the_computers_clocks() {
+        let (ann, ben) = (person("U-ann", "Ann", "D-1"), person("U-ben", "Ben", "D-2"));
+        let (_dir, mut store) = store(&ann);
+        let manuscript = store.create_manuscript("Draft", "en").unwrap();
+        let section = manuscript.sections[0].id.clone();
+        store.save_section_body(&section, "Ann wrote this.").unwrap();
+        store.act_as(&ben).unwrap();
+        store.save_section_body(&section, "Ann wrote this, and Ben changed it.").unwrap();
+        store.settle_changes().unwrap();
+        // Both in the same millisecond: Ben's first record on his device has a lower number than Ann's.
+        store.db.execute("UPDATE changes SET at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+        let signs = store.block_signs(&section).unwrap();
+        assert_eq!((signs[0].member.as_str(), signs[0].writer.as_str()), ("U-ben", "U-ann"));
+        // Ben's clock an hour behind Ann's: his change, made after hers, still comes after it.
+        store.db.execute("UPDATE changes SET at = '2026-01-01T00:00:00.000Z' WHERE device = 'D-1'", []).unwrap();
+        store.db.execute("UPDATE changes SET at = '2025-12-31T23:00:00.000Z' WHERE device = 'D-2'", []).unwrap();
+        let signs = store.block_signs(&section).unwrap();
+        assert_eq!((signs[0].member.as_str(), signs[0].writer.as_str()), ("U-ben", "U-ann"));
+        let last = store.manuscript_changes(&manuscript.id).unwrap().into_iter().rfind(|c| c.entity == BLOCK).unwrap();
+        assert_eq!(last.member, "U-ben");
+        let contributions = store.contributions(&manuscript.id).unwrap();
+        assert_eq!(contributions.shares.iter().find(|s| s.member == "U-ben").unwrap().edited, 1);
+        // The outline too: the last outline written is the one that stands, whatever its `at` says.
+        store.add_section(&manuscript.id, "Outlook", "other").unwrap();
+        store.settle_changes().unwrap();
+        store.db.execute("UPDATE changes SET at = '2000-01-01T00:00:00.000Z' WHERE field = 'outline' AND clock = (SELECT MAX(clock) FROM changes WHERE field = 'outline')", []).unwrap();
+        let outline = recorded_outline(&store.db, &manuscript.id).unwrap().unwrap();
+        assert!(outline.contains(&store.manuscript(&manuscript.id).unwrap().unwrap().sections.last().unwrap().id));
     }
 
     #[test]
