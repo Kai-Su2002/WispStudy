@@ -11,7 +11,9 @@
 use crate::theme::{self, Theme};
 use crate::ui;
 use gpui::*;
-use std::time::Duration;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// How wide a frame of the desk's researcher is; its frames are checked against it.
 #[cfg(test)]
@@ -122,17 +124,15 @@ fn inline_sized(id: impl std::fmt::Display, activity: Activity, cell: f32) -> An
         return quiet_inline(id, activity, if cell > 2. { 19. } else { 18. });
     }
     let face = move |beat: usize| canvas(|_, _, _| (), move |bounds, _, window, _| paint_inline(bounds, cell, activity, beat, window)).size_full();
-    let frame = div().flex_none().w(px(INLINE_W as f32 * cell)).h(px(INLINE_H as f32 * cell));
+    let frame = move |beat: usize| div().flex_none().w(px(INLINE_W as f32 * cell)).h(px(INLINE_H as f32 * cell)).child(face(beat)).into_any_element();
     if !activity.is_looping() {
-        return frame.child(face(0)).into_any_element();
+        return frame(0);
     }
     // Keyed by what it does as well: another activity begins its loop anew.
-    let beats = inline_beats(activity);
-    frame
-        .with_animation(SharedString::from(format!("{id}-{activity:?}")), Animation::new(Duration::from_millis(beats as u64 * INLINE_BEAT_MS)).repeat(), move |frame, t| {
-            frame.child(face(((t * beats as f32) as usize).min(beats - 1)))
-        })
-        .into_any_element()
+    let beats = Beats::new(format!("{id}-{activity:?}"), inline_beats(activity), frame);
+    // Idling and waiting it is still for most of its beats, and nothing beside it counts the time: it is drawn when
+    // its picture changes. At work a time is counted beside it, which every beat keeps right.
+    if matches!(activity, Activity::Idle | Activity::WaitingUser) { beats.resting(move |one, other| inline_frame(activity, one) == inline_frame(activity, other)).into_any_element() } else { beats.into_any_element() }
 }
 
 fn quiet_inline(id: impl std::fmt::Display, activity: Activity, size_px: f32) -> AnyElement {
@@ -152,24 +152,16 @@ fn desk_sized(id: impl std::fmt::Display, activity: Activity, progress: Option<(
     }
     let w = SCENE_W * scale;
     let h = SCENE_H * scale;
-    let card = div().relative().flex_none().w(px(w)).h(px(h)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_body()).overflow_hidden();
-    let anim_id = SharedString::from(format!("{id}-{activity:?}"));
+    let card = move |beat: usize| {
+        let scene = canvas(|_, _, _| (), move |bounds, _, window, _| paint_desk_scene(bounds, scale, activity, progress, beat, window)).size_full();
+        div().relative().flex_none().w(px(w)).h(px(h)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_body()).overflow_hidden().child(scene).into_any_element()
+    };
+    let id = format!("{id}-{activity:?}");
     match activity {
-        Activity::Paused => card
-            .child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_desk_scene(bounds, scale, activity, progress, 0, window)).size_full())
-            .into_any_element(),
-        Activity::Done => card
-            .with_animation(anim_id, Animation::new(Duration::from_millis(2400)), move |shell, t| {
-                let beat = ((t * 12.0).floor() as usize).min(11);
-                shell.child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_desk_scene(bounds, scale, Activity::Done, progress, beat, window)).size_full())
-            })
-            .into_any_element(),
-        _ => card
-            .with_animation(anim_id, Animation::new(Duration::from_millis(6400)).repeat(), move |shell, t| {
-                let beat = ((t * 32.0).floor() as usize).min(31);
-                shell.child(canvas(|_, _, _| (), move |bounds, _, window, _| paint_desk_scene(bounds, scale, activity, progress, beat, window)).size_full())
-            })
-            .into_any_element(),
+        Activity::Paused => card(0),
+        // Twelve beats of being pleased, and it rests in the last.
+        Activity::Done => Beats::new(id, DESK_DONE_BEATS, card).once().into_any_element(),
+        _ => Beats::new(id, DESK_BEATS, card).into_any_element(),
     }
 }
 
@@ -201,6 +193,118 @@ fn quiet_desk(id: impl std::fmt::Display, activity: Activity, scale: f32) -> Any
             line.top(px(5. + (h - 12.) * at))
         }))
         .into_any_element()
+}
+
+// ---- drawn in beats
+//
+// The researcher moves in beats of a fifth of a second, and a drawing in beats is drawn anew when its picture
+// changes, not with every frame of the screen. `with_animation` asks for the next frame each time it is drawn, and a
+// frame is the whole window, laid out anew: the face idling on the box of a long conversation had that conversation
+// laid out with every frame for a blink every eight seconds, and on Windows a file dialog of the system, which runs
+// on the window's own thread, waited behind those frames with 「正在处理…」 (issue 374).
+
+/// How long a beat lasts.
+const BEAT_MS: u64 = 200;
+/// Beats in one loop of the researcher at the desk, and in its being pleased once a run is done.
+const DESK_BEATS: usize = 32;
+const DESK_DONE_BEATS: usize = 12;
+
+/// For how many beats from `beat` the picture stays as it is; `None` when it does not change again. `same` says
+/// whether two beats are one picture.
+fn held(beat: usize, count: usize, once: bool, same: impl Fn(usize, usize) -> bool) -> Option<usize> {
+    if once { return (beat + 1..count).find(|later| !same(beat, *later)).map(|later| later - beat) }
+    (1..count).find(|ahead| !same(beat, (beat + ahead) % count))
+}
+
+/// A drawing of `count` beats: `draw` is asked for the beat on show, and the view it stands in is drawn again when
+/// the picture changes, by a timer. Nothing is asked of the frames in between.
+struct Beats {
+    id: ElementId,
+    count: usize,
+    once: bool,
+    same: Option<Box<dyn Fn(usize, usize) -> bool>>,
+    draw: Box<dyn Fn(usize) -> AnyElement>,
+}
+
+/// When a drawing began, and whether a timer is on its way to draw it again.
+struct BeatClock {
+    start: Instant,
+    waking: Rc<Cell<bool>>,
+}
+
+impl Beats {
+    fn new(id: String, count: usize, draw: impl Fn(usize) -> AnyElement + 'static) -> Self {
+        Self { id: SharedString::from(id).into(), count: count.max(1), once: false, same: None, draw: Box::new(draw) }
+    }
+
+    /// Played once: it stays in its last beat.
+    fn once(mut self) -> Self {
+        self.once = true;
+        self
+    }
+
+    /// Beats that are one picture are not drawn twice: `same` tells them.
+    fn resting(mut self, same: impl Fn(usize, usize) -> bool + 'static) -> Self {
+        self.same = Some(Box::new(same));
+        self
+    }
+}
+
+impl IntoElement for Beats {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Beats {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, global_id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
+        window.with_element_state(global_id.unwrap(), |clock: Option<BeatClock>, window| {
+            let clock = clock.unwrap_or_else(|| BeatClock { start: Instant::now(), waking: Rc::default() });
+            let passed = (clock.start.elapsed().as_millis() / BEAT_MS as u128) as usize;
+            let beat = if self.once { passed.min(self.count - 1) } else { passed % self.count };
+            let ahead = match &self.same {
+                Some(same) => held(beat, self.count, self.once, same),
+                None => held(beat, self.count, self.once, |one, other| one == other),
+            };
+            // One timer at a time: a drawing asked for by something else in between finds this one on its way.
+            if let Some(ahead) = ahead && !clock.waking.get() {
+                clock.waking.set(true);
+                let (view, waking) = (window.current_view(), clock.waking.clone());
+                // The beat the picture changes in is always ahead: `passed` is rounded down.
+                let wait = (clock.start + Duration::from_millis((passed + ahead) as u64 * BEAT_MS)).saturating_duration_since(Instant::now());
+                let timer = cx.background_executor().timer(wait);
+                cx.spawn(async move |cx| {
+                    timer.await;
+                    waking.set(false);
+                    cx.update(|cx| cx.notify(view)).ok();
+                })
+                .detach();
+            }
+            let mut element = (self.draw)(beat);
+            ((element.request_layout(window, cx), element), clock)
+        })
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, element: &mut AnyElement, window: &mut Window, cx: &mut App) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, element: &mut AnyElement, _: &mut (), window: &mut Window, cx: &mut App) {
+        element.paint(window, cx);
+    }
 }
 
 // ---- semantic colour palette & crisp pixel painting
@@ -1226,8 +1330,6 @@ const IDLE_BEATS: usize = 40;
 fn inline_beats(activity: Activity) -> usize {
     if activity == Activity::Idle { IDLE_BEATS } else { INLINE_BEATS }
 }
-/// How long a beat lasts.
-const INLINE_BEAT_MS: u64 = 200;
 
 const FACE: [&[u8; INLINE_W]; INLINE_H] = [
     b"..********..",
@@ -1362,7 +1464,7 @@ mod tests {
         DESK_IMPORT_A, DESK_IMPORT_B, DESK_IMPORT_C, DESK_LISTEN_A, DESK_LISTEN_B, DESK_LISTEN_C, DESK_PAUSED, DESK_READ_FLIP,
         DESK_READ_LEFT, DESK_READ_MID, DESK_READ_RIGHT, DESK_SEARCH_LEFT, DESK_SEARCH_MID, DESK_SEARCH_RIGHT, DESK_SPRITE_H,
         DESK_STRETCH, DESK_THINK_A, DESK_THINK_B, DESK_THINK_C, DESK_WAIT_A, DESK_WAIT_B, DESK_WIPE_BROW, DESK_WRITE_A,
-        DESK_WRITE_B, DESK_WRITE_C, Eyes, FACE, IDLE_BEATS, INLINE_BEATS, inline_beats, inline_frame, INLINE_H, INLINE_W, LENS_TOP, LENSES, on_pixel,
+        DESK_WRITE_B, DESK_WRITE_C, Eyes, FACE, held, IDLE_BEATS, INLINE_BEATS, inline_beats, inline_frame, INLINE_H, INLINE_W, LENS_TOP, LENSES, on_pixel,
         paper_stacks, pose, SPRITE_W, whole_cell,
     };
 
@@ -1463,6 +1565,27 @@ mod tests {
         assert_eq!(idle.iter().filter(|frame| **frame == idle[0]).count(), IDLE_BEATS - 7);
         assert_eq!(idle[0], inline_frame(Activity::WaitingUser, 0));
         for still in [Activity::Done, Activity::Paused] { assert!(frames(still).iter().all(|frame| *frame == inline_frame(still, 0))) }
+    }
+
+    #[test]
+    fn a_drawing_in_beats_is_drawn_when_its_picture_changes() {
+        let same = |activity: Activity| move |one: usize, other: usize| inline_frame(activity, one) == inline_frame(activity, other);
+        // Idling, a loop of eight seconds is drawn six times: the blink, and a look to either side.
+        let (mut beat, mut drawn) = (0, vec![]);
+        loop {
+            beat += held(beat, IDLE_BEATS, false, same(Activity::Idle)).unwrap();
+            if beat >= IDLE_BEATS { break }
+            drawn.push(beat);
+        }
+        assert_eq!(drawn, [12, 13, 26, 29, 30, 33]);
+        // Waiting, the foot taps and the eyes blink: never further than the loop is long, and never at once.
+        for beat in 0..INLINE_BEATS { assert!((1..INLINE_BEATS).contains(&held(beat, INLINE_BEATS, false, same(Activity::WaitingUser)).unwrap())) }
+        // Told nothing about its pictures, a drawing takes every beat for one; played once, it ends in its last.
+        assert_eq!(held(31, 32, false, |one, other| one == other), Some(1));
+        assert_eq!(held(10, 12, true, |one, other| one == other), Some(1));
+        assert_eq!(held(11, 12, true, |one, other| one == other), None);
+        // A picture that never changes is never drawn again.
+        assert_eq!(held(0, INLINE_BEATS, false, same(Activity::Done)), None);
     }
 
     #[test]
