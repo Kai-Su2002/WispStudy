@@ -128,6 +128,9 @@ pub(crate) fn target(writing: &Writing, cx: &App) -> (Range<usize>, String) {
 }
 
 /// A model as a card names it: its name, and what the service calls it when that is something else.
+/// What the button over versions that chooses who writes them says, on 写作's card and on 译稿's.
+pub(crate) const MODELS_TIP: &str = "选一个模型，就换成它来写，一次给出三种写法；选两个以上，同时请它们各写一版来对照";
+
 pub(crate) fn model_name(profile: &Profile) -> String {
     let (title, model) = (profile.title(), profile.model.trim());
     if model.is_empty() || title == model { title } else { format!("{title} · {model}") }
@@ -233,15 +236,29 @@ impl Workspace {
         if kept { Destination::Version } else { Destination::Copy }
     }
 
-    /// The models that can be compared, each ticked while chosen; one that cannot be asked says why.
-    pub(crate) fn compare_menu(&self) -> Vec<MenuItem> {
+    /// The models that can write versions for `task`, each ticked while it does: those chosen, else the task's own
+    /// (said 默认). One that cannot be asked says why.
+    pub(crate) fn compare_menu(&self, task: Task) -> Vec<MenuItem> {
+        let own = self.settings.profile_for_or_default(task).id;
         let chosen = &self.settings.compare_models;
-        self.settings.profiles().iter().map(|profile| MenuItem { label: model_name(profile).into(), checked: chosen.contains(&profile.id), note: profile.missing().map(|missing| t(missing).into()), cmd: Cmd::CompareModel(profile.id.clone()) }).collect()
+        let ticked = |id: &str| if chosen.is_empty() { id == own } else { chosen.iter().any(|known| known == id) };
+        self.settings
+            .profiles()
+            .iter()
+            .map(|profile| {
+                let note = profile.missing().map(|missing| t(missing).into()).or_else(|| (profile.id == own).then(|| t("默认").into()));
+                MenuItem { label: model_name(profile).into(), checked: ticked(&profile.id), note, cmd: Cmd::CompareModel(task, profile.id.clone()) }
+            })
+            .collect()
     }
 
-    /// A model chosen for comparisons, or no longer: at most `settings::COMPARE_MOST`.
-    pub(crate) fn compare_toggle(&mut self, id: String, cx: &mut Context<Self>) {
-        let chosen = &mut self.settings.compare_models;
+    /// A model ticked or no longer in `compare_menu`: the ticks as they stand (the task's own while none is chosen)
+    /// with this one turned over, at most `settings::COMPARE_MOST`. Down to the task's own alone, none is chosen,
+    /// so who writes versions follows the task's model when that is changed.
+    pub(crate) fn compare_toggle(&mut self, task: Task, id: String, cx: &mut Context<Self>) {
+        let own = self.settings.profile_for_or_default(task).id;
+        let mut chosen = self.settings.compare_models.clone();
+        if chosen.is_empty() && !own.is_empty() { chosen.push(own.clone()) }
         if let Some(at) = chosen.iter().position(|known| *known == id) {
             chosen.remove(at);
         } else if chosen.len() >= wisp_core::settings::COMPARE_MOST {
@@ -249,6 +266,8 @@ impl Workspace {
         } else {
             chosen.push(id);
         }
+        if chosen == [own] { chosen.clear() }
+        self.settings.compare_models = chosen;
         self.save_settings(cx);
         cx.notify();
     }
@@ -263,9 +282,11 @@ impl Workspace {
         if self.lib.as_ref().is_none_or(|lib| !searched && lib.writing.assist.card.as_ref().is_some_and(|card| card.busy)) { return }
         // Its answer is a list of papers, not a version of the paragraph.
         if assist == Assist::Cite { return self.cite_start(cx) }
-        let profile = self.settings.profile_for_or_default(Task::Chat);
+        // Versions are written by whoever is chosen for them (one model in the assistant's place, or several
+        // compared); everything else by the assistant's model.
+        let (single, compared) = self.settings.versions_by(Task::Chat);
+        let profile = if assist.versions() { compared[0].clone() } else { self.settings.profile_for_or_default(Task::Chat) };
         let own = self.settings.commands.clone();
-        let compared = self.settings.compare_profiles();
         let (written, target_default) = {
             let lib = self.lib.as_ref().unwrap();
             let (_, original) = target(&lib.writing, cx);
@@ -324,7 +345,7 @@ impl Workspace {
         // What the request carries besides the text: the terms it holds, the manuscript's requirement, and for versions the paragraph around it and the requirement for this once.
         let mut ask = versions::Ask { source: source.clone(), context: card.context.clone(), terms: card.terms.clone(), requirement, once: card.once.clone(), single: false };
         // Two or more models chosen for a comparison: each is asked for one version, in the same words (compare.rs).
-        if assist.versions() && compared.len() >= 2 {
+        if assist.versions() && single {
             ask.single = true;
             let prompt = ai::assist_prompt(&assist, &language, &card.original, &examples, &own, &ask);
             let (system, message) = match prompt {
@@ -676,7 +697,7 @@ impl Workspace {
                     .child(div().flex_1())
                     // Who answers versions is chosen where they are read: one model, or several compared (compare.rs).
                     .child(if card.assist.versions() {
-                        ui::ghost_button("write-assist-models", None, None).flex_none().min_w_0().max_w(px(width * 0.45)).h(text_px(22.)).px(px(4.)).gap(px(3.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().min_w_0().truncate().child(card.model.clone())).child(ui::icon("chevron-down", 10., Theme::text_tertiary())).tooltip(ui::tip(t("选两个以上的模型，就同时请它们各写一版来对照；只选一个时，它一次给出三种写法"))).on_click(self.on_menu(crate::menus::MenuKind::CompareModels, cx)).into_any_element()
+                        ui::ghost_button("write-assist-models", None, None).flex_none().min_w_0().max_w(px(width * 0.45)).h(text_px(22.)).px(px(4.)).gap(px(3.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().min_w_0().truncate().child(card.model.clone())).child(ui::icon("chevron-down", 10., Theme::text_tertiary())).tooltip(ui::tip(t(MODELS_TIP))).on_click(self.on_menu(crate::menus::MenuKind::CompareModels(Task::Chat), cx)).into_any_element()
                     } else {
                         div().flex_none().min_w_0().max_w(px(width * 0.45)).truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(card.model.clone()).into_any_element()
                     })
@@ -884,7 +905,7 @@ fn version_name<'a>(card: &'a Card, n: usize, version: &Version) -> &'a str {
     match (card.compare.as_ref().and_then(|compare| compare.rows.get(n)), version.kind) {
         (Some(row), _) => row.model.as_str(),
         (None, Kind::Other) => if card.assist == Assist::Translate { t("译文") } else { t("改后") },
-        (None, kind) => t(kind.label()),
+        (None, kind) => t(kind.label(card.assist == Assist::Translate)),
     }
 }
 
