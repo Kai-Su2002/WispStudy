@@ -185,7 +185,10 @@ pub struct Settings {
     /// marked in; empty until the first start makes them (`Settings::ensure_member`).
     pub member: String,
     pub member_color: String,
-    /// This installation's own id: the change records it writes are numbered per device.
+    /// This installation's own id: the change records it writes are numbered per device. Never in `settings.json`,
+    /// so that the settings copied to another computer make the same member there, not the same device: read from
+    /// beside them at the start (`this_device`).
+    #[serde(skip)]
     pub device: String,
     /// The group servers (`wisp serve`) libraries here keep in step with, each with this person's token: a secret,
     /// kept here like the API keys and nowhere else (not in the library, a record or an exported file).
@@ -401,6 +404,31 @@ pub fn session_file() -> PathBuf {
     settings_file().with_file_name("session.json")
 }
 
+/// The file beside `settings.json` that holds this installation's device id (`this_device`).
+pub fn device_file() -> PathBuf {
+    settings_file().with_file_name("this-device.json")
+}
+
+/// This installation's device id (`Settings::device`), kept in `path` (`device_file`) and never in the settings:
+/// copying them to another computer, to be the same member there, does not make the two computers one device.
+/// Made the first time; when the file cannot be written, one for this run only. Read again once written, so that
+/// two processes starting at once (the window and `wisp`) end with the same.
+pub fn this_device(path: &Path) -> String {
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Kept {
+        device: String,
+    }
+    let read = |path: &Path| std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok()).map(|kept| kept.device.trim().to_string()).filter(|device| !device.is_empty());
+    if let Some(device) = read(path) { return device }
+    let device = crate::model::new_id("D");
+    let Ok(bytes) = serde_json::to_vec_pretty(&Kept { device: device.clone() }) else { return device };
+    let partial = path.with_extension("json.tmp");
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&partial, bytes)).and_then(|()| std::fs::rename(&partial, path));
+    if written.is_err() { return device }
+    read(path).unwrap_or(device)
+}
+
 impl Session {
     /// What was kept; nothing, or something unreadable, is the home page.
     pub fn load(path: &Path) -> Session {
@@ -502,12 +530,12 @@ impl Settings {
         self.servers.push(ServerToken { library: library.into(), url: url.trim().trim_end_matches('/').into(), token: token.trim().into() });
     }
 
-    /// Give this person a member id and a colour, and this installation a device id, where they have none yet;
-    /// true when something was made, so the file is to be saved.
+    /// Give this person a member id and a colour where they have none yet; true when something was made, so the
+    /// file is to be saved. A device id none was read for (`this_device`) is one for this run.
     pub fn ensure_member(&mut self) -> bool {
         let mut made = false;
         if self.member.trim().is_empty() { self.member = crate::model::new_id("U"); made = true }
-        if self.device.trim().is_empty() { self.device = crate::model::new_id("D"); made = true }
+        if self.device.trim().is_empty() { self.device = crate::model::new_id("D") }
         if !crate::libraries::COLORS.contains(&self.member_color.as_str()) { self.member_color = crate::changes::color_for(&self.member).to_string(); made = true }
         made
     }
@@ -853,6 +881,30 @@ fn migrate(legacy: Vec<Profile>, defaults: Vec<Provider>) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_device_id_stays_with_the_installation_not_the_settings() {
+        let dir = std::env::temp_dir().join(format!("wisp-device-{}", crate::model::new_id("T")));
+        let (path, kept) = (dir.join("settings.json"), dir.join("this-device.json"));
+        let device = this_device(&kept);
+        assert!(device.starts_with('D') && this_device(&kept) == device);
+        let mut settings = Settings { device: device.clone(), ..Settings::default() };
+        settings.ensure_member();
+        settings.save(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains(&device));
+        // Her settings copied to her laptop: the same member, another device.
+        let laptop = std::env::temp_dir().join(format!("wisp-device-{}", crate::model::new_id("T")));
+        std::fs::create_dir_all(&laptop).unwrap();
+        std::fs::copy(&path, laptop.join("settings.json")).unwrap();
+        let mut there = Settings::load(&laptop.join("settings.json")).unwrap();
+        there.device = this_device(&laptop.join("this-device.json"));
+        assert!(!there.ensure_member());
+        assert_eq!(there.me().member, settings.me().member);
+        assert_ne!(there.me().device, settings.me().device);
+        // A device file that cannot be written gives one for this run.
+        let blocked = dir.join("settings.json").join("this-device.json");
+        assert!(!this_device(&blocked).is_empty());
+    }
 
     #[test]
     fn a_folder_from_before_the_rename_stays_in_use() {
