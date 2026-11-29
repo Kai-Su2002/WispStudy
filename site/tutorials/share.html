@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/share.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/share.html">
+<title>几个人合用一个文献库 · Wisp Study 教程</title>
+<meta name="description" content="课题组合用一个文献库：先用坚果云、OneDrive 或 NAS 同步的共享文件夹，第二个人加入，一边加的文献和标签另一边就有，两人改了同一段时两份都留着；再换成组里自己的服务器 wisp serve，发令牌、分角色，看见谁在写哪一节。最后说两种怎么选，哪些东西只留在各自的电脑上。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/share.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 20　·　跟进</p>
+    <h1>几个人合用一个文献库：共享文件夹与小组的服务器</h1>
+    <p class="lead">课题组几个人做同一个方向，文献、标签和稿件想放在一处，各人又要能离线读、自己筛。这一篇先用一个网盘同步的文件夹把文献库共享给周远：他加入，林夏加的文献和标签他那边就有，两人改了同一段时谁的都不丢。再换成组里自己的服务器 <code>wisp serve</code>：发令牌、分角色，看见谁在写哪一节。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>林夏的文献库「植物单细胞转录组」，29 篇文献和一份稿件，要和周远合用。</dd></div>
+      <div><dt>需要</dt><dd>两个人各有 Wisp Study；共享文件夹要一个两人都能同步的网盘或 NAS 文件夹，服务器要一台大家连得上的常开的电脑，还要会用终端。不需要模型。</dd></div>
+      <div><dt>用时</dt><dd>共享文件夹约 10 分钟，服务器再加 10 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">把文献库共享到一个同步文件夹</a></li>
+        <li><a href="#s2">第二个人加入</a></li>
+        <li><a href="#s3">一边加的，另一边就有</a></li>
+        <li><a href="#s4">同一段两边都改了</a></li>
+        <li><a href="#s5">换成组里的服务器：wisp serve</a></li>
+        <li><a href="#s6">选哪一种，什么只留在各自的电脑上</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>把文献库共享到一个同步文件夹</h2>
+        <p>先在网盘里建一个空文件夹，坚果云、OneDrive、iCloud 云盘或组里的 NAS 都行，只要周远的电脑也同步它。这里叫它「植物单细胞转录组」。</p>
+        <p>林夏打开文献库，点右上角的「导出」。分隔线下面是两种合用的办法：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-01-export.jpg" width="1372" height="870" loading="lazy" alt="文献库列表页，右上角的「导出」菜单展开：BibTeX、表格、整个文献库含 PDF、整个文献库不含 PDF，分隔线下是「共享到文件夹（和别人合用）…」和「连接小组的服务器…」。">
+          <figcaption><b>图 1</b>　文献库的「导出」菜单。上面四项是发一份副本，下面两项是一直保持同步。</figcaption>
+        </figure>
+
+        <p>选「共享到文件夹（和别人合用）…」，选中那个空文件夹。几秒后：</p>
+        <blockquote><cite>提示</cite><p>已和共享文件夹「植物单细胞转录组」同步：发出 65 处改动、24 个文件。合写的人在他们的 Wisp Study 首页「加入共享文件夹」选同一个文件夹。</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/share-02-shared.jpg" width="1372" height="870" loading="lazy" alt="文献库列表页顶部的提示：已和共享文件夹同步，发出 65 处改动、24 个文件，合写的人在首页加入共享文件夹选同一个文件夹。">
+          <figcaption><b>图 2</b>　共享之后。24 个文件是库里的 PDF 和图片库的图，每个按内容只存一份。</figcaption>
+        </figure>
+
+        <p>文件夹里没有数据库。只有一个 <code>wisp-share.json</code>（共享的编号和名字）、每台电脑一个子文件夹 <code>devices/&lt;设备编号&gt;/</code>，里面是这台电脑写下的改动记录，一行一条，写完不再改；还有 <code>files/</code>，放 PDF 和图片。每台电脑只往自己的子文件夹里追加，网盘同步时就不会两边抢同一个文件。</p>
+        <aside class="note"><b>提示</b>这次操作里，共享文件夹是同一台电脑上的一个普通文件夹，两个人是两个数据文件夹，所以同步是即时的。换成真的网盘，中间还隔着网盘自己的同步：对方的改动要等网盘把文件传到你这台电脑，有时要几分钟。只传了一半的文件，Wisp Study 先等着，下次再收。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>第二个人加入</h2>
+        <p>周远的网盘同步好那个文件夹之后，他在 Wisp Study 首页右上角点「加入共享文件夹」（文件夹图标），选中同一个文件夹。</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-03-join.jpg" width="1372" height="870" loading="lazy" alt="周远的首页还没有文献库；右上角一排图标中，文件夹图标下显示提示「加入共享文件夹」。">
+          <figcaption><b>图 3</b>　首页的「加入共享文件夹」。他不用先建文献库。</figcaption>
+        </figure>
+
+        <p>他的 Wisp Study 新建一个同名的文献库，把文件夹里的记录一条条放进去，PDF 也取过来：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-04-joined.jpg" width="1372" height="870" loading="lazy" alt="周远的文献库「植物单细胞转录组」：全部文献 29 篇，期刊、影响因子、全文状态和林夏那边一样，收录一栏都是「待判断」；左侧标签「玉米 4」。">
+          <figcaption><b>图 4</b>　周远加入之后。文献、标签、PDF 都在，收录一栏却都是「待判断」：筛选是各人自己的。</figcaption>
+        </figure>
+
+        <p>加入时库里已有的文献直接在他的「全部文献」里。林夏判断过的「已纳入」「排除」没有带过来，阅读状态、星标、PDF 上的划线和笔记、和助手的对话也没有：这些是各人自己的，两个人可以各自独立筛选同一批文献。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>一边加的，另一边就有</h2>
+        <p>林夏在自己的库里做了三件事：把一个 <code>.bib</code> 文件拖进窗口，加进一篇 Robertson 等 2026 年讲干旱和盐胁迫下水稻叶片发育的文章（提示「导入 1 篇。」）；给它加上标签「水稻」；再到写作页，在引言第二段的「a single-nucleus atlas」前加了「recent」。</p>
+        <p>共享的文献库打开着时，每 30 秒和文件夹同步一次；等不及，就在「导出」里点「立即同步共享文件夹「植物单细胞转录组」」。林夏这边：</p>
+        <blockquote><cite>提示</cite><p>已同步：发出 3 处改动，没有新的改动进来。</p></blockquote>
+        <p>周远那边下一次同步时，右下角说是谁的、几处；没有别人的改动进来时，什么也不说：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-05-synced.jpg" width="1372" height="870" loading="lazy" alt="周远的写作页顶部提示：已同步 林夏 的 3 处改动，其中 1 段你们都改过，你的还在原处，对方的在批注里等你决定；引言第二段有底色。">
+          <figcaption><b>图 5</b>　周远收到林夏的 3 处改动。其中引言那一段他也改过，见第 4 节。</figcaption>
+        </figure>
+
+        <p>新来的那篇不在他的「全部文献」里，而在「筛选」里，和他自己检索带来的一样等他判断；标签「水稻」已经在左侧：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-07-inbox.jpg" width="1372" height="870" loading="lazy" alt="周远的筛选页：待判断 30 篇，说明写着新来的 1 篇（检索或共享带来的）在这里等你判断，判断之后才进入文献列表；左侧标签多了「水稻 1」。">
+          <figcaption><b>图 6</b>　「新来的 1 篇（检索或共享带来的）在这里等你判断，判断之后才进入文献列表。」</figcaption>
+        </figure>
+
+        <p>他判为已纳入、相关或证据不足之后，这篇才进入他的「全部文献」。反过来，你自己检索带来、还在你筛选里的文献不发给别人，判断之后（或给它附上文件之后）才发出去：一个人还没筛过的检索结果不会出现在别人那里。别人的稿件引用了还在你筛选里的文献，引用照样认得出。一篇文献的同一项（题目、期刊、标签……）两边都改了，按最后改的为准；两人各自加了同一篇（同一个 DOI 等），合并成一篇。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>同一段两边都改了</h2>
+        <p>周远在林夏同步之前，也改了引言第二段：把「many species and organs」改成「a growing range of species and organs」。稿件按段合并：别人改了你没动的段落，直接换上；你也改过的那一段，你的文字留在原处，对方的变成「批注」里署名的建议。周远这边是这样：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-06-both.jpg" width="1372" height="870" loading="lazy" alt="周远的写作页：引言第二段仍是他的文字；右边批注页上是林夏的建议卡片，「你们都改了这一段：你的还在稿件里，采纳就换成对方的」，建议改为里 many 和 recent 两处标出，按钮「采纳修改」和「忽略」。">
+          <figcaption><b>图 7</b>　周远这边：他的版本在稿件里，林夏的版本是建议。林夏那边正好反过来。</figcaption>
+        </figure>
+
+        <p>两边同步之后，每人稿件里是自己的版本，对方的版本在批注里，谁的都没丢。这时有一个人来合并就行：周远点「采纳修改」换成林夏的版本（带着「recent」），再把自己的「a growing range of」改回去，然后同步。</p>
+        <p>林夏下一次同步时，这一段只有周远改过、她没再动，于是直接换成合并后的文字。她那边原来那张周远的卡片还在，写着「这段文字已经改动，批注不再指向稿件里的位置。」，只剩「忽略」，点掉就好。</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-08-settled.jpg" width="1372" height="870" loading="lazy" alt="林夏的写作页：顶部提示已同步 周远、林夏 的 2 处改动；引言第二段已是两人合并后的文字，页边线是琥珀色；右边周远的卡片上一行橙字：这段文字已经改动，批注不再指向稿件里的位置，只剩「忽略」。">
+          <figcaption><b>图 8</b>　合并后的一段到了林夏这边。提示里也列着林夏自己：周远采纳的是她的文字，这几处记在她名下。</figcaption>
+        </figure>
+
+        <p>别人删掉了你改过的段落或节，只留提醒，不会真删。由更新版本的 Wisp Study 写的改动会被拒收，并说明要升级。不想再同步了，在「导出」里点「停止共享…」：只断开，文献库和文件夹都留着。命令行用 <code>share_folder</code> 和 <code>sync_shared_folder</code>。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>换成组里的服务器：wisp serve</h2>
+        <p>人多了、网盘不方便，或者想知道谁在写哪一节，就让组里一台常开的电脑当服务器。它放一份中心文献库，每个人连上去，各自留一份，离线照常写，打开文献库时每 30 秒和服务器同步一次。服务器把所有人的改动排成一个顺序，发给缺的人；合并的规则和共享文件夹一样。</p>
+        <p>在那台电脑的终端里，先建一个空的文献库，给每个人发一个令牌，再启动服务器：</p>
+
+        <figure class="code">
+          <figcaption>服务器那台电脑的终端（这里的令牌是这次操作专门发的，之后都已收回）</figcaption>
+<pre><code><span class="p">$</span> wisp create_library --name 植物单细胞转录组   <span class="c"># 服务器上的中心文献库，先空着</span>
+<span class="p">$</span> wisp serve-token --name 林夏 --role owner
+wisp_8f9c861c81aadfb5e906a892f6de6e3cea590c885ffdae24
+（给 林夏 的令牌，角色 owner。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）
+<span class="p">$</span> wisp serve-token --name 周远 --role writer
+wisp_dc6d9c20ab2c3cdec18bc04c7141f25e2707b949516daaa1
+（给 周远 的令牌，角色 writer。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）
+<span class="p">$</span> wisp serve-token --name 张老师 --role reader
+wisp_cc52da45dd4e4cace288b365aa80c87497bbc2e6a6b5fb03
+（给 张老师 的令牌，角色 reader。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）
+<span class="p">$</span> wisp serve --library 植物单细胞转录组 --bind 127.0.0.1:4877
+「植物单细胞转录组」的服务器在 http://127.0.0.1:4877 上（同步协议第 1 版），3 个令牌。用 wisp serve-token 给成员发令牌；Ctrl+C 停止。</code></pre>
+        </figure>
+
+        <p>令牌只显示一次，服务器只存它的散列；把各人的令牌私下发给他。角色有三种：<code>owner</code>（主人，能写，也是发令牌的人）、<code>writer</code>（可写）、<code>reader</code>（只读：只收不发）。一个令牌只代表一个人，一台电脑的改动只认一位成员。谁离开了组，<code>wisp serve-token --revoke 周远</code> 收回他的令牌。</p>
+        <aside class="note warn"><b>注意</b>这次服务器在同一台电脑上，所以地址是 <code>127.0.0.1</code>，只有本机连得上。给组里别的电脑用，要写 <code>--bind 0.0.0.0:4877</code>，成员填这台电脑的局域网地址，比如 <code>http://192.168.1.20:4877</code>。服务器说的是普通的 HTTP，令牌和文献都不加密：只在实验室的内网或 VPN 里用，不要直接开到公网上。</aside>
+
+        <p>林夏在自己的文献库里点「导出」›「连接小组的服务器…」，填上地址和她的令牌，点「连接」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-09-server.jpg" width="1372" height="870" loading="lazy" alt="「连接小组的服务器」对话框：说明服务器的主人在他的电脑上运行 wisp serve，再用 wisp serve-token 给你一个令牌；地址一栏是 http://127.0.0.1:4877，令牌一栏是以 wisp_ 开头的一串；按钮「取消」「连接」。">
+          <figcaption><b>图 9</b>　「连接小组的服务器」。图里的令牌是这次操作专门发的，之后已收回。</figcaption>
+        </figure>
+
+        <blockquote><cite>提示</cite><p>已连上服务器：你是 林夏（主人）。收到 0 处改动。</p></blockquote>
+        <p>她的文献库原本就有 29 篇文献和稿件，连上时全部发给了服务器，服务器上那个空库就有了这些。周远不用她的库：他新建一个空的文献库「组里的文献库」，同样「连接小组的服务器…」，填自己的令牌。连上之后：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-10-member.jpg" width="1372" height="870" loading="lazy" alt="周远的「组里的文献库」：顶部提示已同步 林夏 的 65 处改动；列表里 29 篇文献，已存 PDF 的照样是已存 PDF，收录都是待判断。">
+          <figcaption><b>图 10</b>　周远的空库收到了林夏的 65 处改动：29 篇文献、PDF、稿件都过来了。</figcaption>
+        </figure>
+
+        <p>两人都在写作页时，各自在写哪一节会告诉服务器。周远在写方法，大纲里「Introduction」旁有一个蓝色的小圆点，指针停在上面：</p>
+
+        <figure class="shot">
+          <img src="../img/t/share-11-present.jpg" width="1372" height="870" loading="lazy" alt="周远的写作页停在 Methods；左边大纲里 Introduction 一行右侧有一个蓝色小圆点，指针停在上面，提示「林夏 正在写这一节」。">
+          <figcaption><b>图 11</b>　「林夏 正在写这一节」。只说到哪一节，不显示光标和她正在打的字。</figcaption>
+        </figure>
+
+        <p>林夏那边，「Methods」旁同样有一个周远的琥珀色圆点。对方离开写作页或关掉文献库后，圆点最多再留一分半钟。</p>
+        <ul>
+          <li>只读的张老师连上之后，所有人的改动他都收得到；他自己在库里改的东西只留在他的电脑上，不会发出去，也没有提醒（这次用命令行试过：他加了一篇文献，<code>wisp sync-server</code> 报告发出 0 处，服务器上没有它），这一点要先跟他说清。</li>
+          <li>一个文献库只能用一种办法：已经共享到文件夹的，要连服务器时会说「这个文献库已经和一个共享文件夹同步；先停止那个共享，再连服务器。」</li>
+          <li>两边的同步协议版本不同，会直接说明要升级到同一个版本，不会勉强同步。组里的人最好用同一个版本的 Wisp Study。</li>
+          <li>命令行也能连：<code>wisp connect --url 地址 --token 令牌</code>，<code>wisp sync-server</code>。</li>
+        </ul>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>选哪一种，什么只留在各自的电脑上</h2>
+        <div class="scroll">
+          <table>
+            <caption><b>表 1</b>　共享文件夹和小组的服务器。</caption>
+            <thead><tr><th></th><th>共享文件夹</th><th>小组的服务器</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">要准备的</th><td>一个大家都同步的网盘或 NAS 文件夹</td><td>一台常开、大家连得上的电脑，会用终端</td></tr>
+              <tr><th scope="row">谁能加入</th><td>能打开那个文件夹的人</td><td>拿到令牌的人，令牌可以收回</td></tr>
+              <tr><th scope="row">角色</th><td>没有，人人能写</td><td>主人、可写、只读</td></tr>
+              <tr><th scope="row">多快</th><td>每 30 秒，再加上网盘自己的同步</td><td>每 30 秒</td></tr>
+              <tr><th scope="row">谁在写哪一节</th><td>看不到</td><td>大纲上的圆点</td></tr>
+              <tr><th scope="row">适合</th><td>两三个人，已经在用同一个网盘</td><td>一个课题组，人会进进出出</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>两种办法共享的东西一样：文献的书目信息、标签和笔记、回收站、PDF 等附件、图片库、术语表、稿件和批注，以及每一处改动是谁在何时做的。只留在各自电脑上的：</p>
+        <ul>
+          <li>筛选结论、阅读状态、星标、读到哪里、PDF 上的划线和笔记；</li>
+          <li>和助手的对话；</li>
+          <li>所有设置，包括 API Key 和你连服务器用的令牌（令牌只随请求发给那台服务器）；</li>
+          <li>文献库的数据库本身：它从不放进共享文件夹，也不发给服务器。</li>
+        </ul>
+        <p>连上服务器之后，你在写作页写哪一节（不含光标位置和文字）也会告诉服务器，只保留 90 秒。只想把一份稿件发给一个人改，不必合用文献库，用<a href="coauthor.html">稿件往返包</a>。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>文献库的「导出」里，「共享到文件夹（和别人合用）…」选一个网盘同步的空文件夹；别人在首页「加入共享文件夹」选同一个。</li>
+          <li>文献、标签、PDF、稿件和批注两边同步；别人新加的文献先进你的「筛选」，筛选结论各管各的。</li>
+          <li>两人改了同一段，各自的留在原处，对方的在批注里，合并一次就两边一致。</li>
+          <li><code>wisp serve</code> 和 <code>wisp serve-token</code> 让组里一台电脑当服务器，成员用「连接小组的服务器…」连上，分主人、可写、只读，大纲上看得见谁在写哪一节。</li>
+          <li>对话、设置、筛选和阅读的痕迹始终只在你自己的电脑上。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="libraries.html"><small>上一篇 · 19</small><strong>几个课题一起推进</strong></a>
+    <a class="next" href="index.html"><small>回到</small><strong>全部教程</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md">命令行：wisp serve、serve-token、connect</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月在 macOS 上的一次实际操作，用的是 v0.23.0 之后的开发版本（这些功能随下一个版本发布）。林夏、周远和服务器是同一台电脑上的三个数据文件夹；共享文件夹是本机的一个普通文件夹，代替网盘；服务器开在 <code>127.0.0.1</code> 上。图和命令里的令牌是这次操作专门发的。</p>
+      <p><b>先备份</b>　第一次共享之前，用「导出」里的「整个文献库，含 PDF（.wispstudy）…」存一份副本。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

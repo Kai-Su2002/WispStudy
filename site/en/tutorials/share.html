@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/share.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/share.html">
+<title>Share one library with a group · Wisp Study tutorials</title>
+<meta name="description" content="A group uses one library together: first through a folder that Jianguoyun, OneDrive or a NAS keeps in step, where a paper or tag added on one side appears on the other and a paragraph both changed keeps both versions; then through the group's own server, wisp serve, with tokens, roles and who is writing which section. Last, which of the two to choose and what stays on each person's computer.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/share.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 20 · Follow up</p>
+    <h1>Share one library with a group: a shared folder and the group's server</h1>
+    <p class="lead">A few people in a lab work in one field and want their papers, tags and manuscripts in one place, while each still reads offline and screens on their own. This tutorial first shares a library with Zhou Yuan through a folder a cloud drive keeps in step: he joins, the papers and tags Lin Xia adds reach him, and when both change the same paragraph neither loses their words. Then it moves to the group's own server, <code>wisp serve</code>: tokens, roles, and who is writing which section.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>Lin Xia's (林夏) library “<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics), 29 papers and a manuscript, to be shared with Zhou Yuan (周远).</dd></div>
+      <div><dt>Needs</dt><dd>Wisp Study on both sides; for the shared folder a cloud drive or NAS folder both can sync, for the server an always-on computer everyone can reach and some comfort with the terminal. No model.</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes for the shared folder, 10 more for the server.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Share the library through a synced folder</a></li>
+        <li><a href="#s2">A second person joins</a></li>
+        <li><a href="#s3">Added on one side, there on the other</a></li>
+        <li><a href="#s4">Both changed the same paragraph</a></li>
+        <li><a href="#s5">Move to the group's server: wisp serve</a></li>
+        <li><a href="#s6">Which to choose, and what stays on each computer</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Share the library through a synced folder</h2>
+        <p>First make an empty folder on a cloud drive: Jianguoyun, OneDrive, iCloud Drive or the lab's NAS, as long as Zhou Yuan's computer syncs it too. Here it is called “<span lang="zh-CN">植物单细胞转录组</span>”.</p>
+        <p>Lin Xia opens the library and clicks “Export” at the top right. Below the divider are the two ways of using it together:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-01-export.jpg" width="1372" height="870" loading="lazy" alt="The library list with the Export menu open at the top right: BibTeX, spreadsheet, whole library with and without PDFs, then below a divider share through a folder and connect to the group's server.">
+          <figcaption><b>Figure 1</b> The library's “Export” menu. The four items above send a copy; the two below keep in step for good.</figcaption>
+        </figure>
+
+        <p>She chooses “Share through a folder (with others)…” and picks the empty folder. A few seconds later:</p>
+        <blockquote><cite>Notice</cite><p>Shared through “<span lang="zh-CN">植物单细胞转录组</span>”: 65 changes and 24 files sent. Co-authors choose the same folder with Join a shared folder on their home page.</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/t/share-02-shared.jpg" width="1372" height="870" loading="lazy" alt="A notice at the top of the library list: shared through the folder, 65 changes and 24 files sent, co-authors choose the same folder on their home page.">
+          <figcaption><b>Figure 2</b> Shared. The 24 files are the library's PDFs and the pictures of its picture library, each kept once by its content.</figcaption>
+        </figure>
+
+        <p>There is no database in the folder: only a <code>wisp-share.json</code> (the share's number and name), a subfolder <code>devices/&lt;device&gt;/</code> per computer holding the change records that computer wrote, one per line and never rewritten, and <code>files/</code> for the PDFs and pictures. Each computer only appends to its own subfolder, so the cloud drive never has two people writing one file.</p>
+        <aside class="note"><b>Tip</b>In this run the shared folder was an ordinary folder on one computer and the two people were two data folders, so syncing was immediate. With a real cloud drive, the drive's own syncing sits in between: the other person's changes arrive once the drive has brought their files to your computer, sometimes minutes later. A file that has only half arrived waits for the next round.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>A second person joins</h2>
+        <p>Once his cloud drive has synced the folder, Zhou Yuan clicks “Join a shared folder” (the folder icon) at the top right of the Wisp Study home page and picks the same folder.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-03-join.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's home page with no library yet; in the row of icons at the top right, the folder icon shows the tooltip for joining a shared folder.">
+          <figcaption><b>Figure 3</b> “Join a shared folder” on the home page. He does not need to make a library first.</figcaption>
+        </figure>
+
+        <p>His Wisp Study makes a library of the same name, puts the folder's records into it one by one and fetches the PDFs:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-04-joined.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's library: all 29 papers, with the same journals, impact factors and full-text states as on Lin Xia's side, and every paper pending in the screening column; the tag 玉米 (maize) with 4 papers on the left.">
+          <figcaption><b>Figure 4</b> After joining. Papers, tags and PDFs are there, but every paper is “Pending” in the screening column: screening is each person's own.</figcaption>
+        </figure>
+
+        <p>The papers the library held when he joined are straight in his “All papers”. Lin Xia's “Included” and excluded decisions did not come along, nor her reading states, stars, highlights and notes on PDFs or conversations with the assistant: those are each person's own, and two people can screen the same papers independently.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Added on one side, there on the other</h2>
+        <p>Lin Xia does three things in her library: she drops a <code>.bib</code> file on the window, adding a 2026 paper by Robertson et al. on how drought and salinity remodel rice leaf development (the notice says one paper was imported); she tags it “<span lang="zh-CN">水稻</span>” (rice); and on the Writing page she puts “recent” before “a single-nucleus atlas” in the second paragraph of the introduction.</p>
+        <p>While a shared library is open, it syncs with the folder every 30 seconds; to not wait, click “Sync the shared folder “<span lang="zh-CN">植物单细胞转录组</span>” now” in “Export”. On Lin Xia's side:</p>
+        <blockquote><cite>Notice</cite><p>Synced: 3 changes sent, nothing new came in.</p></blockquote>
+        <p>On Zhou Yuan's next round, a notice at the bottom right says whose changes came and how many; when nothing came from others it says nothing:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-05-synced.jpg" width="1372" height="870" loading="lazy" alt="A notice at the top of Zhou Yuan's Writing page: synced 3 changes from 林夏, of which you both changed 1 paragraph, yours stays and theirs waits in the comments; the second paragraph of the introduction is shaded.">
+          <figcaption><b>Figure 5</b> Zhou Yuan receives Lin Xia's 3 changes. He had changed the paragraph of the introduction too; see section 4.</figcaption>
+        </figure>
+
+        <p>The new paper is not in his “All papers” but in “Screening”, waiting for his decision like a paper his own searches brought; the tag is already on the left:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-07-inbox.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's screening page: 30 pending, with the line that 1 new paper from searches or sharing waits here and joins the list once decided; on the left the new tag 水稻 with 1 paper.">
+          <figcaption><b>Figure 6</b> In the English interface: “1 new papers (from searches or sharing) wait here and join the list once decided.”</figcaption>
+        </figure>
+
+        <p>Once he decides it is included, related or of insufficient evidence, it joins his “All papers”. The other way round, papers your own searches brought that still wait in your screening are not sent to others until you decide them (or attach a file to them): one person's unscreened search results never show up for the rest. A citation in someone else's manuscript of a paper still in your screening resolves all the same. When both change the same field of a paper (title, journal, tags…), the last change wins; when both add the same paper (the same DOI and so on), they become one.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Both changed the same paragraph</h2>
+        <p>Before Lin Xia synced, Zhou Yuan had changed the second paragraph of the introduction too: “many species and organs” became “a growing range of species and organs”. Manuscripts merge by paragraph: a paragraph someone else changed and you did not is replaced; one you changed too keeps your words where they are, and theirs become a signed proposal in “Comments”. On Zhou Yuan's side:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-06-both.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's Writing page: the second paragraph of the introduction still holds his words; on the right a card by 林夏 saying you both changed this paragraph, with her version below where many and recent are marked, and the buttons to apply or dismiss.">
+          <figcaption><b>Figure 7</b> Zhou Yuan's side: his version in the manuscript, Lin Xia's as a proposal. Her side is the other way round.</figcaption>
+        </figure>
+
+        <p>After both have synced, each has their own version in the manuscript and the other's in the comments; nothing is lost. One person merging is enough: Zhou Yuan clicks “Apply” to take Lin Xia's version (with “recent”), puts his “a growing range of” back in, and syncs.</p>
+        <p>On Lin Xia's next round, the paragraph is one only he changed since, so it is simply replaced by the merged words. The card of his she still had now says “This text has changed; the comment no longer points to a place in the manuscript.” and only offers “Dismiss”; click it.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-08-settled.jpg" width="1372" height="870" loading="lazy" alt="Lin Xia's Writing page: a notice that 2 changes from 周远 and 林夏 were synced; the second paragraph of the introduction now holds the merged words with an amber margin line; on the right Zhou Yuan's card with an orange line saying the text has changed and the comment no longer points to the manuscript, and only dismiss.">
+          <figcaption><b>Figure 8</b> The merged paragraph reaches Lin Xia. The notice names Lin Xia herself too: Zhou Yuan applied her words, so those changes are recorded as hers.</figcaption>
+        </figure>
+
+        <p>If someone deletes a paragraph or section you changed, you only get a note; nothing is deleted. Changes written by a newer Wisp Study are refused, with a word that you need to update. To stop syncing, click “Stop sharing…” in “Export”: only the link goes, the library and the folder stay. From the command line: <code>share_folder</code> and <code>sync_shared_folder</code>.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Move to the group's server: wisp serve</h2>
+        <p>When there are more people, a cloud drive is awkward, or you want to see who is writing which section, let an always-on computer in the group be the server. It holds a central library; everyone connects to it and keeps a copy of their own, writes offline as usual, and syncs with the server every 30 seconds while the library is open. The server puts everyone's changes in one order and hands each member what they lack; the merge rules are those of the shared folder.</p>
+        <p>In that computer's terminal, make an empty library, give each person a token, then start the server:</p>
+
+        <figure class="code">
+          <figcaption>The server computer's terminal (the tokens were made for this run and have all been revoked since)</figcaption>
+<pre><code><span class="p">$</span> wisp create_library --name 植物单细胞转录组   <span class="c"># the central library on the server, empty for now</span>
+<span class="p">$</span> wisp serve-token --name 林夏 --role owner
+wisp_8f9c861c81aadfb5e906a892f6de6e3cea590c885ffdae24
+（给 林夏 的令牌，角色 owner。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）
+<span class="p">$</span> wisp serve-token --name 周远 --role writer
+wisp_dc6d9c20ab2c3cdec18bc04c7141f25e2707b949516daaa1
+（给 周远 的令牌，角色 writer。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）
+<span class="p">$</span> wisp serve-token --name 张老师 --role reader
+wisp_cc52da45dd4e4cace288b365aa80c87497bbc2e6a6b5fb03
+（给 张老师 的令牌，角色 reader。只显示这一次：服务器只记着它的散列，丢了就用 --revoke 收回再发一个。）
+<span class="p">$</span> wisp serve --library 植物单细胞转录组 --bind 127.0.0.1:4877
+「植物单细胞转录组」的服务器在 http://127.0.0.1:4877 上（同步协议第 1 版），3 个令牌。用 wisp serve-token 给成员发令牌；Ctrl+C 停止。</code></pre>
+        </figure>
+
+        <p>The command line speaks Chinese. After each token it says that this is the token for that person and role, that it is shown only this once because the server keeps only its hash, and that a lost one is revoked and made again; the server's last line says where it listens, its sync protocol version and how many tokens it has. Send each person their token privately. There are three roles: <code>owner</code> (writes, and is the one who makes tokens), <code>writer</code>, and <code>reader</code> (only receives). A token stands for one person, and one computer's changes count for one member only. When someone leaves the group, <code>wisp serve-token --revoke 周远</code> takes his token back.</p>
+        <aside class="note warn"><b>Note</b>In this run the server was on the same computer, hence the address <code>127.0.0.1</code>, which only that computer can reach. For the other computers of the group, write <code>--bind 0.0.0.0:4877</code>, and members enter this computer's address on the local network, for example <code>http://192.168.1.20:4877</code>. The server speaks plain HTTP, so neither tokens nor papers are encrypted: use it inside the lab's network or a VPN, never open to the internet.</aside>
+
+        <p>In her library, Lin Xia clicks “Export” › “Connect to the group's server…”, enters the address and her token, and clicks “Connect”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-09-server.jpg" width="1372" height="870" loading="lazy" alt="The dialog for connecting to the group's server: a note that the server's owner runs wisp serve and gives you a token with wisp serve-token; the address field holds http://127.0.0.1:4877, the token field a string beginning with wisp_; buttons cancel and connect.">
+          <figcaption><b>Figure 9</b> “Connect to the group's server”. The token in the picture was made for this run and has been revoked since.</figcaption>
+        </figure>
+
+        <blockquote><cite>Notice</cite><p>Connected: you are 林夏 (owner). 0 changes came in.</p></blockquote>
+        <p>Her library already had 29 papers and a manuscript; connecting sent all of it to the server, and the empty library there now holds it. Zhou Yuan does not use her library: he makes a new empty library, “<span lang="zh-CN">组里的文献库</span>” (the group's library), chooses “Connect to the group's server…” in the same way and enters his own token. Once connected:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-10-member.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's group library: a notice that 65 changes from 林夏 were synced; 29 papers in the list, those with PDFs marked as saved, every one pending in screening.">
+          <figcaption><b>Figure 10</b> Zhou Yuan's empty library received Lin Xia's 65 changes: the 29 papers, their PDFs and the manuscript.</figcaption>
+        </figure>
+
+        <p>While both are on the Writing page, each tells the server which section they are writing. Zhou Yuan is writing the methods; in the outline there is a small blue dot by “Introduction”, and with the pointer on it:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/share-11-present.jpg" width="1372" height="870" loading="lazy" alt="Zhou Yuan's Writing page on Methods; in the outline on the left a small blue dot at the right of the Introduction row, with the pointer on it and the tooltip that 林夏 is writing this section.">
+          <figcaption><b>Figure 11</b> “林夏 is writing this section”. It names only the section: no cursor, nothing of what she is typing.</figcaption>
+        </figure>
+
+        <p>On Lin Xia's side there is likewise an amber dot of Zhou Yuan's by “Methods”. Once the other person leaves the Writing page or closes the library, the dot stays for a minute and a half at most.</p>
+        <ul>
+          <li>Prof. Zhang (张老师), connected with the reader token, receives everyone's changes; what he changes in his own copy stays on his computer and is not sent, and nothing tells him so (tried in this run from the command line: he added a paper and <code>wisp sync-server</code> reported 0 changes sent; the server did not get it). Tell him first.</li>
+          <li>A library uses one of the two ways only: one already shared through a folder answers a connection with “这个文献库已经和一个共享文件夹同步；先停止那个共享，再连服务器。” (this library is already kept in step with a shared folder; stop that share first).</li>
+          <li>When the two sides speak different versions of the sync protocol, both say plainly to update to the same version rather than half sync. A group is best on one version of Wisp Study.</li>
+          <li>The command line connects too: <code>wisp connect --url &lt;address&gt; --token &lt;token&gt;</code>, <code>wisp sync-server</code>.</li>
+        </ul>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Which to choose, and what stays on each computer</h2>
+        <div class="scroll">
+          <table>
+            <caption><b>Table 1</b> The shared folder and the group's server.</caption>
+            <thead><tr><th></th><th>Shared folder</th><th>Group's server</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">What it takes</th><td>A cloud drive or NAS folder everyone syncs</td><td>An always-on computer everyone can reach, and the terminal</td></tr>
+              <tr><th scope="row">Who can join</th><td>Whoever can open the folder</td><td>Whoever has a token; tokens can be revoked</td></tr>
+              <tr><th scope="row">Roles</th><td>None: everyone writes</td><td>Owner, writer, reader</td></tr>
+              <tr><th scope="row">How fast</th><td>Every 30 seconds, plus the drive's own syncing</td><td>Every 30 seconds</td></tr>
+              <tr><th scope="row">Who is writing where</th><td>Not shown</td><td>A dot in the outline</td></tr>
+              <tr><th scope="row">Suits</th><td>Two or three people already on one cloud drive</td><td>A lab group, with people coming and going</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Both share the same things: the papers' bibliographic records, tags and notes, the trash, PDFs and other attachments, the picture library, the glossary, manuscripts and comments, and who made each change and when. What stays on each person's computer:</p>
+        <ul>
+          <li>screening decisions, reading states, stars, reading positions, highlights and notes on PDFs;</li>
+          <li>conversations with the assistant;</li>
+          <li>all settings, including API keys and the token you connect with (the token goes only to that server, with each request);</li>
+          <li>the library's database itself: it never goes into the shared folder or to the server.</li>
+        </ul>
+        <p>Once connected to a server, the section you are writing on the Writing page (not the cursor, not the text) is also told to the server and kept for 90 seconds. To send one manuscript to one person without sharing a library, use a <a href="coauthor.html">manuscript package</a>.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>In the library's “Export”, “Share through a folder (with others)…” picks an empty folder a cloud drive syncs; others choose the same one with “Join a shared folder” on their home page.</li>
+          <li>Papers, tags, PDFs, manuscripts and comments sync both ways; a paper someone else adds waits in your “Screening”, and screening is each person's own.</li>
+          <li>When both change one paragraph, each keeps their own and gets the other's as a proposal; one merge brings both sides together.</li>
+          <li><code>wisp serve</code> and <code>wisp serve-token</code> make a computer of the group the server; members connect with “Connect to the group's server…”, as owner, writer or reader, and the outline shows who is writing which section.</li>
+          <li>Conversations, settings, screening and reading traces always stay on your own computer.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="libraries.html"><small>Previous · 19</small><strong>Several topics at once</strong></a>
+    <a class="next" href="index.html"><small>Back to</small><strong>All tutorials</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/CLI.md">The command line: wisp serve, serve-token, connect (in Chinese)</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, in November 2026 on macOS with a development build after v0.23.0 (these features come with the next release); the labels quoted here are those of the English interface. Lin Xia, Zhou Yuan and the server were three data folders on one computer; the shared folder was an ordinary local folder standing in for a cloud drive, and the server listened on <code>127.0.0.1</code>. The tokens in the pictures and commands were made for this run.</p>
+      <p><b>Back up first.</b> Before you share for the first time, keep a copy with “Whole library, with PDFs (.wispstudy)…” in “Export”.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
