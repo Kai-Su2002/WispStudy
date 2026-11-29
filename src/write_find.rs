@@ -140,7 +140,8 @@ impl Workspace {
         // Without a model the words go as written, and find what they can.
         let request = if profile.key().is_empty() { Err(String::new()) } else { ai::plain_request(&profile, &retrieval::queries_system(language), &asked.text) };
         let Ok(request) = request else {
-            search.note = t("没有配置模型，按原文的词查找：写的不是英文时几乎找不到。配置模型后，会先把这段变成几组英文检索词。").into();
+            let language = t(language);
+            search.note = tf!("没有配置模型，按原文的词查找：写的不是{language}时几乎找不到。配置模型后，会先把这段变成几组{language}检索词。", "No model is configured, so the original words are searched: text not written in {language} will find almost nothing. With a model, this text is first turned into groups of {language} search terms.");
             return self.write_rank(round, vec![], cx);
         };
         cx.notify();

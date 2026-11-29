@@ -1446,8 +1446,16 @@ fn find_sentences(store: &mut Store, args: &Value) -> Result<Value> {
     // A table's cells or the note under it are no sentence to write by, whenever they were kept.
     let found: Vec<crate::store::PaperSentence> = found.into_iter().filter(|s| !crate::structure::apparatus(&s.sentence.text)).collect();
     // A sentence in another language is no model for this one; a text too short to tell stays.
-    let in_all = found.len();
-    let found: Vec<crate::store::PaperSentence> = found.into_iter().filter(|s| language.is_empty() || s.sentence.language.is_empty() || s.sentence.language == language).collect();
+    // What is left out is counted by language, for the caller to say which.
+    let mut elsewhere: BTreeMap<String, usize> = BTreeMap::new();
+    let found: Vec<crate::store::PaperSentence> = found
+        .into_iter()
+        .filter(|s| {
+            let kept = language.is_empty() || s.sentence.language.is_empty() || s.sentence.language == language;
+            if !kept { *elsewhere.entry(s.sentence.language.clone()).or_default() += 1 }
+            kept
+        })
+        .collect();
     let texts: Vec<&str> = found.iter().map(|s| s.sentence.text.as_str()).collect();
     let owners: Vec<&str> = found.iter().map(|s| s.paper_id.as_str()).collect();
     let picked: Vec<usize> = if queries.is_empty() {
@@ -1491,8 +1499,9 @@ fn find_sentences(store: &mut Store, args: &Value) -> Result<Value> {
         "sentencesInSection": found.len(),
         "papersWithSection": with_sentences.len(),
         "papersWithout": papers.len() - with_sentences.len(),
-        // Left out for being written in another language than the one asked for.
-        "sentencesInOtherLanguages": in_all - found.len(),
+        // Left out for being written in another language than the one asked for, and how many in each.
+        "sentencesInOtherLanguages": elsewhere.values().sum::<usize>(),
+        "otherLanguages": elsewhere,
     }))
 }
 
@@ -2854,6 +2863,32 @@ pub(crate) mod tests {
         assert!(chinese["sentences"].as_array().unwrap().iter().all(|s| !s["text"].as_str().unwrap().is_ascii()) || chinese["sentencesInOtherLanguages"].as_u64() == Some(0));
         assert!(call(&root, "find_sentences", &json!({"section": "introduction", "language": "xx"})).is_err());
         assert_eq!(describe_call("find_sentences", &json!({"section": "introduction", "query": "soil"})), "查找候选句：soil · introduction");
+    }
+
+    #[test]
+    fn sentences_left_out_by_language() {
+        let root = std::env::temp_dir().join(format!("wisp-tools-{}", new_id("T")));
+        let info = libraries::create(&root, "根", "根尖发育", "green").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        let paper = |title: &str, abstract_text: &str| Paper { title: title.into(), authors: "Zhu, Mingyuan".into(), year: Some(2021), abstract_text: abstract_text.into(), ..Default::default() };
+        // Two English abstracts, one Chinese, one English too short to tell.
+        for (title, text) in [
+            ("Walls", "The roots of the plants are in the soil and they take up the water that is there. It is the cell wall that is changed when the soil is hard and this is what we were looking for. We show that the walls of the cells are thicker in the outer tissues and that this is needed for growth."),
+            ("Signals", "The signal that roots use to detect the hardness of the soil was not known to us and this is the question of this study. We show that ethylene is the signal and that it is trapped in the soil around the root tip. Mutants that are blind to the signal grow through the hard soil with ease."),
+            ("压实", "土壤压实限制根系伸长，根尖细胞如何感知坚硬土壤一直不清楚，这是本研究要回答的问题。我们比较了压实土壤和疏松土壤中根尖各类细胞的转录组，发现外层组织的细胞壁基因被大量诱导表达。"),
+            ("Short", "Roots in compacted soil grow thicker and shorter than roots in loose soil."),
+        ] {
+            store.add_paper(paper(title, text)).unwrap();
+        }
+        drop(store);
+        let chinese = call(&root, "find_sentences", &json!({"section": "abstract", "language": "zh"})).unwrap();
+        assert_eq!(chinese["otherLanguages"], json!({"en": 6}));
+        assert_eq!((chinese["sentencesInOtherLanguages"].as_u64(), chinese["sentencesInSection"].as_u64()), (Some(6), Some(3)));
+        let english = call(&root, "find_sentences", &json!({"section": "abstract", "language": "en"})).unwrap();
+        assert_eq!((english["otherLanguages"].clone(), english["sentencesInSection"].as_u64()), (json!({"zh": 2}), Some(7)));
+        // Not asked for a language, nothing is left out.
+        assert_eq!(call(&root, "find_sentences", &json!({"section": "abstract"})).unwrap()["otherLanguages"], json!({}));
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

@@ -253,13 +253,30 @@ impl Workspace {
         };
         let drawn_on = found.map(|value| {
             let (count, papers, without) = (value["sentencesInSection"].as_u64().unwrap_or(0), value["papersWithSection"].as_u64().unwrap_or(0), value["papersWithout"].as_u64().unwrap_or(0));
-            let elsewhere = value["sentencesInOtherLanguages"].as_u64().unwrap_or(0);
-            tf!("{papers} 篇文献的 {count} 句{}{}", "{count} sentences from {papers} papers{}{}", if without > 0 { tf!(" · {without} 篇没有{name}可查", " · {without} papers have no {name} to search") } else { String::new() }, if elsewhere > 0 { tf!(" · 另有 {elsewhere} 句不是稿件的语言", " · {elsewhere} more sentences in another language") } else { String::new() })
+            tf!("{papers} 篇文献的 {count} 句{}", "{count} sentences from {papers} papers{}", if without > 0 { tf!(" · {without} 篇没有{name}可查", " · {without} papers have no {name} to search") } else { String::new() })
         });
+        // Only sentences in the manuscript's language are candidates: when that left some out, the panel says
+        // which language it searched in, what it did and what it left out, the commonest language first.
+        let language = t(lib.sentences_language());
+        let mut elsewhere: Vec<(u64, &str)> = found.and_then(|value| value["otherLanguages"].as_object()).map_or(vec![], |counts| counts.iter().map(|(code, n)| (n.as_u64().unwrap_or(0), label(&wisp_core::structure::LANGUAGES, code))).collect());
+        elsewhere.sort_by_key(|&(n, _)| std::cmp::Reverse(n));
+        let left_out = elsewhere.iter().map(|&(n, other)| tn!("{other} {n} 句", "{n} in {other}", n, "sentence")).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
+        let language_line = (!elsewhere.is_empty()).then(|| {
+            if search.groups.is_empty() {
+                tf!("稿件语言是{language}，只列出{language}写的句子；另有{left_out}没有列出。", "The manuscript is in {language}, so only sentences written in {language} are listed; {left_out} are left out.")
+            } else {
+                tf!("稿件语言是{language}：检索词用{language}给出，只列出{language}写的句子；另有{left_out}没有列出。", "The manuscript is in {language}: the search terms are in {language} and only sentences written in {language} are listed; {left_out} are left out.")
+            }
+        });
+        // Most of the part left out is why the list is thin: then the line stands out.
+        let left_most = elsewhere.iter().map(|(n, _)| n).sum::<u64>() > found.and_then(|value| value["sentencesInSection"].as_u64()).unwrap_or(0);
         let rows: Vec<AnyElement> = sentences.iter().enumerate().map(|(n, sentence)| self.render_candidate(n, sentence, cx)).collect();
         let narrowed = !search.tag.is_empty() || search.starred;
+        // Nothing in the manuscript's language: the empty page says why, and the line is not said again above it.
+        let none_in_language = found.is_some_and(|value| value["sentencesInSection"].as_u64() == Some(0)) && language_line.is_some();
         let empty = match &search.candidates {
             Some(Err(error)) => Some(ui::error_line(error).into_any_element()),
+            Some(Ok(_)) if rows.is_empty() && none_in_language => Some(ui::empty_state("languages", &tf!("没有{language}写的{name}", "No {name} written in {language}"), language_line.as_deref().unwrap_or_default()).into_any_element()),
             Some(Ok(value)) if rows.is_empty() => Some(
                 if value["sentencesInSection"].as_u64() == Some(0) && narrowed {
                     ui::empty_state("search", t("这些文献里没有这一部分的句子"), t("换一个标签，或者回到全部文献。"))
@@ -272,11 +289,26 @@ impl Workspace {
             ),
             _ => None,
         };
-        let groups: Vec<AnyElement> = search
-            .groups
-            .iter()
-            // One text each: a row of two wrapping texts is measured narrower than it is drawn.
-            .map(|group| div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_secondary()).child(if group.kind.is_empty() { group.words.clone() } else { format!("{} · {}", group.kind, group.words) }).into_any_element())
+        // A kind is said once; its groups, each searched on its own, are parted by a faint slash.
+        let groups: Vec<AnyElement> = wisp_core::retrieval::by_kind(&search.groups)
+            .into_iter()
+            .map(|(kind, words)| {
+                let (mut text, mut faint) = (String::new(), vec![]);
+                if !kind.is_empty() {
+                    text = format!("{} · ", t(kind));
+                    faint.push(0..text.len());
+                }
+                for (n, group) in words.iter().enumerate() {
+                    if n > 0 {
+                        faint.push(text.len()..text.len() + 3);
+                        text.push_str(" / ");
+                    }
+                    text.push_str(group);
+                }
+                let faint = faint.into_iter().map(|range| (range, HighlightStyle { color: Some(Theme::text_tertiary()), ..Default::default() }));
+                // One text each: a row of two wrapping texts is measured narrower than it is drawn.
+                div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(Theme::text_secondary()).child(StyledText::new(text).with_highlights(faint)).into_any_element()
+            })
             .collect();
         let key = self.find_key();
         // What the panel is for, said once on hover rather than over the manuscript every time.
@@ -337,6 +369,7 @@ impl Workspace {
                                 .child(div().flex_none().w(px(width - 28. - 18.)).flex().flex_col().gap(px(3.)).children(groups)),
                         )
                     })
+                    .when_some(language_line.filter(|_| !none_in_language), |d, line| d.child(div().text_size(text_px(11.)).line_height(text_px(16.)).text_color(if left_most { Theme::warning() } else { Theme::text_tertiary() }).child(line)))
                     .when(!search.note.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::warning()).child(search.note.clone())))
                     .child(self.render_narrowing(cx))
                     .child(self.render_groundwork(width, cx)),
