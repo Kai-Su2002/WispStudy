@@ -368,7 +368,8 @@ impl Workspace {
         let writing = &mut lib.writing;
         let Some(found) = writing.comments.list.iter().find(|comment| comment.id == id && comment.proposes() && comment.section_id == writing.section_id).cloned() else { return false };
         let text = writing.editor.read(cx).text().to_string();
-        let Some(range) = comment::locate(&text, &found.quote, None) else {
+        // Where it goes is the engine's (`roundtrip::taking`), as the tests take proposals.
+        let Some((range, words)) = wisp_core::roundtrip::taking(&text, &found) else {
             self.fail(t("这条批注所指的文字已经改动，找不到了：可以照它的建议自己改，再删掉批注。"), cx);
             return false;
         };
@@ -382,7 +383,7 @@ impl Workspace {
             self.fail(format!("{err:#}"), cx);
             return false;
         }
-        writing.editor.update(cx, |input, cx| input.replace_range(range, &found.suggestion, cx));
+        writing.editor.update(cx, |input, cx| input.replace_range(range, &words, cx));
         if let Some(kept) = writing.comments.list.iter_mut().find(|comment| comment.id == id) { *kept = taken }
         // Whose the words are now is read again for the margin.
         if found.origin == comment::MEMBER { writing.signing.stale = true }
@@ -395,10 +396,10 @@ impl Workspace {
         let writing = &mut lib.writing;
         let Some(found) = writing.comments.list.iter().find(|comment| comment.id == id && comment.state == comment::APPLIED && comment.section_id == writing.section_id).cloned() else { return };
         let text = writing.editor.read(cx).text().to_string();
-        let Some(range) = comment::locate(&text, &found.quote, None) else { return self.fail(t("改后的文字又被改动过，找不到了：可以在「历史版本」里找回原来的文字。"), cx) };
+        let Some((range, words)) = wisp_core::roundtrip::taking_back(&text, &found) else { return self.fail(t("改后的文字又被改动过，找不到了：可以在「历史版本」里找回原来的文字。"), cx) };
         let back = found.taken_back();
         if let Err(err) = lib.store.save_comment(&back) { return self.fail(format!("{err:#}"), cx) }
-        writing.editor.update(cx, |input, cx| input.replace_range(range, &found.replaced, cx));
+        writing.editor.update(cx, |input, cx| input.replace_range(range, &words, cx));
         if let Some(kept) = writing.comments.list.iter_mut().find(|comment| comment.id == id) { *kept = back }
         // Another member's words taken back are no longer theirs: the margin reads whose they are anew.
         if found.origin == comment::MEMBER { writing.signing.stale = true }
