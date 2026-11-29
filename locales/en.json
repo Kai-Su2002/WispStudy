@@ -2591,5 +2591,8 @@
   "全部拒绝": "Reject all",
   "接受这一处：文字保持现在的样子，不再标出": "Accept this change: the text stays as it is and is no longer marked",
   "接受这一节的全部改动": "Accept all changes in this section",
-  "点稿件里的一处改动，或用 ↓ 一处一处看": "Click a change in the manuscript, or go through them with ↓"
+  "点稿件里的一处改动，或用 ↓ 一处一处看": "Click a change in the manuscript, or go through them with ↓",
+  "。文件里还没接受的修订都留着：稿件在修订模式里打开，可以逐处接受或拒绝": ". The file's revisions not accepted yet stay open: the manuscript opens in track changes, each to accept or reject",
+  "Word（.docx）：修订模式的改动记为修订，带批注": "Word (.docx): track changes as revisions, with comments",
+  "修订模式的改动记为修订": "the tracked changes written as revisions"
 }

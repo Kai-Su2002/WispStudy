@@ -4,6 +4,9 @@
 //!     cargo run -p wisp_core --example docx -- a.docx same out.docx    written again with nothing changed
 //!     cargo run -p wisp_core --example docx -- a.docx edit out.docx    every third paragraph changed, one taken out, one put in, comments added
 //!     cargo run -p wisp_core --example docx -- a.docx track out.docx   the same, as tracked changes
+//!     cargo run -p wisp_core --example docx -- a.docx before           its paragraphs as they read before its revisions (修订模式's baseline)
+//!     cargo run -p wisp_core --example docx -- a.docx revised out.docx as 修订模式 writes it: the file's revisions left open, every
+//!                                                                      third paragraph changed since, as tracked changes
 //!     cargo run -p wisp_core --example docx -- a.docx guessed out.docx written again with the headings guessed in a file
 //!                                                                      without heading styles as the sections' names, as an export does
 //!
@@ -42,7 +45,34 @@ fn main() -> anyhow::Result<()> {
         println!("{} paragraphs, {} comments, {} tables, {} pictures{}", read.paragraphs.len(), read.comments.len(), read.tables, read.pictures, if read.tracked { ", tracked changes" } else { "" });
         return Ok(());
     };
+    if mode == "before" {
+        let before = docx::read(&docx::rejected(&bytes)?)?;
+        for (n, para) in before.paragraphs.iter().enumerate() { println!("{n:>4} {}{}", if para.level.is_some() { "# " } else { "" }, para.text) }
+        println!("{} paragraphs before the revisions, {} after", before.paragraphs.len(), read.paragraphs.len());
+        return Ok(());
+    }
     let out = args.get(2).map(String::as_str).unwrap_or("out.docx");
+    if mode == "revised" {
+        // The baseline is the file before its revisions; the text, after them, with every third paragraph changed since.
+        let role = |para: &docx::ReadPara| if para.title { Role::Title } else if para.level.is_some() { Role::Heading } else { Role::Body };
+        let before: Vec<Wanted> = docx::read(&docx::rejected(&bytes)?)?.paragraphs.iter().map(|para| Wanted { text: para.text.clone(), role: role(para), ..Default::default() }).collect();
+        let mut after: Vec<Wanted> = read.paragraphs.iter().map(|para| Wanted { text: para.text.clone(), role: role(para), ..Default::default() }).collect();
+        let bodies: Vec<usize> = (0..after.len()).filter(|n| after[*n].role == Role::Body && after[*n].text.chars().count() > 30).collect();
+        for &n in bodies.iter().step_by(3) {
+            let text = after[n].text.clone();
+            let cut = text.char_indices().nth(text.chars().count() / 2).map_or(0, |(at, _)| at);
+            after[n].text = format!("{}（修订模式里加的一句）{}", &text[..cut], &text[cut..]);
+        }
+        let done = docx::revised(&bytes, &before, &after, &Options { track: true, author: "审阅者".into(), date: "2026-11-29T08:00:00Z".into() })?;
+        std::fs::write(out, &done.bytes)?;
+        println!("{out}: kept {}, changed {}, added {}, removed {}", done.kept, done.changed, done.added, done.removed);
+        let said = |bytes: &[u8]| -> anyhow::Result<Vec<String>> { Ok(docx::read(bytes)?.paragraphs.into_iter().map(|para| para.text).collect()) };
+        let (accepted, rejected) = (said(&done.bytes)?, said(&docx::rejected(&done.bytes)?)?);
+        let (want_after, want_before): (Vec<String>, Vec<String>) = (after.iter().map(|w| w.text.trim().to_string()).collect(), before.iter().map(|w| w.text.trim().to_string()).collect());
+        println!("accepted: {}", if accepted == want_after { "the text".to_string() } else { format!("DIFFERS ({} paragraphs, wanted {})", accepted.len(), want_after.len()) });
+        println!("rejected: {}", if rejected == want_before { "the baseline".to_string() } else { format!("DIFFERS ({} paragraphs, wanted {})", rejected.len(), want_before.len()) });
+        return Ok(());
+    }
     let guessed = |n: usize| mode == "guessed" && draft.headings.iter().any(|guess| guess.paragraph == n && guess.likely);
     let mut wanted: Vec<Wanted> = read.paragraphs.iter().enumerate().map(|(n, para)| Wanted { text: para.text.clone(), role: if para.title { Role::Title } else if para.level.is_some() || guessed(n) { Role::Heading } else { Role::Body }, ..Default::default() }).collect();
     if mode != "same" && mode != "guessed" {

@@ -730,6 +730,8 @@ impl Workspace {
         } else if lib.writing.comments.source.as_ref().is_some_and(|source| source.kind == "docx") && lib.writing.current().is_some_and(|m| m.id == manuscript.id) {
             said.push(t("原来的 Word 文件不在了，按新文档导出").to_string());
         }
+        // Made here in 修订模式: what changed since it began is in the file as revisions.
+        if !from_file && track && lib.store.tracking(&manuscript.id).unwrap_or(false) { said.push(t("修订模式的改动记为修订").to_string()) }
         if done.comments > 0 { said.push(tf!("批注 {} 条", "{} comments", done.comments)) }
         if done.pictures > 0 { said.push(tf!("图片 {} 张", "{} pictures", done.pictures)) }
         // A picture whose file is gone, or a WebP, which Word does not read: its caption stands alone.
@@ -826,10 +828,15 @@ impl Workspace {
             }
             MenuKind::ManuscriptExport => {
                 items.push(item("Markdown（.md）".into(), false, Cmd::ExportManuscript(ManuscriptExport::Markdown)));
-                // A manuscript that came from a Word file goes back into that file.
+                // A manuscript that came from a Word file goes back into that file. In 修订模式 what changed since it began
+                // is written as Word's revisions, whatever the manuscript came from (tracking.rs).
+                let tracking = self.tracking_on();
                 if writing.comments.source.as_ref().is_some_and(|source| source.kind == "docx") {
                     items.push(item(t("Word（.docx）：原文件的版式，带批注").into(), false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
-                    items.push(item(t("Word（.docx）：改动记为修订，带批注").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxTracked)));
+                    items.push(item(if tracking { t("Word（.docx）：修订模式的改动记为修订，带批注") } else { t("Word（.docx）：改动记为修订，带批注") }.into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxTracked)));
+                } else if tracking {
+                    items.push(item(if writing.comments.list.is_empty() { "Word（.docx）".into() } else { t("Word（.docx），带批注").into() }, false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
+                    items.push(item(t("Word（.docx）：修订模式的改动记为修订，带批注").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxTracked)));
                 } else {
                     items.push(item(if writing.comments.list.is_empty() { "Word（.docx）".into() } else { t("Word（.docx），带批注").into() }, false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
                 }

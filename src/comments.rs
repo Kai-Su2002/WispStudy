@@ -630,7 +630,17 @@ impl Workspace {
         if brought.shown() > 0 { said.push_str(&tf!("，{} 张图（也收进了资料库）", ", {} pictures (kept in Materials too)", brought.shown())) }
         if let Some((address, why)) = brought.left.first() { said.push_str(&tf!("。{} 张图没有带进来：{address}（{}）", ". {} pictures were not brought in: {address} ({})", brought.left.len(), t(why.said()))) }
         if draft.tables + draft.pictures > 0 { said.push_str(&tf!("。{} 个表格、{} 张图留在 Word 文件里，导出时还在原处", ". {} tables and {} pictures stay in the Word file and return on export", draft.tables, draft.pictures)) }
-        if draft.tracked { said.push_str(t("。文件里未接受的修订按接受后的文字读入")) }
+        // Revisions not accepted yet stay open: the manuscript opens in 修订模式, each to accept or reject (tracking.rs).
+        if draft.tracked {
+            match taken.bytes.as_deref().map(|bytes| lib.store.track_from_word(&made, bytes, &name)) {
+                Some(Ok(true)) => {
+                    said.push_str(t("。文件里还没接受的修订都留着：稿件在修订模式里打开，可以逐处接受或拒绝"));
+                    lib.writing.tracking.stale = true;
+                }
+                Some(Err(err)) => said.push_str(&tf!("。文件里的修订按接受后的文字读入（没能留成修订：{err:#}）", ". The file's revisions were read as accepted (they could not be kept open: {err:#})")),
+                _ => said.push_str(t("。文件里未接受的修订按接受后的文字读入")),
+            }
+        }
         lib.writing.manuscripts.push(made);
         lib.writing.reading = false;
         lib.writing.side = if draft.comments.is_empty() { Side::Candidates } else { Side::Comments };

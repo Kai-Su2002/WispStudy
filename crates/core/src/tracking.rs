@@ -664,6 +664,91 @@ mod tests {
         assert_eq!(store.manuscript(&made.id).unwrap().unwrap().section(&first).unwrap().body, "What it says now.");
     }
 
+    /// The paragraphs of a Word file as read with its revisions accepted, and with them rejected.
+    fn word_texts(bytes: &[u8]) -> (Vec<String>, Vec<String>) {
+        let texts = |bytes: &[u8]| crate::docx::read(bytes).unwrap().paragraphs.into_iter().map(|para| para.text).collect::<Vec<_>>();
+        (texts(bytes), texts(&crate::docx::rejected(bytes).unwrap()))
+    }
+
+    #[test]
+    fn a_word_file_with_revisions_comes_in_with_them_open_and_goes_out_with_what_stands() {
+        use crate::{cite, docx, manuscript};
+        let dir = std::env::temp_dir().join(format!("wisp-tracking-word-{}", crate::model::new_id("T")));
+        let mut store = Store::open(&dir).unwrap();
+        let li = "w:author=\"Li\" w:date=\"2026-01-01T00:00:00Z\"";
+        let heading = |name: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>{name}</w:t></w:r></w:p>");
+        let body = format!("{}<w:p><w:r><w:t xml:space=\"preserve\">Roots take up </w:t></w:r><w:ins w:id=\"9\" {li}><w:r><w:t>water</w:t></w:r></w:ins><w:del w:id=\"10\" {li}><w:r><w:delText>nothing</w:delText></w:r></w:del><w:r><w:t xml:space=\"preserve\"> from the soil.</w:t></w:r></w:p>\
+<w:p><w:pPr><w:rPr><w:ins w:id=\"11\" {li}/></w:rPr></w:pPr><w:ins w:id=\"12\" {li}><w:r><w:t>Li wrote this new sentence.</w:t></w:r></w:ins></w:p>\
+<w:p><w:pPr><w:rPr><w:del w:id=\"13\" {li}/></w:rPr></w:pPr><w:del w:id=\"14\" {li}><w:r><w:delText>An old claim that Li struck.</w:delText></w:r></w:del></w:p>{}<w:p><w:r><w:t>We grew plants.</w:t></w:r></w:p>", heading("Introduction"), heading("Methods"));
+        let bytes = docx::tests::file(&body, "");
+        let read = docx::read(&bytes).unwrap();
+        assert!(read.tracked);
+        let made = store.import_manuscript(&manuscript::from_word(&read, "Roots.docx"), "docx", "Roots.docx", Some(&bytes)).unwrap();
+        assert!(store.track_from_word(&made, &bytes, "Roots.docx").unwrap());
+        let (intro, methods) = (made.sections[0].id.clone(), made.sections[1].id.clone());
+        // The text is the file's with its revisions accepted; the baseline, rejected: Li's revisions stand as changes.
+        let base = store.baselines(&made.id).unwrap()[&intro].clone();
+        let now = made.sections[0].body.clone();
+        assert_eq!((base.as_str(), now.as_str()), ("Roots take up nothing from the soil.\n\nAn old claim that Li struck.", "Roots take up water from the soil.\n\nLi wrote this new sentence."));
+        assert_eq!(said(&base, &now), [(Kind::Replaced, "nothing", "water"), (Kind::ParagraphRemoved, "An old claim that Li struck.", ""), (Kind::ParagraphAdded, "", "Li wrote this new sentence.")]);
+        assert_eq!(store.baselines(&made.id).unwrap()[&methods], "We grew plants.");
+
+        // Nothing decided yet: written as revisions, the file is what it was, Li's revisions Li's.
+        let ms = store.manuscript(&made.id).unwrap().unwrap();
+        let (out, from_file) = store.manuscript_word(&ms, &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        assert!(from_file);
+        assert_eq!(docx::tests::body_of(&out.bytes), docx::tests::body_of(&bytes));
+
+        // Li's word rejected, the paragraph Li added accepted, the one Li took out kept; then a change of one's own.
+        let changes = compare(&base, &now);
+        let now = reject(&base, &now, &changes[0]);
+        let changes = compare(&base, &now);
+        let added = changes.iter().find(|change| change.kind == Kind::ParagraphAdded).unwrap();
+        let base = accept(&base, &now, added);
+        let removed = compare(&base, &now).into_iter().find(|change| change.kind == Kind::ParagraphRemoved).unwrap();
+        let now = reject(&base, &now, &removed);
+        assert_eq!(base, now);
+        store.set_baseline(&intro, &base).unwrap();
+        store.save_section_body(&intro, &now).unwrap();
+        store.save_section_body(&methods, "We grew plants in pots.").unwrap();
+        let ms = store.manuscript(&made.id).unwrap().unwrap();
+        let (out, _) = store.manuscript_word(&ms, &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        let xml = docx::tests::body_of(&out.bytes);
+        assert!(!xml.contains("w:author=\"Li\"") && xml.contains("w:author=\"Xu\""), "{xml}");
+        // Accepted in Word, the text as it stands; rejected, the baseline.
+        let (accepted, rejected) = word_texts(&out.bytes);
+        assert_eq!(accepted, ["Introduction", "Roots take up nothing from the soil.", "An old claim that Li struck.", "Li wrote this new sentence.", "Methods", "We grew plants in pots."]);
+        assert_eq!(rejected, ["Introduction", "Roots take up nothing from the soil.", "An old claim that Li struck.", "Li wrote this new sentence.", "Methods", "We grew plants."]);
+        // Out of 修订模式 the revisions are against the file again, as before.
+        store.stop_tracking(&made.id).unwrap();
+        let (out, _) = store.manuscript_word(&ms, &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        assert!(docx::tests::body_of(&out.bytes).contains("w:author=\"Li\""));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_manuscript_written_here_goes_out_with_its_changes_as_revisions() {
+        use crate::{cite, docx};
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-tracking-test")).unwrap();
+        let made = store.create_manuscript("Roots", "en").unwrap();
+        let intro = made.sections.iter().find(|section| section.kind == "introduction").unwrap().id.clone();
+        store.save_section_body(&intro, "Roots grow fast.\n\nAn old paragraph here.").unwrap();
+        store.start_tracking(&made.id).unwrap();
+        store.save_section_body(&intro, "Roots grow slowly.\n\nA new one.").unwrap();
+        let ms = store.manuscript(&made.id).unwrap().unwrap();
+        let (out, from_file) = store.manuscript_word(&ms, &[], true, "Xu", cite::Style::AuthorYear).unwrap();
+        assert!(!from_file);
+        let xml = docx::tests::body_of(&out.bytes);
+        assert!(xml.contains("<w:del ") && xml.contains("<w:ins ") && xml.contains("w:author=\"Xu\""), "{xml}");
+        let (accepted, rejected) = word_texts(&out.bytes);
+        let heading = ms.sections.iter().find(|section| section.id == intro).unwrap().name.clone();
+        assert_eq!(accepted, ["Roots".to_string(), heading.clone(), "Roots grow slowly.".into(), "A new one.".into()]);
+        assert_eq!(rejected, ["Roots".to_string(), heading, "Roots grow fast.".into(), "An old paragraph here.".into()]);
+        // Not as revisions: the text as it stands, nothing tracked.
+        let (plain, _) = store.manuscript_word(&ms, &[], false, "Xu", cite::Style::AuthorYear).unwrap();
+        assert!(!docx::read(&plain.bytes).unwrap().tracked);
+    }
+
     #[test]
     fn baselines_are_not_recorded() {
         let mut store = Store::in_memory(Path::new("/tmp/wisp-tracking-test")).unwrap();
