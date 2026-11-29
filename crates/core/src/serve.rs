@@ -7,8 +7,10 @@
 //! protocol is answered plainly (426 and a sentence), never half understood. A record of a newer form is refused.
 //!
 //! - `GET  /v1/hello`: the protocol, the library's name, and who the token is (name, role).
-//! - `POST /v1/push` `{member, records}` (writers): records are put in the central library as a folder's are, in
-//!   order per device; a device is the first member's who sends its records, and no other member's after.
+//! - `POST /v1/push` `{member, device, records}` (writers): records are put in the central library as a folder's
+//!   are, in order per device; a device is the first member's who sends its records, and no other member's after.
+//!   The answer says how far each device (`device` too) is held, and which records clash: held here otherwise
+//!   under the same number, or of a device not the sender's to write under. A device that clashes is not put in.
 //! - `GET  /v1/pull?after=n`: the records after number `n` in the server's order, with the members.
 //! - `GET` / `PUT /v1/files/<sha256>.<ext>`: a file or a picture by its bytes (a `PUT` whose bytes are not that
 //!   hash is refused).
@@ -23,11 +25,11 @@ use crate::share::{self, Synced};
 use crate::store::Store;
 use crate::time::now_iso;
 use anyhow::{Context, Result, anyhow, bail};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -268,20 +270,28 @@ impl Server {
                 let member: Member = serde_json::from_value(body["member"].clone()).unwrap_or_default();
                 let records: Vec<Change> = serde_json::from_value(body["records"].clone()).map_err(|_| anyhow!("记录读不出来。"))?;
                 if records.iter().any(|change| !changes::readable(change)) { bail!("有记录由更新版本的 Wisp Study 写成，这个服务器读不了：请先升级服务器。") }
+                let named = body["device"].as_str().unwrap_or_default().to_string();
                 let _held = self.writing.lock().map_err(|_| anyhow!("服务器忙不过来，稍后再试。"))?;
                 let mut store = Store::open(&self.library)?;
+                // Another copy of a member's computer writes under the same device id (its settings or library
+                // copied, a backup restored): none of that device's records go in, and the sender takes its own.
+                let clashed = clashing(&store, &member, &records)?;
+                let records: Vec<Change> = records.into_iter().filter(|c| !clashed.contains_key(&c.device)).collect();
                 self.bind(&mut store, grant, &member, &records)?;
-                let devices: BTreeSet<String> = records.iter().map(|c| c.device.clone()).collect();
+                let mut devices: BTreeSet<String> = records.iter().map(|c| c.device.clone()).collect();
                 let names: HashMap<String, String> = store.members()?.into_iter().map(|m| (m.id, m.name)).collect();
                 let replayed = store.replay(records, &devices, &files_dir(&self.library), &names)?;
                 store.log_records()?;
-                // How far each device's records are on the server now: the client sends again what is past that.
+                // How far each device's records are on the server now: the client sends again what is past that, and
+                // finds out when the server holds more under its own id than it does.
+                devices.extend(clashed.keys().cloned());
+                if !named.is_empty() { devices.insert(named); }
                 let mut held = serde_json::Map::new();
                 for device in &devices {
                     let upto: i64 = store.db.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes WHERE device = ?1", [device], |r| r.get(0))?;
                     held.insert(device.clone(), json!(upto));
                 }
-                Ok(Response::json(200, json!({ "accepted": replayed.received, "waiting": replayed.waiting, "proposals": replayed.proposals, "held": held })))
+                Ok(Response::json(200, json!({ "accepted": replayed.received, "waiting": replayed.waiting, "proposals": replayed.proposals, "held": held, "clashed": clashed })))
             }
             ("GET", "/v1/pull") => {
                 let after: i64 = request.query.split('&').find_map(|pair| pair.strip_prefix("after=")).and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -388,11 +398,30 @@ impl Server {
     }
 }
 
+/// The records sent whose device is not the sender's to write under, by device: the numbers the server holds other
+/// records under (another copy writes under that id), or all of them when the device is another member's or the
+/// server's own (its owner writes in the central library directly, never through a push).
+fn clashing(store: &Store, member: &Member, records: &[Change]) -> Result<BTreeMap<String, Vec<i64>>> {
+    let mut clashed: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for change in records {
+        let owner: Option<String> = store.db.query_row("SELECT member FROM serve_devices WHERE device = ?1", [&change.device], |r| r.get(0)).optional()?;
+        let not_theirs = (!store.me().device.is_empty() && change.device == store.me().device) || owner.is_some_and(|owner| owner != member.id);
+        let held: Option<Change> = store.db.query_row(&format!("SELECT {} FROM changes WHERE device = ?1 AND seq = ?2", changes::CHANGE_COLUMNS), params![change.device, change.seq], share::read_change).optional()?;
+        if not_theirs || held.is_some_and(|held| held != *change) { clashed.entry(change.device.clone()).or_default().push(change.seq) }
+    }
+    Ok(clashed)
+}
+
 impl Store {
-    /// Every record held that the server's order has not got yet, put at its end.
+    /// Every record held that the server's order has not got yet, put at its end, and sealed with it in one
+    /// IMMEDIATE transaction (which every settling waits for): a member may take it from now on, so nothing more is
+    /// folded into it, and what the owner writes next in the same paragraph is a record of its own.
     pub(crate) fn log_records(&self) -> Result<()> {
         self.settle_changes()?;
-        self.db.execute("INSERT OR IGNORE INTO serve_log(device, seq) SELECT device, seq FROM changes WHERE (device, seq) NOT IN (SELECT device, seq FROM serve_log) ORDER BY rowid", [])?;
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        tx.execute("INSERT OR IGNORE INTO serve_log(device, seq) SELECT device, seq FROM changes WHERE (device, seq) NOT IN (SELECT device, seq FROM serve_log) ORDER BY rowid", [])?;
+        tx.execute("UPDATE changes SET sealed = 1 WHERE sealed = 0", [])?;
+        tx.commit()?;
         Ok(())
     }
 }
@@ -438,14 +467,31 @@ impl Store {
         if self.share()?.is_some() { bail!("这个文献库已经和一个共享文件夹同步；先停止那个共享，再连服务器。") }
         self.db.execute("DELETE FROM serve_link", [])?;
         self.db.execute("INSERT INTO serve_link(url, pulled, joined_at) VALUES (?1, 0, ?2)", params![url.trim_end_matches('/'), now_iso()])?;
+        self.own_device()?;
         self.record_everything()?;
-        let round = self.sync_server(carrier, None)?;
+        let device = self.me().device.clone();
+        let mut round = self.sync_server(carrier, None)?;
+        // The round that joins says when this library took a device id of its own in it.
+        if self.me().device != device && !round.synced.refused.as_deref().is_some_and(|said| said.contains(share::RENEWED)) { round.synced.refused = share::told(Some(share::RENEWED.into()), round.synced.refused.take()) }
         Ok((hello, round))
     }
 
     pub fn leave_server(&mut self) -> Result<()> {
         self.db.execute("DELETE FROM serve_link", [])?;
         Ok(())
+    }
+
+    /// What a push's answer says of this copy's device id: `None` when the server holds under it nothing but what
+    /// this copy holds. Else another copy writes under it (records of this push held otherwise there, or more
+    /// held there than here), and these are the numbers of this copy's records the server holds as they are here:
+    /// those it took before (up to `upto`) and those of this push it held already, not otherwise.
+    fn server_clash(&self, answer: &Value, upto: i64, going: &[Change]) -> Result<Option<BTreeSet<i64>>> {
+        let device = &self.me().device;
+        let clashed: BTreeSet<i64> = answer["clashed"][device].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+        let held = answer["held"][device].as_i64().unwrap_or(0);
+        let ours: i64 = self.db.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes WHERE device = ?1", [device], |r| r.get(0))?;
+        if clashed.is_empty() && held <= ours { return Ok(None) }
+        Ok(Some((1..=upto.min(held)).chain(going.iter().map(|c| c.seq).filter(|seq| *seq <= held && !clashed.contains(seq))).collect()))
     }
 
     /// One round with the server: the files the records name sent, then the records the server lacks, then the
@@ -456,23 +502,25 @@ impl Store {
         let sent_key = format!("server:{url}");
         let mut synced = Synced::default();
         self.settle_changes()?;
-        let me = self.me().clone();
-        let member = Member { id: me.member.clone(), name: me.name.clone(), color: me.color.clone() };
-        let pushed: HashMap<String, i64> = {
-            let mut stmt = self.db.prepare("SELECT device, upto FROM share_sent WHERE share_id = ?1")?;
-            stmt.query_map([&sent_key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
-        };
-        let going: Vec<Change> = {
-            let mut stmt = self.db.prepare(&format!("SELECT {} FROM changes ORDER BY device, seq", changes::CHANGE_COLUMNS))?;
-            let all: Vec<Change> = stmt.query_map([], share::read_change)?.collect::<rusqlite::Result<_>>()?;
-            all.into_iter().filter(|c| c.device == me.device && c.seq > pushed.get(&c.device).copied().unwrap_or(0)).collect()
-        };
+        self.own_device()?;
         let readers = carrier.get("/v1/hello")?;
         let writes = readers["role"].as_str().is_some_and(|role| role == OWNER || role == WRITER);
         synced.role = readers["role"].as_str().unwrap_or_default().to_string();
         // A reader's own changes stay on this computer: said, so nobody takes them for sent.
-        if !writes { synced.kept = going.len() }
-        if writes && !going.is_empty() {
+        if !writes {
+            let device = self.me().device.clone();
+            let pushed: i64 = self.db.query_row("SELECT COALESCE(MAX(upto), 0) FROM share_sent WHERE share_id = ?1 AND device = ?2", params![sent_key, device], |r| r.get(0))?;
+            synced.kept = self.db.query_row("SELECT count(*) FROM changes WHERE device = ?1 AND seq > ?2", params![device, pushed], |r| r.get::<_, i64>(0))? as usize;
+        }
+        // A writer pushes every round, nothing new or not, so that it hears how far the server holds its device.
+        // Twice at the most: a push that finds another copy writing under this one's device id has this copy take
+        // an id of its own (`renew_device`) and push again.
+        for _ in 0..2 {
+            if !writes { break }
+            let me = self.me().clone();
+            let member = Member { id: me.member.clone(), name: me.name.clone(), color: me.color.clone() };
+            // Read and sealed at once, before anything goes: what goes is what stays here.
+            let (pushed, going) = self.outgoing(&sent_key, &BTreeMap::new(), Some(&me.device))?;
             for change in going.iter().filter(|c| (c.entity == FILE || c.entity == FIGURE) && c.op == changes::ADD) {
                 let row: Value = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
                 let sha = row["sha256"].as_str().unwrap_or_default();
@@ -485,15 +533,22 @@ impl Store {
                 carrier.put_bytes(&format!("/v1/files/{}", if ext.is_empty() { sha.to_string() } else { format!("{sha}.{ext}") }), &bytes)?;
                 synced.files_sent += 1;
             }
-            let answer = carrier.post("/v1/push", &json!({ "member": member, "records": going }))?;
+            let answer = carrier.post("/v1/push", &json!({ "member": member, "device": me.device, "records": going }))?;
+            if let Some(agreed) = self.server_clash(&answer, pushed.get(&me.device).copied().unwrap_or(0), &going)? {
+                self.renew_device(&agreed)?;
+                synced.refused = Some(share::RENEWED.into());
+                continue;
+            }
             synced.sent = answer["accepted"].as_u64().unwrap_or(0) as usize;
             if let Some(held) = answer["held"].as_object() {
                 for (device, upto) in held {
                     self.db.execute("INSERT INTO share_sent(share_id, device, upto) VALUES (?1, ?2, ?3) ON CONFLICT(share_id, device) DO UPDATE SET upto = MAX(upto, excluded.upto)", params![sent_key, device, upto.as_i64().unwrap_or(0)])?;
                 }
             }
-            self.db.execute("UPDATE changes SET sealed = 1 WHERE sealed = 0 AND device = ?1", [&me.device])?;
+            break;
         }
+        let me = self.me().clone();
+        let member = Member { id: me.member.clone(), name: me.name.clone(), color: me.color.clone() };
         // The server's order, page by page.
         let mut pulled: i64 = self.db.query_row("SELECT pulled FROM serve_link WHERE url = ?1", [&url], |r| r.get(0))?;
         let mut records: Vec<Change> = vec![];
@@ -631,6 +686,93 @@ mod tests {
         let order: i64 = central.db.query_row("SELECT count(*) FROM serve_log", [], |r| r.get(0)).unwrap();
         let held: i64 = central.db.query_row("SELECT count(*) FROM changes", [], |r| r.get(0)).unwrap();
         assert_eq!(order, held);
+    }
+
+    #[test]
+    fn the_owners_own_words_reach_members_whole() {
+        let (server, mut ann, _, ann_token, _, _, intro) = group();
+        let to_ann = Local { server: &server, token: ann_token, protocol: PROTOCOL };
+        // The owner's window has the central library open and types into it.
+        let mut owner = person(&server.library, "U-own", "Owner");
+        owner.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, the owner begins").unwrap();
+        owner.settle_changes().unwrap();
+        ann.connect_server("http://central", &to_ann).unwrap();
+        assert_eq!(body(&ann, &intro), "Roots sense water.\n\nDrought changes branching, the owner begins");
+        // A minute later the owner finishes the sentence: no record a member took is folded into.
+        owner.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, the owner begins and finishes the sentence.").unwrap();
+        owner.settle_changes().unwrap();
+        ann.sync_server(&to_ann, None).unwrap();
+        assert_eq!(body(&ann, &intro), body(&owner, &intro));
+        let sealed: i64 = owner.db.query_row("SELECT count(*) FROM changes c JOIN serve_log l ON l.device = c.device AND l.seq = c.seq WHERE c.sealed = 0", [], |r| r.get(0)).unwrap();
+        assert_eq!(sealed, 0);
+    }
+
+    /// A carrier whose pushes fail while `down` is set, as a network that went away halfway through a round.
+    struct Flaky<'a> {
+        to: Local<'a>,
+        down: std::cell::Cell<bool>,
+    }
+
+    impl Carrier for Flaky<'_> {
+        fn get(&self, path: &str) -> Result<Value> { self.to.get(path) }
+        fn post(&self, path: &str, body: &Value) -> Result<Value> { if self.down.get() && path == "/v1/push" { bail!("网络断了。") } self.to.post(path, body) }
+        fn get_bytes(&self, path: &str) -> Result<Option<Vec<u8>>> { self.to.get_bytes(path) }
+        fn put_bytes(&self, path: &str, bytes: &[u8]) -> Result<()> { self.to.put_bytes(path, bytes) }
+    }
+
+    #[test]
+    fn a_push_that_failed_sends_the_same_records_again() {
+        let (server, mut ann, mut ben, ann_token, ben_token, _, intro) = group();
+        let to_ann = Flaky { to: Local { server: &server, token: ann_token, protocol: PROTOCOL }, down: std::cell::Cell::new(false) };
+        let to_ben = Local { server: &server, token: ben_token, protocol: PROTOCOL };
+        ann.connect_server("http://central", &to_ann).unwrap();
+        ben.connect_server("http://central", &to_ben).unwrap();
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and").unwrap();
+        to_ann.down.set(true);
+        assert!(ann.sync_server(&to_ann, None).is_err());
+        // What the round read was sealed before it was pushed: what she types on is a record of its own.
+        let record = |store: &Store, text: &str| -> (Change, bool) { store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((share::read_change(r)?, r.get::<_, i64>(16)? == 1))).unwrap() };
+        let (read, sealed) = record(&ann, "Drought changes branching, and");
+        assert!(sealed);
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and so does the angle of the roots.").unwrap();
+        assert_eq!(record(&ann, "Drought changes branching, and").0, read);
+        // The next round pushes it again, as it was read; the central library and Ben have every word.
+        to_ann.down.set(false);
+        ann.sync_server(&to_ann, None).unwrap();
+        assert_eq!(record(&Store::open(&server.library).unwrap(), "Drought changes branching, and").0, read);
+        ben.sync_server(&to_ben, None).unwrap();
+        assert_eq!(body(&ben, &intro), body(&ann, &intro));
+    }
+
+    #[test]
+    fn one_persons_two_computers_with_one_device_id_write_through_the_server() {
+        let (server, mut desktop, _, ann_token, _, _, intro) = group();
+        let to_ann = Local { server: &server, token: ann_token, protocol: PROTOCOL };
+        desktop.connect_server("http://central", &to_ann).unwrap();
+        desktop.save_section_body(&intro, "Roots sense water, the desktop says.\n\nDrought changes branching.").unwrap();
+        desktop.sync_server(&to_ann, None).unwrap();
+        // Her laptop has her settings, her token, and the same device id; it holds a paper of its own.
+        let mut laptop = person(&folder("laptop"), "U-ann", "Ann");
+        laptop.add_paper(Paper { title: "Lateral roots under drought".into(), doi: "10.1105/tpc.22.00002".into(), ..Default::default() }).unwrap();
+        let (_, joined) = laptop.connect_server("http://central", &to_ann).unwrap();
+        assert_ne!(laptop.me().device, "D-U-ann");
+        assert!(joined.synced.refused.as_deref().is_some_and(|said| said.contains("新编号")), "{joined:?}");
+        assert_eq!(body(&laptop, &intro), body(&desktop, &intro));
+        laptop.save_section_body(&intro, "Roots sense water, the desktop says.\n\nDrought changes branching, the laptop adds.").unwrap();
+        assert!(laptop.sync_server(&to_ann, None).unwrap().synced.sent > 0);
+        desktop.sync_server(&to_ann, None).unwrap();
+        assert_eq!(body(&desktop, &intro), body(&laptop, &intro));
+        // Its paper comes too (to the inbox: the desktop had joined before it came).
+        assert!(desktop.papers_with_inbox().unwrap().iter().any(|p| p.title == "Lateral roots under drought"));
+        // The desktop keeps its id, and the server holds under it only the desktop's records.
+        desktop.save_section_body(&intro, "Roots sense water, the desktop says again.\n\nDrought changes branching, the laptop adds.").unwrap();
+        desktop.sync_server(&to_ann, None).unwrap();
+        laptop.sync_server(&to_ann, None).unwrap();
+        assert_eq!(body(&laptop, &intro), body(&desktop, &intro));
+        assert_eq!(desktop.me().device, "D-U-ann");
+        let central = Store::open(&server.library).unwrap();
+        let count = |store: &Store| -> i64 { store.db.query_row("SELECT count(*) FROM changes WHERE device = 'D-U-ann'", [], |r| r.get(0)).unwrap() };
+        assert_eq!(count(&central), count(&desktop));
     }
 
     #[test]

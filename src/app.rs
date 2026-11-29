@@ -808,6 +808,8 @@ impl Library {
 
     /// Read everything again after a change.
     pub fn reload(&mut self) -> anyhow::Result<()> {
+        // A round with the shared folder or the server may have had this library take a device id of its own.
+        self.store.own_device()?;
         self.writing.signing.stale = true;
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
@@ -876,8 +878,10 @@ impl Workspace {
             toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None });
             Settings::default()
         });
-        // Who writes here, for the change records of every library (`changes`): made once, kept in the settings.
-        // A file that could not be read is not written over.
+        // Who writes here, for the change records of every library (`changes`): made once, kept in the settings,
+        // and from which installation, kept beside them (`this_device`). A file that could not be read is not
+        // written over.
+        settings.device = wisp_core::settings::this_device(&wisp_core::settings::device_file(), &settings.device);
         if settings.ensure_member() && toast.is_none() { let _ = settings.save(&settings_path); }
         wisp_core::changes::set_me(settings.me());
         crate::i18n::set_language(settings.language);

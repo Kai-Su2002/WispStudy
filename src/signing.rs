@@ -147,7 +147,8 @@ impl Workspace {
         let me = self.settings.me();
         changes::set_me(me.clone());
         if let Some(lib) = self.lib.as_mut() {
-            let _ = lib.store.act_as(&me);
+            // Under the device id the library writes under, when it took one of its own.
+            let _ = lib.store.act_as(&me).and_then(|()| lib.store.own_device());
             lib.writing.signing.stale = true;
         }
     }

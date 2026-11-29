@@ -159,6 +159,7 @@ fn main() {
         wisp_net::set_proxy(&settings.global_proxy());
         wisp_net::set_contact(settings.contact());
         // What is written here is this person's, from this installation, as in the window (`changes`).
+        settings.device = wisp_core::settings::this_device(&wisp_core::settings::device_file(), &settings.device);
         if settings.ensure_member() { let _ = settings.save(&settings_file()); }
         wisp_core::changes::set_me(settings.me());
     }
