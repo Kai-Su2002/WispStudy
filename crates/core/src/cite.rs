@@ -639,6 +639,12 @@ pub fn bibtex(references: &[Reference], index: &Index) -> String {
     crate::export::bibtex_keyed(&entries)
 }
 
+/// The cited papers as EndNote XML, each labelled with the key it is cited by.
+pub fn endnote(references: &[Reference], index: &Index) -> String {
+    let entries: Vec<(&str, &Paper)> = references.iter().filter_map(|reference| Some((reference.key.as_str(), index.paper(&reference.paper_id)?))).collect();
+    crate::export::endnote_xml_labelled(&entries)
+}
+
 /// One entry, from what the record has: `Zhang, W., & Li, Q. (2024). Title. Journal, 10(3), 357–362. https://doi.org/…`.
 /// Volume, issue and pages are written when the record has them.
 pub fn reference(paper: &Paper) -> String {

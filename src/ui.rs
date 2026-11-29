@@ -410,6 +410,11 @@ pub fn window_controls(window: &Window) -> Option<Div> {
 
 /// A small ⓘ that says on hover what a part of the page is for: an
 /// explanation kept out of the way of what it explains.
+/// The words for showing a file or folder in the system's file manager, as the system names it.
+pub fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") }
+}
+
 pub fn hint(id: impl Into<ElementId>, text: impl Into<String>) -> Stateful<Div> {
     div().id(id).flex().flex_none().items_center().justify_center().size(px(18.)).rounded(px(9.)).cursor_default().hover(|s| s.bg(Theme::hover())).child(icon("info", 13., Theme::text_tertiary())).tooltip(tip(text))
 }

@@ -618,7 +618,7 @@ impl Workspace {
         });
         if following { about.push(t("在 设置 › 写作 里换了默认，这份稿件跟着换").to_string()) }
         let own = shown.key.starts_with("file:");
-        let reveal = if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") };
+        let reveal = ui::reveal_label();
         // A style with a file can be made otherwise: the sliders show what can be changed here, the sparkle takes anything else to the assistant.
         let filed = shown.key.contains(':');
         let head = div()

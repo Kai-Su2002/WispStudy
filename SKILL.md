@@ -28,7 +28,7 @@ Wisp Study 是本地优先的文献管理软件。每个文献库是独立文件
 | 整理已有文献：标签、星标、阅读状态、追加笔记 | 支持 | `organise_papers` |
 | 为自定义词条提出取值 | 支持；写入在桌面确认 | `suggest_field` |
 | 查看稿件、为引用找出处 | 支持 | `list_manuscripts`、`read_manuscript`、`find_passages` |
-| 修改题录字段，导出 BibTeX / CSV | 暂无对应命令 | 桌面编辑与导出 |
+| 修改题录字段，导出 BibTeX / EndNote / CSV | 暂无对应命令 | 桌面编辑与导出 |
 
 通过工具接口操作，不直接修改 SQLite 或拼装 `library.json`。BibTeX 和 RIS 共用 `import_references`，没有单独的 `import_bibtex`、`import_ris` 或通用 `import` 命令。
 

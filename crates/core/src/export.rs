@@ -1,4 +1,4 @@
-//! BibTeX and CSV writers.
+//! BibTeX, EndNote XML and CSV writers.
 
 use crate::model::{FieldDef, Paper, clean_strings};
 use std::collections::HashMap;
@@ -72,18 +72,23 @@ fn bib_key(p: &Paper) -> String {
     format!("{surname}{}{word}", p.year.map(|y| y.to_string()).unwrap_or_default()).to_lowercase()
 }
 
-/// "A; B" → "A and B". A comma-separated list is split only when every piece
-/// holds several words, so "Smith, Alice" stays one name while
-/// "Alice Smith, Bob Jones" becomes two.
+/// "A; B" → "A and B".
 fn bib_authors(authors: &str) -> String {
+    author_list(authors).join(" and ")
+}
+
+/// The names one by one. A comma-separated list is split only when every
+/// piece holds several words, so "Smith, Alice" stays one name while
+/// "Alice Smith, Bob Jones" becomes two.
+fn author_list(authors: &str) -> Vec<String> {
     let mut sep = ';';
     if !authors.contains(';') && !authors.contains(" and ") && authors.contains(',') {
         sep = ',';
         if authors.split(',').any(|piece| piece.split_whitespace().count() < 2) { sep = ';' }
     }
-    // `Bono M` would be read by BibTeX as a given name and the family name M: written `Bono, M`.
+    // `Bono M` would be read by BibTeX and EndNote alike as a given name and the family name M: written `Bono, M`.
     let names = authors.split(sep).map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; ");
-    crate::model::family_first(&names).split("; ").collect::<Vec<_>>().join(" and ")
+    crate::model::family_first(&names).split("; ").filter(|n| !n.is_empty()).map(String::from).collect()
 }
 
 /// Protect the characters BibTeX and LaTeX treat specially.
@@ -102,6 +107,103 @@ fn bib_escape(value: &str) -> String {
         }
     }
     out
+}
+
+/// The papers as EndNote XML, which EndNote takes in through File › Import ›
+/// File with the import option "EndNote generated XML". EndNote's own `.enl`
+/// library is no file another program can write: it is a database whose
+/// sort keys and collations are EndNote's own code, mirrored and indexed in
+/// the `.Data` folder beside it, so a library is what EndNote makes of this.
+/// Every paper is a Journal Article (17), its fields where EndNote's own
+/// export puts them (Zotero's too): the DOI in `electronic-resource-num`,
+/// the PMID in `accession-num` (as EndNote's PubMed filter does), the
+/// journal both as `secondary-title` and `periodical/full-title`. Tags and
+/// custom field values are keywords, as in `bibtex`.
+pub fn endnote_xml(papers: &[&Paper]) -> String {
+    endnote_xml_labelled(&papers.iter().map(|&p| ("", p)).collect::<Vec<_>>())
+}
+
+/// The same with a label for each paper: the key a manuscript cites it by
+/// (`cite::endnote`), written in EndNote's Label field; an empty one is left out.
+pub fn endnote_xml_labelled(papers: &[(&str, &Paper)]) -> String {
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xml><records>");
+    for &(label, p) in papers {
+        // Children in the order of EndNote's DTD.
+        out.push_str("<record><database name=\"Wisp Study\">Wisp Study</database><source-app name=\"Wisp Study\">Wisp Study</source-app><ref-type name=\"Journal Article\">17</ref-type>");
+        let authors = author_list(&p.authors);
+        if !authors.is_empty() {
+            out.push_str("<contributors><authors>");
+            for name in &authors { en_element(&mut out, "author", &en_line(name)) }
+            out.push_str("</authors></contributors>");
+        }
+        let (title, journal) = (en_line(&p.title), en_line(&p.journal));
+        if !title.is_empty() || !journal.is_empty() {
+            out.push_str("<titles>");
+            en_element(&mut out, "title", &title);
+            en_element(&mut out, "secondary-title", &journal);
+            out.push_str("</titles>");
+        }
+        if !journal.is_empty() {
+            out.push_str("<periodical>");
+            en_element(&mut out, "full-title", &journal);
+            out.push_str("</periodical>");
+        }
+        en_element(&mut out, "pages", &en_line(&p.pages));
+        en_element(&mut out, "volume", &en_line(&p.volume));
+        en_element(&mut out, "number", &en_line(&p.issue));
+        let keywords = clean_strings(p.tags.iter().chain(p.fields.values().flatten()));
+        if !keywords.is_empty() {
+            out.push_str("<keywords>");
+            for keyword in &keywords { en_element(&mut out, "keyword", &en_line(keyword)) }
+            out.push_str("</keywords>");
+        }
+        if let Some(year) = p.year {
+            out.push_str("<dates>");
+            en_element(&mut out, "year", &year.to_string());
+            out.push_str("</dates>");
+        }
+        en_element(&mut out, "accession-num", &en_line(&p.pmid));
+        en_element(&mut out, "electronic-resource-num", &en_line(&p.doi));
+        // Paragraphs kept: EndNote writes a line break as a carriage return.
+        let paragraphs: Vec<String> = p.abstract_text.lines().map(en_line).filter(|line| !line.is_empty()).collect();
+        en_element(&mut out, "abstract", &paragraphs.join("\r"));
+        en_element(&mut out, "label", &en_line(label));
+        if p.publication_status == "preprint" { en_element(&mut out, "notes", "Preprint") }
+        let url = if !p.doi.trim().is_empty() { format!("https://doi.org/{}", p.doi.trim()) } else { en_line(&p.url) };
+        if !url.is_empty() {
+            out.push_str("<urls><related-urls>");
+            en_element(&mut out, "url", &url);
+            out.push_str("</related-urls></urls>");
+        }
+        out.push_str("</record>");
+    }
+    out.push_str("</records></xml>\n");
+    out
+}
+
+/// One line of text: runs of white space, line breaks among them, made one space.
+fn en_line(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `<name>value</name>`, nothing when the value is empty. The value is
+/// escaped for XML; a character XML 1.0 cannot hold is left out, and a
+/// carriage return is written `&#xD;`, as EndNote writes its line breaks.
+fn en_element(out: &mut String, name: &str, value: &str) {
+    if value.is_empty() { return }
+    out.push_str(&format!("<{name}>"));
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\r' => out.push_str("&#xD;"),
+            '\t' | '\n' => out.push(c),
+            '\u{0}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {}
+            _ => out.push(c),
+        }
+    }
+    out.push_str(&format!("</{name}>"));
 }
 
 /// RFC 4180 CSV with CRLF line ends and a UTF-8 BOM, so spreadsheets open it
@@ -179,6 +281,19 @@ mod tests {
         // However many papers share a key, no two entries do.
         let many = bibtex(&vec![&p; 300]);
         assert!(many.contains("@article{zhang2024singlecellz,") && many.contains("@article{zhang2024singlecell28,") && many.matches("@article{zhang2024singlecell300,").count() == 1);
+    }
+
+    #[test]
+    fn endnote_record() {
+        let p = Paper { volume: "10".into(), issue: "3".into(), pages: "357-362".into(), pmid: "38000001".into(), abstract_text: "Background: roots\n\n  grow.\nResults:\tmore <cells>.\u{1}".into(), ..paper() };
+        let text = endnote_xml(&[&p]);
+        assert_eq!(text, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xml><records><record><database name=\"Wisp Study\">Wisp Study</database><source-app name=\"Wisp Study\">Wisp Study</source-app><ref-type name=\"Journal Article\">17</ref-type><contributors><authors><author>Zhang, Wei</author><author>O'Brien, Ann</author></authors></contributors><titles><title>Single-cell atlas of Arabidopsis &amp; rice roots</title><secondary-title>Nature Plants</secondary-title></titles><periodical><full-title>Nature Plants</full-title></periodical><pages>357-362</pages><volume>10</volume><number>3</number><keywords><keyword>root</keyword><keyword>Arabidopsis thaliana</keyword></keywords><dates><year>2024</year></dates><accession-num>38000001</accession-num><electronic-resource-num>10.1000/abc_1</electronic-resource-num><abstract>Background: roots&#xD;grow.&#xD;Results: more &lt;cells&gt;.</abstract><urls><related-urls><url>https://doi.org/10.1000/abc_1</url></related-urls></urls></record></records></xml>\n");
+        // What a record lacks is left out, not written empty; a name ending in initials is turned family first, as EndNote reads it.
+        let bare = Paper { title: "单细胞图谱".into(), authors: "Bono M; 张伟".into(), url: "https://example.org/a?b=1&c=2".into(), publication_status: "preprint".into(), ..Default::default() };
+        let text = endnote_xml_labelled(&[("Bono2024", &bare), ("", &p)]);
+        assert!(text.contains("<record><database name=\"Wisp Study\">Wisp Study</database><source-app name=\"Wisp Study\">Wisp Study</source-app><ref-type name=\"Journal Article\">17</ref-type><contributors><authors><author>Bono, M</author><author>张伟</author></authors></contributors><titles><title>单细胞图谱</title></titles><label>Bono2024</label><notes>Preprint</notes><urls><related-urls><url>https://example.org/a?b=1&amp;c=2</url></related-urls></urls></record><record>"), "{text}");
+        assert_eq!(text.matches("<record>").count(), 2);
+        assert_eq!(text.matches("<label>").count(), 1);
     }
 
     #[test]

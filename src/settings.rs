@@ -1609,7 +1609,7 @@ impl Workspace {
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let custom = !self.settings.data_dir.trim().is_empty();
-        let reveal = if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") };
+        let reveal = ui::reveal_label();
         let folder = div()
             .flex()
             .items_center()
@@ -2545,7 +2545,7 @@ impl Workspace {
 
     fn storage_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(view) = &self.settings_view else { return div().into_any_element() };
-        let reveal_label = if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") };
+        let reveal_label = ui::reveal_label();
         let refresh = button("storage-refresh", t("重新计算"))
             .when(view.measuring, |d| d.opacity(0.5).cursor_default())
             .when(!view.measuring, |d| d.on_click(self.on(Cmd::MeasureStorage, cx)));

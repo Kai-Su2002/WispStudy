@@ -898,7 +898,7 @@ impl Workspace {
         let column = self.column_width(window).max(0.);
         let count = shown.files.iter().filter(|entry| !entry.folder).count();
         let back = ui::ghost_button("skill-back", Some("arrow-left"), Some("SKILL".into())).on_click(self.on(Cmd::Custom(Do::BackToSkills), cx));
-        let reveal = if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") };
+        let reveal = ui::reveal_label();
         let called = match self.uncalled(skill) {
             None => div().font_family(theme::MONO_FONT).child(format!("/{}", skill.name)),
             Some(why) => div().child(why),

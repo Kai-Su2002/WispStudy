@@ -115,7 +115,7 @@ Asking, the library wizard, screening, translation and the model's sectioning on
 
 - **Libraries**: several independent libraries, each with a name, a topic and an accent color.
 - **Collect**: paste a DOI or PMID, drop in PDFs, import BibTeX / RIS, or enter a record by hand; you can also [import from a local Zotero database](docs/ZOTERO.md) its records, tags, notes and downloaded PDFs. Deduplicated by DOI, PMID and title. Bulk imports show progress and a summary of the result.
-- **Organise**: search, filter, sort; reading status, inclusion decision, favorites, tags, notes; fields each library defines for itself; a trash; export to BibTeX and CSV.
+- **Organise**: search, filter, sort; reading status, inclusion decision, favorites, tags, notes; fields each library defines for itself; a trash; export to BibTeX, EndNote and CSV.
 - **Saving notes**: “My notes” can be saved to a signed-in Notion MCP, or exported as Markdown with image attachments. On the Ask page you can pick earlier questions, preview them and save; the original notes and conversations stay. The assistant can call the same tools, see [exporting notes](docs/CLI.md#笔记保存与导出).
 - **Search**: save search queries, try a search before running it, undo any run as a whole; scheduled updates are available. New papers wait in Screening and join the library's list only once you decide them, so a broad search does not flood the library.
 - **Library wizard**: write down a topic, and the assistant drafts a few queries for each database and tries each one out; you pick the sound ones.

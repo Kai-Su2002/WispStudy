@@ -10,7 +10,7 @@
 //! rest on (write_source.rs).
 
 use crate::i18n::t;
-use crate::app::{Cmd, Library, Side, Workspace};
+use crate::app::{Cmd, ExportKind, Library, MenuKind, Side, Workspace};
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{Theme, text_px};
 use crate::ui;
@@ -338,51 +338,48 @@ impl Workspace {
 
     /// The texts the reference list is made of: the part being written, or every part in order.
     pub(crate) fn cited_texts(&self, cx: &App) -> Vec<(String, String)> {
+        self.cited_texts_in(self.lib.as_ref().is_some_and(|lib| lib.citing.whole), cx)
+    }
+
+    /// The same for the whole manuscript (`whole`) or the section being written, whichever the list shows.
+    fn cited_texts_in(&self, whole: bool, cx: &App) -> Vec<(String, String)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let section = lib.writing.section_id.clone();
         let current = lib.writing.editor.read(cx).text().to_string();
-        if !lib.citing.whole { return vec![(section, current)] }
+        if !whole { return vec![(section, current)] }
         // Every section of the manuscript in its order; the one being written as the editor has it.
         lib.writing.current().map(|m| m.sections.iter().map(|s| (s.id.clone(), if s.id == section { current.clone() } else { s.body.clone() })).collect()).unwrap_or_default()
     }
 
-    fn cited_references(&self, cx: &App) -> Option<(Vec<cite::Reference>, String)> {
+    /// The papers the manuscript (`whole`) or the section cites, and the file of them `kind` is: BibTeX or EndNote
+    /// XML, under the keys they are cited by.
+    fn cited_references(&self, kind: ExportKind, whole: bool, cx: &App) -> Option<(Vec<cite::Reference>, String)> {
         let lib = self.lib.as_ref()?;
         let index = index(lib);
-        let cited: Vec<Cited> = self.cited_texts(cx).iter().flat_map(|(_, text)| cite::find(text, &index)).collect();
+        let cited: Vec<Cited> = self.cited_texts_in(whole, cx).iter().flat_map(|(_, text)| cite::find(text, &index)).collect();
         let references = cite::references(&cited, &index);
-        let bib = cite::bibtex(&references, &index);
-        Some((references, bib))
+        let text = if kind == ExportKind::EndNote { cite::endnote(&references, &index) } else { cite::bibtex(&references, &index) };
+        Some((references, text))
     }
 
     pub fn copy_references(&mut self, cx: &mut Context<Self>) {
-        let Some((references, _)) = self.cited_references(cx) else { return };
+        let whole = self.lib.as_ref().is_some_and(|lib| lib.citing.whole);
+        let Some((references, _)) = self.cited_references(ExportKind::Bibtex, whole, cx) else { return };
         if references.is_empty() { return self.fail(t("还没有引用文献。"), cx) }
         cx.write_to_clipboard(ClipboardItem::new_string(cite::reference_list(&references)));
         self.say(tn!("已复制 {n} 条参考文献", "Copied {n}", references.len(), "reference"), cx);
     }
 
-    /// The cited papers as BibTeX, under the keys the manuscript cites them by.
-    pub fn export_cited(&mut self, cx: &mut Context<Self>) {
-        let Some((references, text)) = self.cited_references(cx) else { return };
+    /// The papers the manuscript (`whole`) or the section cites as BibTeX or EndNote XML, under the keys the
+    /// manuscript cites them by, the file named after the manuscript; `to` writes it there without asking where (a
+    /// scripted run's export).
+    pub fn export_cited(&mut self, kind: ExportKind, whole: bool, to: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let Some((references, text)) = self.cited_references(kind, whole, cx) else { return };
         if references.is_empty() { return self.fail(t("还没有引用文献。"), cx) }
-        let Some(lib) = self.lib.as_ref() else { return };
-        let name = tf!("{}-引用.bib", "{}-references.bib", lib.info.name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-"));
-        let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let Some(manuscript) = self.lib.as_ref().and_then(|lib| lib.writing.current()) else { return };
+        let stem = tf!("{}-引用", "{}-references", crate::manuscripts::file_name(crate::i18n::manuscript_title(manuscript)));
         let count = references.len();
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(mut path))) = picked.await {
-                if path.extension().is_none() { path.set_extension("bib"); }
-                let result = std::fs::write(&path, text);
-                this.update(cx, |this, cx| match result {
-                    Ok(()) => this.say(tf!("已导出 {count} 篇引用文献到 {}", "Exported {count} cited papers to {}", path.display()), cx),
-                    Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
-                })
-                .ok();
-            }
-        })
-        .detach();
+        self.save_export(&stem, kind, text, move |path| tf!("已导出 {count} 篇引用文献到 {}", "Exported {count} cited papers to {}", path.display()), to, cx);
     }
 
     /// The page of the panel beside the manuscript: the reference list of the part being written or of the
@@ -536,7 +533,7 @@ impl Workspace {
                         .child(div().flex_1().min_w_0().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if whole { tn!("全文引用 {n} 篇", "{n} cited in the manuscript", entries.len(), "paper") } else { tn!("本节引用 {n} 篇", "{n} cited in this section", entries.len(), "paper") }))
                         .children(source_actions)
                         .child(small("cite-copy", t("复制")).on_click(self.on(Cmd::WriteCopyReferences, cx)))
-                        .child(small("cite-bib", t("导出 BibTeX")).on_click(self.on(Cmd::WriteExportCited, cx))),
+                        .child(small("cite-export", t("导出")).on_click(self.on_menu(MenuKind::CitedExport, cx))),
                 )
             })
             .child(if entries.is_empty() { div().flex().flex_col().flex_1().min_h_0().px(px(14.)).child(empty).into_any_element() } else { div().id("cite-references").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&citing.sources.scroll).px(px(10.)).pb(px(12.)).gap(px(1.)).children(rows).into_any_element() })

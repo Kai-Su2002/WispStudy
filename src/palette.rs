@@ -160,6 +160,7 @@ impl Workspace {
         if let Some(id) = self.lib.as_ref().filter(|lib| lib.info.draft).map(|lib| lib.info.id.clone()) { made("library", t("建成文献库…").to_string(), "建成文献库 make library promote", "", Cmd::Draft(crate::draft::Do::Promote(id))) }
         if self.lib.as_ref().is_some_and(|lib| !lib.info.draft) {
             made("export", tf!("导出：{}", "Export: {}", "BibTeX（.bib）"), "导出 export", "", Cmd::Export(ExportKind::Bibtex));
+            made("export", tf!("导出：{}", "Export: {}", "EndNote（.xml）"), "导出 export enl enw", "", Cmd::Export(ExportKind::EndNote));
             made("export", tf!("导出：{}", "Export: {}", t("表格（.csv）")), "导出 表格 export spreadsheet", "", Cmd::Export(ExportKind::Csv));
             if let Some(id) = self.lib.as_ref().map(|lib| lib.info.id.clone()) {
                 made("export", tf!("导出：{}", "Export: {}", t("整个文献库，含 PDF（.wispstudy）…")), "导出 文献库 export library wispstudy", "", Cmd::ExportLibrary(id.clone(), true));

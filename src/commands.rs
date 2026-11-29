@@ -43,7 +43,15 @@ pub enum FilterKey {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ExportKind {
     Bibtex,
+    /// EndNote XML, which EndNote imports: its own `.enl` is a database only EndNote writes (`export::endnote_xml`).
+    EndNote,
     Csv,
+}
+
+impl ExportKind {
+    pub fn extension(self) -> &'static str {
+        match self { ExportKind::Bibtex => "bib", ExportKind::EndNote => "xml", ExportKind::Csv => "csv" }
+    }
 }
 
 /// What a person does to a review's record from the conversation.
@@ -136,6 +144,8 @@ pub enum Cmd {
     RevealDataDir,
     /// Open a folder in the system's file manager (存储空间).
     RevealDir(PathBuf),
+    /// A file shown in its folder by the system's file manager: one just exported.
+    RevealPath(PathBuf),
     /// Measure the data folder again on 设置 › 存储空间.
     MeasureStorage,
     /// Show or fold one library's parts on 存储空间, by id (`drafts` for the conversations not made libraries).
@@ -738,8 +748,9 @@ pub enum Cmd {
     WriteSide(Side),
     /// The reference list of the whole manuscript: beside it, or, while it is read through, at its end.
     WriteReferences,
-    /// The cited papers as BibTeX.
-    WriteExportCited,
+    /// The cited papers as BibTeX or EndNote XML: the whole manuscript's (true: 导出's menu), or those of the list
+    /// 参考文献 shows (false: the section's or the manuscript's, as it is switched).
+    WriteExportCited(ExportKind, bool),
     /// Have the model sort the full texts into parts (false), or read the pages of the files that gave no text (true).
     WriteRun(bool),
     WriteStop,
@@ -954,6 +965,7 @@ impl Workspace {
             Cmd::ResetDataDir => self.set_data_dir(None, cx),
             Cmd::RevealDataDir => cx.open_with_system(&self.root),
             Cmd::RevealDir(dir) => cx.open_with_system(&dir),
+            Cmd::RevealPath(path) => cx.reveal_path(&path),
             Cmd::MeasureStorage => self.measure_storage(cx),
             Cmd::StorageLibrary(id) => self.toggle_storage_library(id, cx),
             Cmd::RestoreRemovedLibrary(folder) => self.restore_removed_library(folder, cx),
@@ -1348,7 +1360,10 @@ impl Workspace {
                     if lib.writing.reading { lib.citing.read_scroll.scroll_to_bottom() }
                 }
             }
-            Cmd::WriteExportCited => self.export_cited(cx),
+            Cmd::WriteExportCited(kind, manuscript) => {
+                let whole = manuscript || self.lib.as_ref().is_some_and(|lib| lib.citing.whole);
+                self.export_cited(kind, whole, None, cx)
+            }
             Cmd::WriteRun(reading) => self.write_run_start(reading, None, cx),
             Cmd::WriteFind => self.write_find(false, cx),
             Cmd::StepHistory(forward) => self.step_history(forward, window, cx),
@@ -1475,7 +1490,7 @@ impl Workspace {
             Cmd::ToggleStar(id) => {
                 self.edit_paper(&id, cx, |p| p.starred = !p.starred);
             }
-            Cmd::Export(kind) => self.export(kind, cx),
+            Cmd::Export(kind) => self.export(kind, None, cx),
 
             Cmd::SetReading(id, value) => {
                 self.edit_paper(&id, cx, |p| p.reading = value);
