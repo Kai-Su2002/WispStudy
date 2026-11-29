@@ -474,6 +474,8 @@ pub struct Library {
 }
 
 pub struct Workspace {
+    /// 共享文件夹: the rounds with the open library's folder (`sharing.rs`).
+    pub(crate) sharing: crate::sharing::Sharing,
     pub focus: FocusHandle,
     pub settings: Settings,
     settings_path: PathBuf,
@@ -856,7 +858,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), tutorials: None, collected: None, written: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), tutorials: None, collected: None, written: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1059,6 +1061,7 @@ impl Workspace {
             if let Err(err) = lib.reload() { self.fail(format!("{err:#}"), cx) }
             self.close_library(cx);
             self.lib = Some(lib);
+            self.share_watch(cx);
             window.focus(&self.focus);
             self.extract_missing(cx);
             return;
@@ -1294,6 +1297,7 @@ impl Workspace {
         let last = if draft { lib.store.list_conversations("").ok().and_then(|list| list.into_iter().next()) } else { None };
         self.close_library(cx);
         self.lib = Some(lib);
+        self.share_watch(cx);
         window.focus(&self.focus);
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
         self.extract_missing(cx);

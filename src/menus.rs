@@ -355,6 +355,9 @@ impl Workspace {
                 if let Some(id) = self.lib.as_ref().map(|l| l.info.id.clone()) {
                     items.push(item(t("整个文献库，含 PDF（.wispstudy）…"), Cmd::ExportLibrary(id.clone(), true)));
                     items.push(item(t("整个文献库，不含 PDF（.wispstudy）…"), Cmd::ExportLibrary(id, false)));
+                    // Kept in step with others through a shared folder, not a copy sent once.
+                    breaks.push(items.len());
+                    items.extend(self.share_items());
                 }
             }
             MenuKind::Draft(id) => {

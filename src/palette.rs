@@ -145,6 +145,7 @@ impl Workspace {
             fixed.push(("sparkle", "助手：新对话", "ask", Cmd::Draft(crate::draft::Do::Begin)));
             fixed.push(("plus", "新建文献库", "new-library", Cmd::NewLibrary));
             fixed.push(("library", "导入文献库", "", Cmd::ImportLibrary));
+            fixed.push(("folder-open", "加入共享文件夹", "", Cmd::ShareJoin));
             fixed.push(("star", "所有文献库的收藏", "", Cmd::Collected(crate::collected::Do::Open)));
             fixed.push(("pen-line", "写作：所有稿件", "", Cmd::Written(crate::written::Do::Open)));
             fixed.push(("pen-line", "写一篇稿件", "", Cmd::Draft(crate::draft::Do::Write)));

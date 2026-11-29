@@ -48,6 +48,10 @@ pub const SECTION: &str = "section";
 pub const BLOCK: &str = "block";
 pub const COMMENT: &str = "comment";
 pub const MEMBER: &str = "member";
+pub const PAPER: &str = "paper";
+pub const FILE: &str = "file";
+pub const FIGURE: &str = "figure";
+pub const TERM: &str = "term";
 
 /// What a record does: `add`, `set` (one field), `remove`, `move` (a block to another place).
 pub const ADD: &str = "add";
@@ -116,6 +120,11 @@ CREATE TABLE IF NOT EXISTS change_credits (
     block TEXT NOT NULL DEFAULT '',
     made_at TEXT NOT NULL
 );
+-- What of each paper the records last said (`PAPER_FIELDS` as JSON): what a paper's next change is measured by.
+CREATE TABLE IF NOT EXISTS paper_views (
+    paper_id TEXT PRIMARY KEY NOT NULL,
+    view TEXT NOT NULL
+);
 -- Rows as the triggers saw them change, not yet cut into records (`Store::settle_changes`).
 CREATE TABLE IF NOT EXISTS change_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,12 +140,29 @@ CREATE TABLE IF NOT EXISTS change_queue (
 );
 "#;
 
-/// The tables a trigger watches: (table, entity, the columns a record is made of).
-const WATCHED: [(&str, &str, &[&str]); 3] = [
-    ("manuscripts", MANUSCRIPT, &["title", "language", "removed_at", "cite_style", "requirement"]),
-    ("manuscript_sections", SECTION, &["manuscript_id", "position", "name", "kind", "body", "level", "bare"]),
-    ("manuscript_comments", COMMENT, &["manuscript_id", "section_id", "quote", "body", "author", "origin", "suggestion", "replaced", "state", "created_at"]),
+/// The tables a trigger watches: (table, entity, what names the row (`ROW` stands for `NEW` or `OLD`), the columns
+/// a record is made of).
+const WATCHED: [(&str, &str, &str, &[&str]); 6] = [
+    ("manuscripts", MANUSCRIPT, "ROW.id", &["title", "language", "removed_at", "cite_style", "requirement"]),
+    ("manuscript_sections", SECTION, "ROW.id", &["manuscript_id", "position", "name", "kind", "body", "level", "bare"]),
+    ("manuscript_comments", COMMENT, "ROW.id", &["manuscript_id", "section_id", "quote", "body", "author", "origin", "suggestion", "replaced", "state", "created_at"]),
+    // A paper's files: the file itself is known by its bytes (`sha256`); where it lies here is this copy's.
+    ("resources", FILE, "ROW.id", &["paper_id", "resource_type", "title", "format", "size_bytes", "sha256", "added_at", "note", "local_path"]),
+    ("figures", FIGURE, "ROW.id", &["paper_id", "resource_id", "page", "bbox", "label", "legend", "notes", "tags_json", "local_path", "width", "height", "origin", "file_name", "added_at"]),
+    // A term is known by its words and language: its row number is this copy's.
+    ("glossary_terms", TERM, "ROW.zh || '|' || ROW.language", &["zh", "other", "language", "created_at"]),
 ];
+
+/// The tables whose writes make a paper's record change: its row, its identifiers, the trash. A trigger only says
+/// which paper was touched; settling compares what is shared of it with what was last recorded (`paper_views`).
+const TOUCHING: [(&str, &str); 3] = [("papers", "ROW.id"), ("paper_identifiers", "ROW.paper_id"), ("trashed_papers", "ROW.paper_id")];
+
+/// What of a paper is shared: its record, tags, notes and whether it is in the trash. Screening, reading and the
+/// star are each person's own.
+pub const PAPER_FIELDS: [&str; 16] = ["title", "abstract", "authors", "journal", "year", "publication_state", "url", "source", "tags", "notes", "volume", "issue", "pages", "doi", "pmid", "trashed"];
+
+const FILE_FIELDS: [&str; 5] = ["paper_id", "resource_type", "title", "format", "note"];
+const FIGURE_FIELDS: [&str; 7] = ["paper_id", "page", "bbox", "label", "legend", "notes", "tags_json"];
 
 /// The fields of a section and a manuscript that are set one by one (the others are the outline or the text).
 const SECTION_FIELDS: [&str; 3] = ["name", "kind", "bare"];
@@ -232,23 +258,36 @@ pub(crate) fn watch(db: &Connection, me: &Me) -> Result<()> {
     db.execute("DELETE FROM temp.wisp_acting", [])?;
     db.execute("INSERT INTO temp.wisp_acting(member, device, agent, quiet) VALUES (?1, ?2, ?3, 0)", params![me.member, me.device, process_agent()])?;
     let mut sql = String::new();
-    for (table, entity, columns) in WATCHED {
+    for (table, key) in TOUCHING {
+        for (when, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+            let id = key.replace("ROW", row);
+            sql.push_str(&format!(
+                "CREATE TEMP TRIGGER IF NOT EXISTS wisp_{table}_{when} AFTER {when} ON main.{table} WHEN (SELECT quiet FROM wisp_acting) = 0 BEGIN
+                    INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, old, new) SELECT {NOW}, a.member, a.device, a.agent, 'paper', {id}, 'touch', NULL, NULL FROM wisp_acting a
+                        WHERE NOT EXISTS (SELECT 1 FROM change_queue q WHERE q.id = (SELECT MAX(id) FROM change_queue) AND q.entity = 'paper' AND q.entity_id = {id}
+                            AND q.member = a.member AND q.device = a.device AND q.agent = a.agent);
+                END;\n"
+            ));
+        }
+    }
+    for (table, entity, key, columns) in WATCHED {
         let (old, new) = (row_json("OLD", columns), row_json("NEW", columns));
+        let (old_id, new_id) = (key.replace("ROW", "OLD"), key.replace("ROW", "NEW"));
         let queue = "INSERT INTO change_queue(at, member, device, agent, entity, entity_id, op, old, new)";
         let latest = "(SELECT MAX(id) FROM change_queue)";
         sql.push_str(&format!(
             "CREATE TEMP TRIGGER IF NOT EXISTS wisp_{table}_insert AFTER INSERT ON main.{table} WHEN (SELECT quiet FROM wisp_acting) = 0 BEGIN
-                {queue} SELECT {NOW}, member, device, agent, '{entity}', NEW.id, 'insert', NULL, {new} FROM wisp_acting;
+                {queue} SELECT {NOW}, member, device, agent, '{entity}', {new_id}, 'insert', NULL, {new} FROM wisp_acting;
             END;
             CREATE TEMP TRIGGER IF NOT EXISTS wisp_{table}_update AFTER UPDATE ON main.{table} WHEN (SELECT quiet FROM wisp_acting) = 0 AND {old} IS NOT {new} BEGIN
-                UPDATE change_queue SET new = {new}, at = {NOW} WHERE id = {latest} AND entity = '{entity}' AND entity_id = NEW.id AND op IN ('insert', 'update')
+                UPDATE change_queue SET new = {new}, at = {NOW} WHERE id = {latest} AND entity = '{entity}' AND entity_id = {new_id} AND op IN ('insert', 'update')
                     AND (member, device, agent) = (SELECT member, device, agent FROM wisp_acting);
-                {queue} SELECT {NOW}, a.member, a.device, a.agent, '{entity}', NEW.id, 'update', {old}, {new} FROM wisp_acting a
-                    WHERE NOT EXISTS (SELECT 1 FROM change_queue q WHERE q.id = {latest} AND q.entity = '{entity}' AND q.entity_id = NEW.id
+                {queue} SELECT {NOW}, a.member, a.device, a.agent, '{entity}', {new_id}, 'update', {old}, {new} FROM wisp_acting a
+                    WHERE NOT EXISTS (SELECT 1 FROM change_queue q WHERE q.id = {latest} AND q.entity = '{entity}' AND q.entity_id = {new_id}
                         AND q.member = a.member AND q.device = a.device AND q.agent = a.agent AND q.new IS {new});
             END;
             CREATE TEMP TRIGGER IF NOT EXISTS wisp_{table}_delete AFTER DELETE ON main.{table} WHEN (SELECT quiet FROM wisp_acting) = 0 BEGIN
-                {queue} SELECT {NOW}, member, device, agent, '{entity}', OLD.id, 'delete', {old}, NULL FROM wisp_acting;
+                {queue} SELECT {NOW}, member, device, agent, '{entity}', {old_id}, 'delete', {old}, NULL FROM wisp_acting;
             END;\n"
         ));
     }
@@ -535,9 +574,46 @@ struct Pending {
     silent: bool,
 }
 
+/// What of a paper is shared, as it now stands (`PAPER_FIELDS`); none when the paper is gone for good.
+pub(crate) fn paper_view(db: &Connection, id: &str) -> Result<Option<Value>> {
+    let row = db.query_row("SELECT title, abstract, authors_json, journal, year, publication_state, url, source, tags_json, notes, volume, issue, pages FROM papers WHERE id = ?1", [id], |r| {
+        let text = |n: usize| -> rusqlite::Result<Value> { Ok(Value::String(r.get::<_, String>(n)?)) };
+        Ok(json!({
+            "title": text(0)?, "abstract": text(1)?, "authors": text(2)?, "journal": text(3)?,
+            "year": r.get::<_, Option<i64>>(4)?.map(|year| Value::String(year.to_string())).unwrap_or(Value::Null),
+            "publication_state": text(5)?, "url": text(6)?, "source": text(7)?, "tags": text(8)?, "notes": text(9)?,
+            "volume": text(10)?, "issue": text(11)?, "pages": text(12)?,
+        }))
+    }).optional()?;
+    let Some(mut view) = row else { return Ok(None) };
+    for namespace in ["doi", "pmid"] {
+        let value: Option<String> = db.query_row("SELECT value FROM paper_identifiers WHERE paper_id = ?1 AND namespace = ?2", params![id, namespace], |r| r.get(0)).optional()?;
+        view[namespace] = Value::String(value.unwrap_or_default());
+    }
+    let trashed: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM trashed_papers WHERE paper_id = ?1)", [id], |r| r.get(0))?;
+    view["trashed"] = Value::String(if trashed { "1" } else { "0" }.into());
+    Ok(Some(view))
+}
+
+/// A row as a record carries it: without where its file lies in this copy, with what the file is by its bytes.
+fn without_place(root: &std::path::Path, row: &Value) -> Value {
+    let mut row = row.clone();
+    if let Some(object) = row.as_object_mut() && let Some(Value::String(local)) = object.remove("local_path") && !object.contains_key("sha256") {
+        let path = root.join(local.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if let Ok(bytes) = std::fs::read(&path) {
+            object.insert("sha256".into(), Value::String(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect()));
+            object.insert("ext".into(), Value::String(path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()));
+        }
+    }
+    row
+}
+
 /// One settling: the records it makes and the blocks of the sections it touched.
 struct Settling<'a> {
     tx: &'a Transaction<'a>,
+    root: std::path::PathBuf,
+    /// The papers touched, with who touched each last.
+    touched: Vec<(String, Actor)>,
     out: Vec<Pending>,
     blocks: HashMap<String, Vec<(String, String)>>,
     gone: BTreeSet<String>,
@@ -578,10 +654,17 @@ impl Settling<'_> {
                 let shape = json!({ "name": text_of(new, "name"), "kind": text_of(new, "kind"), "level": new.get("level"), "bare": new.get("bare") });
                 self.push(actor, Change { op: ADD.into(), after: Some(shape.to_string()), ..base });
                 let body = text_of(new, "body").unwrap_or_default();
+                // A section recorded afresh that has blocks already (a library shared after it was written in) keeps their ids.
+                let stored: Vec<String> = {
+                    let mut stmt = self.tx.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
+                    stmt.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+                };
+                let ranges = pieces(&body);
+                let keep = stored.len() == ranges.len();
                 let mut list = vec![];
                 let mut place = String::new();
-                for range in pieces(&body) {
-                    let block = new_id("B");
+                for (n, range) in ranges.into_iter().enumerate() {
+                    let block = if keep { stored[n].clone() } else { new_id("B") };
                     let text = body[range].to_string();
                     self.push(actor, Change { entity: BLOCK.into(), entity_id: block.clone(), op: ADD.into(), field: "text".into(), parent: id.into(), manuscript: manuscript.clone(), place: place.clone(), after: Some(text.clone()), ..Default::default() });
                     place = block.clone();
@@ -860,7 +943,7 @@ impl Store {
             let mut stmt = tx.prepare("SELECT id, at, member, device, agent, entity, entity_id, op, old, new FROM change_queue ORDER BY id")?;
             stmt.query_map([], |r| Ok((r.get(0)?, Actor { at: r.get(1)?, member: r.get(2)?, device: r.get(3)?, agent: r.get(4)? }, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))?.collect::<rusqlite::Result<_>>()?
         };
-        let mut settling = Settling { tx: &tx, out: vec![], blocks: HashMap::new(), gone: BTreeSet::new(), dirty: BTreeSet::new() };
+        let mut settling = Settling { tx: &tx, root: self.root().to_path_buf(), touched: vec![], out: vec![], blocks: HashMap::new(), gone: BTreeSet::new(), dirty: BTreeSet::new() };
         let mut last = 0;
         let mut outline_actor: HashMap<String, Actor> = HashMap::new();
         for (id, actor, entity, entity_id, op, old, new) in &rows {
@@ -907,9 +990,68 @@ impl Store {
                         _ => {}
                     }
                 }
+                PAPER => {
+                    settling.touched.retain(|(id, _)| id != entity_id);
+                    settling.touched.push((entity_id.clone(), actor.clone()));
+                }
+                FILE | FIGURE => {
+                    let fields: &[&str] = if entity == FILE { &FILE_FIELDS } else { &FIGURE_FIELDS };
+                    let row = new.as_ref().or(old.as_ref());
+                    let base = Change { entity: entity.clone(), entity_id: entity_id.clone(), parent: row.and_then(|row| text_of(row, "paper_id")).unwrap_or_default(), ..Default::default() };
+                    match (op.as_str(), &old, &new) {
+                        ("insert", _, Some(new)) => { let after = without_place(&settling.root, new).to_string(); settling.push(actor, Change { op: ADD.into(), after: Some(after), ..base }) }
+                        ("update", Some(old), Some(new)) => {
+                            for field in fields {
+                                let (before, after) = (text_of(old, field), text_of(new, field));
+                                if before != after { settling.push(actor, Change { op: SET.into(), field: field.to_string(), before, after, ..base.clone() }) }
+                            }
+                        }
+                        ("delete", Some(old), _) => { let before = without_place(&settling.root, old).to_string(); settling.push(actor, Change { op: REMOVE.into(), before: Some(before), ..base }) }
+                        _ => {}
+                    }
+                }
+                TERM => {
+                    let term = |row: &Value| json!({ "zh": text_of(row, "zh"), "other": text_of(row, "other"), "language": text_of(row, "language") }).to_string();
+                    let key_of = |row: &Value| format!("{}|{}", text_of(row, "zh").unwrap_or_default(), text_of(row, "language").unwrap_or_default());
+                    let base = |id: String| Change { entity: TERM.into(), entity_id: id, ..Default::default() };
+                    match (op.as_str(), &old, &new) {
+                        ("insert", _, Some(new)) => settling.push(actor, Change { op: ADD.into(), after: Some(term(new)), ..base(key_of(new)) }),
+                        ("update", Some(old), Some(new)) if key_of(old) == key_of(new) => settling.push(actor, Change { op: SET.into(), field: "other".into(), before: text_of(old, "other"), after: text_of(new, "other"), ..base(key_of(new)) }),
+                        ("update", Some(old), Some(new)) => {
+                            settling.push(actor, Change { op: REMOVE.into(), before: Some(term(old)), ..base(key_of(old)) });
+                            settling.push(actor, Change { op: ADD.into(), after: Some(term(new)), ..base(key_of(new)) });
+                        }
+                        ("delete", Some(old), _) => settling.push(actor, Change { op: REMOVE.into(), before: Some(term(old)), ..base(key_of(old)) }),
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
         }
+        // Each paper touched: what of it is shared, against what was last recorded. Its records go first: a file
+        // or a figure of a paper added in the same writes names it.
+        let rest = std::mem::take(&mut settling.out);
+        for (paper, actor) in std::mem::take(&mut settling.touched) {
+            let now = paper_view(&tx, &paper)?;
+            let stored: Option<Value> = tx.query_row("SELECT view FROM paper_views WHERE paper_id = ?1", [&paper], |r| r.get::<_, String>(0)).optional()?.and_then(|text| serde_json::from_str(&text).ok());
+            let base = Change { entity: PAPER.into(), entity_id: paper.clone(), ..Default::default() };
+            match (&stored, &now) {
+                (None, Some(now)) => settling.push(&actor, Change { op: ADD.into(), after: Some(now.to_string()), ..base }),
+                (Some(stored), None) => settling.push(&actor, Change { op: REMOVE.into(), before: Some(stored.to_string()), ..base }),
+                (Some(stored), Some(now)) => {
+                    for field in PAPER_FIELDS {
+                        let (before, after) = (text_of(stored, field), text_of(now, field));
+                        if before != after { settling.push(&actor, Change { op: SET.into(), field: field.into(), before, after, ..base.clone() }) }
+                    }
+                }
+                (None, None) => {}
+            }
+            match now {
+                Some(now) => { tx.execute("INSERT INTO paper_views(paper_id, view) VALUES (?1, ?2) ON CONFLICT(paper_id) DO UPDATE SET view = excluded.view", params![paper, now.to_string()])?; }
+                None => { tx.execute("DELETE FROM paper_views WHERE paper_id = ?1", [&paper])?; }
+            }
+        }
+        settling.out.extend(rest);
         settling.moves();
         let mut outlines = vec![];
         for manuscript in settling.dirty.iter().filter(|m| !m.is_empty()) {

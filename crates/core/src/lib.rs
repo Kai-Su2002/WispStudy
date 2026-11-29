@@ -42,6 +42,7 @@
 //! - `screening` the person's side of 筛选: the keys, a round of papers one by one, suggestions confirmed together
 //! - `sources`  literature database searches: URLs to ask, records read from the replies
 //! - `openaccess` where a paper's full text can be had for free: addresses to ask, candidates read from the replies
+//! - `share`    共享文件夹: a library kept in step through a shared folder, each device appending its own change records there
 //! - `settings` settings.json, and where it and the libraries live
 //! - `storage`  存储空间: what each library takes on the disk, and what in it takes the space
 //! - `tools`    what an agent can do with a library: the one table behind the command line, MCP and the assistant
@@ -120,6 +121,7 @@ pub mod podcast;
 pub mod speech;
 pub mod selection;
 pub mod settings;
+pub mod share;
 pub mod shrink;
 pub mod sight;
 pub mod skill;
