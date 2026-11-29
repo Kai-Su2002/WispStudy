@@ -1476,6 +1476,28 @@ impl Store {
         Ok(brought)
     }
 
+    /// A manuscript just taken in from a Word file whose revisions are not all accepted (`docx::Read::tracked`): put
+    /// into 修订模式, each section's baseline what the file said before those revisions, so they stand as changes to
+    /// accept or reject. The file is read again with them rejected (`docx::rejected`) and cut into sections as the
+    /// manuscript was: by position when it has as many, else by name; a section only the revisions made starts empty.
+    /// Whether there were revisions to keep.
+    pub fn track_from_word(&mut self, manuscript: &Manuscript, bytes: &[u8], file_name: &str) -> Result<bool> {
+        let before = docx::rejected(bytes)?;
+        if before == bytes { return Ok(false) }
+        let read = docx::read(&before)?;
+        // A file without heading styles is cut where the manuscript was: at the paragraphs its sections are named by.
+        let chosen: Vec<usize> = read.paragraphs.iter().enumerate().filter(|(_, para)| manuscript.sections.iter().any(|section| !section.bare && section.name.trim() == para.text.trim())).map(|(n, _)| n).collect();
+        let draft = from_word_with(&read, file_name, Some(&chosen));
+        let mut used = vec![false; draft.sections.len()];
+        let baselines: Vec<(String, String)> = manuscript.sections.iter().enumerate().map(|(n, section)| {
+            let found = if draft.sections.len() == manuscript.sections.len() { Some(n) } else { draft.sections.iter().enumerate().position(|(k, drafted)| !used[k] && drafted.name.trim() == section.name.trim()) };
+            if let Some(k) = found { used[k] = true }
+            (section.id.clone(), found.map(|k| draft.sections[k].paragraphs.join("\n\n")).unwrap_or_default())
+        }).collect();
+        self.start_tracking_from(&manuscript.id, &baselines)?;
+        Ok(true)
+    }
+
     /// The file a manuscript was started from, when it was.
     pub fn manuscript_source(&self, manuscript_id: &str) -> Result<Option<Source>> {
         Ok(self.db.query_row("SELECT kind, name, path, titled, imported_at FROM manuscript_sources WHERE manuscript_id = ?1", [manuscript_id], |r| Ok(Source { kind: r.get(0)?, name: r.get(1)?, path: r.get(2)?, titled: r.get(3)?, imported_at: r.get(4)? })).optional()?)
@@ -1512,6 +1534,29 @@ impl Store {
         let format = cite::Formatter::new(&bodies, &index, &style, &manuscript.language);
         let cites = Cites { format: &format, index: &index };
         let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
+        // In 修订模式 the revisions are what changed since the baseline, whatever the file it came from (`docx::revised`).
+        if track && self.tracking(&manuscript.id)? {
+            let baselines = self.baselines(&manuscript.id)?;
+            let mut base = manuscript.clone();
+            for section in &mut base.sections { section.body = baselines.get(&section.id).cloned().unwrap_or_default() }
+            // The baseline's citations as it read them: a number or a letter it gave a citation that went is its own.
+            let base_bodies: Vec<&str> = base.sections.iter().map(|section| section.body.as_str()).collect();
+            let base_format = cite::Formatter::new(&base_bodies, &index, &style, &manuscript.language);
+            let base_cites = Cites { format: &base_format, index: &index };
+            let options = docx::Options { track: true, author: author.to_string(), date: word_date(&now_iso()) };
+            if let Some(source) = &source && let Ok(bytes) = std::fs::read(self.source_file(source)) {
+                let before = wanted(&base, Some(source), &[], Some(&base_cites), &|_| None);
+                let after = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
+                return Ok((docx::Rewritten { left_out, ..docx::revised(&bytes, &before, &after, &options)? }, true));
+            }
+            // Made here: the baseline as a document of its own, then the text written over it as revisions.
+            for section in &mut base.sections { section.body = base_format.apply(&section.body, &index) }
+            if !base_format.references().is_empty() {
+                let body = base_format.references().iter().map(|(_, entry)| escape_markdown(&entry.text)).collect::<Vec<_>>().join("\n\n");
+                base.sections.push(Section { name: base_format.heading().to_string(), kind: "other".into(), body, ..Default::default() });
+            }
+            return Ok((docx::Rewritten { left_out, ..docx::rewrite(&document(&base, false), &wanted(manuscript, None, comments, Some(&cites), &pictures), &options)? }, false));
+        }
         if let Some(source) = &source && let Ok(bytes) = std::fs::read(self.source_file(source)) {
             let options = docx::Options { track, author: author.to_string(), date: word_date(&now_iso()) };
             return Ok((docx::Rewritten { left_out, ..docx::rewrite(&bytes, &wanted(manuscript, Some(source), comments, Some(&cites), &pictures), &options)? }, true));

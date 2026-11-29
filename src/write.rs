@@ -79,6 +79,7 @@ impl Workspace {
     pub(crate) fn render_manuscript_column(&mut self, width: f32, agent: bool, stacked: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.glossary_attend(cx);
         self.signs_tend();
+        self.track_tend(cx);
         self.comment_reveal(window, cx);
         self.seek_reveal(window, cx);
         self.read_tend(window, cx);
@@ -99,9 +100,14 @@ impl Workspace {
         let noted: Vec<(std::ops::Range<usize>, Hsla)> = marks.iter().map(|(range, tint, _)| (range.clone(), *tint)).collect();
         let tops = writing.editor.read(cx).mark_tops().to_vec();
         let markers = self.render_comment_markers(&marks, tops.get(..marks.len()).unwrap_or(&[]), cx);
+        // 修订模式 (tracking.rs): the words that came on a tint after the comments' words, those that went struck where they
+        // stood, a bar in the left margin beside each change. It says all that the assistant's lit changes would.
+        let tracking = self.tracking_on();
+        let (tracked, ghosts, track_bars) = self.track_marks();
+        let track_bars = self.render_track_bars(&track_bars, cx);
         // What the assistant has changed (revise.rs): tinted after the comments' words, a bar in the left margin on its lines.
         // The tints move for a moment after each change: frames are asked for until they rest.
-        let (changed, bars, moving) = self.revise_marks(&text, std::time::Instant::now());
+        let (changed, bars, moving) = if tracking { (vec![], vec![], false) } else { self.revise_marks(&text, std::time::Instant::now()) };
         if moving { window.request_animation_frame() }
         let bars = self.render_revise_bars(&bars, cx);
         // Whose each block is, once two people wrote in the manuscript (signing.rs).
@@ -123,7 +129,8 @@ impl Workspace {
             Some(m.sections[wisp_core::manuscript::under(&m.sections, at)].iter().filter(|s| s.level == m.sections[at].level + 1).count())
         }).unwrap_or(0);
         lib.writing.editor.update(cx, |input, _| {
-            input.set_marks(noted.into_iter().chain(changed).chain(found).collect());
+            input.set_marks(noted.into_iter().chain(tracked).chain(changed).chain(found).collect());
+            input.set_ghosts(ghosts);
             input.set_links(links);
             input.set_folds(folds);
             input.set_pictures(pictures);
@@ -143,7 +150,7 @@ impl Workspace {
         // What is selected goes with the next thing said to the assistant.
         let picked = if agent && editing { text_length(writing.editor.read(cx).selected()).0 } else { 0 };
         // What the assistant changed in this section in answer to the last question: each change to go to or take back, in either mode.
-        let told = writing.revise.run.as_ref().filter(|run| editing && run.section == writing.section_id);
+        let told = writing.revise.run.as_ref().filter(|run| editing && !tracking && run.section == writing.section_id);
         // The line under it all: what there is to say of the text. The tools are beside what is selected, nowhere else.
         let status = if writing.reading {
             // Over a section beside its translation, what is said is of that section.
@@ -178,7 +185,13 @@ impl Workspace {
         let inner = width.min(sheet);
         // Whether two halves would fit here, whichever is drawn: the menu of where the translation stands says so (write_facing.rs).
         if facing && let Some(lib) = self.lib.as_ref() { lib.writing.facing_room.set(crate::write_facing::halves_fit(width.min(sheet_of(2.)) - 32.)) }
+        // 修订模式 says how many changes stand, after what the line says of the text.
+        let status = match self.track_status().filter(|_| editing) {
+            Some(track) => format!("{status} · {track}"),
+            None => status,
+        };
         let foot = self.render_write_foot(!agent && editing, status);
+        let review = if editing { self.render_track_bar(cx) } else { None };
         let seek = self.render_seek(window, cx);
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
@@ -207,7 +220,7 @@ impl Workspace {
                         // No frame of its own: the column's lines already say where the manuscript is. One line under it, where the text scrolls away.
                         .border_b_1()
                         .border_color(Theme::line())
-                        .child(div().flex().flex_col().w_full().child(if agent { page.child(writing.editor.clone()) } else { page.child(crate::input::with_selection_toolbar(&writing.editor, self.render_assist_bar(cx))) }.children(markers).children(signed).children(bars)).children(under))
+                        .child(div().flex().flex_col().w_full().child(if agent { page.child(writing.editor.clone()) } else { page.child(crate::input::with_selection_toolbar(&writing.editor, self.render_assist_bar(cx))) }.children(markers).children(signed).children(bars).children(track_bars)).children(under))
                         .into_any_element()
                 }),
             )
@@ -216,6 +229,7 @@ impl Workspace {
             // With the caret in a citation: the paper it names and the passage of that paper its sentence rests on.
             .children(if editing { self.render_source_strip(inner - 32., cx) } else { None })
             .when_some(told, |d, run| d.child(self.render_revise_run(run, cx)))
+            .children(review)
             .child(foot);
         div()
             .flex()

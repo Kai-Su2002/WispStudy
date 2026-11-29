@@ -173,6 +173,12 @@ impl Theme {
     pub fn note_strong() -> Hsla { if dark() { hsla(0.11, 0.85, 0.6, 0.38) } else { hsla(0.11, 0.95, 0.55, 0.36) } }
     pub fn note_line() -> Hsla { pick(0xE0A100, 0xE8B92E) }
     /// Under words a search found, in the manuscript and on a PDF page; stronger on the one gone to.
+    /// 修订模式 (`tracking.rs`): the ground of the words that came, stronger on the change being looked at; the colour of
+    /// those that went, struck through where they stood, and their ground while looked at.
+    pub fn inserted() -> Hsla { if dark() { hsla(150. / 360., 0.5, 0.5, 0.2) } else { hsla(150. / 360., 0.6, 0.4, 0.14) } }
+    pub fn inserted_strong() -> Hsla { if dark() { hsla(150. / 360., 0.5, 0.5, 0.38) } else { hsla(150. / 360., 0.6, 0.4, 0.3) } }
+    pub fn removed() -> Hsla { pick(0xC0463A, 0xEC8479) }
+    pub fn removed_ground() -> Hsla { if dark() { hsla(5. / 360., 0.75, 0.6, 0.18) } else { hsla(5. / 360., 0.8, 0.5, 0.1) } }
     pub fn found() -> Hsla { if dark() { hsla(0.15, 0.9, 0.55, 0.26) } else { hsla(0.15, 1., 0.5, 0.3) } }
     pub fn found_current() -> Hsla { if dark() { hsla(0.07, 0.95, 0.55, 0.5) } else { hsla(0.07, 1., 0.55, 0.5) } }
     /// The sentence being read aloud on a PDF page: a rule of neutral ink under each of its lines over a

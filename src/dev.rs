@@ -744,6 +744,36 @@ impl Workspace {
                         _ => return,
                     }))
                 }
+                // 修订模式 (tracking.rs): `track` / `track:on` is the manuscript's button turning it on, `track:off` turning it
+                // off (asking first while changes stand), `track:stop` the dialog's 全部接受并关闭; `track:go;<n>`, `track:next`,
+                // `track:prev`, `track:accept;<n>` / `track:reject;<n>` (the change looked at, from 0) and `track:accept` /
+                // `track:reject` (全部) are the line's buttons under the manuscript.
+                "track" => {
+                    use crate::tracking::Do;
+                    let (what, n) = arg.split_once(';').map_or((arg, None), |(what, n)| (what, n.parse::<usize>().ok()));
+                    Some(Cmd::Track(match (what, n) {
+                        ("" | "on", _) => Do::Turn(true),
+                        ("off", _) => Do::Turn(false),
+                        ("stop", _) => Do::Stop,
+                        ("go", Some(n)) => Do::Go(n),
+                        ("next", _) => Do::Step(true),
+                        ("prev", _) => Do::Step(false),
+                        ("accept", Some(n)) => Do::Accept(n),
+                        ("reject", Some(n)) => Do::Reject(n),
+                        ("accept", None) => Do::AcceptAll,
+                        ("reject", None) => Do::RejectAll,
+                        _ => return,
+                    }))
+                }
+                // `retype:<words>;<others>` puts `others` in place of the first `words` of the section being written, as
+                // typing over a selection would (one step of Undo); `retype:<words>;` takes them out.
+                "retype" => {
+                    let (from, to) = arg.split_once(';').unwrap_or((arg, ""));
+                    if let Some(lib) = self.lib.as_ref() && !from.is_empty() {
+                        lib.writing.editor.update(cx, |input, cx| if let Some(at) = input.text().find(from) { input.replace_text(at..at + from.len(), to, cx) });
+                    }
+                    return;
+                }
                 // `assisted:take;<n>` takes the n-th version (from 0) where versions of its language go, `assisted:copy;<n>`
                 // copies it, `assisted:replace;<n>` puts it in the text's place whatever its language, `assisted:keep` keeps a version in the card's language.
                 "assisted" => {

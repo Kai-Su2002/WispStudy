@@ -495,7 +495,11 @@ impl Workspace {
         let main_width = f32::from(window.viewport_size().width) - sidebar_width - detail_width;
         let page = self.lib.as_ref().map_or(Page::Papers, |l| l.page);
         // What the manuscript cites is read by the outline and the page alike: worked out once, before either is drawn.
-        if page == Page::Write || self.in_draft() { self.cite_refresh(cx) }
+        // So is what changed in 修订模式 (tracking.rs): the outline counts it, the page draws it.
+        if page == Page::Write || self.in_draft() {
+            self.cite_refresh(cx);
+            self.track_tend(cx);
+        }
         let main = match page {
             _ if self.in_draft() => self.render_draft(main_width, window, cx),
             Page::Papers => self.render_papers(main_width, window, cx),
