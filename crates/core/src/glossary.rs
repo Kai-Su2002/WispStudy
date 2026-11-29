@@ -132,17 +132,32 @@ fn forms(term: &str) -> Vec<String> {
     forms
 }
 
+/// `text` with its first letter in the other case, or None when it has no letter there that has two.
+fn other_head(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let head = chars.next()?;
+    let other: String = if head.is_uppercase() { head.to_lowercase().collect() } else { head.to_uppercase().collect() };
+    (other != head.to_string()).then(|| other + chars.as_str())
+}
+
 /// Whether `term` occurs in `text`. A term in a script that writes spaces stands as a word, a plural allowed after
 /// it (`s`, `es`, or one of `PLURALS`), and is found in any case, unless it has a capital after its first letter
-/// (`SHR`, `mRNA`): a gene's name in capitals is not its mutant's in small letters. A Chinese term is found
-/// wherever it is written.
+/// (`SHR`, `mRNA`): a gene's name in capitals is not its mutant's in small letters. Such a term is found in its
+/// own case, but for the first letter of a first word with no capital inside it: `single-cell RNA sequencing`
+/// opens a sentence as `Single-cell RNA sequencing`, while `mRNA` and `BR` are names written their own way there
+/// too. A Chinese term is found wherever it is written.
 pub fn occurs(text: &str, term: &str) -> bool {
     let term = term.trim();
     if term.is_empty() { return false }
     let exact = term.chars().skip(1).any(char::is_uppercase);
     let (hay, term) = if exact { (text.to_string(), term.to_string()) } else { (text.to_lowercase(), term.to_lowercase()) };
+    let headed = exact && !term.split_whitespace().next().is_some_and(|word| word.chars().skip(1).any(char::is_uppercase));
+    let needles: Vec<String> = forms(&term).into_iter().flat_map(|form| {
+        let other = if headed { other_head(&form) } else { None };
+        std::iter::once(form).chain(other)
+    }).collect();
     let free = |rest: &str| !rest.chars().next().is_some_and(wordish);
-    forms(&term).iter().any(|needle| {
+    needles.iter().any(|needle| {
         let (first, last) = (needle.chars().next(), needle.chars().next_back());
         let mut from = 0;
         while let Some(at) = hay[from..].find(needle.as_str()) {
@@ -498,6 +513,24 @@ mod tests {
         assert!(!lacks_term("其余的基因不稳定。", "The other genes are unstable.", &terms));
         assert!(!lacks_term(source, "", &terms));
         assert!(!lacks_term(source, "We compiled an underlying gene list.", &[]));
+    }
+
+    #[test]
+    fn a_term_with_a_name_in_it_may_open_a_sentence() {
+        let sequencing = "single-cell RNA sequencing";
+        assert!(occurs("Single-cell RNA sequencing has changed how roots are studied.", sequencing));
+        assert!(occurs("Profiles from single-cell RNA sequencing were merged.", sequencing));
+        assert!(occurs("using single-cell RNA sequencing", "Single-cell RNA sequencing"));
+        // Past the first letter the case is the term's own.
+        assert!(!occurs("Single-cell rna sequencing has changed how roots are studied.", sequencing) && !occurs("Single-Cell RNA sequencing", sequencing));
+        // A first word with a capital inside is a name written its own way, its first letter too.
+        assert!(occurs("BR signalling", "BR") && !occurs("br signalling", "BR") && !occurs("bR signalling", "BR"));
+        assert!(occurs("mRNA decay", "mRNA decay") && !occurs("MRNA decay", "mRNA decay"));
+        let terms = vec![("单细胞转录组测序".to_string(), sequencing.to_string())];
+        let source = "单细胞转录组测序改变了根的研究方式。";
+        assert_eq!(check(source, "Single-cell RNA sequencing has changed how roots are studied.", &terms), vec![]);
+        assert!(!lacks_term(source, "Single-cell RNA sequencing has changed how roots are studied.", &terms));
+        assert_eq!(check(source, "Single-cell rna sequencing has changed how roots are studied.", &terms), vec![Lack::Term { source: "单细胞转录组测序".into(), wanted: sequencing.into() }]);
     }
 
     #[test]
