@@ -551,6 +551,10 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscripts", "cite_style", "TEXT NOT NULL DEFAULT ''"),
     // What every translation and new version of a manuscript's words is to follow (`Manuscript::requirement`).
     ("manuscripts", "requirement", "TEXT NOT NULL DEFAULT ''"),
+    // 稿件往返包: another member's change waiting as a proposal (`comment::MEMBER`).
+    ("manuscript_comments", "member", "TEXT NOT NULL DEFAULT ''"),
+    ("manuscript_comments", "proposal", "TEXT NOT NULL DEFAULT ''"),
+    ("manuscript_comments", "blocks", "TEXT NOT NULL DEFAULT ''"),
     ("import_batches", "depth", "INTEGER NOT NULL DEFAULT 0"),
     ("pdf_annotations", "color", "TEXT NOT NULL DEFAULT ''"),
     ("papers", "volume", "TEXT NOT NULL DEFAULT ''"),

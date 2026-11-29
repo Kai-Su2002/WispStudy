@@ -105,6 +105,17 @@ CREATE TABLE IF NOT EXISTS section_blocks (
     PRIMARY KEY (section_id, position)
 );
 CREATE INDEX IF NOT EXISTS idx_section_blocks_block ON section_blocks(block_id);
+-- Whose the next change of a section that brings or takes away these words is (`Store::credit`): kept in the
+-- file, so the settling of whichever process comes first finds it.
+CREATE TABLE IF NOT EXISTS change_credits (
+    section TEXT NOT NULL,
+    words TEXT NOT NULL,
+    member TEXT NOT NULL,
+    agent TEXT NOT NULL DEFAULT '',
+    -- The id an added block is to have: the one it has in the copy it came from.
+    block TEXT NOT NULL DEFAULT '',
+    made_at TEXT NOT NULL
+);
 -- Rows as the triggers saw them change, not yet cut into records (`Store::settle_changes`).
 CREATE TABLE IF NOT EXISTS change_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -446,13 +457,20 @@ pub fn ai_statement(contributions: &Contributions, language: &str) -> Option<Str
     })
 }
 
+/// The member a name stands for when no installation of theirs ever wrote: the author of a Word file's tracked
+/// changes. The same name is the same member in every library.
+pub fn named_member(name: &str) -> String {
+    let digest = Sha256::digest(name.trim().to_lowercase().as_bytes());
+    format!("N-{}", digest.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>())
+}
+
 /// The colour a member is given before they choose one: one of the library colours, by their id.
 pub fn color_for(member: &str) -> &'static str {
     let sum = member.bytes().fold(0u32, |sum, b| sum.wrapping_mul(31).wrapping_add(b as u32));
     crate::libraries::COLORS[sum as usize % crate::libraries::COLORS.len()]
 }
 
-fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
+pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
     Ok(Change {
         device: r.get(0)?,
         seq: r.get(1)?,
@@ -686,6 +704,18 @@ impl Settling<'_> {
     }
 }
 
+/// Whose a block's change is when it was said beforehand (`Store::credit`): the words it brings, or takes away,
+/// in that section.
+fn credited(tx: &Connection, change: &Change) -> Result<Option<(String, String, String)>> {
+    if change.entity != BLOCK { return Ok(None) }
+    let words = if change.op == REMOVE { change.before.as_deref() } else { change.after.as_deref() }.map(key).unwrap_or_default();
+    if words.is_empty() { return Ok(None) }
+    let found: Option<(i64, String, String, String)> = tx.query_row("SELECT rowid, member, agent, block FROM change_credits WHERE section = ?1 AND words = ?2 ORDER BY rowid LIMIT 1", params![change.parent, words], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+    let Some((row, member, agent, block)) = found else { return Ok(None) };
+    tx.execute("DELETE FROM change_credits WHERE rowid = ?1", [row])?;
+    Ok(Some((member, agent, block)))
+}
+
 /// The outline a manuscript's records last gave it.
 fn recorded_outline(db: &Connection, manuscript: &str) -> Result<Option<String>> {
     Ok(db.query_row(&format!("SELECT after FROM changes WHERE entity = 'manuscript' AND entity_id = ?1 AND field = 'outline' ORDER BY {ORDER_LAST} LIMIT 1"), [manuscript], |r| r.get(0)).optional()?.flatten())
@@ -749,6 +779,44 @@ impl Store {
         result
     }
 
+    /// The next change of a section that brings these words as a block, or takes them away, is `member`'s (and
+    /// `agent`'s), not this person's: another's proposal taken, a Word file's tracked insertion.
+    pub fn credit(&self, section: &str, words: &str, member: &str, agent: &str) -> Result<()> {
+        self.credit_block(section, words, member, agent, "")
+    }
+
+    /// The same, and a block these words add is to have the id `block` (the one it has where it came from).
+    pub fn credit_block(&self, section: &str, words: &str, member: &str, agent: &str, block: &str) -> Result<()> {
+        let words = key(words);
+        if words.is_empty() || member.is_empty() { return Ok(()) }
+        self.db.execute("INSERT INTO change_credits(section, words, member, agent, block, made_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![section, words, member, agent, block, now_iso()])?;
+        Ok(())
+    }
+
+    /// What taking a proposal brings and takes away, each block credited to the member it came from.
+    pub fn credit_proposal(&self, comment: &crate::comment::Comment) -> Result<()> {
+        if comment.member.is_empty() { return Ok(()) }
+        let blocks = |text: &str| -> Vec<String> { pieces(text).into_iter().map(|range| key(&text[range]).to_string()).filter(|words| !words.is_empty()).collect() };
+        let (was, now) = (blocks(&comment.quote), blocks(&comment.suggestion));
+        let ids: Vec<(String, String)> = serde_json::from_str(&comment.blocks).unwrap_or_default();
+        for words in now.iter().filter(|words| !was.contains(words)) {
+            let block = ids.iter().find(|(said, _)| key(said) == words.as_str()).map(|(_, id)| id.as_str()).unwrap_or_default();
+            self.credit_block(&comment.section_id, words, &comment.member, "", block)?;
+        }
+        // Words a removal takes away are its; those an edit replaced are only changed, and the edit says so.
+        if comment.proposal == crate::roundtrip::REMOVE {
+            for words in was.iter().filter(|words| !now.contains(words)) { self.credit(&comment.section_id, words, &comment.member, "")? }
+        }
+        Ok(())
+    }
+
+    /// A member known only by name (`named_member`), kept among the library's members.
+    pub fn keep_named(&self, name: &str) -> Result<String> {
+        let id = named_member(name);
+        self.db.execute("INSERT OR IGNORE INTO members(id, name, color, seen_at) VALUES (?1, ?2, ?3, ?4)", params![id, name.trim(), color_for(&id), now_iso()])?;
+        Ok(id)
+    }
+
     /// Keep this person among the library's members, with their name and colour as they now are.
     pub(crate) fn keep_member(&self) -> Result<()> {
         if self.me.member.is_empty() { return Ok(()) }
@@ -758,6 +826,21 @@ impl Store {
             "INSERT INTO members(id, name, color, seen_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color, seen_at = excluded.seen_at",
             params![self.me.member, self.me.name, self.me.color, now_iso()],
         )?;
+        Ok(())
+    }
+
+    /// Write one record as this person, in its own transaction: a decision that changes no row (another's change left as it was).
+    pub fn record(&self, change: &Change) -> Result<()> {
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        let agent: String = tx.query_row("SELECT agent FROM temp.wisp_acting", [], |r| r.get(0))?;
+        let actor = Actor { member: self.me.member.clone(), device: self.me.device.clone(), agent, at: now_iso() };
+        // Never folded into what was there: it answers another's change.
+        let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&actor.device], |r| r.get(0))?;
+        tx.execute(
+            &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
+            params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(&tx)?],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -807,6 +890,8 @@ impl Store {
                 }
                 COMMENT => {
                     let row = new.as_ref().or(old.as_ref());
+                    // Another's change waiting here as a proposal is this copy's own matter, not a change to share.
+                    if row.and_then(|row| text_of(row, "origin")).as_deref() == Some(crate::comment::MEMBER) { continue }
                     let manuscript = row.and_then(|row| text_of(row, "manuscript_id")).unwrap_or_default();
                     let section = row.and_then(|row| text_of(row, "section_id")).unwrap_or_default();
                     let base = Change { entity: COMMENT.into(), entity_id: entity_id.clone(), parent: section, manuscript, ..Default::default() };
@@ -837,7 +922,31 @@ impl Store {
                 outlines.push((actor, Change { entity: MANUSCRIPT.into(), entity_id: manuscript.clone(), manuscript: manuscript.clone(), op: SET.into(), field: OUTLINE.into(), before, after: Some(now), ..Default::default() }));
             }
         }
+        let mut renamed: HashMap<String, String> = HashMap::new();
+        for pending in &mut settling.out {
+            let Some((member, agent, block)) = credited(&tx, &pending.change)? else { continue };
+            (pending.actor.member, pending.actor.agent) = (member, agent);
+            // An added block of another's keeps the id it has in their copy, unless this section has that id already.
+            let taken = settling.blocks.get(&pending.change.parent).is_some_and(|list| list.iter().any(|(id, _)| *id == block));
+            if pending.change.op == ADD && !block.is_empty() && !taken {
+                renamed.insert(pending.change.entity_id.clone(), block.clone());
+                pending.change.entity_id = block;
+            }
+        }
+        if !renamed.is_empty() {
+            for pending in &mut settling.out {
+                if let Some(id) = renamed.get(&pending.change.place) { pending.change.place = id.clone() }
+            }
+            for list in settling.blocks.values_mut() {
+                for (id, _) in list.iter_mut() {
+                    if let Some(now) = renamed.get(id) { *id = now.clone() }
+                }
+            }
+        }
         for pending in &settling.out { write(&tx, &pending.actor, &pending.change)? }
+        // A credit no change came for within a day was for words never written: it names nobody's.
+        let day_ago = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        tx.execute("DELETE FROM change_credits WHERE made_at < ?1", [day_ago])?;
         for (actor, change) in &outlines { write(&tx, actor, change)? }
         for (section, list) in &settling.blocks {
             tx.execute("DELETE FROM section_blocks WHERE section_id = ?1", [section])?;
@@ -913,6 +1022,7 @@ impl Store {
         }
         // Who began each block, and who changed one another began.
         let mut writers: HashMap<String, (String, String)> = HashMap::new();
+        let mut edits: BTreeSet<(String, (String, String))> = BTreeSet::new();
         for change in self.manuscript_changes(manuscript)? {
             match (change.entity.as_str(), change.op.as_str()) {
                 (BLOCK, ADD) => {
@@ -921,10 +1031,11 @@ impl Store {
                 }
                 (BLOCK, SET) => {
                     let by = (change.member.clone(), change.agent.clone());
-                    if writers.get(&change.entity_id) != Some(&by) {
+                    // Each block another began counts once for each who changed it.
+                    if writers.get(&change.entity_id) != Some(&by) && edits.insert((change.entity_id.clone(), by.clone())) {
                         share(&mut shares, &change.member, &change.agent).edited += 1;
-                        writers.entry(change.entity_id.clone()).or_insert(by);
                     }
+                    writers.entry(change.entity_id.clone()).or_insert(by);
                 }
                 (COMMENT, ADD) if change.agent.is_empty() => share(&mut shares, &change.member, "").comments += 1,
                 _ => {}

@@ -303,7 +303,10 @@ impl Workspace {
             Do::Back(id) => self.comment_back(&id, cx),
             Do::Drop(id) => {
                 let Some(lib) = self.lib.as_mut() else { return };
-                if let Err(err) = lib.store.remove_comment(&id) { return self.fail(format!("{err:#}"), cx) }
+                // Another member's change left as it was: recorded, so they are asked about the words kept here.
+                let member = lib.writing.comments.list.iter().find(|comment| comment.id == id && comment.origin == comment::MEMBER && comment.proposes()).cloned();
+                let removed = match member { Some(proposal) => lib.store.keep_mine(&proposal), None => lib.store.remove_comment(&id) };
+                if let Err(err) = removed { return self.fail(format!("{err:#}"), cx) }
                 lib.writing.comments.list.retain(|comment| comment.id != id);
                 self.read_forget(&id);
             }
@@ -367,12 +370,19 @@ impl Workspace {
             return false;
         };
         let taken = found.taken();
+        // Another member's words, taken: theirs in the records, not the person's (署名).
+        if found.origin == comment::MEMBER && let Err(err) = lib.store.credit_proposal(&found) {
+            self.fail(format!("{err:#}"), cx);
+            return false;
+        }
         if let Err(err) = lib.store.save_comment(&taken) {
             self.fail(format!("{err:#}"), cx);
             return false;
         }
         writing.editor.update(cx, |input, cx| input.replace_range(range, &found.suggestion, cx));
         if let Some(kept) = writing.comments.list.iter_mut().find(|comment| comment.id == id) { *kept = taken }
+        // Whose the words are now is read again for the margin.
+        if found.origin == comment::MEMBER { writing.signing.stale = true }
         true
     }
 
@@ -927,6 +937,8 @@ impl Workspace {
         let small = |part: &str, name: &'static str| ui::ghost_button(id(part), None, Some(name.into())).h(text_px(24.)).px(px(7.)).text_size(text_px(12.));
         let who = author(comment);
         let tint = match comment.origin.as_str() {
+            // Another member's change: in their colour, as their lines in the margin are.
+            comment::MEMBER => crate::theme::accent_of(&self.member_color(&comment.member)).strong(),
             comment::ASSISTANT => Theme::accent(),
             comment::FILE => Theme::warning(),
             _ => Theme::text_secondary(),
@@ -936,6 +948,8 @@ impl Workspace {
         let when = wisp_core::time::short_time(&comment.created_at);
         let mut about = vec![];
         if comment.origin == comment::FILE { about.push(t("来自 Word 文件").to_string()) }
+        // What kind of change of theirs it is says what it is: their own words are in the proposal.
+        let said = if comment.origin == comment::MEMBER { crate::roundtrip::proposal_said(&comment.proposal, &comment.body) } else { comment.body.clone() };
         if !when.is_empty() { about.push(when) }
         // What a proposal would change, word by word; what a taken one replaced.
         let change = comment.proposes().then(|| match ai::word_diff(&comment.quote, &comment.suggestion) {
@@ -968,7 +982,7 @@ impl Workspace {
             )
             .when(!comment.quote.is_empty(), |d| d.child(div().id(id("quote")).cursor_pointer().on_click(self.on(Cmd::Comment(Do::Show(comment.id.clone())), cx)).child(quoted(&comment.quote, anchored))))
             .when(!anchored && !comment.quote.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::warning()).child(t("这段文字已经改动，批注不再指向稿件里的位置。"))))
-            .when(!comment.body.is_empty(), |d| d.child(div().text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()).child(comment.body.clone())))
+            .when(!said.is_empty(), |d| d.child(div().text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()).child(said)))
             .when_some(change, |d, change| d.child(div().flex().flex_col().gap(px(3.)).child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("建议改为"))).child(div().px(px(10.)).py(px(7.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text()).child(change))))
             .when(comment.state == comment::APPLIED && !comment.replaced.is_empty(), |d| d.child(div().flex().flex_col().gap(px(3.)).child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("已修改，原文是"))).child(div().px(px(10.)).py(px(7.)).rounded(px(8.)).bg(Theme::bg_sunken()).text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary()).child(clipped(&comment.replaced, 260)))))
             .child(

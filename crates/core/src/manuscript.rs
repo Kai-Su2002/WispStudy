@@ -890,6 +890,9 @@ pub struct Draft {
     pub tracked: bool,
     /// A Word file without heading styles: the paragraphs that look like headings, for the person to confirm (`from_word_with`).
     pub headings: Vec<headings::Guess>,
+    /// Paragraphs another inserted as tracked changes: (which of `sections`, the paragraph as written there, the
+    /// author's name). `import_manuscript` records them as that name's (`changes::named_member`).
+    pub inserted: Vec<(usize, String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1047,6 +1050,7 @@ pub fn from_word_with(read: &docx::Read, file_name: &str, chosen: Option<&[usize
     let (mut draft, places) = outline(lines, file_name, false);
     draft.headings = guesses;
     (draft.tables, draft.pictures, draft.tracked) = (read.tables, read.pictures, read.tracked);
+    draft.inserted = read.paragraphs.iter().enumerate().filter(|(_, para)| !para.inserted_by.is_empty() && para.level.is_none()).filter_map(|(n, para)| Some((places.get(n).copied().flatten()?, escape_markdown(&para.text), para.inserted_by.clone()))).collect();
     draft.comments = read.comments.iter().filter(|comment| !comment.body.trim().is_empty()).map(|comment| DraftComment { section: comment.paragraph.and_then(|n| places[n]).unwrap_or(0), quote: comment.quote.clone(), author: comment.author.clone(), date: comment.date.clone(), body: comment.body.clone() }).collect();
     draft
 }
@@ -1423,6 +1427,13 @@ impl Store {
             if bytes.is_some() { let _ = std::fs::remove_file(&file); }
             return Err(err.into());
         }
+        // What another inserted as a tracked change is theirs, under their name (署名, `changes`).
+        for (section, text, author) in &draft.inserted {
+            let Some(section) = sections.get(*section) else { continue };
+            let member = self.keep_named(author)?;
+            self.credit(section, text, &member, "")?;
+        }
+        if !draft.inserted.is_empty() { self.settle_changes()? }
         self.manuscript(&id)?.ok_or_else(|| anyhow::anyhow!("新稿件保存后未找到"))
     }
 
