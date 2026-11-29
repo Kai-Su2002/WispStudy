@@ -20,6 +20,7 @@ mod modal;
 mod paper_files;
 mod screen_run;
 mod roundtrip;
+mod sharing;
 mod signing;
 mod sorting;
 mod viewers;

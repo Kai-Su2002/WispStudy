@@ -662,6 +662,7 @@ impl Store {
         db.execute_batch(crate::screening_record::SCHEMA)?;
         db.execute_batch(crate::glossary::SCHEMA)?;
         db.execute_batch(crate::changes::SCHEMA)?;
+        db.execute_batch(crate::share::SCHEMA)?;
         add_columns(&db)?;
         crate::manuscript::migrate_drafts(&mut db)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;

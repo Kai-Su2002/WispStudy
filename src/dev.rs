@@ -238,6 +238,16 @@ impl Workspace {
                     self.package_out_to(path.into(), pdfs, cx);
                     return;
                 }
+                // 共享文件夹 without a dialog: `shareto:<folder>`, `sharejoin:<folder>`, `sharesync`.
+                "shareto" => {
+                    self.share_to_folder(arg.into(), cx);
+                    return;
+                }
+                "sharejoin" => {
+                    self.share_join_folder(arg.into(), window, cx);
+                    return;
+                }
+                "sharesync" => Some(Cmd::ShareSync),
                 "packagein" => {
                     self.package_in_from(arg.into(), cx);
                     return;

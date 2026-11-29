@@ -42,7 +42,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 32] = ["export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const WRITING: [&str; 34] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -51,7 +51,7 @@ const WRITING: [&str; 32] = ["export_manuscript_package", "take_manuscript_packa
 /// where the person has handed the pen over; there only a section that would
 /// lose most of its words is asked about (`compose::Replacing::drops`). `comment_manuscript` is not among them: a comment changes no
 /// word of the manuscript, it waits for the person like a screening suggestion.
-const CONFIRMING: [&str; 25] = ["export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const CONFIRMING: [&str; 27] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "run_search", "undo_import", "remove_search", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "export_note", "save_note_to_notion", "resolve_note_save", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
 /// The tools that write a manuscript (`compose`).
 pub const MANUSCRIPT: [&str; 3] = ["edit_section", "write_section", "set_outline"];
 
@@ -581,6 +581,23 @@ pub fn catalog() -> Vec<ToolDef> {
         ),
         scoped("list_manuscripts", "稿件列表", "列出用户在写作页的稿件：题目、语言、各节的名称、属于论文的哪一部分和字数。只读。", json!({}), &[]),
         scoped(
+            "share_folder",
+            "共享到文件夹",
+            "让这个文献库和一个共享文件夹（坚果云、OneDrive、iCloud 云盘、NAS 上的文件夹）保持同步，供几个人合用：空文件夹新建共享，别人建好的共享文件夹则加入。文献的书目信息、标签和笔记、PDF、图片库、术语表、稿件和批注都共享；筛选结论、阅读状态、星标、PDF 上的标注、对话和设置各人自己的，不共享。数据库不放进共享文件夹，每台电脑只往自己的子文件夹里追加改动记录。之后用 sync_shared_folder 同步。",
+            json!({
+                "folder": {"type": "string", "description": "共享文件夹在这台电脑上的路径。"},
+                "name": {"type": "string", "description": "新建共享时它的名字；加入已有的共享时不用。"},
+            }),
+            &["folder"],
+        ),
+        scoped(
+            "sync_shared_folder",
+            "同步共享文件夹",
+            "和这个文献库的共享文件夹同步一次：把这里的新改动写过去，把别人的改动收进来。别人改的文献信息按最后改的为准；稿件按段合并，两边都改过的一段两份文字都留着，对方的变成署名的修改建议。返回发出、收到、还在等待（别的文件还没同步到）的记录数和修改建议数。",
+            json!({}),
+            &[],
+        ),
+        scoped(
             "export_manuscript_package",
             "导出稿件往返包",
             "把一份稿件导出为稿件往返包（.wispms），发给合写的人：稿件现在的样子、批注、它引用的文献（书目信息和引用键，pdfs 为 true 时连同全文 PDF）、成员和全部改动记录。对方用自己的 Wisp Study 收回（take_manuscript_package）后接着写，再导出发回来。不覆盖已有文件；导出后这份稿件已有的改动记录不再合并。",
@@ -720,7 +737,7 @@ pub fn library_catalog() -> Vec<ToolDef> {
 /// The tools for `wisp` and MCP whose work the window does in a dialog or a menu of its own (署名与贡献, 稿件往返包:
 /// what is sent to a co-author leaves the machine, which is the person's to do): its assistant is not given them,
 /// so its tool table stays as it was.
-pub const WINDOW_HAS: [&str; 3] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package"];
+pub const WINDOW_HAS: [&str; 5] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
@@ -1131,6 +1148,13 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "read_manuscript" => read_manuscript(store, args),
         "manuscript_contributions" => manuscript_contributions(store, args),
         "export_manuscript_package" => export_manuscript_package(store, args),
+        "share_folder" => {
+            let folder = std::path::PathBuf::from(text(args, "folder")?);
+            if folder.as_os_str().is_empty() { bail!("请给出共享文件夹的路径。") }
+            let (info, synced) = store.share_to(&folder, text(args, "name").unwrap_or_default())?;
+            Ok(json!({"share": info, "synced": synced}))
+        }
+        "sync_shared_folder" => Ok(serde_json::to_value(store.sync_share()?)?),
         "take_manuscript_package" => take_manuscript_package(store, args),
         "comment_manuscript" => comment_manuscript(store, args),
         "edit_section" => crate::compose::edit(store, args),

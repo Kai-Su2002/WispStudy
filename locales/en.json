@@ -2523,5 +2523,14 @@
   "删了这一节：它还留着，要删请在大纲里删": "Removed this section: it stays; remove it in the outline if you agree",
   "调整了大纲，你也调整过，留着你的": "Rearranged the outline; you did too, so yours stays",
   "导出稿件往返包": "Export manuscript package",
-  "收回稿件往返包": "Take back manuscript package"
+  "收回稿件往返包": "Take back manuscript package",
+  "共享到文件夹": "Share through a folder",
+  "同步共享文件夹": "Sync the shared folder",
+  "停止共享…": "Stop sharing…",
+  "共享到文件夹（和别人合用）…": "Share through a folder (with others)…",
+  "共享到这里": "Share here",
+  "加入": "Join",
+  "加入共享文件夹": "Join a shared folder",
+  "已停止共享。文献库和共享文件夹都还在，之后可以再选同一个文件夹接着同步。": "Sharing stopped. The library and the shared folder are both still there; choose the same folder again to sync on.",
+  "这个文件夹不是 Wisp Study 的共享文件夹：请选别人共享出来的那个文件夹。": "This is not a Wisp Study shared folder: choose the folder the others share."
 }

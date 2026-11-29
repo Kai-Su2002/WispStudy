@@ -710,6 +710,11 @@ pub enum Cmd {
     /// a package of theirs taken back.
     PackageOut(bool),
     PackageIn,
+    /// 共享文件夹 (`sharing.rs`): share the open library through a folder, one round now, stop; join a share as a new library.
+    ShareTo,
+    ShareSync,
+    ShareLeave,
+    ShareJoin,
     /// The colour this person's part of a manuscript is marked in, by a key of `libraries::COLORS`.
     MemberColor(String),
     HistoryPick(usize),
@@ -2140,6 +2145,10 @@ impl Workspace {
             Cmd::Credits => self.open_credits(cx),
             Cmd::PackageOut(pdfs) => self.package_out(pdfs, cx),
             Cmd::PackageIn => self.package_in(cx),
+            Cmd::ShareTo => self.share_to(cx),
+            Cmd::ShareSync => self.share_round(false, cx),
+            Cmd::ShareLeave => self.share_leave(cx),
+            Cmd::ShareJoin => self.share_join(window, cx),
             Cmd::MemberColor(color) => {
                 self.settings.member_color = color;
                 self.save_settings(cx);
