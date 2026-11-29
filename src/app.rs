@@ -193,6 +193,9 @@ pub enum Row {
 }
 /// How many papers 后退 remembers.
 const HISTORY: usize = 50;
+/// How many conversations of papers left at rest are kept as they stood (`Library::left_talks`): each holds what the model was
+/// given of its papers, their full texts among it.
+const LEFT_TALKS: usize = 8;
 
 /// The writing page: the manuscript and section being written, and the
 /// sentences the library's papers have in the same part. `Writing::kind`
@@ -467,9 +470,16 @@ pub struct Library {
     pub write_figures: crate::write_figures::Shelf,
     /// 提取: the assistant's proposals for the custom fields, its run over the papers, and their confirmation.
     pub extract: crate::extract::Extract,
-    /// Conversations with the library set aside by 新对话 (or another taken up from 历史) while they were answering: they go
-    /// on off screen and are let go when the answer is in; 历史 takes one up again (`Workspace::chat_aside`, `in_chat`).
-    pub aside: Vec<Chat>,
+    /// Conversations set aside while they were answering, with their places: the library's by 新对话 (or another taken up
+    /// from 历史), a paper's by those and by another paper chosen. They go on off screen and are let go when the answer is
+    /// in; 历史 takes one up again, and coming back to its papers does (`Workspace::chat_aside`, `in_chat`, `back_to_paper_talk`).
+    pub aside: Vec<(Talk, Chat)>,
+    /// The conversation each set of papers had on show when it was left, by what it is about (`talk_about`): coming back
+    /// to them takes it up again, as far as it got meanwhile (`Workspace::leave_paper_talk`, `back_to_paper_talk`).
+    pub paper_talks: HashMap<String, String>,
+    /// The last few of those conversations left at rest, as they stood (what the model was given, where they were read):
+    /// coming back to one takes it up as it was, not anew from the library (`Library::keep_left`).
+    pub left_talks: Vec<Chat>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -560,7 +570,7 @@ impl Library {
 
     /// Whether one of its conversations, in its place or set aside, waits for the person's yes to a tool.
     pub(crate) fn waits_for_yes(&self) -> bool {
-        self.aside.iter().any(|chat| chat.pending.is_some()) || [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| self.chat(talk).pending.is_some())
+        self.aside.iter().any(|(_, chat)| chat.pending.is_some()) || [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| self.chat(talk).pending.is_some())
     }
 
     pub fn chat(&self, talk: Talk) -> &Chat {
@@ -573,6 +583,14 @@ impl Library {
 
     pub(crate) fn chat_mut(&mut self, talk: Talk) -> &mut Chat {
         chat_of!(self, talk)
+    }
+
+    /// A paper's conversation left at rest, kept as it stands among the last `LEFT_TALKS` (`left_talks`); an older one
+    /// is still taken up again, from the library (`Workspace::back_to_paper_talk`).
+    pub(crate) fn keep_left(&mut self, chat: Chat) {
+        self.left_talks.retain(|left| left.id != chat.id);
+        self.left_talks.push(chat);
+        if self.left_talks.len() > LEFT_TALKS { self.left_talks.remove(0); }
     }
 
     /// Ends the selection made in an answer, in whichever conversation it is, or in the manuscript read through;
@@ -1286,6 +1304,8 @@ impl Workspace {
             write_figures,
             extract: crate::extract::Extract::new(),
             aside: vec![],
+            paper_talks: HashMap::new(),
+            left_talks: vec![],
             _subscriptions: subscriptions,
         };
         if let Err(err) = lib.reload() {
@@ -1324,8 +1344,8 @@ impl Workspace {
         if lib.selected == id { return }
         // A paper is on show once: one kept beside that is chosen is worked in where it is.
         if let Some(id) = id.as_deref().filter(|id| lib.pins.iter().any(|pin| pin.paper == *id)) { return self.work_in_pane(id, cx) }
-        // The conversation with the papers being left is kept as far as it got, under what it was about until now.
-        self.stop_chat(Talk::Paper, cx);
+        // The conversation with the papers being left goes on as it was, kept under what it was about until now.
+        self.leave_paper_talk(cx);
         // 留在旁边: the paper being left stays in its pane as it is read there, and the one chosen opens in a pane after it.
         let kept = self.lib.as_mut().and_then(|lib| if std::mem::take(&mut lib.keep) && id.is_some() { lib.selected.clone() } else { None });
         let mut order = vec![];
@@ -1336,7 +1356,7 @@ impl Workspace {
             match self.main_as_pin(cx) {
                 Some(pin) => if let Some(lib) = self.lib.as_mut() { lib.pins.push(pin) },
                 // Its record was on show: a viewer is made for its pane.
-                None => self.pin(kept.clone(), cx),
+                None => { self.pin_pane(kept.clone(), cx); }
             }
         }
         self.picked = None;
@@ -1352,7 +1372,6 @@ impl Workspace {
         lib.keep_places(cx);
         lib.selected = id;
         lib.close_pdf();
-        lib.paper_chat.reset(cx);
         lib.detail_scroll = ScrollHandle::new();
         match lib.selected_paper() {
             Some(paper) => {
@@ -1367,6 +1386,7 @@ impl Workspace {
             }
         }
         if kept.is_some() && let Some(lib) = self.lib.as_mut() { lib.order_panes(&order) }
+        self.back_to_paper_talk(cx);
         self.ensure_pdf(cx);
         self.translate_selected(false, cx);
         if kept.is_some() { self.room_for_panes(window, cx) }

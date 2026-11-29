@@ -256,6 +256,8 @@ pub struct Chat {
     pub spent: Option<Spent>,
     /// Per-conversation thinking effort override (`None` follows the default in Settings › AI).
     pub effort: Option<String>,
+    /// What it is kept under (`Library::talk_about`) while it is set aside (`Library::aside`): by then the papers on show may be others.
+    pub(crate) about: Option<String>,
 }
 
 /// What a question used, over all the requests it took: the service's own counts (`wisp_core::usage`), about what
@@ -377,6 +379,7 @@ impl Chat {
             squeezed: false,
             spent: None,
             effort: None,
+            about: None,
         }
     }
 
@@ -515,6 +518,7 @@ impl Chat {
         self.squeezed = false;
         self.spent = None;
         self.effort = None;
+        self.about = None;
         self.input.update(cx, |input, cx| {
             input.choosing = false;
             input.set_text("", cx);

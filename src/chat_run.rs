@@ -7,6 +7,7 @@ use crate::app::{ScopeDo, Talk, Workspace};
 use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
+use crate::ui;
 use gpui::*;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -130,42 +131,123 @@ impl Workspace {
     pub(crate) fn in_chat<R>(&mut self, talk: Talk, key: u64, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, &mut Context<Self>) -> R) -> Option<R> {
         let lib = self.lib.as_mut()?;
         if lib.chat(talk).key == key { return Some(f(self, cx)) }
-        let at = lib.aside.iter().position(|chat| chat.key == key).filter(|_| talk == Talk::Library)?;
-        let mut aside = lib.aside.remove(at);
-        exchange(&mut lib.library_chat, &mut aside);
+        let at = lib.aside.iter().position(|(place, chat)| *place == talk && chat.key == key)?;
+        let (_, mut aside) = lib.aside.remove(at);
+        exchange(lib.chat_mut(talk), &mut aside);
         let result = f(self, cx);
         let lib = self.lib.as_mut()?;
-        exchange(&mut lib.library_chat, &mut aside);
+        exchange(lib.chat_mut(talk), &mut aside);
         if aside.busy {
-            lib.aside.insert(at.min(lib.aside.len()), aside);
+            lib.aside.insert(at.min(lib.aside.len()), (talk, aside));
         } else {
             // Kept as it went (`save_chat`): 历史 has it, and lists it anew if it is open.
-            if lib.library_chat.history.is_some() { lib.library_chat.history = lib.list_history(Talk::Library).ok() }
-            self.say(t("放到后台的那段对话答完了，在「历史」里可以找到"), cx);
+            if lib.chat(talk).history.is_some() { lib.chat_mut(talk).history = lib.list_history(talk).ok() }
+            let said = match (talk, aside.about.as_deref().and_then(|about| lib.paper(about))) {
+                // A paper's, left for another: it is on show again, as it ended, when that paper is (`back_to_paper_talk`).
+                (Talk::Paper, Some(paper)) => tf!("「{}」的对话答完了，回到这篇就能看到", "The conversation about “{}” has finished; open that paper to see it", ui::one_line(&paper.title)),
+                (Talk::Paper, None) => t("那几篇文献的对话答完了，再把它们并排就能看到").to_string(),
+                _ => t("放到后台的那段对话答完了，在「历史」里可以找到").to_string(),
+            };
+            if talk == Talk::Paper { lib.keep_left(aside) }
+            self.say(said, cx);
         }
         cx.notify();
         Some(result)
     }
 
-    /// The library's conversation, answering, makes room for another: it goes on off screen (`Library::aside`) and its
-    /// place gets an empty one, with the same box.
-    pub(crate) fn chat_aside(&mut self, cx: &mut Context<Self>) {
-        let mut fresh = Chat::new("", cx);
-        let Some(lib) = self.lib.as_mut() else { return };
-        exchange(&mut lib.library_chat, &mut fresh);
-        fresh.history = None;
-        lib.aside.push(fresh);
+    /// The conversation in `talk`'s place taken out of it, under what it is about, and an empty one with the same box put there.
+    fn take_out(&mut self, talk: Talk, cx: &mut Context<Self>) -> Option<Chat> {
+        let mut out = Chat::new("", cx);
+        let lib = self.lib.as_mut()?;
+        let about = lib.chat(talk).about.clone().or_else(|| lib.talk_about(talk));
+        exchange(lib.chat_mut(talk), &mut out);
+        out.history = None;
+        out.about = about;
+        Some(out)
     }
 
-    /// Take up from 历史 a conversation set aside while it answers, as it stands. True when `id` was one.
-    pub(crate) fn take_aside(&mut self, id: &str) -> bool {
+    /// Put `chat`, taken out of `talk`'s place before, back there as it stands; the one there goes.
+    fn put_back(&mut self, talk: Talk, mut chat: Chat) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        exchange(lib.chat_mut(talk), &mut chat);
+        let chat = lib.chat_mut(talk);
+        chat.about = None;
+        chat.history = None;
+    }
+
+    /// A conversation, answering, makes room for another: it goes on off screen (`Library::aside`), under what it is
+    /// about, and its place gets an empty one, with the same box.
+    pub(crate) fn chat_aside(&mut self, talk: Talk, cx: &mut Context<Self>) {
+        let Some(out) = self.take_out(talk, cx) else { return };
+        if let Some(lib) = self.lib.as_mut() { lib.aside.push((talk, out)) }
+    }
+
+    /// Take up a conversation set aside while it answers, as it stands, in its place: from 历史, or by coming back to its
+    /// papers. True when `id` was one.
+    pub(crate) fn take_aside(&mut self, talk: Talk, id: &str) -> bool {
         let Some(lib) = self.lib.as_mut() else { return false };
-        let Some(at) = lib.aside.iter().position(|chat| !id.is_empty() && chat.id == id) else { return false };
-        let mut taken = lib.aside.remove(at);
-        exchange(&mut lib.library_chat, &mut taken);
-        lib.library_chat.history = None;
-        lib.library_chat.scroll.scroll_to_bottom();
+        let Some(at) = lib.aside.iter().position(|(place, chat)| *place == talk && !id.is_empty() && chat.id == id) else { return false };
+        let (_, taken) = lib.aside.remove(at);
+        self.put_back(talk, taken);
+        if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).scroll.scroll_to_bottom() }
         true
+    }
+
+    /// The papers on show are about to change (another chosen, one kept beside or let go): their conversation is left
+    /// as it stands, and noted under what it is about (`Library::paper_talks`) for coming back to those papers
+    /// (`back_to_paper_talk`). One answering goes on off screen (`chat_aside`), one waiting for a yes waits there; one
+    /// at rest is kept as it is among the last few left (`Library::left_talks`). The place is empty after, for the papers
+    /// on show next.
+    pub(crate) fn leave_paper_talk(&mut self, cx: &mut Context<Self>) {
+        let about = self.lib.as_ref().and_then(|lib| lib.talk_about(Talk::Paper));
+        self.leave_paper_talk_about(about, cx)
+    }
+
+    /// The same, for papers on show that have changed already: `about` is what they were.
+    pub(crate) fn leave_paper_talk_about(&mut self, about: Option<String>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        lib.paper_chat.about = about.clone();
+        // A conversation whose last save failed is tried once more.
+        if lib.paper_chat.messages.iter().any(|item| matches!(item, ChatItem::User { .. })) && !lib.paper_chat.kept { self.save_chat(Talk::Paper, cx) }
+        let Some(lib) = self.lib.as_mut() else { return };
+        // An empty one is noted by nothing: what was left before it stays noted, unless 新对话 put it away (`forget_paper_talk`).
+        if lib.paper_chat.id.is_empty() { return lib.paper_chat.reset(cx) }
+        if let Some(about) = about { lib.paper_talks.insert(about, lib.paper_chat.id.clone()); }
+        let busy = lib.paper_chat.busy;
+        let Some(out) = self.take_out(Talk::Paper, cx) else { return };
+        let Some(lib) = self.lib.as_mut() else { return };
+        if busy { lib.aside.push((Talk::Paper, out)) } else { lib.keep_left(out) }
+        lib.paper_chat.reset(cx);
+    }
+
+    /// The papers on show have changed: the conversation they had when they were last left comes back as it stands now,
+    /// still answering off screen (`Library::aside`), as it was left (`Library::left_talks`), or as it was kept. Papers not
+    /// talked about since the library was opened start with an empty one; earlier conversations are in 历史.
+    pub(crate) fn back_to_paper_talk(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        // The place is someone's already (the papers on show did not change after all): it stays.
+        if !lib.paper_chat.id.is_empty() || lib.paper_chat.busy { return }
+        let Some(id) = lib.talk_about(Talk::Paper).and_then(|about| lib.paper_talks.get(&about).cloned()) else { return };
+        if let Some(at) = lib.left_talks.iter().position(|chat| chat.id == id) {
+            let left = lib.left_talks.remove(at);
+            self.put_back(Talk::Paper, left);
+        } else if !self.take_aside(Talk::Paper, &id) {
+            let Some(lib) = self.lib.as_mut() else { return };
+            match lib.store.conversation(&id) {
+                Ok(Some(conversation)) => self.show_conversation(Talk::Paper, conversation, cx),
+                // Removed meanwhile (from the command line, say): nothing to come back to.
+                Ok(None) => { lib.paper_talks.retain(|_, kept| *kept != id); return }
+                Err(err) => return self.fail(format!("{err:#}"), cx),
+            }
+        }
+        self.want_figures(cx);
+        cx.notify();
+    }
+
+    /// 新对话 on the papers on show: what they were left with before is not what they come back to.
+    pub(crate) fn forget_paper_talk(&mut self) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if let Some(about) = lib.talk_about(Talk::Paper) { lib.paper_talks.remove(&about); }
     }
 
     /// A key or a paste in a conversation's box.
@@ -1239,8 +1321,9 @@ impl Workspace {
         // Listed with what its first question names with @ by their short names, as its bubble shows them.
         let title = self.lib.as_ref().map(|lib| lib.chat(talk).transcript().title_by(|text| self.mention_plain(crate::mention::Place::Chat(talk), text))).unwrap_or_default();
         let Some(lib) = self.lib.as_mut() else { return };
-        // What the conversation is about is what it is kept under: nothing for the library's, the paper, the manuscript.
-        let Some(paper_id) = lib.talk_about(talk) else { return };
+        // What the conversation is about is what it is kept under: nothing for the library's, the paper, the manuscript; one
+        // set aside keeps what it was about then.
+        let Some(paper_id) = lib.chat(talk).about.clone().or_else(|| lib.talk_about(talk)) else { return };
         let chat = chat_of!(lib, talk);
         if !chat.messages.iter().any(|item| matches!(item, ChatItem::User { .. })) { return }
         let mut conversation = Conversation { id: chat.id.clone(), paper_id, transcript: chat.transcript(), created_at: chat.created_at.clone(), title, ..Default::default() };
@@ -1313,11 +1396,16 @@ impl Workspace {
 
     fn open_chat_said(&mut self, talk: Talk, id: &str, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        let conversation = match lib.store.conversation(id) {
-            Ok(Some(conversation)) => conversation,
-            Ok(None) => return self.fail(t("这次对话已经不在了。"), cx),
-            Err(err) => return self.fail(format!("{err:#}"), cx),
-        };
+        match lib.store.conversation(id) {
+            Ok(Some(conversation)) => self.show_conversation(talk, conversation, cx),
+            Ok(None) => self.fail(t("这次对话已经不在了。"), cx),
+            Err(err) => self.fail(format!("{err:#}"), cx),
+        }
+    }
+
+    /// A conversation as it was kept, in `talk`'s place: what was said, and the labels its answers use.
+    fn show_conversation(&mut self, talk: Talk, conversation: Conversation, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
         if talk == Talk::Library { lib.scope_reset(cx) }
         let chat = chat_of!(lib, talk);
         chat.reset(cx);

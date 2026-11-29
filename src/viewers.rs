@@ -359,13 +359,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The papers on show are about to change (one kept beside, or let go): the conversation about them ends
-    /// here, kept in the history under what it was about, and the next question starts one about the papers then on show.
-    fn leave_paper_talk(&mut self, cx: &mut Context<Self>) {
-        self.stop_chat(Talk::Paper, cx);
-        if let Some(lib) = self.lib.as_mut() { lib.paper_chat.reset(cx) }
-    }
-
     /// The viewer of the paper on show taken out as a pane of its own, with its translation's paragraphs: the paper
     /// goes on being read in it as it is (its place, its zoom, what is selected and searched for). None while no
     /// viewer of it is on show.
@@ -385,6 +378,7 @@ impl Workspace {
     pub(crate) fn work_in_pane(&mut self, paper: &str, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(at) = lib.pins.iter().position(|pin| pin.paper == paper) else { return };
+        let about = lib.talk_about(Talk::Paper);
         lib.keep = false;
         let order = lib.pane_order();
         let pin = lib.pins.remove(at);
@@ -402,6 +396,11 @@ impl Workspace {
         lib.order_panes(&order);
         lib.detail_scroll = ScrollHandle::new();
         if let Some(notes) = lib.selected_paper().map(|paper| paper.notes.clone()) { lib.notes.update(cx, |input, cx| input.set_text(&notes, cx)) }
+        // The paper left had only its record on show, and no pane to stay in: the papers on show are fewer, and so another conversation's.
+        if lib.talk_about(Talk::Paper) != about {
+            self.leave_paper_talk_about(about, cx);
+            self.back_to_paper_talk(cx);
+        }
         self.ensure_pdf(cx);
         self.translate_selected(false, cx);
         cx.notify();
@@ -456,28 +455,36 @@ impl Workspace {
     }
 
     /// Keep a paper in a pane of its own beside the one on show (#194). Of the paper on show, the file being read
-    /// at the place it is read at; of another, the file it opens with, where it was left.
+    /// at the place it is read at; of another, the file it opens with, where it was left. The papers on show together
+    /// have a conversation of their own: the one they had when they were last together comes back.
     pub(crate) fn pin(&mut self, paper: String, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_mut() else { return };
-        if lib.pins.iter().any(|pin| pin.paper == paper) { return self.say(t("这篇已经在旁边的一栏里了。"), cx) }
-        if lib.pins.len() >= MAX_PINS { return self.fail(tf!("最多在旁边留 {MAX_PINS} 篇。先关掉一栏。", "At most {MAX_PINS} papers can stay beside. Close a pane first."), cx) }
+        if self.pin_pane(paper, cx) { self.back_to_paper_talk(cx) }
+    }
+
+    /// The pane of `pin`, with the conversation about the papers on show until now left (`leave_paper_talk`); `select`
+    /// takes up the next one itself, once the paper chosen is on show. True once the paper is kept beside.
+    pub(crate) fn pin_pane(&mut self, paper: String, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        if lib.pins.iter().any(|pin| pin.paper == paper) { self.say(t("这篇已经在旁边的一栏里了。"), cx); return false }
+        if lib.pins.len() >= MAX_PINS { self.fail(tf!("最多在旁边留 {MAX_PINS} 篇。先关掉一栏。", "At most {MAX_PINS} papers can stay beside. Close a pane first."), cx); return false }
         let shown = lib.pdf.as_ref().filter(|_| lib.selected.as_deref() == Some(paper.as_str())).map(|view| { let view = view.read(cx); (view.resource_id().to_string(), view.place()) });
         if let Some((file, place)) = &shown { lib.file_places.insert(file.clone(), *place); }
         let file = match &shown {
             Some((id, _)) => lib.files.iter().find(|f| &f.id == id).cloned(),
             None => lib.pdf_file(&paper).cloned(),
         };
-        let Some(file) = file else { return self.fail(t("这篇文献还没有 PDF，没有可以放在旁边的页面。"), cx) };
-        let Some((view, events)) = self.pdf_view(&file, cx) else { return };
+        let Some(file) = file else { self.fail(t("这篇文献还没有 PDF，没有可以放在旁边的页面。"), cx); return false };
+        let Some((view, events)) = self.pdf_view(&file, cx) else { return false };
         // One more paper on show: the conversation about them is another one.
         self.leave_paper_talk(cx);
-        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(lib) = self.lib.as_mut() else { return false };
         lib.pins.push(Pinned { paper, view, _events: events, facing: None });
         // Pinned from the record of the paper on show: its pane is beside the PDF.
         if lib.tab == Tab::Info && lib.selected.is_some() { lib.tab = Tab::Pdf }
         // With 译文 on, its translation is read as well.
         self.ensure_pdf(cx);
         cx.notify();
+        true
     }
 
     /// Let a pinned paper go: its pane closes, and its file keeps its place for when it is read again.
@@ -496,6 +503,7 @@ impl Workspace {
         let place = (view.resource_id().to_string(), view.place());
         lib.file_places.insert(place.0.clone(), place.1);
         let _ = lib.store.save_reading_places(&[place]);
+        self.back_to_paper_talk(cx);
         cx.notify();
     }
 
