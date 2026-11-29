@@ -1912,8 +1912,8 @@ impl Workspace {
     fn render_history_row(&self, talk: Talk, chat: &Chat, conversation: &wisp_core::store::ConversationInfo, all: bool, cx: &mut Context<Self>) -> AnyElement {
         let side = talk.side();
         let current = conversation.id == chat.id;
-        // Set aside by 新对话 while it answered, it goes on: said until the answer is in, and a click takes it up as it stands.
-        let aside = self.lib.as_ref().and_then(|lib| lib.aside.iter().find(|aside| aside.id == conversation.id)).map(|aside| Self::at_work_mark(SharedString::from(format!("aside-{}", conversation.id)), aside.pending.is_some()));
+        // Set aside by 新对话 (or another paper chosen) while it answered, it goes on: said until the answer is in, and a click takes it up as it stands.
+        let aside = self.lib.as_ref().and_then(|lib| lib.aside.iter().find(|(_, aside)| aside.id == conversation.id)).map(|(_, aside)| Self::at_work_mark(SharedString::from(format!("aside-{}", conversation.id)), aside.pending.is_some()));
         let group = SharedString::from(format!("history-row-{}", conversation.id));
         // Among every conversation, whose each is goes first and gives way when the line is short; the time and the count stay whole.
         let owner = all.then(|| div().min_w_0().truncate().child(if conversation.paper_id.is_empty() { t("助手").to_string() } else { ui::one_line(&conversation.about) }));

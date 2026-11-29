@@ -155,6 +155,19 @@ impl Workspace {
                 "promote" if arg == "propose" => Some(Cmd::Draft(crate::draft::Do::Propose)),
                 "promote" => self.lib.as_ref().map(|lib| Cmd::Draft(crate::draft::Do::Promote(lib.info.id.clone()))),
                 "rename" => self.lib.as_ref().map(|lib| Cmd::Draft(crate::draft::Do::Rename(lib.info.id.clone()))),
+                // `talks` prints where the conversations of the open library are: the paper's in its place, those set aside, those left at rest, and what each set of papers was left with.
+                "talks" => {
+                    if let Some(lib) = self.lib.as_ref() {
+                        let line = |chat: &crate::chat_state::Chat| format!("id={:?} messages={} busy={} waits={}", chat.id, chat.messages.len(), chat.busy, chat.pending.is_some());
+                        eprintln!("talks: paper {:?}: {}", lib.talk_about(Talk::Paper), line(&lib.paper_chat));
+                        for (talk, chat) in &lib.aside { eprintln!("talks: aside {} {:?}: {}", talk.side(), chat.about, line(chat)) }
+                        for chat in &lib.left_talks { eprintln!("talks: at rest {:?}: {}", chat.about, line(chat)) }
+                        let mut left: Vec<_> = lib.paper_talks.iter().collect();
+                        left.sort();
+                        for (about, id) in left { eprintln!("talks: left {about} -> {id}") }
+                    }
+                    None
+                }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
                 "page" => Some(Cmd::SetPage(Page::from_key(arg))),

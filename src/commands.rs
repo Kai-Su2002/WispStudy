@@ -1902,10 +1902,12 @@ impl Workspace {
                 self.chat_input(Talk::Library, InputEvent::Changed, cx);
             }
             Cmd::NewChat(paper) => {
-                // The library's conversation, answering, goes on off screen (历史 takes it up again); another's answer
-                // still arriving is stopped first, so that what there is of it is kept.
-                let aside = paper == Talk::Library && self.lib.as_ref().is_some_and(|lib| lib.library_chat.busy);
-                if aside { self.chat_aside(cx) } else { self.stop_chat(paper, cx) }
+                // The library's or a paper's conversation, answering, goes on off screen (历史 takes it up again); the
+                // manuscript's answer still arriving is stopped first, so that what there is of it is kept.
+                let aside = paper != Talk::Write && self.lib.as_ref().is_some_and(|lib| lib.chat(paper).busy);
+                if aside { self.chat_aside(paper, cx) } else { self.stop_chat(paper, cx) }
+                // Coming back to this paper is coming back to the new conversation.
+                if paper == Talk::Paper { self.forget_paper_talk() }
                 // A conversation whose last save failed is tried once more; if that fails too, it says so itself.
                 if self.lib.as_ref().is_some_and(|lib| !lib.chat(paper).kept) { self.save_chat(paper, cx) }
                 let mut kept = false;
@@ -1984,14 +1986,14 @@ impl Workspace {
                 }
             }
             Cmd::OpenChat(paper, id) => {
-                // The conversation on show, answering: 历史 only closes over it.
-                let here = self.lib.as_ref().is_some_and(|lib| lib.chat(paper).busy && lib.chat(paper).id == id);
+                // The conversation on show (answering, or come back to with its papers as it stood): 历史 only closes over it.
+                let here = self.lib.as_ref().is_some_and(|lib| !id.is_empty() && lib.chat(paper).id == id);
                 if here {
                     if let Some(lib) = self.lib.as_mut() { lib.chat_mut(paper).history = None }
                 } else {
-                    // The library's conversation, answering, goes on off screen as another is taken up; one off screen is taken up as it stands.
-                    if paper == Talk::Library && self.lib.as_ref().is_some_and(|lib| lib.library_chat.busy) { self.chat_aside(cx) } else { self.stop_chat(paper, cx) }
-                    if paper != Talk::Library || !self.take_aside(&id) { self.open_chat(paper, &id, cx) }
+                    // The library's or a paper's conversation, answering, goes on off screen as another is taken up; one off screen is taken up as it stands.
+                    if paper != Talk::Write && self.lib.as_ref().is_some_and(|lib| lib.chat(paper).busy) { self.chat_aside(paper, cx) } else { self.stop_chat(paper, cx) }
+                    if paper == Talk::Write || !self.take_aside(paper, &id) { self.open_chat(paper, &id, cx) }
                 }
                 if let Some(lib) = self.lib.as_ref() { lib.chat(paper).input.read(cx).focus(window) }
             }
@@ -2017,8 +2019,10 @@ impl Workspace {
                         chat.reset(cx);
                         chat.history = listed;
                     }
-                    // One answering off screen goes with it: what still arrives for it finds nothing.
-                    lib.aside.retain(|chat| chat.id != id);
+                    // One answering off screen goes with it: what still arrives for it finds nothing. Its papers come back to an empty one.
+                    lib.aside.retain(|(_, chat)| chat.id != id);
+                    lib.paper_talks.retain(|_, kept| *kept != id);
+                    lib.left_talks.retain(|left| left.id != id);
                     let chat = lib.chat_mut(paper);
                     match result {
                         Ok(list) => chat.history = Some(list),
