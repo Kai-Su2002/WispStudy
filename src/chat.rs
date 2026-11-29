@@ -131,7 +131,7 @@ const JUDGMENTS: [(wisp_core::review::EvidenceJudgment, &str); 4] = {
 };
 
 /// What looking a quotation up in its paper came to: the icon, the words and the colour that say so.
-fn quote_verdict(check: Option<&ai::Quoted>) -> Option<(&'static str, String, Hsla)> {
+pub(crate) fn quote_verdict(check: Option<&ai::Quoted>) -> Option<(&'static str, String, Hsla)> {
     Some(match check? {
         ai::Quoted::Found => ("check", t("原文一致").to_string(), Theme::success()),
         ai::Quoted::Elsewhere(at) => ("info", tf!("原文在 p.{at}", "Quote found on p.{at}"), Theme::warning()),
@@ -1276,11 +1276,17 @@ impl Workspace {
         let draft = talk == Talk::Library && self.in_draft();
         // An answer can be added to a manuscript once there is one.
         let has_manuscript = self.lib.as_ref().is_some_and(|lib| !lib.writing.manuscripts.is_empty());
-        // A citation clicked where it stands in the text.
+        // A citation clicked where it stands in the text; the one the pointer rests on has a card under it (`cite_card`).
         let workspace = cx.entity().downgrade();
-        let cite: crate::markdown::OnCite = std::rc::Rc::new(move |citation, window, cx| {
-            workspace.update(cx, |this, cx| this.run(Cmd::GotoCited(talk, citation.label.clone(), citation.file, citation.page, citation.quote.clone()), window, cx)).ok();
-        });
+        let hovering = workspace.clone();
+        let cite = crate::markdown::Citing {
+            click: std::rc::Rc::new(move |citation, window, cx| {
+                workspace.update(cx, |this, cx| this.run(Cmd::GotoCited(talk, citation.label.clone(), citation.file, citation.page, citation.quote.clone()), window, cx)).ok();
+            }),
+            hover: Some(std::rc::Rc::new(move |answer, hover, _, cx| {
+                hovering.update(cx, |this, cx| this.hover_cited(talk, answer, hover, cx)).ok();
+            })),
+        };
         let picker = cx.entity().downgrade();
         // The bar by a selection is drawn over everything after it: it gives way to what floats over the conversation, the right-click menu (which holds the same actions) among them.
         let covered = self.menu.is_some() || self.modal.is_some() || self.palette.is_some() || (talk == Talk::Library && chat.materials_open);
@@ -1350,6 +1356,7 @@ impl Workspace {
             let picked = chat.picked_range().filter(|(at, ..)| *at == i).map(|(_, from, to)| (from, to));
             let holding = chat.picked.is_some_and(|(.., held)| held);
             let pick = picker.clone();
+            let answer = format!("answer-{side}-{i}");
             let selecting = crate::markdown::Selecting {
                 selected: picked,
                 marks: vec![],
@@ -1447,7 +1454,8 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(crate::markdown::render(&format!("answer-{side}-{i}"), content, Some(cite.clone()), Some(selecting)).on_mouse_down(MouseButton::Right, self.on_context(MenuKind::Answer(talk, content.to_string()), cx)))
+                    .child(crate::markdown::render(&answer, content, Some(cite.clone()), Some(selecting)).on_mouse_down(MouseButton::Right, self.on_context(MenuKind::Answer(talk, content.to_string()), cx)))
+                    .children(self.render_cite_card(chat, &answer, content))
                     // What is selected in this answer, in a bar by the selection: taken into the box to ask on, copied, or kept.
                     .when_some(bar, |d, (at, widest)| {
                         let measured = picker.clone();

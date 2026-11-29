@@ -1,8 +1,9 @@
 //! Draws an answer of the assistant: the blocks `wisp_core::markdown` reads
 //! from its Markdown, one under the other. Lists are set tight, tables as
 //! rows whose columns are as wide as their words need, links open in the browser. Where the answer
-//! cites (`[P3 p.5 "…"]`), a click is handed to whoever asked for it. A
-//! closed block of Mermaid is drawn as the diagram it describes (`diagram`).
+//! cites (`[P3 p.5 "…"]`), a click is handed to whoever asked for it, and so is the pointer resting on a
+//! citation (`Hover`: the card under it, `cite_card`). A closed block of Mermaid is drawn as the diagram it
+//! describes (`diagram`).
 
 use crate::theme::{self, Theme, text_px};
 use gpui::{prelude::FluentBuilder, *};
@@ -13,6 +14,48 @@ use wisp_core::mermaid;
 
 /// What a click on a citation does.
 pub type OnCite = Rc<dyn Fn(&Citation, &mut Window, &mut App)>;
+
+/// What the citations of an answer do: a click on one goes to its paper, and whoever draws the card under the one
+/// the pointer is on is told where that is.
+#[derive(Clone)]
+pub struct Citing {
+    pub click: OnCite,
+    pub hover: Option<OnHover>,
+}
+
+/// The citation the pointer is on in an answer: which answer (the `id` it was drawn with), the paper named under
+/// the pointer (`[P7, P8]` names two, each over its own label), where it is written, and the box from the top of
+/// its first line to the bottom of its last, in the window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hovered {
+    pub answer: String,
+    pub citation: Citation,
+    /// The piece of the answer's text (in the order `texts` gives them) and its bytes there.
+    pub at: (usize, std::ops::Range<usize>),
+    pub line: Bounds<Pixels>,
+}
+
+impl Hovered {
+    /// The same citation of the same answer, wherever it is drawn now.
+    pub fn same(&self, other: &Hovered) -> bool {
+        self.answer == other.answer && self.at == other.at && self.citation == other.citation
+    }
+}
+
+/// What the pointer did about an answer's citations.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hover {
+    /// It moved onto a citation, or off all of them (or held a button down, as a selection is made).
+    Moved(Option<Hovered>),
+    /// It stayed where it was while the answer was drawn anew under it (scrolled, or written on): the citation now
+    /// under it, which is a card's own only if it is the one the card was for.
+    Drawn(Option<Hovered>),
+    /// A button was pressed over the answer: the citation clicked leads away, and its card is done.
+    Pressed,
+}
+
+/// Who is told what the pointer did about the citations of an answer, by the answer's id.
+pub type OnHover = Rc<dyn Fn(&str, Hover, &mut Window, &mut App)>;
 
 /// A place in an answer's text: which of its pieces (in the order `texts` gives them), and the byte in it. The
 /// pieces are read in the engine (`wisp_core::markdown`), which ties a manuscript's preview to its text with them.
@@ -74,7 +117,9 @@ struct Draw<'a> {
     links: usize,
     /// The diagrams so far: what keeps the buttons of one apart from those of the next.
     diagrams: usize,
-    cite: Option<OnCite>,
+    cite: Option<Citing>,
+    /// Each paper cited so far, where its label stands: the piece, the bytes of it a click on that paper takes, and the citation.
+    cited: Vec<(usize, std::ops::Range<usize>, Citation)>,
     selected: Option<(Place, Place)>,
     marks: Vec<(Place, Place, Hsla)>,
     layouts: Vec<Option<TextLayout>>,
@@ -86,7 +131,7 @@ struct Draw<'a> {
 const ANSWER_SIZE: f32 = 14.;
 
 /// `text` as elements.
-pub fn render(id: &str, text: &str, cite: Option<OnCite>, selecting: Option<Selecting>) -> Div {
+pub fn render(id: &str, text: &str, cite: Option<Citing>, selecting: Option<Selecting>) -> Div {
     render_lifted(id, text, cite, selecting, 0.)
 }
 
@@ -113,7 +158,7 @@ pub fn render_page_interactive(
     on_hover_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
     on_click_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
 ) -> AnyElement {
-    let mut draw = Draw { id, links: 0, diagrams: 0, cite: None, selected: None, marks, layouts: vec![], lift: size - ANSWER_SIZE };
+    let mut draw = Draw { id, links: 0, diagrams: 0, cite: None, cited: vec![], selected: None, marks, layouts: vec![], lift: size - ANSWER_SIZE };
     let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parse(text), &mut draw)).text_size(text_px(size));
     let layouts = Rc::new(draw.layouts);
     let measure = spot.map(|((from, to), told)| {
@@ -160,14 +205,16 @@ pub fn render_page_interactive(
         .into_any_element()
 }
 
-fn render_lifted(id: &str, text: &str, cite: Option<OnCite>, selecting: Option<Selecting>, lift: f32) -> Div {
+fn render_lifted(id: &str, text: &str, cite: Option<Citing>, selecting: Option<Selecting>, lift: f32) -> Div {
     let (selected, marks) = selecting.as_ref().map_or((None, vec![]), |selecting| (selecting.selected, selecting.marks.clone()));
-    let mut draw = Draw { id, links: 0, diagrams: 0, cite, selected, marks, layouts: vec![], lift };
+    let mut draw = Draw { id, links: 0, diagrams: 0, cite, cited: vec![], selected, marks, layouts: vec![], lift };
     let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parse(text), &mut draw));
+    let layouts = Rc::new(draw.layouts);
+    let hovering = draw.cite.and_then(|citing| citing.hover).filter(|_| !draw.cited.is_empty()).map(|told| hover_layer(id.to_string(), layouts.clone(), Rc::new(draw.cited), told));
+    let drawn = drawn.children(hovering);
     let Some(selecting) = selecting else { return drawn };
     // Where the pointer is among the pieces: in the one it is over, else at the near end of the one nearest above or below.
     // The cells of a table's row stand side by side: of pieces as near up and down, the one nearest across.
-    let layouts = Rc::new(draw.layouts);
     let drawn_layouts = layouts.clone();
     let place = move |position: Point<Pixels>| -> Option<Place> {
         let mut nearest: Option<((Pixels, Pixels), Place)> = None;
@@ -237,6 +284,48 @@ fn render_lifted(id: &str, text: &str, cite: Option<OnCite>, selecting: Option<S
         })
 }
 
+/// A layer over an answer that hears the pointer for its citations: which one it is on, as it moves and as the
+/// answer is drawn anew under it. It takes no clicks: the text under it keeps its own, and its pointing hand.
+fn hover_layer(answer: String, layouts: Rc<Vec<Option<TextLayout>>>, cited: Rc<Vec<(usize, std::ops::Range<usize>, Citation)>>, told: OnHover) -> impl IntoElement {
+    let id: Rc<str> = Rc::from(answer.as_str());
+    let find = move |position: Point<Pixels>| -> Option<Hovered> {
+        cited.iter().find_map(|(piece, range, citation)| {
+            let layout = layouts.get(*piece)?.as_ref()?;
+            // A piece not laid out in this frame has nothing under the pointer.
+            let bounds = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout.bounds())).ok()?;
+            if !bounds.contains(&position) { return None }
+            let index = layout.index_for_position(position).ok()?;
+            if !range.contains(&index) { return None }
+            let (start, _) = drawn_at(&layouts, (*piece, range.start))?;
+            let (end, line) = drawn_at(&layouts, (*piece, range.end))?;
+            Some(Hovered { answer: answer.clone(), citation: citation.clone(), at: (*piece, range.clone()), line: Bounds::from_corners(start, point(end.x.max(start.x), end.y + line)) })
+        })
+    };
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
+            // What is under a pointer that stayed, told once the frame is drawn (the answer may have moved under it).
+            let now = if hitbox.is_hovered(window) { find(window.mouse_position()) } else { None };
+            let (drawn_id, drawn_told) = (id.clone(), told.clone());
+            window.defer(cx, move |window, cx| drawn_told(&drawn_id, Hover::Drawn(now), window, cx));
+            let (moved_id, moved_told, moved_hitbox) = (id.clone(), told.clone(), hitbox.clone());
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble { return }
+                // While a button is held a selection is being made: no card comes up over it.
+                let under = (event.pressed_button.is_none() && moved_hitbox.is_hovered(window)).then(|| find(event.position)).flatten();
+                moved_told(&moved_id, Hover::Moved(under), window, cx);
+            });
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) { told(&id, Hover::Pressed, window, cx) }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// The part of the piece now being drawn that is selected. The ends are
 /// moved back to the start of a character: an answer still being written
 /// may have changed under a selection made a moment ago.
@@ -289,6 +378,23 @@ fn laid_over(marks: Vec<(std::ops::Range<usize>, HighlightStyle)>, over: std::op
 /// already goes to the link's address.
 fn cited_ranges(cited: Vec<std::ops::Range<usize>>, links: &[std::ops::Range<usize>]) -> Vec<(usize, std::ops::Range<usize>)> {
     cited.into_iter().enumerate().filter(|(_, range)| !links.iter().any(|link| link.start < range.end && range.start < link.end)).collect()
+}
+
+/// The parts of a citation's brackets (`range` of `text`) each paper named in them answers for: from where the one
+/// before ends to the end of its own label, the last reaching the closing bracket. `[P7, P8]` is `[P7` and `, P8]`;
+/// a label not found (which `citation_spans` does not give) leaves its part to the one before.
+fn label_parts(text: &str, range: std::ops::Range<usize>, named: Vec<Citation>) -> Vec<(std::ops::Range<usize>, Citation)> {
+    let mut parts: Vec<(std::ops::Range<usize>, Citation)> = vec![];
+    let mut from = range.start;
+    for citation in named {
+        // `P1` is not the start of `P12`.
+        let end = text.get(from..range.end).and_then(|rest| rest.match_indices(citation.label.as_str()).map(|(at, label)| from + at + label.len()).find(|end| !text.as_bytes().get(*end).is_some_and(u8::is_ascii_digit)));
+        let Some(end) = end else { continue };
+        parts.push((from..end, citation));
+        from = end;
+    }
+    if let Some((last, _)) = parts.last_mut() { last.end = range.end }
+    parts
 }
 
 fn blocks(blocks: &[Block], links: &mut Draw) -> Vec<AnyElement> {
@@ -422,14 +528,19 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
     }
     // Where the text cites: in the accent, and a click away from the page cited. The accent is laid over the marks
     // the citation stands in, so one the model set in bold (`**[P3]**`) is a bold citation, not bold text.
+    // Brackets that name several papers (`[P7, P8]`) lead to each over its own label.
+    let piece = draw.layouts.len();
     if draw.cite.is_some() {
         let spans = ai::citation_spans(&rich.text);
-        let mut cited: Vec<Option<Citation>> = spans.iter().map(|(_, cited)| cited.first().cloned()).collect();
+        let mut cited: Vec<Vec<Citation>> = spans.iter().map(|(_, cited)| cited.clone()).collect();
         for (at, range) in cited_ranges(spans.into_iter().map(|(range, _)| range).collect(), &ranges) {
-            let Some(first) = cited[at].take() else { continue };
+            let named = std::mem::take(&mut cited[at]);
             highlights = laid_over(highlights, range.clone(), |style| style.color = Some(Theme::accent()));
-            ranges.push(range);
-            targets.push(Target::Cite(first));
+            for (part, citation) in label_parts(&rich.text, range, named) {
+                draw.cited.push((piece, part.clone(), citation.clone()));
+                ranges.push(part);
+                targets.push(Target::Cite(citation));
+            }
         }
     }
     highlights.sort_by_key(|(range, _)| range.start);
@@ -438,7 +549,7 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
     draw.layouts.push(Some(text.layout().clone()));
     if targets.is_empty() { return text.into_any_element() }
     draw.links += 1;
-    let cite = draw.cite.clone();
+    let cite = draw.cite.as_ref().map(|citing| citing.click.clone());
     InteractiveText::new(SharedString::from(format!("{}-link-{}", draw.id, draw.links)), text)
         .on_click(ranges, move |at, window, cx| match &targets[at] {
             Target::Url(url) => cx.open_url(url),
@@ -452,7 +563,7 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{cited_ranges, column_shares, laid_over, text_between, texts, with_selection};
+    use super::{cited_ranges, column_shares, label_parts, laid_over, text_between, texts, with_selection};
     use gpui::{FontWeight, HighlightStyle};
     use wisp_core::ai;
     use wisp_core::markdown::{Block, parse};
@@ -521,5 +632,20 @@ mod tests {
         let laid = laid_over(laid, 8..12, |style| style.color = Some(accent));
         assert_eq!(laid.iter().map(|(range, _)| range.clone()).collect::<Vec<_>>(), [0..5, 8..12, 20..26, 26..34, 34..40]);
         assert!(laid[1].1.color == Some(accent) && laid[1].1.font_weight.is_none());
+    }
+
+    #[test]
+    fn each_paper_of_a_citation_answers_over_its_own_label() {
+        let parts = |text: &str| {
+            let (range, named) = ai::citation_spans(text).remove(0);
+            label_parts(text, range, named).into_iter().map(|(part, citation)| (text[part].to_string(), citation.label, citation.page)).collect::<Vec<_>>()
+        };
+        assert_eq!(parts("见 [P7]。"), [("[P7]".to_string(), "P7".to_string(), None)]);
+        // Two papers: the first up to its label, the second the rest; a page stays with its own paper.
+        assert_eq!(parts("见 [P7, P8 p.3]。"), [("[P7".to_string(), "P7".to_string(), None), (", P8 p.3]".to_string(), "P8".to_string(), Some(3))]);
+        // `P1` is not found in `P12`, nor a label in the sentence quoted after it.
+        assert_eq!(parts("[P12, P1 \"P12 is cited\"]").iter().map(|(part, label, _)| (part.as_str(), label.as_str())).collect::<Vec<_>>(), [("[P12", "P12"), (", P1 \"P12 is cited\"]", "P1")]);
+        // A label written after the manuscript's `@`.
+        assert_eq!(parts("[@P3 p.5]").iter().map(|(part, ..)| part.as_str()).collect::<Vec<_>>(), ["[@P3 p.5]"]);
     }
 }

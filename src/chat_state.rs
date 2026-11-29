@@ -216,6 +216,8 @@ pub struct Chat {
     pub review_mark: usize,
     /// What is selected in an answer: the answer's place among the messages, the two ends in order of selecting, and whether the pointer is still held.
     pub picked: Option<(usize, crate::markdown::Place, crate::markdown::Place, bool)>,
+    /// The citation of an answer the pointer rests on, for its card (`cite_card`).
+    pub cite_hover: Option<crate::cite_card::CiteHover>,
     /// Where that selection was last drawn, and how big the bar of actions beside it came out (`chat::Spot`).
     pub spot: Option<crate::chat::Spot>,
     pub bar_size: Option<Size<Pixels>>,
@@ -356,6 +358,7 @@ impl Chat {
             review_open: false,
             review_mark: 0,
             picked: None,
+            cite_hover: None,
             spot: None,
             bar_size: None,
             checks: HashMap::new(),
