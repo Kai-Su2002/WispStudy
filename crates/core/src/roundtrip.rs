@@ -248,7 +248,7 @@ impl Store {
             }
         }
         let mut stmt = self.db.prepare(&format!("SELECT {} FROM changes WHERE manuscript = ?1 ORDER BY device, seq", changes::CHANGE_COLUMNS))?;
-        let records: Vec<Change> = stmt.query_map([manuscript_id], |r| Ok(Change { device: r.get(0)?, seq: r.get(1)?, member: r.get(2)?, agent: r.get(3)?, at: r.get(4)?, format: r.get(5)?, entity: r.get(6)?, entity_id: r.get(7)?, op: r.get(8)?, field: r.get(9)?, parent: r.get(10)?, manuscript: r.get(11)?, place: r.get(12)?, before: r.get(13)?, after: r.get(14)? }))?.collect::<rusqlite::Result<_>>()?;
+        let records: Vec<Change> = stmt.query_map([manuscript_id], changes::read_change)?.collect::<rusqlite::Result<_>>()?;
         let me = self.me();
         let from = Member { id: me.member.clone(), name: me.name.clone(), color: me.color.clone() };
         let manifest = Manifest { format: FORMAT, app_version: env!("CARGO_PKG_VERSION").into(), manuscript: manuscript.id.clone(), title: manuscript.title.clone(), from, exported_at: now_iso(), papers: papers.len(), files: files.len(), changes: records.len() };
@@ -390,8 +390,8 @@ impl Store {
             }
             for change in &fresh {
                 tx.execute(
-                    &format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1)", changes::CHANGE_COLUMNS),
-                    params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after],
+                    &format!("INSERT OR IGNORE INTO changes({}, sealed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1)", changes::CHANGE_COLUMNS),
+                    params![change.device, change.seq, change.member, change.agent, change.at, change.format, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, change.clock],
                 )?;
             }
             if held {
@@ -512,7 +512,8 @@ fn merge(tx: &rusqlite::Transaction, package: &Package, fresh: &[Change], taken:
     let mut proposals = Proposals { manuscript: m.id.clone(), names: package.members.iter().map(|member| (member.id.clone(), member.name.clone())).collect(), made: vec![], edits: HashMap::new() };
     // Their records by what they are about, oldest first.
     let mut fresh: Vec<&Change> = fresh.iter().collect();
-    fresh.sort_by(|a, b| a.at.cmp(&b.at).then(a.seq.cmp(&b.seq)));
+    // In the records' own order (`changes::ORDER`), not their computers' clocks.
+    fresh.sort_by(|a, b| (a.clock, &a.device, a.seq).cmp(&(b.clock, &b.device, b.seq)));
     let of = |entity: &str, id: &str| -> Vec<&Change> { fresh.iter().copied().filter(|c| c.entity == entity && c.entity_id == id && !c.empty()).collect() };
     let by = |list: &[&Change]| list.last().map(|c| c.member.clone()).unwrap_or_default();
     // The sections here, with their blocks.

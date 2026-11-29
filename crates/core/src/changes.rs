@@ -470,7 +470,7 @@ pub fn color_for(member: &str) -> &'static str {
     crate::libraries::COLORS[sum as usize % crate::libraries::COLORS.len()]
 }
 
-fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
+pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
     Ok(Change {
         device: r.get(0)?,
         seq: r.get(1)?,
@@ -837,8 +837,8 @@ impl Store {
         // Never folded into what was there: it answers another's change.
         let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&actor.device], |r| r.get(0))?;
         tx.execute(
-            &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
-            params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after],
+            &format!("INSERT INTO changes({CHANGE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"),
+            params![actor.device, seq, actor.member, actor.agent, actor.at, FORMAT, change.entity, change.entity_id, change.op, change.field, change.parent, change.manuscript, change.place, change.before, change.after, next_clock(&tx)?],
         )?;
         tx.commit()?;
         Ok(())
