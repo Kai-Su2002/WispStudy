@@ -283,12 +283,14 @@ impl Server {
                 let replayed = store.replay(records, &devices, &files_dir(&self.library), &names)?;
                 store.log_records()?;
                 // How far each device's records are on the server now: the client sends again what is past that, and
-                // finds out when the server holds more under its own id than it does.
+                // finds out when the server holds more under its own id than it does. One that waits here
+                // (`share_waiting`) or was refused for what it names (`share_refused`) is held too: sent again every
+                // round, it would wait or be refused again.
                 devices.extend(clashed.keys().cloned());
                 if !named.is_empty() { devices.insert(named); }
                 let mut held = serde_json::Map::new();
                 for device in &devices {
-                    let upto: i64 = store.db.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes WHERE device = ?1", [device], |r| r.get(0))?;
+                    let upto: i64 = store.db.query_row("SELECT COALESCE(MAX(seq), 0) FROM (SELECT seq FROM changes WHERE device = ?1 UNION ALL SELECT seq FROM share_waiting WHERE device = ?1 UNION ALL SELECT seq FROM share_refused WHERE device = ?1)", [device], |r| r.get(0))?;
                     held.insert(device.clone(), json!(upto));
                 }
                 Ok(Response::json(200, json!({ "accepted": replayed.received, "waiting": replayed.waiting, "proposals": replayed.proposals, "held": held, "clashed": clashed })))
@@ -521,16 +523,14 @@ impl Store {
             let member = Member { id: me.member.clone(), name: me.name.clone(), color: me.color.clone() };
             // Read and sealed at once, before anything goes: what goes is what stays here.
             let (pushed, going) = self.outgoing(&sent_key, &BTreeMap::new(), Some(&me.device))?;
-            for change in going.iter().filter(|c| (c.entity == FILE || c.entity == FIGURE) && c.op == changes::ADD) {
-                let row: Value = change.after.as_deref().and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default();
-                let sha = row["sha256"].as_str().unwrap_or_default();
-                let ext = if change.entity == FILE { row["format"].as_str() } else { row["ext"].as_str() }.unwrap_or_default();
-                if sha.is_empty() { continue }
+            for change in going.iter() {
+                // The name every copy knows the file by (`share::named_file`): none for a record that adds no file.
+                let Some(name) = share::named_file(change) else { continue };
                 let table = if change.entity == FIGURE { "figures" } else { "resources" };
                 let local: Option<String> = self.db.query_row(&format!("SELECT local_path FROM {table} WHERE id = ?1"), [&change.entity_id], |r| r.get(0)).optional()?;
                 let Some(local) = local else { continue };
                 let Ok(bytes) = std::fs::read(self.root().join(local.replace('/', std::path::MAIN_SEPARATOR_STR))) else { continue };
-                carrier.put_bytes(&format!("/v1/files/{}", if ext.is_empty() { sha.to_string() } else { format!("{sha}.{ext}") }), &bytes)?;
+                carrier.put_bytes(&format!("/v1/files/{name}"), &bytes)?;
                 synced.files_sent += 1;
             }
             let answer = carrier.post("/v1/push", &json!({ "member": member, "device": me.device, "records": going }))?;
@@ -828,7 +828,11 @@ mod tests {
         let outside = format!("wisp-serve-outside-{}", new_id("X"));
         let bad = Change { device: "D-ann-phone".into(), seq: 1, member: "U-ann".into(), at: now_iso(), format: changes::FORMAT, entity: FIGURE.into(), entity_id: format!("../../{outside}/dropped"), op: changes::ADD.into(), after: Some(json!({"paper_id": "", "sha256": sha, "ext": "txt"}).to_string()), clock: 999, ..Default::default() };
         let term = Change { seq: 2, entity: changes::TERM.into(), entity_id: "根|en".into(), after: Some(json!({"zh": "根", "other": "root", "language": "en"}).to_string()), ..bad.clone() };
+        let alone = Change { device: "D-ann-pad".into(), ..bad.clone() };
         to_ann.post("/v1/push", &json!({ "member": {"id": "U-ann", "name": "Ann"}, "records": [bad, term] })).unwrap();
+        // One refused is held all the same, and the answer says so: its device does not send it again every round.
+        let answer = to_ann.post("/v1/push", &json!({ "member": {"id": "U-ann", "name": "Ann"}, "records": [alone] })).unwrap();
+        assert_eq!(answer["held"]["D-ann-pad"], 1, "{answer}");
         let land = server.library.parent().unwrap().join(&outside);
         assert!(!land.exists(), "a file was written outside the central library: {land:?}");
         assert!(Store::open(&server.library).unwrap().glossary().unwrap().iter().any(|t| t.zh == "根"));

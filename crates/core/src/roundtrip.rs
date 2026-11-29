@@ -228,6 +228,10 @@ impl Store {
     /// after the last settling would be in the text and in no record, so the lock is let go, they are settled,
     /// and it is taken again.
     fn sealed_state(&self, manuscript_id: &str) -> Result<(crate::manuscript::Manuscript, ManuscriptState, Vec<CommentState>, Vec<Change>)> {
+        // Settled once whatever the queue holds: settling is also what gives a section written before records were
+        // kept the ids of its blocks (`changes::fill_blocks`), which the package must carry for the other's changes to
+        // come back as changes of these blocks.
+        self.settle_changes()?;
         let mut tries = 0;
         let tx = loop {
             let tx = rusqlite::Transaction::new_unchecked(&self.db, rusqlite::TransactionBehavior::Immediate)?;

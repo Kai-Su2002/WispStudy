@@ -2,7 +2,9 @@
 //! and every piece of it stays somebody's.
 //!
 //! A member is a person (`Me`: a stable id unique across machines, a name and a colour, kept in `settings.json`);
-//! a device is one installation (its own id, also in `settings.json`). A library keeps the members it has seen
+//! a device is one installation (its own id, kept beside the settings in `this-device.json` so that settings copied
+//! to another computer make the same member there and another device; a library whose device id another copy wrote
+//! under too writes under one of its own, `share::renewed_device`). A library keeps the members it has seen
 //! (`members`). Every change to what will be shared is a `Change`: who (member, device, and the assistant when it
 //! wrote at a member's asking), a sequence number of that device, when, what (`entity`, `entity_id`, `field`,
 //! with the section and manuscript it is in), and the value before and after. One form for everything: a
@@ -105,6 +107,8 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS idx_changes_entity ON changes(entity, entity_id, clock);
 CREATE INDEX IF NOT EXISTS idx_changes_manuscript ON changes(manuscript);
+-- The records of a section's blocks: read whenever its blocks are put in order (`share::arrange`).
+CREATE INDEX IF NOT EXISTS idx_changes_parent ON changes(entity, parent);
 -- The blocks of each section's text as it now stands, in order, each with the id its records name.
 CREATE TABLE IF NOT EXISTS section_blocks (
     section_id TEXT NOT NULL,
@@ -892,8 +896,11 @@ fn write(tx: &Connection, actor: &Actor, change: &Change, proposal: &str) -> Res
         if let Some((last, sealed, aside, taking)) = last {
             let same = last.member == actor.member && last.device == actor.device && last.agent == actor.agent && sealed == 0 && aside == 0 && taking.is_empty() && last.field == change.field && (last.op == SET || last.op == ADD);
             if same && seconds_between(&last.at, &actor.at).is_some_and(|gap| gap < FOLD_SECS) {
-                // Folded, it is as late as the write it now holds: after everything held.
-                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, next_clock(tx)?])?;
+                // Folded, it is as late as the write it now holds: after everything held. Not a block's `add`: its
+                // clock is where the block stands among its neighbours on every copy (`share::arrange`), and a word
+                // typed in the paragraph later does not move the paragraph.
+                let clock = if last.op == ADD { last.clock } else { next_clock(tx)? };
+                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, clock])?;
                 return Ok(());
             }
         }

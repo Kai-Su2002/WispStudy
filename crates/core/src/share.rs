@@ -532,7 +532,12 @@ fn reserved(root: &Path, folder: &str, id: &str, ext: &str, prefix: &str) -> std
 fn passing(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause.downcast_ref::<std::io::Error>().is_some()
-            || cause.downcast_ref::<rusqlite::Error>().is_some_and(|e| matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)))
+            || cause.downcast_ref::<rusqlite::Error>().is_some_and(|e| {
+                use rusqlite::ErrorCode as Code;
+                // What the computer could not do just now, not what the record asks for: a full disk or a failed read is
+                // no reason to refuse a record for good (refused, nothing about what it names would wait for it again).
+                matches!(e.sqlite_error_code(), Some(Code::DatabaseBusy | Code::DatabaseLocked | Code::DiskFull | Code::SystemIoFailure | Code::OutOfMemory | Code::CannotOpen | Code::ReadOnly | Code::OperationInterrupted | Code::FileLockingProtocolFailed | Code::PermissionDenied | Code::DatabaseCorrupt | Code::NotADatabase))
+            })
     })
 }
 
@@ -2314,9 +2319,11 @@ mod tests {
             ann.save_section_body(&intro, &text).unwrap();
             ann.settle_changes().unwrap();
         }
-        // The edit went into the first one's record, which now has the later clock of the two.
+        // The edit went into the first one's record, which keeps its clock (`changes::write`): where a block stands
+        // is its `add`'s, whatever is typed in it after.
         let clock = |words: &str| -> i64 { ann.db.query_row("SELECT clock FROM changes WHERE entity = 'block' AND op = 'add' AND after LIKE ?1", [format!("{words}%")], |r| r.get(0)).unwrap() };
-        assert!(clock("A first") > clock("A second"));
+        assert!(clock("A first") < clock("A second"));
+        assert_eq!(ann.db.query_row::<i64, _, _>("SELECT count(*) FROM changes WHERE entity = 'block' AND op = 'add' AND after LIKE 'A first, edited%'", [], |r| r.get(0)).unwrap(), 1);
         ben.save_section_body(&intro, &format!("{three}\n\nBen's.")).unwrap();
         ann.sync_share().unwrap();
         ben.sync_share().unwrap();

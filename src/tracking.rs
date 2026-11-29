@@ -410,13 +410,12 @@ impl Workspace {
     }
 
     fn track_start(&mut self, cx: &mut Context<Self>) {
+        // What is being typed is the text it starts from: kept as the editor has it, put together with whatever came
+        // in from another meanwhile (`write_keep`), never written over it.
+        let text = self.lib.as_ref().filter(|lib| lib.writing.section().is_some()).map(|lib| lib.writing.editor.read(cx).text().to_string());
+        if let Some(text) = text { self.write_keep(&text, cx); }
         let Some(lib) = self.lib.as_mut() else { return };
         let id = lib.writing.manuscript.clone();
-        // What is being typed is the text it starts from: it is kept as it is typed, but the window's copy is the one on show.
-        if let Some(section) = lib.writing.section_mut() {
-            let (id, body) = (section.id.clone(), section.body.clone());
-            let _ = lib.store.save_section_body(&id, &body);
-        }
         if let Err(err) = lib.store.start_tracking(&id) { return self.fail(format!("{err:#}"), cx) }
         lib.writing.tracking.stale = true;
         self.say(t("修订模式已打开：从现在起的改动都会标出来"), cx);
