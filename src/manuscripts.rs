@@ -286,6 +286,8 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let section = lib.writing.section_id.clone();
         if !section.is_empty() { let _ = lib.store.take_snapshot(&section, why); }
+        // What was typed is the person's: the margin reads it again.
+        lib.writing.signing.stale = true;
     }
 
     /// Write this section of this manuscript (the first one when it is not
@@ -786,6 +788,7 @@ impl Workspace {
                     let short: String = title.chars().take(24).collect();
                     items.push(MenuItem { label: tf!("从助手的综述新建：{short}", "From the assistant's review: {short}").into(), checked: false, note: Some(tf!("{sections} 节", "{sections} sections").into()), cmd: Cmd::Comment(crate::comments::Do::FromReview(conversation)) });
                 }
+                if writing.current().is_some() { items.push(item(t("署名与贡献…").into(), false, Cmd::Credits)) }
                 if writing.manuscripts.len() > 1 || writing.current().is_some_and(|m| m.sections.iter().any(|s| !s.body.trim().is_empty())) {
                     items.push(item(t("移除这份稿件…").into(), false, Cmd::AskRemoveManuscript(writing.manuscript.clone())));
                 }

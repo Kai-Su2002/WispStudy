@@ -45,6 +45,10 @@ impl Workspace {
             let card = self.render_write_figures_dialog(window, cx)?;
             return Some(div().absolute().top_0().left_0().size_full().occlude().flex().items_center().justify_center().bg(Theme::scrim()).child(ui::title_strip().absolute().top_0().left_0()).child(card).into_any_element());
         }
+        if matches!(self.modal, Some(Modal::Credits(_))) {
+            let card = self.render_credits_dialog(cx)?;
+            return Some(div().absolute().top_0().left_0().size_full().occlude().flex().items_center().justify_center().bg(Theme::scrim()).child(ui::title_strip().absolute().top_0().left_0()).child(card).into_any_element());
+        }
         let modal = self.modal.as_ref()?;
         let error = ui::error_line(&self.modal_error);
         let footer = |confirm: &str, danger: bool, this: &Self, cx: &mut Context<Self>| {
@@ -68,7 +72,7 @@ impl Workspace {
             Modal::ReviewText { .. } => self.render_review_text_dialog(window, cx)?,
             Modal::Figure(_) => self.render_figure_dialog(window, cx)?,
             Modal::Excerpt(_) => self.render_excerpt_dialog(window, cx)?,
-            Modal::WriteFigures => return None,
+            Modal::WriteFigures | Modal::Credits(_) => return None,
             Modal::Extract(_) => self.render_extract_dialog(cx)?,
             Modal::Headings(_) => self.render_headings_dialog(cx)?,
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,

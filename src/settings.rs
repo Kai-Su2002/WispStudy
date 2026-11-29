@@ -590,6 +590,7 @@ impl Workspace {
                         if *event == InputEvent::Changed {
                             this.settings.author = input.read(cx).text().trim().to_string();
                             this.save_settings(cx);
+                            this.me_changed();
                         }
                     }),
                     cx.subscribe(&translation_prompt, |this, input, event: &InputEvent, cx| {

@@ -78,6 +78,7 @@ impl Workspace {
     /// writes nothing is said to an assistant at all (the tools give back something to take or leave).
     pub(crate) fn render_manuscript_column(&mut self, width: f32, agent: bool, stacked: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.glossary_attend(cx);
+        self.signs_tend();
         self.comment_reveal(window, cx);
         self.seek_reveal(window, cx);
         self.read_tend(window, cx);
@@ -103,6 +104,8 @@ impl Workspace {
         let (changed, bars, moving) = self.revise_marks(&text, std::time::Instant::now());
         if moving { window.request_animation_frame() }
         let bars = self.render_revise_bars(&bars, cx);
+        // Whose each block is, once two people wrote in the manuscript (signing.rs).
+        let signed = self.render_sign_bars(&text, cx);
         let links = self.citation_links();
         let folds = self.lib.as_ref().map(|lib| lib.citing.read.here.clone()).unwrap_or_default();
         // What the search over the manuscript found here, last: a click on words is a comment's before it is anything else.
@@ -204,7 +207,7 @@ impl Workspace {
                         // No frame of its own: the column's lines already say where the manuscript is. One line under it, where the text scrolls away.
                         .border_b_1()
                         .border_color(Theme::line())
-                        .child(div().flex().flex_col().w_full().child(if agent { page.child(writing.editor.clone()) } else { page.child(crate::input::with_selection_toolbar(&writing.editor, self.render_assist_bar(cx))) }.children(markers).children(bars)).children(under))
+                        .child(div().flex().flex_col().w_full().child(if agent { page.child(writing.editor.clone()) } else { page.child(crate::input::with_selection_toolbar(&writing.editor, self.render_assist_bar(cx))) }.children(markers).children(signed).children(bars)).children(under))
                         .into_any_element()
                 }),
             )
