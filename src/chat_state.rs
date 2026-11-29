@@ -139,6 +139,37 @@ pub struct ChatQuote {
     pub text: String,
 }
 
+/// A very long text pasted into a question box, held in memory until the question is sent
+/// (written to `<library>/pasted/` on send, or converted back to full inline text on request).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingPaste {
+    pub id: String,
+    pub text: String,
+    pub chars: usize,
+    pub lines: usize,
+    /// Relative path under `<library>/pasted/` if already written on disk (e.g. brought back by 撤回).
+    pub saved_rel: Option<String>,
+    /// Inline preview card open over the composer box.
+    pub preview_open: bool,
+}
+
+impl PendingPaste {
+    pub fn from_text(text: String, saved_rel: Option<String>) -> Self {
+        let stats = wisp_core::pasted::stats(&text);
+        PendingPaste { id: wisp_core::model::new_id("P"), text, chars: stats.chars, lines: stats.lines, saved_rel, preview_open: false }
+    }
+}
+
+/// Cached content of a pasted local text file attached to a sent message (`Chat::pasted_cache`),
+/// loaded on send or when opening a conversation from 历史 so rendering never reads disk.
+#[derive(Clone, Debug)]
+pub struct PastedContent {
+    pub text: String,
+    pub chars: usize,
+    pub lines: usize,
+    pub missing: bool,
+}
+
 /// One conversation: with the library (the current list) or with one paper.
 pub struct Chat {
     pub input: Entity<TextInput>,
@@ -183,6 +214,14 @@ pub struct Chat {
     /// Files that go with the next question, by their paths: Word files, for the assistant to restyle their citations
     /// (`wisp_core::restyle`), and PowerPoint files, the reference slides are made after (`wisp_core::slideref`).
     pub documents: Vec<PathBuf>,
+    /// Very long texts pasted into the box, waiting to be saved as local files on send (or restored to inline text).
+    pub pastes: Vec<PendingPaste>,
+    /// Moderately long user messages (by their place in `messages`) expanded to show their full text.
+    pub expanded_messages: HashSet<usize>,
+    /// Sent pasted text files (`(message_index, file_index)`) expanded inline to view their full text.
+    pub pasted_open: HashSet<(usize, usize)>,
+    /// Cached contents of pasted local text files in this conversation, keyed by the entry in `ChatItem::User::files`.
+    pub pasted_cache: HashMap<String, PastedContent>,
     /// Which of the slash commands on offer is picked.
     pub slash: usize,
     /// The list of commands was closed with Escape; typing opens it again.
@@ -299,9 +338,11 @@ pub(crate) fn exchange(place: &mut Chat, other: &mut Chat) {
 pub struct Retracted {
     /// The questions and answers taken away, in order.
     pub(crate) tail: Vec<ChatItem>,
-    /// The box's text and pictures before the question came back into it.
+    /// The box's text, pictures, documents and pasted texts before the question came back into it.
     pub(crate) draft: String,
     pub(crate) attachments: Vec<ChatImage>,
+    pub(crate) documents: Vec<PathBuf>,
+    pub(crate) pastes: Vec<PendingPaste>,
 }
 
 impl Retracted {
@@ -317,6 +358,7 @@ impl Chat {
             let mut input = TextInput::new(placeholder, cx).multiline(1);
             input.submit_on_enter = true;
             input.accepts_images = true;
+            input.accepts_long_paste = true;
             input.follow = Some(input_scroll.clone());
             input
         });
@@ -344,6 +386,10 @@ impl Chat {
             attachments: vec![],
             attaching: 0,
             documents: vec![],
+            pastes: vec![],
+            expanded_messages: Default::default(),
+            pasted_open: Default::default(),
+            pasted_cache: HashMap::new(),
             slash: 0,
             slash_closed: false,
             mentions: Default::default(),
@@ -428,6 +474,8 @@ impl Chat {
         let tail = self.messages.split_off(at.min(self.messages.len()));
         self.sources_open.retain(|&i| i < at);
         self.tools_open.retain(|&i| i < at);
+        self.expanded_messages.retain(|&i| i < at);
+        self.pasted_open.retain(|&(i, _)| i < at);
         self.review_mark = self.review_mark.min(at);
         self.picked = None;
         self.spot = None;
@@ -493,6 +541,10 @@ impl Chat {
         self.attachments.clear();
         self.attaching = 0;
         self.documents.clear();
+        self.pastes.clear();
+        self.expanded_messages.clear();
+        self.pasted_open.clear();
+        self.pasted_cache.clear();
         self.slash = 0;
         self.slash_closed = false;
         self.mentions = Default::default();

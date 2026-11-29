@@ -1715,14 +1715,16 @@ impl Transcript {
     /// `title` with the first question's words as `shown` writes them: the window names a mention by its short name.
     pub fn title_by(&self, shown: impl Fn(&str) -> String) -> String {
         let first = self.items.iter().find_map(|item| match item {
-            Said::User { text, images, .. } => Some((shown(text).split_whitespace().collect::<Vec<_>>().join(" "), !images.is_empty())),
+            Said::User { text, images, files, .. } => Some((shown(text).split_whitespace().collect::<Vec<_>>().join(" "), !images.is_empty(), files.as_slice())),
             _ => None,
         });
         match first {
-            Some((text, _)) if !text.is_empty() => {
+            Some((text, _, _)) if !text.is_empty() => {
                 if text.chars().count() > 48 { format!("{}…", text.chars().take(48).collect::<String>()) } else { text }
             }
-            Some((_, true)) => "（图片）".into(),
+            Some((_, _, files)) if files.iter().any(|f| crate::pasted::is_pasted_file(f)) => "（长文本）".into(),
+            Some((_, true, _)) => "（图片）".into(),
+            Some((_, _, files)) if !files.is_empty() => std::path::Path::new(&files[0]).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "未命名对话".into()),
             _ => "未命名对话".into(),
         }
     }
