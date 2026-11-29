@@ -822,6 +822,8 @@ impl Workspace {
                     self.run(Cmd::OpenGuide(arg == "new"), window, cx);
                     (arg == "go").then_some(Cmd::GuideGenerate)
                 }
+                // `guidepick:<n>` is 选用 of the n-th drafted query (from 0), `guidepick:import` 保存并导入所选的 N 条.
+                "guidepick" => if arg == "import" { Some(Cmd::GuideImport) } else { arg.parse().ok().map(Cmd::GuideToggleIdea) },
                 // `quote:3|a sentence` opens the selected paper's PDF at page 3 with that sentence highlighted.
                 // `quote:S<n>;<page>|<sentence>` is the same in the n-th attachment, as a citation of it is followed.
                 "quote" => self.lib.as_ref().and_then(|l| {
