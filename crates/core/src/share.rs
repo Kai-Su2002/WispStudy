@@ -40,8 +40,18 @@ pub const FORMAT: u32 = 1;
 pub const SHARE_FILE: &str = "wisp-share.json";
 const DEVICES: &str = "devices";
 pub(crate) const FILES: &str = "files";
-/// What a round says when another copy wrote under this copy's device id, and this copy took one of its own.
-pub(crate) const RENEWED: &str = "另一台电脑也用这台电脑的设备编号写过这个文献库（拷过设置或整个文献库、从备份恢复过，都会这样）：这台电脑在这个文献库里已换用新的编号，两边的改动照常同步。";
+/// What a round says when another copy wrote under this copy's device id, and this copy took one of its own. Not
+/// which computer: two libraries here kept in step with one share, or a library connected to the server this same
+/// installation runs, are another copy too.
+pub(crate) const RENEWED: &str = "这个文献库所用的设备编号，另一份副本也在用（拷过设置或整个文献库、从备份恢复过，或同一个共享连着这台电脑上的两个文献库，都会这样）：这个文献库已换用一个新编号，改动照常同步。";
+
+/// Two things a round says, the first first; either may be none.
+pub(crate) fn told(first: Option<String>, then: Option<String>) -> Option<String> {
+    match (first, then) {
+        (Some(first), Some(then)) if first != then => Some(format!("{first}{then}")),
+        (first, then) => first.or(then),
+    }
+}
 
 pub(crate) const SCHEMA: &str = r#"
 -- The shared folder this library keeps in step with, as this computer reaches it.
@@ -288,6 +298,39 @@ fn refresh_view(db: &Connection, paper: &str) -> Result<()> {
     Ok(())
 }
 
+/// The device id this copy of a library writes under for the installation's `device`: the one it took in its
+/// stead (`device_renewals`, followed to the last), or `device` itself. `Store::open` writes under it.
+pub(crate) fn renewed_device(db: &Connection, device: &str) -> Result<String> {
+    Ok(renewed(&renewals(db)?, device))
+}
+
+/// The device ids this copy gave up, each with the one it took in its stead.
+fn renewals(db: &Connection) -> Result<HashMap<String, String>> {
+    let mut stmt = db.prepare("SELECT old, new FROM device_renewals")?;
+    Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// What a store open since before this copy took a device id of its own (`Store::renew_device`) wrote under the
+/// old one, put under `device`, the one this copy writes under: it never left. Everything this copy had under the
+/// old id was sealed or moved when it took the new one, and all that comes under it is put in sealed, so a record
+/// there not sealed was written here since. Until that store takes the new id up (`Store::own_device`, which the
+/// window's runs with every reload), each round does this before it reads what goes and before anything comes.
+fn gather_strays(db: &Connection, device: &str) -> Result<()> {
+    let renewals = renewals(db)?;
+    for old in renewals.keys() {
+        if renewed(&renewals, old) != device { continue }
+        let strays: Vec<i64> = {
+            let mut stmt = db.prepare("SELECT seq FROM changes WHERE device = ?1 AND sealed = 0 ORDER BY seq")?;
+            stmt.query_map([old], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for seq in strays {
+            let next: i64 = db.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [device], |r| r.get(0))?;
+            db.execute("UPDATE changes SET device = ?3, seq = ?4 WHERE device = ?1 AND seq = ?2", params![old, seq, device, next])?;
+        }
+    }
+    Ok(())
+}
+
 /// The id a device id was renewed to in this copy, followed to the last (`device_renewals`); itself when it was not.
 fn renewed(renewals: &HashMap<String, String>, device: &str) -> String {
     let mut at = device.to_string();
@@ -366,7 +409,10 @@ impl Store {
         let mut synced = Synced::default();
         self.own_device()?;
         self.send(&info, &folder, &mut synced)?;
+        // What sending had to say stays, whatever receiving says after it.
+        let sent = synced.refused.take();
         self.receive(&folder, &mut synced)?;
+        synced.refused = told(sent, synced.refused.take());
         Ok(synced)
     }
 
@@ -428,28 +474,12 @@ impl Store {
     /// transaction, which every settling waits for: once read to go, nothing is folded into a record, so what goes
     /// is what stays here and the next words are a record of their own. They are the ones past how far their device
     /// went there (`share_sent`, given back too) and not `there` already; of `only` when a device is named. First
-    /// what a store opened before this copy took its own device id (`renew_device`) wrote under the old one goes
-    /// under the new: it never left.
+    /// what a store open since before this copy took its own device id wrote under the old one goes under the new
+    /// (`gather_strays`).
     pub(crate) fn outgoing(&self, key: &str, there: &BTreeMap<String, BTreeSet<i64>>, only: Option<&str>) -> Result<(BTreeMap<String, i64>, Vec<Change>)> {
         let device = self.me().device.clone();
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
-        let renewals: HashMap<String, String> = {
-            let mut stmt = tx.prepare("SELECT old, new FROM device_renewals")?;
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
-        };
-        for old in renewals.keys() {
-            if renewed(&renewals, old) != device { continue }
-            // Its own records under the old id are sealed (they were elsewhere as they are), and so is all that
-            // came under it: one that is not was written here since.
-            let strays: Vec<i64> = {
-                let mut stmt = tx.prepare("SELECT seq FROM changes WHERE device = ?1 AND sealed = 0 ORDER BY seq")?;
-                stmt.query_map([old], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-            };
-            for seq in strays {
-                let next: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM changes WHERE device = ?1", [&device], |r| r.get(0))?;
-                tx.execute("UPDATE changes SET device = ?3, seq = ?4 WHERE device = ?1 AND seq = ?2", params![old, seq, device, next])?;
-            }
-        }
+        gather_strays(&tx, &device)?;
         let sent: BTreeMap<String, i64> = {
             let mut stmt = tx.prepare("SELECT device, upto FROM share_sent WHERE share_id = ?1")?;
             stmt.query_map([key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
@@ -464,14 +494,11 @@ impl Store {
         Ok((sent, going))
     }
 
-    /// The device id this copy writes under: the installation's (`changes::Me::device`), or the one this copy took
-    /// in its stead because another copy writes under that too (`renew_device`).
-    pub(crate) fn own_device(&mut self) -> Result<()> {
-        let renewals: HashMap<String, String> = {
-            let mut stmt = self.db.prepare("SELECT old, new FROM device_renewals")?;
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
-        };
-        let device = renewed(&renewals, &self.me().device);
+    /// Write under the device id this copy writes under: the installation's (`changes::Me::device`), or the one
+    /// this copy took in its stead because another copy writes under that too (`renew_device`). A store opened
+    /// since does already (`Store::open`); one open before (the window's) takes it up here, and a round does first.
+    pub fn own_device(&mut self) -> Result<()> {
+        let device = renewed_device(&self.db, &self.me().device)?;
         if device != self.me().device {
             let me = Me { device, ..self.me().clone() };
             self.act_as(&me)?;
@@ -536,6 +563,10 @@ impl Store {
 
     fn receive(&mut self, folder: &Path, synced: &mut Synced) -> Result<()> {
         let me = self.me().clone();
+        // A record written under a device id this copy gave up must not stand where one of that id would come.
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        gather_strays(&tx, &me.device)?;
+        tx.commit()?;
         // Who writes from each device there: kept as members.
         let mut names: HashMap<String, String> = self.members()?.into_iter().map(|m| (m.id, m.name)).collect();
         let mut homes: BTreeSet<String> = BTreeSet::new();
@@ -944,6 +975,67 @@ mod tests {
         assert_eq!(body(&ben, &intro), body(&ann, &intro));
     }
 
+    /// The record of the block whose text is `text` now, as `store` holds it, and whether it is sealed.
+    fn block_record(store: &Store, text: &str) -> (Change, bool) {
+        store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((read_change(r)?, r.get::<_, i64>(16)? == 1))).unwrap()
+    }
+
+    #[test]
+    fn a_round_stopped_short_sends_the_same_records_again() {
+        let (mut ann, mut ben, place, _, intro) = shared();
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and\n\nThe question is open.").unwrap();
+        let paper = ann.add_paper(Paper { title: "Lateral roots under drought".into(), doi: "10.1105/tpc.22.00002".into(), ..Default::default() }).unwrap();
+        let pdf = folder("pdf").join("drought.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 lateral roots").unwrap();
+        ann.import_file(&paper.id, &pdf, "fulltext").unwrap();
+        // The folder's files/ is gone, a file in its place: the round reads what goes, then cannot copy the PDF.
+        std::fs::remove_dir_all(place.join(FILES)).unwrap();
+        std::fs::write(place.join(FILES), b"not a folder").unwrap();
+        assert!(ann.sync_share().is_err());
+        // What it read was sealed before anything was written, so what she types on is a record of its own.
+        let (read, sealed) = block_record(&ann, "Drought changes branching, and\n\n");
+        assert!(sealed);
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and so does the angle of the roots.\n\nThe question is open.").unwrap();
+        assert_eq!(block_record(&ann, "Drought changes branching, and\n\n").0, read);
+        // Nothing of the round counts as sent: the next one sends it all, the first record as it was read.
+        std::fs::remove_file(place.join(FILES)).unwrap();
+        std::fs::create_dir_all(place.join(FILES)).unwrap();
+        ann.sync_share().unwrap();
+        assert!(ann.folder_records(&place).contains(&read));
+        let came = ben.sync_share().unwrap();
+        assert_eq!(came.waiting, 0, "{came:?}");
+        assert_eq!(body(&ben, &intro), body(&ann, &intro));
+        assert!(ben.papers_with_inbox().unwrap().iter().any(|p| p.title == "Lateral roots under drought"));
+        assert_eq!(ben.list_files().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_new_device_id_and_a_newer_member_are_both_said() {
+        let mut desktop = person(&folder("desktop"), "U-ann", "Ann");
+        desktop.create_manuscript("Roots", "en").unwrap();
+        let place = folder("shared");
+        desktop.share_to(&place, "roots").unwrap();
+        // Someone syncs with a newer Wisp Study.
+        let newer = DeviceInfo { format: FORMAT + 1, device: "D-newer".into(), member: Member { id: "U-cy".into(), name: "Cy".into(), color: String::new() }, app_version: "99.0.0".into(), updated_at: now_iso() };
+        write_whole(&place.join(DEVICES).join("D-newer").join("device.json"), &serde_json::to_vec(&newer).unwrap()).unwrap();
+        let mut laptop = person(&folder("laptop"), "U-ann", "Ann");
+        let (_, joined) = laptop.share_to(&place, "").unwrap();
+        let said = joined.refused.unwrap_or_default();
+        assert!(said.starts_with(RENEWED) && said.contains("99.0.0"), "{said}");
+    }
+
+    #[test]
+    fn a_store_opened_on_a_library_that_took_its_own_device_id_writes_under_it() {
+        let dir = folder("renewed");
+        // Whatever this process writes as, the library took another id in its stead.
+        let installation = changes::me().device;
+        Store::open(&dir).unwrap().db.execute("INSERT INTO device_renewals(old, new, at) VALUES (?1, 'D-first', ''), ('D-first', 'D-mine', '')", [&installation]).unwrap();
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(store.me().device, "D-mine");
+        let acting: String = store.db.query_row("SELECT device FROM temp.wisp_acting", [], |r| r.get(0)).unwrap();
+        assert_eq!(acting, "D-mine");
+    }
+
     #[test]
     fn one_persons_two_computers_with_one_device_id_keep_each_other_in_step() {
         let mut desktop = person(&folder("desktop"), "U-ann", "Ann");
@@ -982,6 +1074,15 @@ mod tests {
         laptop.sync_share().unwrap();
         desktop.sync_share().unwrap();
         assert_eq!(body(&desktop, &theirs), "A paragraph from the laptop, changed in the window.");
+        // The window takes the library's id up (with its next reload) and writes under it; a package exported
+        // before the next round seals the manuscript's records, and they go all the same.
+        window.own_device().unwrap();
+        assert_eq!(window.me().device, laptop.me().device);
+        window.save_section_body(&theirs, "A paragraph from the laptop, then exported.").unwrap();
+        window.export_manuscript_package(&own.id, &folder("package").join("roots.wispms"), false).unwrap();
+        laptop.sync_share().unwrap();
+        desktop.sync_share().unwrap();
+        assert_eq!(body(&desktop, &theirs), "A paragraph from the laptop, then exported.");
         // Under the old id, only the desktop's records: the folder and both copies agree.
         let held = |store: &Store| -> Vec<Change> {
             let mut stmt = store.db.prepare(&format!("SELECT {} FROM changes WHERE device = 'D-U-ann' ORDER BY seq", changes::CHANGE_COLUMNS)).unwrap();

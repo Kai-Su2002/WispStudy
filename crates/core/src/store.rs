@@ -684,7 +684,9 @@ impl Store {
         add_columns(&db)?;
         crate::manuscript::migrate_drafts(&mut db)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        let me = crate::changes::me();
+        let mut me = crate::changes::me();
+        // A library that took a device id of its own (another copy writes under the installation's) is written under that.
+        me.device = crate::share::renewed_device(&db, &me.device)?;
         crate::changes::watch(&db, &me)?;
         let store = Store { root, db, me };
         store.keep_member()?;

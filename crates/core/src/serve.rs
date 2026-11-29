@@ -400,7 +400,10 @@ impl Store {
         self.db.execute("INSERT INTO serve_link(url, pulled, joined_at) VALUES (?1, 0, ?2)", params![url.trim_end_matches('/'), now_iso()])?;
         self.own_device()?;
         self.record_everything()?;
-        let round = self.sync_server(carrier, None)?;
+        let device = self.me().device.clone();
+        let mut round = self.sync_server(carrier, None)?;
+        // The round that joins says when this library took a device id of its own in it.
+        if self.me().device != device && !round.synced.refused.as_deref().is_some_and(|said| said.contains(share::RENEWED)) { round.synced.refused = share::told(Some(share::RENEWED.into()), round.synced.refused.take()) }
         Ok((hello, round))
     }
 
@@ -635,6 +638,43 @@ mod tests {
         assert_eq!(sealed, 0);
     }
 
+    /// A carrier whose pushes fail while `down` is set, as a network that went away halfway through a round.
+    struct Flaky<'a> {
+        to: Local<'a>,
+        down: std::cell::Cell<bool>,
+    }
+
+    impl Carrier for Flaky<'_> {
+        fn get(&self, path: &str) -> Result<Value> { self.to.get(path) }
+        fn post(&self, path: &str, body: &Value) -> Result<Value> { if self.down.get() && path == "/v1/push" { bail!("网络断了。") } self.to.post(path, body) }
+        fn get_bytes(&self, path: &str) -> Result<Option<Vec<u8>>> { self.to.get_bytes(path) }
+        fn put_bytes(&self, path: &str, bytes: &[u8]) -> Result<()> { self.to.put_bytes(path, bytes) }
+    }
+
+    #[test]
+    fn a_push_that_failed_sends_the_same_records_again() {
+        let (server, mut ann, mut ben, ann_token, ben_token, _, intro) = group();
+        let to_ann = Flaky { to: Local { server: &server, token: ann_token, protocol: PROTOCOL }, down: std::cell::Cell::new(false) };
+        let to_ben = Local { server: &server, token: ben_token, protocol: PROTOCOL };
+        ann.connect_server("http://central", &to_ann).unwrap();
+        ben.connect_server("http://central", &to_ben).unwrap();
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and").unwrap();
+        to_ann.down.set(true);
+        assert!(ann.sync_server(&to_ann, None).is_err());
+        // What the round read was sealed before it was pushed: what she types on is a record of its own.
+        let record = |store: &Store, text: &str| -> (Change, bool) { store.db.query_row(&format!("SELECT {}, sealed FROM changes WHERE entity = 'block' AND after = ?1", changes::CHANGE_COLUMNS), [text], |r| Ok((share::read_change(r)?, r.get::<_, i64>(16)? == 1))).unwrap() };
+        let (read, sealed) = record(&ann, "Drought changes branching, and");
+        assert!(sealed);
+        ann.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, and so does the angle of the roots.").unwrap();
+        assert_eq!(record(&ann, "Drought changes branching, and").0, read);
+        // The next round pushes it again, as it was read; the central library and Ben have every word.
+        to_ann.down.set(false);
+        ann.sync_server(&to_ann, None).unwrap();
+        assert_eq!(record(&Store::open(&server.library).unwrap(), "Drought changes branching, and").0, read);
+        ben.sync_server(&to_ben, None).unwrap();
+        assert_eq!(body(&ben, &intro), body(&ann, &intro));
+    }
+
     #[test]
     fn one_persons_two_computers_with_one_device_id_write_through_the_server() {
         let (server, mut desktop, _, ann_token, _, _, intro) = group();
@@ -645,8 +685,9 @@ mod tests {
         // Her laptop has her settings, her token, and the same device id; it holds a paper of its own.
         let mut laptop = person(&folder("laptop"), "U-ann", "Ann");
         laptop.add_paper(Paper { title: "Lateral roots under drought".into(), doi: "10.1105/tpc.22.00002".into(), ..Default::default() }).unwrap();
-        laptop.connect_server("http://central", &to_ann).unwrap();
+        let (_, joined) = laptop.connect_server("http://central", &to_ann).unwrap();
         assert_ne!(laptop.me().device, "D-U-ann");
+        assert!(joined.synced.refused.as_deref().is_some_and(|said| said.contains("新编号")), "{joined:?}");
         assert_eq!(body(&laptop, &intro), body(&desktop, &intro));
         laptop.save_section_body(&intro, "Roots sense water, the desktop says.\n\nDrought changes branching, the laptop adds.").unwrap();
         assert!(laptop.sync_server(&to_ann, None).unwrap().synced.sent > 0);
