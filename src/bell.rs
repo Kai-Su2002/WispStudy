@@ -121,7 +121,7 @@ pub(crate) struct Asking {
 impl Library {
     /// Its conversations, in their places and set aside, with the place each is taken up in.
     fn talks(&self) -> impl Iterator<Item = (Talk, &Chat)> {
-        [Talk::Library, Talk::Paper, Talk::Write].into_iter().map(|talk| (talk, self.chat(talk))).chain(self.aside.iter().map(|chat| (Talk::Library, chat)))
+        [Talk::Library, Talk::Paper, Talk::Write].into_iter().map(|talk| (talk, self.chat(talk))).chain(self.aside.iter().map(|(talk, chat)| (*talk, chat)))
     }
 }
 
@@ -135,7 +135,7 @@ impl Workspace {
                 talk,
                 key: chat.key,
                 id: chat.id.clone(),
-                paper: if talk == Talk::Paper { lib.talk_about(talk).unwrap_or_default() } else { String::new() },
+                paper: if talk == Talk::Paper { chat.about.clone().or_else(|| lib.talk_about(talk)).unwrap_or_default() } else { String::new() },
                 title: ui::one_line(&chat.transcript().title_by(|text| self.mention_plain(crate::mention::Place::Chat(talk), text))),
                 waits: chat.pending.is_some(),
                 asks: chat.pending.as_ref().and_then(|pending| pending.calls.iter().find(|call| call.confirm)).map(|call| ui::one_line(&call.line)).unwrap_or_default(),
