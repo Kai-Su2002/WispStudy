@@ -8667,7 +8667,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_cli"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "serde_json",
  "wisp_core",
@@ -8676,7 +8676,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_core"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8703,7 +8703,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_net"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -8722,7 +8722,7 @@ dependencies = [
 
 [[package]]
 name = "wisp_study"
-version = "0.23.0"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
