@@ -208,6 +208,8 @@ pub struct Chat {
     pub(crate) stored_images: HashSet<String>,
     /// Passages selected in a PDF that go with the next question.
     pub quotes: Vec<ChatQuote>,
+    /// Passages of the manuscript the person quoted for the next question (write_agent.rs): each says where it is from.
+    pub passages: Vec<wisp_core::quoting::Passage>,
     /// Pictures that go with the next question, and how many more are still being read.
     pub attachments: Vec<ChatImage>,
     pub attaching: usize,
@@ -359,6 +361,7 @@ impl Chat {
             input.submit_on_enter = true;
             input.accepts_images = true;
             input.accepts_long_paste = true;
+            input.asks_paste = true;
             input.follow = Some(input_scroll.clone());
             input
         });
@@ -383,6 +386,7 @@ impl Chat {
             known: vec![],
             stored_images: Default::default(),
             quotes: vec![],
+            passages: vec![],
             attachments: vec![],
             attaching: 0,
             documents: vec![],
@@ -538,6 +542,7 @@ impl Chat {
         self.known.clear();
         self.stored_images.clear();
         self.quotes.clear();
+        self.passages.clear();
         self.attachments.clear();
         self.attaching = 0;
         self.documents.clear();

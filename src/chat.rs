@@ -1300,7 +1300,35 @@ impl Workspace {
                 ChatItem::User { text, images, files, .. } => {
                     // The things named with @ read as their short names, in the accent; 复制 copies the question so.
                     let (shown, marks) = self.mention_shown(talk, text);
-                    let text = &shown;
+                    // The passages it begins with (what was selected in the manuscript, words of an answer quoted: `quoting`) are
+                    // drawn apart from the person's words, each a quotation over them: a long one does not push the question out of sight.
+                    let quoted = wisp_core::quoting::read(&shown);
+                    let marks: Vec<(std::ops::Range<usize>, Option<Cmd>)> = marks.into_iter().filter(|(range, _)| range.start >= quoted.rest).map(|(range, cmd)| (range.start - quoted.rest..range.end - quoted.rest, cmd)).collect();
+                    let said = shown[quoted.rest..].to_string();
+                    let text = &said;
+                    // Three lines of each, all of it once the question is unfolded (a click on it), where its words can be selected.
+                    let unfolded = chat.expanded_messages.contains(&i);
+                    let passages: Vec<AnyElement> = quoted.passages.iter().enumerate().map(|(q, passage)| {
+                        let words = if unfolded { self.selectable_marked_or_click(format!("asked-quote-text-{side}-{i}-{q}"), passage.text.clone(), vec![], Cmd::ToggleMessage(talk, i), cx).into_any_element() } else { div().line_clamp(3).text_ellipsis().child(ui::one_line(&passage.text)).into_any_element() };
+                        div()
+                            .id(SharedString::from(format!("asked-quote-{side}-{i}-{q}")))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .max_w(relative(0.85))
+                            .pl(px(10.))
+                            .pr(px(12.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .border_l_2()
+                            .border_color(Theme::line_strong())
+                            .bg(Theme::bg_sunken())
+                            .cursor_pointer()
+                            .on_click(self.on(Cmd::ToggleMessage(talk, i), cx))
+                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(words))
+                            .when(!passage.from.is_empty(), |d| d.child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(passage.from.clone())))
+                            .into_any_element()
+                    }).collect();
                     let lib_dir = self.lib.as_ref().map(|lib| lib.info.dir.clone());
                     let reveal_tip = if cfg!(target_os = "macos") { t("在访达中显示") } else if cfg!(target_os = "windows") { t("在资源管理器中显示") } else { t("在文件管理器中显示") };
                     let mut file_chips: Vec<AnyElement> = vec![];
@@ -1465,6 +1493,7 @@ impl Workspace {
                             .when(!images.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(images.iter().map(|picture| thumbnail(picture, 96.)))))
                             .when(!file_chips.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(file_chips)))
                             .children(expanded_files)
+                            .children(passages)
                             .children(bubble)
                             .when(!chat.busy, |d| {
                                 d.child(
@@ -1475,7 +1504,7 @@ impl Workspace {
                                         .mt(px(-4.))
                                         .invisible()
                                         .group_hover(group, |s| s.visible())
-                                        .when(!text.is_empty(), |d| d.child(ui::icon_action(SharedString::from(format!("asked-copy-{side}-{i}")), "copy", Theme::text_tertiary(), t("复制")).on_click(self.on(Cmd::CopyText(text.clone()), cx))))
+                                        .when(!shown.is_empty(), |d| d.child(ui::icon_action(SharedString::from(format!("asked-copy-{side}-{i}")), "copy", Theme::text_tertiary(), t("复制")).on_click(self.on(Cmd::CopyText(shown.clone()), cx))))
                                         .child(ui::icon_action(SharedString::from(format!("asked-retract-{side}-{i}")), "undo-2", Theme::text_tertiary(), t("撤回：这个问题和之后的对话撤下，原话回到输入框，改了可以再发")).on_click(self.on(Cmd::Retract(talk, i), cx))),
                                 )
                             })
@@ -2242,10 +2271,37 @@ impl Workspace {
                                         .flex_1()
                                         .min_w_0()
                                         .gap(px(1.))
-                                        .child(div().line_clamp(2).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(quote.text.clone()))
+                                        .child(div().line_clamp(2).text_ellipsis().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(ui::one_line(&quote.text)))
                                         .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(tf!("原文 · 第 {} 页 · {title}", "Original · Page {} · {title}", quote.page))),
                                 )
                                 .child(ui::ghost_button(SharedString::from(format!("quote-remove-{side}-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::RemoveQuote(talk, n), cx)))
+                        })))
+                    })
+                    // The passages of the manuscript quoted for the question, the same way: its opening, where it is from, and a way to take it back.
+                    .when(!chat.passages.is_empty(), |d| {
+                        d.child(div().flex().flex_col().gap(px(4.)).px(px(2.)).pt(px(2.)).children(chat.passages.iter().enumerate().map(|(n, passage)| {
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(8.))
+                                .pl(px(10.))
+                                .pr(px(4.))
+                                .py(px(6.))
+                                .rounded(px(8.))
+                                .border_l_2()
+                                .border_color(Theme::accent())
+                                .bg(Theme::bg_sunken())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(1.))
+                                        .child(div().line_clamp(2).text_ellipsis().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(ui::one_line(&passage.text)))
+                                        .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(format!("{} · {}", passage.from, crate::write::length_label(&passage.text)))),
+                                )
+                                .child(ui::ghost_button(SharedString::from(format!("passage-remove-{side}-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).tooltip(ui::tip(t("这次不带上它"))).on_click(self.on(Cmd::RemovePassage(talk, n), cx)))
                         })))
                     })
                     .children(self.render_pending_pastes(Place::Chat(talk), &chat.pastes, cx))

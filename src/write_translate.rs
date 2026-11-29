@@ -2031,6 +2031,8 @@ impl Workspace {
             .ml(px(-4.))
             .pt(px(2.))
             .child(div().px(px(5.)).py(px(1.)).rounded(px(4.)).bg(Theme::accent_soft()).text_size(text_px(11.)).text_color(Theme::accent()).child(sent_badge))
+            // Beside the conversation that writes: the words selected can go with the next question to the assistant.
+            .children((has_sel && self.agent_beside()).then(|| chip("quote-agent", Some("quote"), "引用到对话", t("把选中的文字放到输入框上方，随下一句话带给助手").into(), Cmd::Agent(crate::write_agent::Do::Quote(crate::write_agent::Source::Version)), cx)))
             .children(sentence_tools.into_iter().flatten())
             .child(chip("para-compare", None, "重译整段", t("照原文重新翻译整段，给出几个版本").into(), Cmd::Translate(Do::Compare(u)), cx))
             .child(div().flex_1())

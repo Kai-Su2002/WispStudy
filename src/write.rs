@@ -147,7 +147,7 @@ impl Workspace {
         // An earlier version of the section, looked at in its place.
         let version = writing.agent.versions.shown().filter(|version| agent && proposal.is_none() && version.section_id == writing.section_id);
         let editing = !writing.reading && version.is_none() && proposal.is_none();
-        // What is selected goes with the next thing said to the assistant.
+        // What is selected can be quoted to the assistant: the line says how.
         let picked = if agent && editing { text_length(writing.editor.read(cx).selected()).0 } else { 0 };
         // What the assistant changed in this section in answer to the last question: each change to go to or take back, in either mode.
         let told = writing.revise.run.as_ref().filter(|run| editing && !tracking && run.section == writing.section_id);
@@ -164,7 +164,7 @@ impl Workspace {
         } else if version.is_some() {
             t("这是早先的一版，不能在这里改；恢复它，或回到现在的文字").to_string()
         } else if picked > 0 {
-            tf!("{length} · 已选中 {picked} 字：对助手说的话会针对它", "{length} · {picked} selected: what you say to the assistant is about it")
+            tf!("{length} · 已选中 {picked} 字 · 点旁边的「引用到对话」带给助手", "{length} · {picked} selected · Click Quote in chat beside it to take it to the assistant")
         } else if subsections > 0 && characters == 0 {
             tf!("下面是它的 {subsections} 个小节，点一个单独写", "Its {subsections} subsections are below: click one to write it alone")
         } else if subsections > 0 {
@@ -220,7 +220,7 @@ impl Workspace {
                         // No frame of its own: the column's lines already say where the manuscript is. One line under it, where the text scrolls away.
                         .border_b_1()
                         .border_color(Theme::line())
-                        .child(div().flex().flex_col().w_full().child(if agent { page.child(writing.editor.clone()) } else { page.child(crate::input::with_selection_toolbar(&writing.editor, self.render_assist_bar(cx))) }.children(markers).children(signed).children(bars).children(track_bars)).children(under))
+                        .child(div().flex().flex_col().w_full().child(page.child(crate::input::with_selection_toolbar(&writing.editor, if agent { self.render_quote_bar(cx) } else { self.render_assist_bar(cx) })).children(markers).children(signed).children(bars).children(track_bars)).children(under))
                         .into_any_element()
                 }),
             )
