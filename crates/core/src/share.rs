@@ -220,6 +220,11 @@ fn needs(change: &Change) -> Vec<(String, String)> {
         _ => {}
     }
     out.extend(also.into_iter().filter(|(_, id)| !id.is_empty()).map(|(entity, id)| (entity.to_string(), id)));
+    // The papers its words cite (`Change::keys`): read in this copy's keys once they are here (`citekeys::awaited`).
+    for paper in change.keys.values().filter(|paper| !paper.is_empty()) {
+        let wanted = (PAPER.to_string(), paper.clone());
+        if !out.contains(&wanted) { out.push(wanted) }
+    }
     out
 }
 
@@ -671,8 +676,8 @@ fn paper_from(id: &str, view: &Value) -> Paper {
         year: text(view, "year").parse().ok(), publication_status: Some(text(view, "publication_state")).filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".into()),
         url: text(view, "url"), source: text(view, "source"), tags: serde_json::from_str(&text(view, "tags")).unwrap_or_default(), notes: text(view, "notes"),
         volume: text(view, "volume"), issue: text(view, "issue"), pages: text(view, "pages"), doi: text(view, "doi"), pmid: text(view, "pmid"),
-        // When it came into the library where it was added, so the copies order its key alike (`cite::Index`).
-        screening: "pending".into(), reading: "unread".into(), added_at: Some(text(view, "added_at")).filter(|at| !at.is_empty()).unwrap_or_else(|| now.clone()), updated_at: now, ..Default::default()
+        // When it came here: a paper that comes later never takes a key from one already here (`cite::Index`).
+        screening: "pending".into(), reading: "unread".into(), added_at: now.clone(), updated_at: now, ..Default::default()
     }
 }
 
@@ -1220,6 +1225,8 @@ pub(crate) fn read_change(r: &rusqlite::Row) -> rusqlite::Result<Change> {
 
 /// Put one record of another's into this library. A paper new to it waits in its inbox, unless the library is `joining`.
 fn apply(tx: &rusqlite::Transaction, root: &Path, folder: &Path, change: &Change, names: &HashMap<String, String>, joining: bool) -> Result<Applied> {
+    // A paper its words cite that is on its way: it waits for it, and is then read as this copy cites that paper.
+    if crate::citekeys::awaited(tx, change, |paper| settled(tx, PAPER, paper))? { return Ok(Applied::Waits) }
     // Its words as this copy writes them: each key as this copy cites the paper it named where it was written
     // (`citekeys`). What is compared below and what goes into the text and the proposals is in this copy's keys.
     let translated = crate::citekeys::translated(tx, change)?;

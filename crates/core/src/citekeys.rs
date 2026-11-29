@@ -8,19 +8,21 @@
 //! - Every record that carries words a citation can stand in (a block's, a comment's quote, suggestion and remark, a
 //!   removed section's text: `texts`) says what each key they cite named where it was written (`Change::keys`: the
 //!   key → the paper, by that copy's id; `meant`). A key that named no paper there is left out.
-//! - A copy reads another's record in its own keys (`translated`): a key that names here the paper it named there,
-//!   or names nothing here, stays as it is; else it is written as this copy cites that paper, or, for a paper not
-//!   here yet (or deleted here for good), as a key free here (`<key>-2`, which no paper is ever given). Whatever it is
-//!   written as is held to that paper from then on (`cite_held`, read with the kept keys: `kept`), so a later paper
-//!   never takes it, and a paper that comes later under it is cited by it.
+//! - A copy reads another's record in its own keys (`translated`), once the papers it cites are here (`awaited`): a
+//!   key that names here the paper it named there, or names nothing here, stays as it is; else it is written as this
+//!   copy cites that paper, or, for a paper deleted here for good, as a key free here (`<key>-2`, which no paper is
+//!   ever given). Whatever it is written as is held to that paper from then on (`cite_held`, read with the kept keys:
+//!   `kept`), so a later paper never takes it.
 //! - A shared copy holds the keys of what it writes too, as it records them (`hold_meant`), and of everything written
-//!   before it was shared (`hold_written`): a key is what it named when it went, whatever comes or goes after.
+//!   before it was shared, as its records say they were written (`hold_written`): a key is what it named when it went,
+//!   whatever comes or goes after. The writes that can move a key settle first, so what was typed is recorded as it read.
 //! - Words compared with this copy's (a block's words before another's change, a section they removed) are the same
 //!   when they cite the same papers by other keys (`same`).
 //!
-//! A copy that is not shared never holds a key by itself: its records say what their keys name, and nothing else.
-//! One that keeps a key of its own for a paper (`keep`, what `Store::keep_cite_key` does) holds the paper's key as
-//! it stands first, so no other paper's key moves (`cite::Index` gives the next paper the place a kept one leaves).
+//! A copy that is not shared never holds a key for what is typed: its records say what their keys name, and nothing
+//! else. A paper is shown by the key last given it (`kept`, `cite::HELD`); giving a paper a key of its own (`keep`,
+//! what `Store::keep_cite_key` does) holds the key it had first, so no other paper's key moves (`cite::Index` gives the
+//! next paper the place a kept one leaves).
 
 use crate::changes::{BLOCK, COMMENT, Change, MOVE, REMOVE, SECTION, SET};
 use crate::cite::{self, Index};
@@ -46,17 +48,27 @@ const COMMENT_TEXTS: [&str; 3] = ["quote", "suggestion", "body"];
 
 /// The kept keys and the held ones, the kept first where both have a key: key → the paper as this copy has it
 /// (another copy's id of a paper held here under its own leads to this one's). What `cite::Index` reads
-/// (`Store::cite_keys`).
+/// (`Store::cite_keys`). A paper is shown by the key last given it (`cite_keys`, newest): its other keys, and the
+/// held ones, name it with `cite::HELD` before its id.
 pub(crate) fn kept(db: &Connection) -> Result<BTreeMap<String, String>> {
     let read = |table: &str| -> Result<Vec<(String, String)>> {
-        let mut stmt = db.prepare(&format!("SELECT key, COALESCE((SELECT ours FROM share_aliases WHERE entity = 'paper' AND theirs = {table}.paper_id), paper_id) FROM {table}"))?;
+        let mut stmt = db.prepare(&format!("SELECT key, COALESCE((SELECT ours FROM share_aliases WHERE entity = 'paper' AND theirs = {table}.paper_id), paper_id) FROM {table} ORDER BY made_at DESC, rowid DESC"))?;
         Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     };
     let kept = read("cite_keys")?;
     let taken: BTreeSet<String> = kept.iter().map(|(key, _)| key.to_lowercase()).collect();
-    let mut out: BTreeMap<String, String> = read("cite_held")?.into_iter().filter(|(key, _)| !taken.contains(&key.to_lowercase())).collect();
-    out.extend(kept);
+    let mut out: BTreeMap<String, String> = read("cite_held")?.into_iter().filter(|(key, _)| !taken.contains(&key.to_lowercase())).map(|(key, paper)| (key, format!("{}{paper}", cite::HELD))).collect();
+    let mut shown: BTreeSet<String> = BTreeSet::new();
+    for (key, paper) in kept {
+        let value = if shown.insert(paper.clone()) { paper } else { format!("{}{paper}", cite::HELD) };
+        out.insert(key, value);
+    }
     Ok(out)
+}
+
+/// A kept key's paper without the mark of a key only held.
+fn unmarked(paper: &str) -> &str {
+    paper.strip_prefix(cite::HELD).unwrap_or(paper)
 }
 
 /// A library kept in step with others: through a shared folder, a server, or as the server.
@@ -153,9 +165,11 @@ fn years(key: &str) -> Vec<Option<i64>> {
 /// small read.
 pub(crate) struct Here<'a> {
     db: &'a Connection,
+    /// As `kept` gives them, marks and all: what the index of the papers read is made with.
     kept: Option<BTreeMap<String, String>>,
-    /// Of the kept keys, by the key in lower case.
+    /// Of the kept keys, by the key in lower case: the paper; and the key each paper is shown by, as `cite::Index` shows it.
     lower: HashMap<String, String>,
+    shown: HashMap<String, String>,
     loaded: BTreeSet<Option<i64>>,
     papers: Vec<(Paper, bool)>,
     /// Of the papers read: the key in lower case → the paper, and the paper → its key.
@@ -167,13 +181,16 @@ pub(crate) struct Here<'a> {
 
 impl<'a> Here<'a> {
     pub(crate) fn new(db: &'a Connection) -> Here<'a> {
-        Here { db, kept: None, lower: HashMap::new(), loaded: BTreeSet::new(), papers: vec![], holders: HashMap::new(), keys: HashMap::new(), holding: true }
+        Here { db, kept: None, lower: HashMap::new(), shown: HashMap::new(), loaded: BTreeSet::new(), papers: vec![], holders: HashMap::new(), keys: HashMap::new(), holding: true }
     }
 
     fn kept(&mut self) -> Result<&BTreeMap<String, String>> {
         if self.kept.is_none() {
             let kept = kept(self.db)?;
-            self.lower = kept.iter().map(|(key, paper)| (key.to_lowercase(), paper.clone())).collect();
+            self.lower = kept.iter().map(|(key, paper)| (key.to_lowercase(), unmarked(paper).to_string())).collect();
+            for held in [false, true] {
+                for (key, paper) in kept.iter().filter(|(_, paper)| paper.starts_with(cite::HELD) == held) { self.shown.entry(unmarked(paper).to_string()).or_insert_with(|| key.clone()); }
+            }
             self.kept = Some(kept);
         }
         Ok(self.kept.as_ref().expect("read just now"))
@@ -220,7 +237,8 @@ impl<'a> Here<'a> {
 
     /// The key a paper is cited by here; none for a paper not here and kept by no key.
     pub(crate) fn key(&mut self, paper: &str) -> Result<Option<String>> {
-        if let Some((key, _)) = self.kept()?.iter().find(|(_, held)| *held == paper) { return Ok(Some(key.clone())) }
+        self.kept()?;
+        if let Some(key) = self.shown.get(paper) { return Ok(Some(key.clone())) }
         let year: Option<Option<i64>> = self.db.query_row("SELECT year FROM papers WHERE id = ?1", [paper], |r| r.get(0)).optional()?;
         let Some(year) = year else { return Ok(None) };
         self.load(&[year])?;
@@ -240,7 +258,8 @@ impl<'a> Here<'a> {
         if self.holding { self.db.execute("INSERT OR IGNORE INTO cite_held(key, paper_id, made_at) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM cite_keys WHERE key = ?1)", params![key, paper, now_iso()])?; }
         let ours = self.db.query_row("SELECT ours FROM share_aliases WHERE entity = 'paper' AND theirs = ?1", [paper], |r| r.get::<_, String>(0)).optional()?.unwrap_or_else(|| paper.to_string());
         self.lower.insert(key.to_lowercase(), ours.clone());
-        if let Some(kept) = self.kept.as_mut() { kept.insert(key.to_string(), ours); }
+        self.shown.entry(ours.clone()).or_insert_with(|| key.to_string());
+        if let Some(kept) = self.kept.as_mut() { kept.insert(key.to_string(), format!("{}{ours}", cite::HELD)); }
         Ok(())
     }
 
@@ -260,7 +279,8 @@ fn ours(db: &Connection, paper: &str) -> Result<String> {
 }
 
 /// What each key a record's texts cite names here, the record being written here (`Change::keys`): key as written →
-/// the paper by this copy's id. A key that names no paper is left out.
+/// the paper by this copy's id. A key that names no paper is left out; one that names a paper gone from here that no
+/// record of this copy ever brought, so none is on its way anywhere, names `""` (`never`).
 pub(crate) fn meant(here: &mut Here, change: &Change) -> Result<BTreeMap<String, String>> {
     let (before, after) = texts(change);
     let mut out: BTreeMap<String, String> = BTreeMap::new();
@@ -268,10 +288,29 @@ pub(crate) fn meant(here: &mut Here, change: &Change) -> Result<BTreeMap<String,
         if !text.contains('@') { continue }
         for key in cited(text) {
             if lookup(&out, key).is_some() { continue }
-            if let Some(paper) = here.names(key)? { out.insert(key.to_string(), paper); }
+            let Some(paper) = here.names(key)? else { continue };
+            let paper = if never(here.db, &paper)? { String::new() } else { paper };
+            out.insert(key.to_string(), paper);
         }
     }
     Ok(out)
+}
+
+/// A paper not here that no record here ever brought and no other copy's words named: it can never come to anyone
+/// (one waiting unrecorded in an inbox, deleted for good before it was shared). What is about it waits for nothing.
+fn never(db: &Connection, paper: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM papers WHERE id = ?1) AND NOT EXISTS(SELECT 1 FROM changes WHERE entity = 'paper' AND entity_id = ?1 AND op = 'add') AND NOT EXISTS(SELECT 1 FROM cite_held WHERE paper_id = ?1) AND NOT EXISTS(SELECT 1 FROM share_aliases WHERE entity = 'paper' AND ours = ?1)", [paper], |r| r.get(0))?)
+}
+
+/// The papers a record's words cite that are not here and are on their way: it waits for them, so its keys are read
+/// as this copy cites those papers once they have come. One deleted here for good, or that will never come, is waited
+/// for no more (`settled`).
+pub(crate) fn awaited(db: &Connection, change: &Change, settled: impl Fn(&str) -> Result<bool>) -> Result<bool> {
+    for paper in change.keys.values().filter(|paper| !paper.is_empty()) {
+        let ours = ours(db, paper)?;
+        if !present(db, &ours)? && !settled(paper)? && !settled(&ours)? { return Ok(true) }
+    }
+    Ok(false)
 }
 
 /// A folded record's map: what the one held said of the keys its words before cite, and what the change folded into
@@ -299,26 +338,80 @@ pub(crate) fn hold_meant(here: &mut Here, keys: &BTreeMap<String, String>) -> Re
     Ok(())
 }
 
-/// A library being shared holds what every key its manuscripts and comments cite names now: what was written before
-/// it was shared goes with it as it reads here.
+/// A library being shared holds what every key its manuscripts and comments cite named when it was written: what the
+/// last record of those words says (`Change::keys`), which goes to the others with them, or, for words no record
+/// says, what the key names now. A key two words of this copy cite for two papers is held to neither: it reads here
+/// as it reads now.
 pub(crate) fn hold_written(db: &Connection) -> Result<()> {
-    let mut texts: Vec<String> = {
-        let mut stmt = db.prepare("SELECT body FROM manuscript_sections WHERE instr(body, '@') > 0")?;
-        stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    // Each text with what its last record says of its keys, when a record carries those very words.
+    let mut written: Vec<(String, BTreeMap<String, String>)> = vec![];
+    let last = |entity: &str, id: &str, field: Option<&str>, words: &str| -> Result<BTreeMap<String, String>> {
+        let mut stmt = db.prepare(&format!("SELECT {} FROM changes WHERE entity = ?1 AND entity_id = ?2 AND op IN ('add', 'set') AND aside = 0 ORDER BY {}", crate::changes::CHANGE_COLUMNS, crate::changes::ORDER_LAST))?;
+        let records: Vec<Change> = stmt.query_map(params![entity, id], crate::changes::read_change)?.collect::<rusqlite::Result<_>>()?;
+        for record in records {
+            if field.is_some_and(|field| record.op == SET && record.field != field) { continue }
+            let (_, after) = texts(&record);
+            let said = match field {
+                Some(field) if record.op != SET => record.after.as_deref().and_then(|row| serde_json::from_str::<Value>(row).ok()).and_then(|row| row.get(field).and_then(Value::as_str).map(str::to_string)),
+                _ => after.into_iter().next(),
+            };
+            let Some(said) = said else { continue };
+            return Ok(if crate::changes::key(&said) == crate::changes::key(words) { record.keys } else { BTreeMap::new() });
+        }
+        Ok(BTreeMap::new())
     };
-    {
-        let mut stmt = db.prepare("SELECT quote, suggestion, body FROM manuscript_comments WHERE origin != 'member' AND instr(quote || suggestion || body, '@') > 0")?;
-        for row in stmt.query_map([], |r| Ok([r.get::<_, String>(0)?, r.get(1)?, r.get(2)?]))? { texts.extend(row?) }
-    }
-    let mut here = Here::new(db);
-    for text in &texts {
-        for key in cited(text) {
-            let Some(paper) = here.names(key)? else { continue };
-            if here.pinned(key)? { continue }
-            let key = here.spelled(key, &paper)?;
-            here.hold(&key, &paper)?;
+    let sections: Vec<(String, String)> = {
+        let mut stmt = db.prepare("SELECT id, body FROM manuscript_sections WHERE instr(body, '@') > 0")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    for (section, body) in sections {
+        let ids: Vec<String> = {
+            let mut stmt = db.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
+            stmt.query_map([&section], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let ranges = crate::changes::pieces(&body);
+        if ids.len() != ranges.len() { written.push((body.clone(), BTreeMap::new())); continue }
+        for (id, range) in ids.iter().zip(ranges) {
+            let piece = body[range].to_string();
+            if !piece.contains('@') { continue }
+            let keys = last(BLOCK, id, None, &piece)?;
+            written.push((piece, keys));
         }
     }
+    {
+        let rows: Vec<(String, [String; 3])> = {
+            let mut stmt = db.prepare("SELECT id, quote, suggestion, body FROM manuscript_comments WHERE origin != 'member' AND instr(quote || suggestion || body, '@') > 0")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?])))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, fields) in rows {
+            for (field, words) in COMMENT_TEXTS.iter().zip(fields) {
+                if !words.contains('@') { continue }
+                let keys = last(COMMENT, &id, Some(field), &words)?;
+                written.push((words, keys));
+            }
+        }
+    }
+    // What each key is to name, read all before any is held: a key held moves the keys a later paper is given.
+    let mut here = Here::new(db);
+    let mut meaning: BTreeMap<String, (String, BTreeSet<String>)> = BTreeMap::new();
+    for (text, keys) in &written {
+        for key in cited(text) {
+            let paper = match lookup(keys, key) {
+                Some(paper) if !paper.is_empty() => Some(ours(db, paper)?),
+                Some(_) => None,
+                None => here.names(key)?,
+            };
+            let Some(paper) = paper else { continue };
+            meaning.entry(key.to_lowercase()).or_insert_with(|| (key.to_string(), BTreeSet::new())).1.insert(paper);
+        }
+    }
+    let mut holding = vec![];
+    for (spelling, papers) in meaning.into_values() {
+        if papers.len() != 1 || here.pinned(&spelling)? { continue }
+        let paper = papers.into_iter().next().expect("one");
+        holding.push((here.spelled(&spelling, &paper)?, paper));
+    }
+    for (key, paper) in holding { here.hold(&key, &paper)? }
     Ok(())
 }
 
@@ -336,7 +429,7 @@ fn local_key(here: &mut Here, key: &str, theirs: &str) -> Result<String> {
         return Ok(given);
     }
     // Not here: yet, or any more. A key that names it already; else theirs when it is free here; else one that is.
-    if let Some((given, _)) = here.kept()?.iter().find(|(_, held)| **held == ours) { return Ok(given.clone()) }
+    if let Some(given) = here.key(&ours)? { return Ok(given) }
     if named.is_none() {
         here.hold(key, theirs)?;
         return Ok(key.to_string());
@@ -700,74 +793,149 @@ mod tests {
         }
     }
 
-    /// Three people, three papers of one first author and year, and a run of adding, citing, changing and rounds in
-    /// an order a seed decides: in every copy, every citation of the text and of what waits as a proposal names the
-    /// paper its writer meant.
+    /// How the copies of a run keep in step: one shared folder, or a server whose own library is the first copy.
+    enum Way<'a> {
+        Folder(PathBuf),
+        Server(Vec<Local<'a>>),
+    }
+
+    impl Way<'_> {
+        fn round(&self, store: &mut Store, n: usize) {
+            match self {
+                Way::Folder(_) => { store.sync_share().unwrap(); }
+                Way::Server(carriers) => { if n > 0 { store.sync_server(&carriers[n - 1], None).unwrap(); } else { store.settle_changes().unwrap(); } }
+            }
+        }
+
+        fn join(&self, store: &mut Store, n: usize) {
+            match self {
+                Way::Folder(place) => { store.share_to(place, "").unwrap(); }
+                Way::Server(carriers) => { store.connect_server("http://central", &carriers[n - 1]).unwrap(); }
+            }
+        }
+    }
+
+    /// A run of `steps` steps a seed decides, by four people (the first starts the library, the others join along the
+    /// way), on four papers of one first author and year: adding (some with an earlier time of their own), citing (typed
+    /// by hand or kept by the picker, as a paragraph or after one), changing words, correcting a paper's year or first
+    /// author after it was cited, the trash and back, keys of one's own, rounds. Then every copy, in the text and in
+    /// what waits as a proposal, names at every citation the paper its writer meant; copies of the same words cite the
+    /// same papers.
+    fn run(seed: u64, steps: usize, way: &Way, mut people: Vec<Store>) {
+        let pool = [("Roots and water", "10.1000/a"), ("Leaves and light", "10.1000/b"), ("Stems and sugar", "10.1000/c"), ("Seeds and time", "10.1000/d")];
+        let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(99);
+        let mut roll = |n: u64| -> u64 { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (state >> 33) % n };
+        let manuscript = people[0].create_manuscript("Roots", "en").unwrap();
+        let intro = manuscript.sections[0].id.clone();
+        people[0].save_section_body(&intro, "P0.\n\nP1.\n\nP2.\n\nP3.").unwrap();
+        if let Way::Folder(place) = way { people[0].share_to(place, "roots").unwrap(); }
+        let mut joined = [true, false, false, false];
+        let mut done = vec![];
+        for step in 0..steps {
+            let who = roll(4) as usize;
+            if !joined[who] { way.join(&mut people[who], who); joined[who] = true; done.push(format!("{who} joins")); continue }
+            let store = &mut people[who];
+            match roll(9) {
+                0 | 1 => {
+                    let (title, doi) = pool[roll(4) as usize];
+                    if store.papers_with_inbox().unwrap().iter().chain(store.list_trash().unwrap().iter().map(|e| &e.paper)).all(|p| p.doi != doi) {
+                        let paper = store.add_paper(zhang(title, doi)).unwrap();
+                        if roll(2) == 0 { store.db.execute("UPDATE papers SET first_seen_at = ?2 WHERE id = ?1", params![paper.id, format!("2019-0{}-01T00:00:00.000Z", 1 + roll(9))]).unwrap(); }
+                        done.push(format!("{who} adds {doi}"));
+                    }
+                }
+                2 => {
+                    let held = store.papers_with_inbox().unwrap();
+                    if held.is_empty() { continue }
+                    let paper = held[roll(held.len() as u64) as usize].clone();
+                    let n = roll(4) as usize;
+                    let words = citing(store, &format!("P{n} by {who} at {step}"), &paper);
+                    if roll(2) == 0 { store.keep_cite_key(&paper.id, &key_of(store, &paper.id)).unwrap() }
+                    let text = if roll(2) == 0 { with_paragraph(&body(store, &intro), n, &words) } else { let old = paragraph(&body(store, &intro), n); with_paragraph(&body(store, &intro), n, &format!("{old} {words}")) };
+                    store.save_section_body(&intro, &text).unwrap();
+                    done.push(format!("{who} cites {} in P{n}", paper.doi));
+                }
+                3 => {
+                    let n = roll(4) as usize;
+                    let text = body(store, &intro);
+                    store.save_section_body(&intro, &with_paragraph(&text, n, &format!("And {}", paragraph(&text, n)))).unwrap();
+                    done.push(format!("{who} changes P{n}"));
+                }
+                4 => {
+                    let held = store.list_papers().unwrap();
+                    if held.is_empty() { continue }
+                    let mut paper = held[roll(held.len() as u64) as usize].clone();
+                    if roll(2) == 0 { paper.year = Some(if paper.year == Some(2021) { 2022 } else { 2021 }) } else { paper.authors = if paper.authors.starts_with("Zhang") { "Wang, Li".into() } else { "Zhang, Wei".into() } }
+                    store.save_paper(&mut paper).unwrap();
+                    done.push(format!("{who} corrects {} to {} {:?}", paper.doi, paper.authors, paper.year));
+                }
+                5 => {
+                    let held = store.papers_with_inbox().unwrap();
+                    let trash = store.list_trash().unwrap();
+                    if roll(2) == 0 && !held.is_empty() { let paper = &held[roll(held.len() as u64) as usize]; store.trash_paper(&paper.id).unwrap(); done.push(format!("{who} trashes {}", paper.doi)) }
+                    else if !trash.is_empty() { let paper = &trash[0].paper; store.restore_paper(&paper.id).unwrap(); done.push(format!("{who} restores {}", paper.doi)) }
+                }
+                6 => {
+                    let held = store.papers_with_inbox().unwrap();
+                    if held.is_empty() { continue }
+                    let paper = held[roll(held.len() as u64) as usize].clone();
+                    let key = format!("Mine{who}x{step}");
+                    store.keep_cite_key(&paper.id, &key).unwrap();
+                    done.push(format!("{who} keeps {key} for {}", paper.doi));
+                }
+                _ => {
+                    way.round(store, who);
+                    done.push(format!("{who} syncs"));
+                }
+            }
+        }
+        for (n, store) in people.iter_mut().enumerate() { if !joined[n] { way.join(store, n) } }
+        for _ in 0..4 { for (n, store) in people.iter_mut().enumerate() { way.round(store, n) } }
+        let copies: Vec<&Store> = people.iter().collect();
+        for (n, store) in copies.iter().enumerate() {
+            let whose = format!("seed {seed}, person {n}, after {done:?}");
+            faithful(store, &body(store, &intro), &whose);
+            assert!(!meaning(store, &body(store, &intro)).iter().any(|said| said == "gone" || said == "none"), "{whose}: {}", body(store, &intro));
+            for comment in store.comments(&manuscript.id).unwrap() {
+                faithful(store, &comment.quote, &whose);
+                faithful(store, &comment.suggestion, &whose);
+            }
+            // A key only ever written for a paper not here yet stays no longer than the paper is away.
+            assert!(!body(store, &intro).contains("-2]"), "{whose}: {}", body(store, &intro));
+        }
+        let words = |text: &str| text.split("[@").map(|piece| piece.split_once(']').map_or(piece, |(_, rest)| rest).to_string()).collect::<Vec<_>>();
+        // The papers, whether or not in the trash: a paper joined under two ids does not take another's trash along
+        // (`share_aliases`, a matter of its own).
+        let papers = |store: &Store, text: &str| -> Vec<String> { meaning(store, text).into_iter().map(|said| said.trim_end_matches(" (trash)").to_string()).collect() };
+        for p in 0..4 {
+            let base = paragraph(&body(copies[0], &intro), p);
+            for store in &copies[1..] {
+                let other = paragraph(&body(store, &intro), p);
+                if words(&other) == words(&base) { assert_eq!(papers(store, &other), papers(copies[0], &base), "seed {seed}: P{p} {base:?} / {other:?} after {done:?}") }
+            }
+        }
+    }
+
     #[test]
     fn every_order_of_writing_and_rounds_reads_as_written() {
-        let pool = [("Roots and water", "10.1000/a"), ("Leaves and light", "10.1000/b"), ("Stems and sugar", "10.1000/c")];
         for seed in 0..24u64 {
-            let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let mut roll = |n: u64| -> u64 { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (state >> 33) % n };
-            let place = folder("shared");
-            let mut people: Vec<Store> = [("U-ann", "Ann"), ("U-ben", "Ben"), ("U-cy", "Cy")].iter().map(|(member, name)| person(&folder(name), member, name)).collect();
-            let manuscript = people[0].create_manuscript("Roots", "en").unwrap();
-            let intro = manuscript.sections[0].id.clone();
-            people[0].save_section_body(&intro, "P0.\n\nP1.\n\nP2.").unwrap();
-            for store in people.iter_mut() { store.share_to(&place, "roots").unwrap(); }
-            let mut steps = vec![];
-            for step in 0..20 {
-                let who = roll(3) as usize;
-                let store = &mut people[who];
-                match roll(4) {
-                    0 => {
-                        let (title, doi) = pool[roll(3) as usize];
-                        if store.list_papers().unwrap().iter().chain(store.papers_with_inbox().unwrap().iter()).all(|p| p.doi != doi) {
-                            store.add_paper(zhang(title, doi)).unwrap();
-                            steps.push(format!("{who} adds {doi}"));
-                        }
-                    }
-                    1 => {
-                        let held = store.papers_with_inbox().unwrap();
-                        if held.is_empty() { continue }
-                        let paper = held[roll(held.len() as u64) as usize].clone();
-                        let n = roll(3) as usize;
-                        let words = citing(store, &format!("P{n} by {who} at {step}"), &paper);
-                        // Typed by hand, or put in by the picker, which keeps the key.
-                        if roll(2) == 0 { store.keep_cite_key(&paper.id, &key_of(store, &paper.id)).unwrap() }
-                        let text = with_paragraph(&body(store, &intro), n, &words);
-                        store.save_section_body(&intro, &text).unwrap();
-                        steps.push(format!("{who} cites {} in P{n}", paper.doi));
-                    }
-                    2 => {
-                        let n = roll(3) as usize;
-                        let text = body(store, &intro);
-                        let words = format!("And {}", paragraph(&text, n));
-                        store.save_section_body(&intro, &with_paragraph(&text, n, &words)).unwrap();
-                        steps.push(format!("{who} changes P{n}"));
-                    }
-                    _ => {
-                        store.sync_share().unwrap();
-                        steps.push(format!("{who} syncs"));
-                    }
-                }
-            }
-            for _ in 0..3 { for store in people.iter_mut() { store.sync_share().unwrap(); } }
-            for (n, store) in people.iter().enumerate() {
-                let whose = format!("seed {seed}, person {n}, after {steps:?}");
-                faithful(store, &body(store, &intro), &whose);
-                assert!(!meaning(store, &body(store, &intro)).iter().any(|said| said == "gone" || said == "none"), "{whose}: {}", body(store, &intro));
-                for comment in store.comments(&manuscript.id).unwrap() {
-                    faithful(store, &comment.quote, &whose);
-                    faithful(store, &comment.suggestion, &whose);
-                }
-            }
-            // Where the copies hold the same words, they cite the same papers.
-            let first = meaning(&people[0], &body(&people[0], &intro));
-            for store in &people[1..] {
-                let words = |store: &Store| body(store, &intro).split("[@").map(|piece| piece.split_once(']').map_or(piece, |(_, rest)| rest).to_string()).collect::<Vec<_>>();
-                if words(store) == words(&people[0]) { assert_eq!(meaning(store, &body(store, &intro)), first, "seed {seed}: {steps:?}") }
-            }
+            let people: Vec<Store> = [("U-ann", "Ann"), ("U-ben", "Ben"), ("U-cy", "Cy"), ("U-dee", "Dee")].iter().map(|(member, name)| person(&folder(name), member, name)).collect();
+            run(seed, 40, &Way::Folder(folder("shared")), people);
+        }
+    }
+
+    #[test]
+    fn every_order_through_a_server_reads_as_written() {
+        use crate::serve::{self, Server};
+        for seed in 0..8u64 {
+            let central = folder("central");
+            let tokens = folder("tokens").join(serve::TOKENS_FILE);
+            let owner = person(&central, "U-own", "Owner");
+            let server = Server::new(&central, &tokens);
+            let carriers: Vec<Local> = ["Ben", "Cy", "Dee"].iter().map(|name| Local { server: &server, token: serve::make_token(&tokens, name, serve::WRITER).unwrap() }).collect();
+            let mut people = vec![owner];
+            people.extend([("U-ben", "Ben"), ("U-cy", "Cy"), ("U-dee", "Dee")].iter().map(|(member, name)| person(&folder(name), member, name)));
+            run(seed, 30, &Way::Server(carriers), people);
         }
     }
 
@@ -827,6 +995,151 @@ mod tests {
         faithful(&ben, &body(&ben, &intro), "ben");
     }
 
+    /// A paper that comes from another copy is put after those here, however early it came into that one: a key this
+    /// copy gave a paper of its own, cited or not (a draft, a conversation, a .bib exported), stays that paper's.
+    #[test]
+    fn a_paper_that_comes_takes_no_key_from_one_here() {
+        let (mut ann, mut ben, _, _, _) = shared();
+        let roots = ann.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
+        ann.db.execute("UPDATE papers SET first_seen_at = '2019-01-01T00:00:00.000Z' WHERE id = ?1", [&roots.id]).unwrap();
+        let leaves = ben.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        assert_eq!(key_of(&ben, &leaves.id), "Zhang2021");
+        rounds(&mut [&mut ann, &mut ben], 2);
+        assert_eq!((key_of(&ben, &leaves.id), key_of(&ben, &roots.id)), ("Zhang2021".to_string(), "Zhang2021b".to_string()));
+        assert_eq!((key_of(&ann, &roots.id), key_of(&ann, &leaves.id)), ("Zhang2021".to_string(), "Zhang2021b".to_string()));
+    }
+
+    /// Ann cites roots before her library is shared, then corrects its year, so her key now reads as leaves here. Shared,
+    /// the key goes on naming what she wrote it for, as her record says, in her copy and in Ben's.
+    #[test]
+    fn a_key_whose_paper_changed_before_the_library_was_shared_names_what_it_was_written_for() {
+        let mut ann = person(&folder("ann"), "U-ann", "Ann");
+        let roots = ann.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
+        let leaves = ann.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        ann.db.execute("UPDATE papers SET first_seen_at = CASE id WHEN ?1 THEN '2020-01-01T00:00:00.000Z' ELSE '2020-01-02T00:00:00.000Z' END", [&roots.id]).unwrap();
+        let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+        let intro = manuscript.sections[0].id.clone();
+        ann.save_section_body(&intro, &citing(&ann, "First", &roots)).unwrap();
+        ann.settle_changes().unwrap();
+        let mut record = ann.get_paper(&roots.id).unwrap();
+        record.year = Some(2020);
+        ann.save_paper(&mut record).unwrap();
+        assert_eq!(key_of(&ann, &leaves.id), "Zhang2021", "not shared, the key moved as it always has");
+        let place = folder("shared");
+        ann.share_to(&place, "roots").unwrap();
+        let mut ben = person(&folder("ben"), "U-ben", "Ben");
+        ben.share_to(&place, "").unwrap();
+        rounds(&mut [&mut ann, &mut ben], 2);
+        for (who, store) in [("ann", &ann), ("ben", &ben)] {
+            faithful(store, &body(store, &intro), who);
+            assert_eq!(meaning(store, &body(store, &intro)), ["10.1000/roots"], "{who}");
+        }
+    }
+
+    /// Ann types a key and corrects the paper's year before anything settled what she typed: what she typed is recorded
+    /// with what it named before the correction, in a shared library and in one not shared yet.
+    #[test]
+    fn a_paper_corrected_right_after_it_is_cited_is_still_the_one_cited() {
+        for shared_first in [true, false] {
+            let mut ann = person(&folder("ann"), "U-ann", "Ann");
+            let roots = ann.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
+            let leaves = ann.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+            ann.db.execute("UPDATE papers SET first_seen_at = CASE id WHEN ?1 THEN '2020-01-01T00:00:00.000Z' ELSE '2020-01-02T00:00:00.000Z' END", [&roots.id]).unwrap();
+            let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+            let intro = manuscript.sections[0].id.clone();
+            let place = folder("shared");
+            if shared_first { ann.share_to(&place, "roots").unwrap(); }
+            ann.save_section_body(&intro, &citing(&ann, "First", &roots)).unwrap();
+            let mut record = ann.get_paper(&roots.id).unwrap();
+            record.authors = "Wang, Li".into();
+            ann.save_paper(&mut record).unwrap();
+            let _ = leaves;
+            if !shared_first { ann.share_to(&place, "roots").unwrap(); }
+            let mut ben = person(&folder("ben"), "U-ben", "Ben");
+            ben.share_to(&place, "").unwrap();
+            rounds(&mut [&mut ann, &mut ben], 2);
+            for (who, store) in [("ann", &ann), ("ben", &ben)] {
+                faithful(store, &body(store, &intro), who);
+                assert_eq!(meaning(store, &body(store, &intro)), ["10.1000/roots"], "{who}, shared first: {shared_first}");
+            }
+        }
+    }
+
+    /// Cara (whose device's records Ben reads first) cites Ann's paper; Ben's own paper has the key. Ben's copy waits
+    /// for Ann's paper before it puts Cara's words in, and then cites it by the key it gives it: no key made for a paper
+    /// not there stays once it is.
+    #[test]
+    fn a_text_that_comes_before_the_paper_it_cites_waits_for_it() {
+        let mut ann = person(&folder("ann"), "U-ann", "Ann");
+        let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+        let intro = manuscript.sections[0].id.clone();
+        ann.save_section_body(&intro, "First.\n\nSecond.").unwrap();
+        let place = folder("shared");
+        ann.share_to(&place, "roots").unwrap();
+        let mut cara = person(&folder("cara"), "U-aaa", "Cara");
+        cara.share_to(&place, "").unwrap();
+        let mut ben = person(&folder("ben"), "U-ben", "Ben");
+        ben.share_to(&place, "").unwrap();
+        rounds(&mut [&mut ann, &mut cara, &mut ben], 1);
+        ben.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        let roots = ann.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
+        ann.sync_share().unwrap();
+        cara.sync_share().unwrap();
+        let there = cara.get_paper(&roots.id).unwrap();
+        let text = with_paragraph(&body(&cara, &intro), 1, &citing(&cara, "Second", &there));
+        cara.save_section_body(&intro, &text).unwrap();
+        cara.sync_share().unwrap();
+        // Ben's copy reads Cara's records before Ann's: her words wait until the paper is in.
+        let mut records: Vec<Change> = vec![];
+        for store in [&mut cara, &mut ann] {
+            store.settle_changes().unwrap();
+            let device = store.me().device.clone();
+            let mut stmt = store.db.prepare(&format!("SELECT {} FROM changes WHERE device = ?1 ORDER BY seq", changes::CHANGE_COLUMNS)).unwrap();
+            records.extend(stmt.query_map([&device], changes::read_change).unwrap().map(|c| c.unwrap()));
+        }
+        let names: HashMap<String, String> = [("U-ann", "Ann"), ("U-aaa", "Cara")].iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+        let (theirs, paper): (Vec<Change>, Vec<Change>) = records.into_iter().partition(|c| !(c.entity == changes::PAPER && c.entity_id == roots.id));
+        ben.replay(theirs, &BTreeSet::new(), Path::new("."), &names).unwrap();
+        assert!(!body(&ben, &intro).contains("[@"), "{}", body(&ben, &intro));
+        ben.replay(paper, &BTreeSet::new(), Path::new("."), &names).unwrap();
+        rounds(&mut [&mut ann, &mut cara, &mut ben], 2);
+        for (who, store) in [("ann", &ann), ("cara", &cara), ("ben", &ben)] {
+            faithful(store, &body(store, &intro), who);
+            assert_eq!(meaning(store, &body(store, &intro)), ["10.1000/roots"], "{who}");
+            assert!(!key_of(store, &roots.id).contains('-'), "{who}: {}", key_of(store, &roots.id));
+            assert!(body(store, &intro).contains(&format!("[@{}]", key_of(store, &roots.id))), "{who}: {}", body(store, &intro));
+        }
+    }
+
+    /// A key a person gives a paper is the one it is shown by and the picker puts in, in a library not shared too; the
+    /// key it had goes on naming it (held, so that no other paper takes its place). The same for a key a 稿件往返包
+    /// brings that is free here.
+    #[test]
+    fn a_key_given_to_a_paper_is_the_one_it_is_shown_by() {
+        let mut store = person(&folder("solo"), "U-solo", "Solo");
+        let roots = store.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
+        store.keep_cite_key(&roots.id, "roots").unwrap();
+        assert_eq!(key_of(&store, &roots.id), "roots");
+        assert_eq!(meaning(&store, "[@roots] [@Zhang2021]"), ["10.1000/roots", "10.1000/roots"]);
+        store.keep_cite_key(&roots.id, "water").unwrap();
+        assert_eq!(key_of(&store, &roots.id), "water", "the last given");
+        // A package citing a paper by a key that is free here and is not the key this library would give it.
+        let mut ann = person(&folder("ann"), "U-ann", "Ann");
+        let older = ann.add_paper(zhang("Older and other", "10.1000/older")).unwrap();
+        let leaves = ann.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        ann.db.execute("UPDATE papers SET first_seen_at = CASE id WHEN ?1 THEN '2020-01-01T00:00:00.000Z' ELSE '2020-01-02T00:00:00.000Z' END", [&older.id]).unwrap();
+        let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+        ann.save_section_body(&manuscript.sections[0].id, &citing(&ann, "First", &leaves)).unwrap();
+        assert!(body(&ann, &manuscript.sections[0].id).contains("[@Zhang2021b]"));
+        let out = folder("out").join("roots.wispms");
+        ann.export_manuscript_package(&manuscript.id, &out, false).unwrap();
+        let mut bo = person(&folder("bo"), "U-bo", "Bo");
+        bo.take_manuscript_package(&out).unwrap();
+        let here = bo.papers_with_inbox().unwrap().into_iter().find(|p| p.doi == "10.1000/leaves").unwrap();
+        assert!(body(&bo, &manuscript.sections[0].id).contains("[@Zhang2021b]"));
+        assert_eq!(key_of(&bo, &here.id), "Zhang2021b", "the picker puts in the key the text cites it by");
+    }
+
     /// The same paper added on both sides is one paper (`share_aliases`); each cites it by its own key, and a key
     /// held for the other's id before the two were found to be one names it.
     #[test]
@@ -882,7 +1195,7 @@ mod tests {
     }
 
     /// A paper a search brought into Ann's inbox, which she cites: it goes with her text and stays in her inbox. Where
-    /// the text comes before the paper, its citation names no paper until the paper comes, never another.
+    /// the text comes before the paper, it waits for it, and then cites it by the key this copy gives it.
     #[test]
     fn a_cited_paper_waiting_in_the_inbox_goes_with_the_text_and_stays_there() {
         let (mut ann, mut ben, _, _, intro) = shared();
@@ -905,10 +1218,11 @@ mod tests {
         assert!(all.iter().any(|c| c.entity == changes::PAPER && c.entity_id == waiting.id && c.op == changes::ADD), "the cited paper is recorded");
         let names: HashMap<String, String> = [("U-ann".to_string(), "Ann".to_string())].into_iter().collect();
         let (paper, rest): (Vec<Change>, Vec<Change>) = all.into_iter().partition(|c| c.entity == changes::PAPER && c.entity_id == waiting.id);
-        cy.replay(rest, &BTreeSet::new(), Path::new("."), &names).unwrap();
-        assert_eq!(meaning(&cy, &body(&cy, &intro)), ["gone"], "{}", body(&cy, &intro));
+        let replayed = cy.replay(rest, &BTreeSet::new(), Path::new("."), &names).unwrap();
+        assert!(replayed.waiting > 0 && !body(&cy, &intro).contains("[@"), "the words wait for the paper: {}", body(&cy, &intro));
         cy.replay(paper, &BTreeSet::new(), Path::new("."), &names).unwrap();
         faithful(&cy, &body(&cy, &intro), "cy");
+        assert_eq!(meaning(&cy, &body(&cy, &intro)), ["10.1000/inbox"]);
         // Through the folder: Ben receives it into his inbox; Ann's stays as it was.
         rounds(&mut [&mut ann, &mut ben], 1);
         faithful(&ben, &body(&ben, &intro), "ben");

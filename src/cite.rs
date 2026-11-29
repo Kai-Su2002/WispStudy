@@ -241,7 +241,7 @@ fn listed(lib: &Library, cx: &App) -> Listed {
             let what = match &one.found {
                 Found::Paper(_) => continue,
                 Found::Trashed(_) => t("这篇文献在回收站里"),
-                Found::Removed => t("这篇文献不在库里：已删除，或还没同步过来"),
+                Found::Removed => t("这篇文献已从库里删除"),
                 Found::Unknown if one.old => t("库里没有对得上的文献"),
                 Found::Unknown => t("库里没有这个引用键"),
                 Found::Ambiguous(_) => t("对得上不止一篇，选一篇："),

@@ -679,16 +679,13 @@ struct Pending {
 
 /// What of a paper is shared, as it now stands (`PAPER_FIELDS`); none when the paper is gone for good.
 pub(crate) fn paper_view(db: &Connection, id: &str) -> Result<Option<Value>> {
-    let row = db.query_row("SELECT title, abstract, authors_json, journal, year, publication_state, url, source, tags_json, notes, volume, issue, pages, first_seen_at FROM papers WHERE id = ?1", [id], |r| {
+    let row = db.query_row("SELECT title, abstract, authors_json, journal, year, publication_state, url, source, tags_json, notes, volume, issue, pages FROM papers WHERE id = ?1", [id], |r| {
         let text = |n: usize| -> rusqlite::Result<Value> { Ok(Value::String(r.get::<_, String>(n)?)) };
         Ok(json!({
             "title": text(0)?, "abstract": text(1)?, "authors": text(2)?, "journal": text(3)?,
             "year": r.get::<_, Option<i64>>(4)?.map(|year| Value::String(year.to_string())).unwrap_or(Value::Null),
             "publication_state": text(5)?, "url": text(6)?, "source": text(7)?, "tags": text(8)?, "notes": text(9)?,
             "volume": text(10)?, "issue": text(11)?, "pages": text(12)?,
-            // When it came into the library: not a field anyone changes, but what a copy that receives it orders its
-            // keys by (`cite::Index`), so the copies give it the same key more often.
-            "added_at": text(13)?,
         }))
     }).optional()?;
     let Some(mut view) = row else { return Ok(None) };

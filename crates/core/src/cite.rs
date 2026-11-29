@@ -295,8 +295,13 @@ fn parse_chat_group(inner: &str) -> Option<Vec<(String, Option<usize>)>> {
     (!citations.is_empty()).then_some(citations)
 }
 
+/// A kept key whose paper id follows this mark is held only so that it goes on naming the paper (`citekeys`): it
+/// names it, but the paper is shown by a key it was given, when it has one.
+pub const HELD: &str = "\u{1}";
+
 /// Every paper of a library with its key: the open papers and those in the
-/// trash, and the keys kept from earlier citations (key → paper id).
+/// trash, and the keys kept from earlier citations (key → paper id, `HELD` before
+/// it for a key only held).
 pub struct Index<'a> {
     papers: HashMap<&'a str, (&'a Paper, bool)>,
     key_of: HashMap<&'a str, String>,
@@ -313,8 +318,14 @@ impl<'a> Index<'a> {
         let mut key_of: HashMap<&str, String> = HashMap::new();
         for (key, id) in kept {
             if by_key.contains_key(&key.to_lowercase()) { continue }
-            by_key.insert(key.to_lowercase(), id.clone());
-            if let Some((paper, _)) = all.get(id.as_str()) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
+            let (id, held) = match id.strip_prefix(HELD) { Some(id) => (id, true), None => (id.as_str(), false) };
+            by_key.insert(key.to_lowercase(), id.to_string());
+            if !held && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
+        }
+        // A key only held shows a paper that was given none.
+        for (key, id) in kept {
+            let Some(id) = id.strip_prefix(HELD) else { continue };
+            if by_key.get(&key.to_lowercase()).is_some_and(|named| named == id) && let Some((paper, _)) = all.get(id) { key_of.entry(paper.id.as_str()).or_insert_with(|| key.clone()); }
         }
         // The rest in the order they came into the library: a later paper never takes a key from an earlier one.
         let mut rest: Vec<&Paper> = all.values().map(|(paper, _)| *paper).filter(|paper| !key_of.contains_key(paper.id.as_str())).collect();

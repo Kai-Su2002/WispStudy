@@ -380,7 +380,7 @@
   "文献库里没有这篇文献。": "This paper is not in the library.",
   "还没有引用文献。": "No papers cited yet.",
   "这篇文献在回收站里": "This paper is in trash",
-  "这篇文献不在库里：已删除，或还没同步过来": "This paper is not in the library: deleted, or not synced here yet",
+  "这篇文献已从库里删除": "This paper was deleted from the library",
   "库里没有对得上的文献": "No matching paper in the library",
   "库里没有这个引用键": "No match for this citation key",
   "对得上不止一篇，选一篇：": "Multiple matches. Select one:",

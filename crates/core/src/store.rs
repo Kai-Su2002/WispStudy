@@ -860,6 +860,9 @@ impl Store {
 
     /// `import_papers`, by the person (`asked`) or by a search, whose finding a paper of the inbox again does not let it in.
     fn take_papers_in(&mut self, papers: Vec<Paper>, asked: bool) -> Result<ImportResult> {
+        // A paper that keeps the time it came into another library (a package's, one moved here) can stand before
+        // papers here and move their keys: what was written is recorded first, with what its keys name (`citekeys`).
+        self.settle_changes()?;
         let tx = self.db.transaction()?;
         let mut result = ImportResult::default();
         for (i, mut paper) in papers.into_iter().enumerate() {
@@ -883,6 +886,9 @@ impl Store {
 
     /// Save an edited paper. The identifiers must not belong to another paper.
     pub fn save_paper(&mut self, paper: &mut Paper) -> Result<()> {
+        // A changed author, year or title can move the keys papers are cited by: what was written is recorded first,
+        // with what its keys name before (`citekeys`).
+        self.settle_changes()?;
         paper.normalize();
         paper.validate().map_err(|e| anyhow!(e))?;
         let tx = self.db.transaction()?;
@@ -964,6 +970,8 @@ impl Store {
     /// Remove a paper and its records for good. Its files move to `removed/`
     /// inside the library folder rather than being unlinked.
     pub fn delete_paper(&mut self, id: &str) -> Result<()> {
+        // A paper gone for good can move the keys others are cited by: what was written is recorded first.
+        self.settle_changes()?;
         let paths = self.paper_paths(id)?;
         delete_rows(&self.db, id)?;
         for path in &paths {
@@ -1000,6 +1008,8 @@ impl Store {
     /// is unlinked only after that, only inside the library folder and only
     /// when no remaining paper holds it, and one that cannot be is left.
     fn purge(&mut self, ids: &[String]) -> Result<usize> {
+        // As `delete_paper`: what was written is recorded with what its keys name while these are here.
+        self.settle_changes()?;
         let mut paths = vec![];
         for id in ids { paths.extend(self.paper_paths(id)?) }
         let tx = self.db.transaction()?;
@@ -1425,6 +1435,8 @@ impl Store {
             if touched { undone.kept.push((paper.id, paper.title)) } else { leaving.push(paper) }
         }
         if !leaving.is_empty() {
+            // As `delete_paper`: what was written is recorded with what its keys name while these are here.
+            self.settle_changes()?;
             // Kept before anything goes: a record that cannot be set aside is not removed either.
             let relative = format!("removed/undone-import-{id}.bib");
             let dir = self.root.join("removed");
