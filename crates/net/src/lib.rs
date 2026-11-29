@@ -79,8 +79,29 @@ fn patient_agent(overall: Option<Duration>, proxy: &str, answer: Duration) -> Re
         .into())
 }
 
+/// What `network_error` says of a server that was never reached, and of one that was and did not answer in
+/// time: what a person can do about it, where the library's own words (`timeout: connect`) name a phase of the
+/// request. No full stop: the sentence is quoted among other reasons (`sources::reasons`).
+pub const NOT_CONNECTED: &str = "没有连上服务器（连接超时），请检查网络和代理设置";
+pub const REFUSED: &str = "连接被拒绝，请检查服务地址和代理设置";
+pub const NO_SUCH_HOST: &str = "找不到服务器（域名解析失败），请检查网络和服务地址";
+pub const NO_ANSWER: &str = "服务器迟迟没有应答，没有再等";
+
+/// Whether a request ran out of time before its server was reached: waiting for an address or a connection,
+/// not for an answer.
+fn unreached(err: &ureq::Error) -> bool {
+    matches!(err, ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect))
+}
+
 fn network_error(err: ureq::Error) -> String {
-    format!("网络请求失败：{err}")
+    let said = match &err {
+        err if unreached(err) => NOT_CONNECTED.to_string(),
+        ureq::Error::Timeout(_) => NO_ANSWER.to_string(),
+        ureq::Error::HostNotFound => NO_SUCH_HOST.to_string(),
+        ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused => REFUSED.to_string(),
+        other => other.to_string(),
+    };
+    format!("网络请求失败：{said}")
 }
 
 /// How long a host is waited for to begin answering by a caller that has a time to keep.
@@ -396,7 +417,8 @@ pub fn test_model(profile: &ai::Profile) -> Result<(String, Duration), String> {
     for (name, value) in &request.headers {
         call = call.header(name, value);
     }
-    let mut response = call.send(request.body.to_string().as_str()).map_err(|err| if matches!(err, ureq::Error::Timeout(_)) { TEST_TIMED_OUT.to_string() } else { network_error(err) })?;
+    // A service never reached did not take a minute over its answer: that is said as what it is.
+    let mut response = call.send(request.body.to_string().as_str()).map_err(|err| if matches!(err, ureq::Error::Timeout(_)) && !unreached(&err) { TEST_TIMED_OUT.to_string() } else { network_error(err) })?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let body = response.body_mut().read_to_string().unwrap_or_default();
@@ -1107,7 +1129,23 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         assert!(server.join().unwrap().starts_with("GET /works?rows=0 "));
         // Nothing listens there: the reason is said.
         let gone = { let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); format!("http://{}", listener.local_addr().unwrap()) };
-        assert!(try_reach(&gone).unwrap_err().starts_with("网络请求失败："));
+        assert_eq!(try_reach(&gone).unwrap_err(), format!("网络请求失败：{REFUSED}"));
+    }
+
+    #[test]
+    fn a_request_that_failed_says_what_to_look_at() {
+        use ureq::{Error, Timeout};
+        // Never connected: the network or the proxy, not a phase of the request in the library's words.
+        assert_eq!(network_error(Error::Timeout(Timeout::Connect)), "网络请求失败：没有连上服务器（连接超时），请检查网络和代理设置");
+        assert_eq!(network_error(Error::Timeout(Timeout::Resolve)), format!("网络请求失败：{NOT_CONNECTED}"));
+        // Connected, and no answer in time.
+        assert_eq!((network_error(Error::Timeout(Timeout::RecvResponse)), network_error(Error::Timeout(Timeout::Global))), (format!("网络请求失败：{NO_ANSWER}"), format!("网络请求失败：{NO_ANSWER}")));
+        assert_eq!(network_error(Error::HostNotFound), format!("网络请求失败：{NO_SUCH_HOST}"));
+        assert_eq!(network_error(Error::Io(std::io::ErrorKind::ConnectionRefused.into())), format!("网络请求失败：{REFUSED}"));
+        // Anything else stays in the library's words.
+        assert_eq!(network_error(Error::TooManyRedirects), "网络请求失败：too many redirects");
+        // 连接测试 says "no answer within a minute" only of a service it reached.
+        assert!(unreached(&Error::Timeout(Timeout::Connect)) && !unreached(&Error::Timeout(Timeout::Global)) && !unreached(&Error::HostNotFound));
     }
 
     #[test]

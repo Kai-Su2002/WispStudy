@@ -130,7 +130,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("记录：{}；页面：", "Record: {0}; page: none"),
     ("《{}》", "“{0}”"),
     // Why a request failed (`wisp_net`) and why a full text was not fetched (`tools::find_pdf`, `openaccess`).
-    ("网络请求失败：{}", "The request failed: {0}"),
+    // What failed is one of `wisp_net`'s own sentences (`NOT_CONNECTED`, …), in the catalog, or the library's words.
+    ("网络请求失败：{}", "The request failed: {0:t}"),
     ("连接中断：{}", "The connection broke: {0}"),
     ("无法解析模型服务的返回内容：{}", "What the model service returned could not be read: {0}"),
     // What 设置 › AI › 模型's 连接测试 says of an address where no model answers (`wisp_net::test_model`).
@@ -481,6 +482,10 @@ mod tests {
         assert_eq!(english_reasons("地址或模型名称不存在（HTTP 404）：Model Not Exist"), "no such address or model name (HTTP 404): Model Not Exist");
         assert_eq!(english_reasons(&format!("{}收到的是：<html>Welcome</html>", wisp_net::NOT_A_MODEL)), "The service answered, but not as a model does: check the address and the interface. What came back: <html>Welcome</html>");
         assert_eq!(english_reasons(wisp_net::TEST_TIMED_OUT), "No answer within a minute; gave up waiting.");
+        assert_eq!(english_reasons(&format!("网络请求失败：{}", wisp_net::NOT_CONNECTED)), "The request failed: could not connect to the server (the connection timed out), check the network and the proxy settings");
+        assert_eq!(english_reasons(&format!("DeepSeek 网页搜索：网络请求失败：{}", wisp_net::NO_ANSWER)), "DeepSeek 网页搜索: The request failed: the server took too long to answer, gave up waiting");
+        assert_eq!(english_reasons("网络请求失败：too many redirects"), "The request failed: too many redirects");
+        for said in [wisp_net::NOT_CONNECTED, wisp_net::REFUSED, wisp_net::NO_SUCH_HOST, wisp_net::NO_ANSWER] { assert_ne!(english_reasons(&format!("网络请求失败：{said}")), format!("The request failed: {said}"), "{said}") }
         // A reason not known, and words that are no reason at all, stay as they are.
         assert_eq!((english_reasons("磁盘满了；www.ebi.ac.uk 返回 HTTP 503。"), english_reasons("我的研究：根；叶")), ("磁盘满了; www.ebi.ac.uk returned HTTP 503.".to_string(), "我的研究：根；叶".to_string()));
     }
