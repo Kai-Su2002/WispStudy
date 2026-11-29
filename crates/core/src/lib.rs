@@ -94,6 +94,7 @@ pub mod judge;
 pub mod libraries;
 pub mod lookup;
 pub mod manuscript;
+pub mod threeway;
 pub mod markdown;
 pub mod mcp;
 pub mod mention;

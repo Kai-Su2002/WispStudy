@@ -219,9 +219,11 @@ pub struct TextInput {
     /// which a drag then grows by the same unit.
     grain: Option<(Unit, Range<usize>)>,
     scroll_x: Pixels,
-    /// The text and selection before each change, to go back to; what was undone, to go forward to.
-    undo: Vec<(String, Range<usize>)>,
-    redo: Vec<(String, Range<usize>)>,
+    /// The text and selection before each change, to go back to; what was undone, to go forward to (`History`).
+    history: History,
+    /// The text as its owner last gave it (`set_text`) or kept it (`set_saved`): what the owner's store and this
+    /// field last agreed on, which a change made to the store elsewhere meanwhile is put together with (`absorb`).
+    saved: String,
     /// The last change was a character typed: the next one joins its step.
     typing: bool,
     /// Stretches of the text drawn on a tint (bytes, and the tint): the words a comment is about.
@@ -300,8 +302,8 @@ impl TextInput {
             selecting: false,
             grain: None,
             scroll_x: px(0.),
-            undo: vec![],
-            redo: vec![],
+            history: History::default(),
+            saved: String::new(),
             typing: false,
             marks: vec![],
             mark_tops: vec![],
@@ -342,6 +344,7 @@ impl TextInput {
     pub fn with_text(mut self, text: &str) -> Self {
         self.text = if self.multiline { text.replace("\r\n", "\n") } else { text.replace(['\n', '\r'], " ") };
         self.sel = self.text.len()..self.text.len();
+        self.saved = self.text.clone();
         self
     }
 
@@ -365,7 +368,38 @@ impl TextInput {
         self.folds.clear();
         self.revision += 1;
         // Another text altogether (a draft of another part): its changes are not this one's.
-        (self.undo, self.redo, self.typing) = (vec![], vec![], false);
+        (self.history, self.typing) = (History::default(), false);
+        self.saved = self.text.clone();
+        cx.notify();
+    }
+
+    /// The text as the owner last gave it or kept it (`saved`).
+    pub fn saved(&self) -> &str {
+        &self.saved
+    }
+
+    /// The owner kept this text in its store: it is what a change made there elsewhere is put together with.
+    pub fn set_saved(&mut self, text: &str) {
+        self.saved = text.to_string();
+    }
+
+    /// The owner's store holds `text` now, a change made elsewhere (another person's words, come in with a round)
+    /// put together with what was typed here (`wisp_core::threeway`). Only what differs is put in: the caret, the
+    /// selection and what is being composed stay with their words (a composition the change reaches into ends), the
+    /// view where it is. It is not a step of Undo, which goes on taking back this person's own steps from the text as
+    /// it then is (`History`), so going back never takes the other's words out.
+    pub fn absorb(&mut self, text: &str, cx: &mut Context<Self>) {
+        let text = if self.multiline { text.replace("\r\n", "\n") } else { text.replace(['\n', '\r'], " ") };
+        self.history.came(&self.text);
+        if text != self.text {
+            let edits = wisp_core::threeway::edits(&self.text, &text);
+            (self.sel, self.marked) = absorbed(&edits, self.sel.clone(), self.marked.take());
+            self.text = text.clone();
+            (self.hovered, self.grain) = (None, None);
+            self.revision += 1;
+        }
+        self.typing = false;
+        self.saved = text;
         cx.notify();
     }
 
@@ -635,11 +669,8 @@ impl TextInput {
     /// another are one step, until a space, a line break or a move.
     fn remember(&mut self, range: &Range<usize>, s: &str) {
         let typed = range.is_empty() && s.chars().count() == 1 && !s.contains(char::is_whitespace);
-        if !(typed && self.typing) {
-            self.undo.push((self.text.clone(), self.sel.clone()));
-            if self.undo.len() > UNDO_STEPS { self.undo.remove(0); }
-        }
-        self.redo.clear();
+        if !(typed && self.typing) { self.history.keep(self.text.clone(), self.sel.clone()) }
+        self.history.redo.clear();
         self.typing = typed;
     }
 
@@ -649,14 +680,14 @@ impl TextInput {
 
     /// Go back to before the last change, as Cmd/Ctrl+Z does.
     pub fn undo_last(&mut self, cx: &mut Context<Self>) {
-        let Some((text, sel)) = self.undo.pop() else { return };
-        self.redo.push((std::mem::replace(&mut self.text, text), self.sel.clone()));
+        let Some((text, sel)) = self.history.back(self.text.clone(), self.sel.clone()) else { return };
+        self.text = text;
         self.restore(sel, cx);
     }
 
     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((text, sel)) = self.redo.pop() else { return };
-        self.undo.push((std::mem::replace(&mut self.text, text), self.sel.clone()));
+        let Some((text, sel)) = self.history.forward(self.text.clone(), self.sel.clone()) else { return };
+        self.text = text;
         self.restore(sel, cx);
     }
 
@@ -1396,6 +1427,73 @@ fn widened(cites: impl Iterator<Item = Range<usize>>, mut sel: Range<usize>) -> 
     sel
 }
 
+/// The selection and the composition after a change from elsewhere (`edits` of the text): each stays with its words;
+/// a composition the change reaches into ends, so it never covers the other's words.
+fn absorbed(edits: &[(Range<usize>, Range<usize>)], sel: Range<usize>, marked: Option<Range<usize>>) -> (Range<usize>, Option<Range<usize>>) {
+    let at = |o: usize| wisp_core::threeway::moved(o, edits);
+    (at(sel.start)..at(sel.end), marked.filter(|marked| !wisp_core::threeway::meets(marked, edits)).map(|marked| at(marked.start)..at(marked.end)))
+}
+
+/// A text Undo or Redo goes to: the text and selection before a step, and the text the step left when a change from
+/// elsewhere came after it (else that is the text kept above it, or the field's own).
+struct Kept {
+    text: String,
+    sel: Range<usize>,
+    after: Option<String>,
+}
+
+/// What Undo and Redo go back and forward to: the text and selection before each step, and after each one undone.
+/// Going back takes back one step from the text as it is now: when a change came from elsewhere since the step
+/// (`TextInput::absorb`), the step's own change is taken out of what the field holds now (`threeway::merge3`, the
+/// library's words kept where they meet), so going back never takes the other's words out, and only that one step,
+/// a local change, is put together, once, when it is taken.
+#[derive(Default)]
+struct History {
+    undo: Vec<Kept>,
+    redo: Vec<Kept>,
+}
+
+impl History {
+    /// The text before a step, to go back to.
+    fn keep(&mut self, text: String, sel: Range<usize>) {
+        self.undo.push(Kept { text, sel, after: None });
+        if self.undo.len() > UNDO_STEPS { self.undo.remove(0); }
+    }
+
+    /// A change from elsewhere is about to come into `now`: what the last step each way left is kept as it was.
+    fn came(&mut self, now: &str) {
+        for stack in [&mut self.undo, &mut self.redo] {
+            if let Some(top) = stack.last_mut() && top.after.is_none() { top.after = Some(now.to_string()) }
+        }
+    }
+
+    /// Undo: `now` with the last step taken back; `now` is kept for Redo.
+    fn back(&mut self, now: String, sel: Range<usize>) -> Option<(String, Range<usize>)> {
+        let kept = self.undo.pop()?;
+        let made = Self::taken_back(&mut self.undo, kept, &now);
+        self.redo.push(Kept { text: now, sel, after: None });
+        Some(made)
+    }
+
+    /// Redo: `now` with the last Undo taken back; `now` is kept for Undo.
+    fn forward(&mut self, now: String, sel: Range<usize>) -> Option<(String, Range<usize>)> {
+        let kept = self.redo.pop()?;
+        let made = Self::taken_back(&mut self.redo, kept, &now);
+        self.undo.push(Kept { text: now, sel, after: None });
+        Some(made)
+    }
+
+    /// The text before a step taken from `stack`, as `now` holds it. The step below learns what it left: this one's text.
+    fn taken_back(stack: &mut [Kept], kept: Kept, now: &str) -> (String, Range<usize>) {
+        if let Some(below) = stack.last_mut() && below.after.is_none() { below.after = Some(kept.text.clone()) }
+        let after = kept.after.as_deref().unwrap_or(now);
+        if after == now { return (kept.text, kept.sel) }
+        let text = wisp_core::threeway::merge3(after, &kept.text, now, wisp_core::threeway::Meet::Theirs).text;
+        let sel = absorbed(&wisp_core::threeway::edits(&kept.text, &text), kept.sel, None).0;
+        (text, sel)
+    }
+}
+
 /// Markdown drawn as it says, a paragraph at a time: headings larger,
 /// emphasis, code and links in their style, a bullet for `-`, quotes set in
 /// behind a bar. The syntax is hidden but on the lines the selection or the
@@ -1812,7 +1910,161 @@ impl Element for InputElement {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{DisplayMap, Seg, opens, stepped, widened};
+    use super::{DisplayMap, History, Seg, absorbed, opens, stepped, widened};
+
+    /// Ann's History after she typed `steps` (each the text after it), a change from elsewhere having come into the last.
+    fn history_of(steps: &[String]) -> History {
+        let mut history = History::default();
+        for text in &steps[..steps.len() - 1] { history.keep(text.clone(), 0..0) }
+        history.came(&steps[steps.len() - 1]);
+        history
+    }
+
+    #[test]
+    fn undo_after_another_change_came_in_takes_back_only_ones_own() {
+        // Ann typed twice in the first paragraph, each saved. Then a round put Ben's third paragraph into what she last saved.
+        let steps = ["Roots sense water.\n\nDrought.\n\nOpen.", "Roots sense water and.\n\nDrought.\n\nOpen.", "Roots sense water and salt.\n\nDrought.\n\nOpen."].map(String::from);
+        let theirs = "Roots sense water and salt.\n\nDrought.\n\nSettled, says Ben.";
+        let mut history = history_of(&steps);
+        // Going back takes out her words, never his.
+        let (back, _) = history.back(theirs.into(), 0..0).unwrap();
+        assert_eq!(back, "Roots sense water and.\n\nDrought.\n\nSettled, says Ben.");
+        let (back, _) = history.back(back, 0..0).unwrap();
+        assert_eq!(back, "Roots sense water.\n\nDrought.\n\nSettled, says Ben.");
+        assert!(history.back(back.clone(), 0..0).is_none());
+        // Forward again to the text the round left; nothing waits to be put in any more.
+        let (forward, _) = history.forward(back, 0..0).unwrap();
+        let (forward, _) = history.forward(forward, 0..0).unwrap();
+        assert_eq!(forward, theirs);
+        // Ann had broken a paragraph in two; Ben changed the second half. Going back joins them again, his word in it once.
+        let steps = ["Roots sense water. Drought changes branching.", "Roots sense water.\n\nDrought changes branching."].map(String::from);
+        let mut history = history_of(&steps);
+        assert_eq!(history.back("Roots sense water.\n\nDrought alters branching.".into(), 0..0).unwrap().0, "Roots sense water. Drought alters branching.");
+    }
+
+    #[test]
+    fn a_change_from_elsewhere_leaves_the_caret_and_the_composition_with_their_words() {
+        let (old, new) = ("Roots sense water.\n\nDrought changes branching.", "Roots, says Ben, sense water.\n\nDrought changes branching.");
+        let edits = wisp_core::threeway::edits(old, new);
+        let at = |words: &str| new.find(words).unwrap();
+        // The caret in the second paragraph goes with its words; a selection of "water" too.
+        let caret = old.find("changes").unwrap();
+        assert_eq!(absorbed(&edits, caret..caret, None).0, at("changes")..at("changes"));
+        let water = old.find("water").unwrap();
+        assert_eq!(absorbed(&edits, water..water + 5, None).0, at("water")..at("water") + 5);
+        // A composition beside the change stays, moved; one the change reaches into ends.
+        assert_eq!(absorbed(&edits, caret..caret, Some(caret..caret + 3)).1, Some(at("changes")..at("changes") + 3));
+        assert_eq!(absorbed(&edits, 0..0, Some(0..8)).1, None);
+    }
+
+    /// A few-line generator of numbers, the same for the same seed.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as usize) % n.max(1)
+        }
+    }
+
+    fn words_of(text: &str) -> Vec<std::ops::Range<usize>> {
+        let (mut out, mut start) = (vec![], None);
+        for (at, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
+            match (c.is_alphanumeric(), start) {
+                (true, None) => start = Some(at),
+                (false, Some(from)) => { out.push(from..at); start = None }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// One change of Ann's: a word put in, taken out or replaced, a paragraph broken in two or joined to the next,
+    /// a paragraph moved, or two words replaced at once. Every word put in is new.
+    fn edit(text: &str, dice: &mut Dice, fresh: &mut impl FnMut() -> String) -> String {
+        let words = words_of(text);
+        if words.is_empty() { return format!("{text}{}", fresh()) }
+        let word = words[dice.below(words.len())].clone();
+        match dice.below(7) {
+            0 => format!("{}{} {}", &text[..word.start], fresh(), &text[word.start..]),
+            1 if words.len() > 3 => {
+                let end = if text[word.end..].starts_with(' ') { word.end + 1 } else { word.end };
+                format!("{}{}", &text[..word.start], &text[end..])
+            }
+            2 | 1 => format!("{}{}{}", &text[..word.start], fresh(), &text[word.end..]),
+            3 if text[..word.start].ends_with(' ') => format!("{}\n\n{}", &text[..word.start - 1], &text[word.start..]),
+            4 => {
+                let breaks: Vec<usize> = text.match_indices("\n\n").map(|(at, _)| at).collect();
+                if breaks.is_empty() { return text.to_string() }
+                let at = breaks[dice.below(breaks.len())];
+                format!("{} {}", &text[..at], &text[at + 2..])
+            }
+            5 => {
+                let mut paragraphs: Vec<&str> = text.split("\n\n").collect();
+                if paragraphs.len() < 3 { return text.to_string() }
+                let moved = paragraphs.remove(dice.below(paragraphs.len()));
+                paragraphs.insert(dice.below(paragraphs.len() + 1), moved);
+                paragraphs.join("\n\n")
+            }
+            6 => {
+                let once = format!("{}{}{}", &text[..word.start], fresh(), &text[word.end..]);
+                let again = words_of(&once);
+                let other = again[dice.below(again.len())].clone();
+                format!("{}{}{}", &once[..other.start], fresh(), &once[other.end..])
+            }
+            _ => text.to_string(),
+        }
+    }
+
+    #[test]
+    fn going_back_after_a_change_came_in_never_takes_the_others_words_out_or_doubles_any() {
+        let (mut runs, mut met) = (0, 0);
+        for seed in 0..3000u64 {
+            let mut dice = Dice(seed * 7919 + 1);
+            let start = (0..6).map(|p| (0..5).map(|w| format!("w{}", p * 5 + w)).collect::<Vec<_>>().join(" ") + ".").collect::<Vec<_>>().join("\n\n");
+            let (mut made, mut bens) = (0, 0);
+            let mut steps = vec![start];
+            for _ in 0..1 + dice.below(20) {
+                let next = edit(steps.last().unwrap(), &mut dice, &mut || { made += 1; format!("a{made}") });
+                if next != *steps.last().unwrap() { steps.push(next) }
+            }
+            if steps.len() < 2 { continue }
+            // Ben's change to what Ann last saved: two words of his in place of hers, and a paragraph of his.
+            let last = steps.last().unwrap().clone();
+            let mut theirs = last.clone();
+            for _ in 0..2 {
+                let words: Vec<_> = words_of(&theirs).into_iter().filter(|w| !theirs[w.clone()].starts_with('b')).collect();
+                let word = words[dice.below(words.len())].clone();
+                bens += 1;
+                theirs = format!("{}b{bens}{}", &theirs[..word.start], &theirs[word.end..]);
+            }
+            let breaks: Vec<usize> = std::iter::once(theirs.len()).chain(theirs.match_indices("\n\n").map(|(at, _)| at)).collect();
+            let at = breaks[dice.below(breaks.len())];
+            bens += 1;
+            theirs = format!("{}\n\nb{bens} b{}.{}", &theirs[..at], bens + 1, &theirs[at..]);
+            bens += 1;
+            let his: Vec<String> = words_of(&theirs).into_iter().map(|w| theirs[w].to_string()).filter(|w| w.starts_with('b')).collect();
+            assert_eq!(his.len(), bens);
+            let mut history = history_of(&steps);
+            let mut now = theirs.clone();
+            for k in (0..steps.len() - 1).rev() {
+                let (back, _) = history.back(now.clone(), 0..0).unwrap();
+                let said: Vec<&str> = words_of(&back).into_iter().map(|w| &back[w]).collect();
+                let why = format!("seed {seed}, step {k}: {back:?} (hers then {:?}, last {last:?}, his {theirs:?})", steps[k]);
+                // His words, each once; no word twice.
+                for word in &his { assert_eq!(said.iter().filter(|w| *w == word).count(), 1, "{word}: {why}") }
+                let mut seen = std::collections::HashSet::new();
+                for word in &said { assert!(seen.insert(*word), "{word} twice: {why}") }
+                now = back;
+            }
+            // All her steps taken back, none of her words is left, but where his change met hers on the same words.
+            runs += 1;
+            if words_of(&now).into_iter().any(|w| now[w].starts_with('a')) { met += 1 }
+            while let Some((forward, _)) = history.forward(now.clone(), 0..0) { now = forward }
+            assert_eq!(now, theirs, "seed {seed}");
+        }
+        assert!(met * 100 <= runs, "{met} of {runs} went back to texts with words of hers left");
+    }
 
     /// `a **b**` drawn as `a b`, then a line break and `- c` drawn as `• c`.
     fn map() -> DisplayMap {
