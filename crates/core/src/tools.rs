@@ -145,7 +145,7 @@ pub fn catalog() -> Vec<ToolDef> {
         ToolDef {
             name: "sync_searches",
             title: "更新检索式",
-            description: "运行到期的检索式并导入新文献。只处理开启了自动更新的文献库，其中已启用、且距上次运行超过设定间隔的检索式（上次失败的最多一小时后重试）。force 为 true 时不看间隔，运行所有已启用的检索式。不指定 library 时处理所有文献库。适合交给系统的计划任务定期执行。",
+            description: "运行到期的检索式并导入新文献，新文献先放在「筛选」里等用户判断。只处理开启了自动更新的文献库，其中已启用、且距上次运行超过设定间隔的检索式（上次失败的最多一小时后重试）。force 为 true 时不看间隔，运行所有已启用的检索式。不指定 library 时处理所有文献库。适合交给系统的计划任务定期执行。",
             input_schema: json!({"type": "object", "properties": {
                 "library": {"type": "string", "description": "只更新这一个文献库（ID 或名称）；省略时更新所有文献库。"},
                 "force": {"type": "boolean", "description": "不看更新间隔和是否开启自动更新，运行所有已启用的检索式。"},
@@ -153,7 +153,7 @@ pub fn catalog() -> Vec<ToolDef> {
             writes: true,
             confirm: false,
         },
-        scoped("library_status", "文献库概况", "一个文献库的概况：主题、文献数量、收录判断和阅读状态的分布、自定义词条、已有的标签，以及各状态值在界面上的显示名称。", json!({}), &[]),
+        scoped("library_status", "文献库概况", "一个文献库的概况：主题、文献数量（检索或共享新带来、还在「筛选」里等判断的另计为 inbox）、收录判断和阅读状态的分布、自定义词条、已有的标签，以及各状态值在界面上的显示名称。", json!({}), &[]),
         scoped(
             "list_pdf_annotations",
             "读取 PDF 标注",
@@ -213,7 +213,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_papers",
             "查询文献",
-            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「不相关」的文献，回收站中的文献不返回。",
+            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「不相关」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending 时才和列表里待判断的一起返回（inbox 为 true）。",
             json!({
                 "query": {"type": "string", "description": "在题目、作者、DOI、期刊、摘要、标签、词条和笔记中搜索；空格分开的每个词都必须出现。"},
                 "screening": {"type": "string", "enum": keys(&SCREENINGS), "description": "收录判断。"},
@@ -357,7 +357,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "run_search",
             "运行检索式",
-            "运行一个保存的检索式，把取回的记录导入文献库：已有的文献（按 DOI、PMID、题目识别，回收站里的也算）被跳过。新文献的收录判断都是「待判断」。返回批次号，可以用 undo_import 整批撤销。",
+            "运行一个保存的检索式，把取回的记录导入文献库：已有的文献（按 DOI、PMID、题目识别，回收站里的也算）被跳过。新文献的收录判断都是「待判断」，先放在「筛选」里等用户判断：判断之前不在文献列表里，list_papers 的 screening 为 pending 时能查到。返回批次号，可以用 undo_import 整批撤销。",
             json!({"id": {"type": "string", "description": "检索式的 ID。"}}),
             &["id"],
         ),
@@ -1313,7 +1313,11 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
     // What an assistant has proposed for each paper, beside what its owner decided.
     let suggestions = store.list_suggestions()?;
     let suggested: BTreeMap<&str, &str> = suggestions.iter().map(|s| (s.paper_id.as_str(), s.verdict.as_str())).collect();
-    let shown = filter_papers(&papers, &filters, crate::time::now_millis());
+    let now = crate::time::now_millis();
+    let shown = filter_papers(&papers, &filters, now);
+    // Not asked for, the inbox is not listed; the papers of it the question fits are counted, so a caller that
+    // found nothing on the list hears that they wait in 筛选, and how to see them.
+    let waiting = if filters.screening.is_empty() { filter_papers(&store.inbox()?, &filters, now).len() } else { 0 };
     let page: Vec<Value> = shown
         .iter()
         .skip(offset)
@@ -1326,7 +1330,12 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
             row
         })
         .collect();
-    Ok(json!({"library": info.name, "total": shown.len(), "offset": offset, "papers": page}))
+    let mut out = json!({"library": info.name, "total": shown.len(), "offset": offset, "papers": page});
+    if waiting > 0 {
+        out["inbox"] = json!(waiting);
+        out["inboxNote"] = json!(format!("另有 {waiting} 篇符合条件的文献是检索或共享新带来的，还在「筛选」里等用户判断：不在列表里，也不能引用；screening 设为 pending 再查一次可以看到它们（inbox 为 true）。"));
+    }
+    Ok(out)
 }
 
 fn list_figures(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Value> {
@@ -3334,6 +3343,9 @@ pub(crate) mod tests {
         assert_eq!((run["inbox"].as_u64(), run["inboxNote"].as_str().is_some_and(|note| note.contains("筛选"))), (Some(1), true));
         let listed = call(&root, "list_papers", &json!({"query": "atlas"})).unwrap();
         assert!(listed["papers"].as_array().unwrap().iter().all(|p| p["pmid"] != "2"));
+        // Asked of the list, it is not on it; the answer says one more waits in 筛选, and how to see it.
+        assert_eq!((listed["inbox"].as_u64(), listed["inboxNote"].as_str().is_some_and(|note| note.contains("pending"))), (Some(1), true));
+        assert!(call(&root, "list_papers", &json!({"query": "atlas", "screening": "included"})).unwrap()["inbox"].is_null());
         let added = call(&root, "list_papers", &json!({"query": "atlas", "screening": "pending"})).unwrap();
         assert_eq!((added["papers"][0]["screening"].as_str(), added["papers"][0]["pmid"].as_str(), added["papers"][0]["inbox"].as_bool()), (Some("pending"), Some("2"), Some(true)));
         let status = call(&root, "library_status", &json!({})).unwrap();
