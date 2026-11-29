@@ -62,6 +62,33 @@ pub enum InputEvent {
     LinkHovered,
     /// ⌘ (Ctrl elsewhere) and a click on a link: its place in that list, and the byte clicked.
     LinkClicked(usize, usize),
+    /// A click on words `set_ghosts` gave: their place in that list.
+    GhostClicked(usize),
+}
+
+/// Words drawn where nothing is written: in 修订模式, what the baseline had there, struck through. They are never
+/// in the text, so never selected, copied or typed into; a click on them puts the caret at the byte they stand at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ghost {
+    /// The byte of the text they stand at.
+    pub at: usize,
+    /// On one line: the owner makes them so.
+    pub text: String,
+    pub place: Place,
+    pub color: Hsla,
+    /// Drawn behind them (the one being looked at).
+    pub ground: Option<Hsla>,
+}
+
+/// Where words drawn where nothing is written stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Inside a line, before what is written at their byte.
+    Inline,
+    /// On a line of their own, before the line that starts at their byte.
+    Before,
+    /// On a line of their own after all the text.
+    End,
 }
 
 /// What the last paint laid out, for hit-testing and the IME.
@@ -117,6 +144,9 @@ struct DisplayMap {
     invites: Vec<(Range<usize>, usize)>,
     /// Stretches drawn as other words (`TextInput::set_folds`): where the words are drawn, and the stretch of the text.
     folds: Vec<(Range<usize>, Range<usize>)>,
+    /// Words drawn where nothing is written (`TextInput::set_ghosts`), in the order drawn: where they are drawn (a line
+    /// of their own with its line break), where their words begin, and their place in the owner's list.
+    ghosts: Vec<(Range<usize>, usize, usize)>,
 }
 
 struct Seg {
@@ -227,6 +257,10 @@ pub struct TextInput {
     /// Written on a PDF page (a text box): the caret in these words' colour and the placeholder a faint one of
     /// it, since the page is white under them whatever the window's theme.
     paper_ink: Option<Hsla>,
+    /// Words drawn where nothing is written, in a text drawn as Markdown (`Ghost`).
+    ghosts: Vec<Ghost>,
+    /// The press was on such words: the release says so to the owner.
+    pressed_ghost: Option<usize>,
 }
 
 /// The most changes a field can go back through.
@@ -283,6 +317,8 @@ impl TextInput {
             follow: None,
             followed: (0, 0, px(0.)),
             paper_ink: None,
+            ghosts: vec![],
+            pressed_ghost: None,
         }
     }
 
@@ -331,6 +367,12 @@ impl TextInput {
     /// Draw these stretches of the text on a tint. The owner gives them anew when the text or what they mark changes; nothing is redrawn for it.
     pub fn set_marks(&mut self, marks: Vec<(Range<usize>, Hsla)>) {
         self.marks = marks;
+    }
+
+    /// Words to draw where nothing is written (`Ghost`), in the order of the text. The owner gives them anew when the
+    /// text or what they say changes; one that stands at no byte of the text as it is now is not drawn.
+    pub fn set_ghosts(&mut self, ghosts: Vec<Ghost>) {
+        self.ghosts = ghosts;
     }
 
     /// Stretches that lead somewhere. The owner gives them anew when the text changes; a change lets go of the one under the pointer.
@@ -850,10 +892,30 @@ impl TextInput {
         l.map.folds.iter().find(|(shown, _)| shown.start < drawn && drawn < shown.end).map(|(_, src)| src.clone())
     }
 
+    /// The words drawn where nothing is written that a point is on: their place in the owner's list.
+    fn ghost_under(&self, p: Point<Pixels>) -> Option<usize> {
+        let l = self.layout.as_ref()?;
+        let drawn = self.index_in(l, point(p.x - l.bounds.left() + l.scroll_x, p.y - l.bounds.top()));
+        l.map.ghosts.iter().find(|(shown, _, _)| shown.start <= drawn && drawn <= shown.end).map(|(_, _, n)| *n)
+    }
+
+    /// How far below the top of the text the words `set_ghosts` gave as the n-th were last drawn; none before they were.
+    pub fn ghost_top(&self, n: usize) -> Option<Pixels> {
+        let layout = self.layout.as_ref()?;
+        let &(_, start, _) = layout.map.ghosts.iter().find(|(_, _, at)| *at == n)?;
+        Some(self.position_in(layout, start)?.y)
+    }
+
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.selection_toolbar_dismissed = false;
         window.focus(&self.focus);
         let i = self.index_for_mouse(ev.position);
+        // Words that are not written are not selected: two or three clicks on them put the caret where they stand.
+        self.pressed_ghost = if ev.modifiers.shift { None } else { self.ghost_under(ev.position) };
+        if self.pressed_ghost.is_some() && ev.click_count > 1 {
+            self.grain = None;
+            return self.move_to(i, cx);
+        }
         // ⌘ or Ctrl and a click on a link follows it; the caret stays where it was.
         if ev.modifiers.secondary() && !ev.modifiers.shift && ev.click_count == 1 && let Some(&(n, _)) = self.link_boxes.iter().find(|(_, b)| b.contains(&ev.position)) {
             self.leave_link(cx);
@@ -921,7 +983,11 @@ impl TextInput {
             self.reveal_held = None;
             // A click on marked words: the owner says what they are marked for.
             let at = self.cursor();
-            if self.sel.is_empty() && let Some(n) = self.marks.iter().position(|(range, _)| range.start <= at && at <= range.end && range.start < range.end) { cx.emit(InputEvent::MarkClicked(n)) }
+            if let Some(n) = self.pressed_ghost.take().filter(|_| self.sel.is_empty()) {
+                cx.emit(InputEvent::GhostClicked(n));
+            } else if self.sel.is_empty() && let Some(n) = self.marks.iter().position(|(range, _)| range.start <= at && at <= range.end && range.start < range.end) {
+                cx.emit(InputEvent::MarkClicked(n))
+            }
             cx.notify();
         }
     }
@@ -1190,7 +1256,7 @@ fn row_of(l: &Layout, o: usize) -> Option<&Row> {
 /// The text to draw with its runs: the placeholder when empty, the marked
 /// (composing) range underlined; Markdown drawn as it says (`shape_markdown`).
 fn shape(input: &TextInput, style: &TextStyle, window: &mut Window, wrap: Option<Pixels>) -> (Vec<Row>, DisplayMap) {
-    if input.markdown && !input.text.is_empty() && !input.masked { return shape_markdown(input, style, window, wrap) }
+    if input.markdown && (!input.text.is_empty() || !input.ghosts.is_empty()) && !input.masked { return shape_markdown(input, style, window, wrap) }
     if !input.text.is_empty() && !input.masked && !input.folds.is_empty() { return shape_folded(input, style, window, wrap) }
     let display = input.display_text();
     let (text, color) = if display.is_empty() { (crate::i18n::t(&input.placeholder).to_string(), input.paper_ink.map_or(Theme::text_placeholder(), |ink| ink.opacity(0.4))) } else { (display, style.color) };
@@ -1340,22 +1406,29 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
     let mut rows: Vec<Row> = vec![];
     let (mut start, mut top) = (0usize, px(0.));
     let lines = markdown::lines(text);
+    let empty = |n: usize| text[lines[n].range.clone()].trim().is_empty();
+    // A blank line's height, which parts a paragraph not written from those around it as a blank line would.
+    let blank = base_height * crate::theme::paragraph_factor();
     for (n, line) in lines.iter().enumerate() {
+        // The paragraphs not written that stood before this one: each on a line of its own, parted from it as the one before it is.
+        for (g, ghost) in input.ghosts.iter().enumerate().filter(|(_, ghost)| ghost.place == Place::Before && ghost.at == line.range.start) {
+            put_ghost_row(ghost, g, ghost.at, false, style.font(), font_size, base_height, wrap, window, &mut rows, &mut map, &mut start, &mut top);
+            if n > 0 && empty(n - 1) { top += blank }
+        }
         let revealed = focused && line.range.start <= reveal.end && reveal.start <= line.range.end;
         let mut shown = String::new();
         let mut runs: Vec<TextRun> = vec![];
         let base_color = if line.quote > 0 { Theme::text_secondary() } else { style.color };
+        // The words not written that stand inside this line, in order: before what is written at their byte.
+        let inline: Vec<(usize, usize)> = input.ghosts.iter().enumerate().filter(|(_, ghost)| ghost.place == Place::Inline && line.range.start <= ghost.at && ghost.at <= line.range.end && text.is_char_boundary(ghost.at)).map(|(n, ghost)| (ghost.at, n)).collect();
+        let mut next = 0;
         for piece in &line.pieces {
             let written = &text[piece.range.clone()];
             let hidden = piece.part == Part::Syntax && !revealed;
             // A citation as a reader will read it, unless the caret or all of what is selected is inside it.
             let folded = piece.cite.then(|| input.folds.iter().find(|(range, _)| *range == piece.range)).flatten().filter(|(range, _)| !(focused && opens(range, &reveal))).map(|(_, label)| label.as_str());
             let drawn: &str = if let Some(label) = folded { label } else if piece.part == Part::Bullet && !revealed { "•" } else if hidden { "" } else { written };
-            let from = start + shown.len();
-            map.segs.push(Seg { src: piece.range.clone(), shown: from..from + drawn.len(), same: drawn.len() == written.len() && !hidden && drawn == written });
-            if folded.is_some() { map.folds.push((from..from + drawn.len(), piece.range.clone())) }
-            if drawn.is_empty() { continue }
-            shown.push_str(drawn);
+            let same = drawn.len() == written.len() && !hidden && drawn == written;
             let marks = &piece.marks;
             let mut font = style.font();
             if marks.bold || line.heading > 0 { font.weight = FontWeight::SEMIBOLD }
@@ -1372,7 +1445,7 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
                 Part::Text => base_color,
             };
             let run = TextRun {
-                len: drawn.len(),
+                len: 0,
                 font,
                 color,
                 background_color: (marks.code && !line.code).then(Theme::groove).or_else(|| marks.background.as_deref().map(Theme::written_marker)),
@@ -1382,18 +1455,28 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
                 },
                 strikethrough: marks.strike.then(|| StrikethroughStyle { thickness: px(1.), color: None }),
             };
+            // Words not written stand inside words drawn as written; before anything else (a citation drawn as read, a mark).
+            let cuttable = same && folded.is_none() && piece.part == Part::Text;
+            while let Some(&(at, n)) = inline.get(next).filter(|(at, _)| *at <= piece.range.start || (!cuttable && *at < piece.range.end)) {
+                put_ghost(&input.ghosts[n], n, at.min(piece.range.start), &run, start, &mut shown, &mut runs, &mut map);
+                next += 1;
+            }
             // The letters being composed are underlined; they are always drawn as typed.
-            match input.marked.as_ref().filter(|m| piece.part != Part::Bullet && m.start < piece.range.end && piece.range.start < m.end && drawn == written) {
-                Some(m) => {
-                    let (a, b) = (m.start.max(piece.range.start) - piece.range.start, m.end.min(piece.range.end) - piece.range.start);
-                    let underline = Some(UnderlineStyle { color: Some(color), thickness: px(1.), wavy: false });
-                    for (len, underline) in [(a, run.underline), (b - a, underline), (drawn.len() - b, run.underline)] {
-                        if len > 0 { runs.push(TextRun { len, underline, ..run.clone() }) }
-                    }
-                }
-                None => runs.push(run),
+            let marked = input.marked.as_ref().filter(|_| piece.part != Part::Bullet);
+            let mut from = piece.range.start;
+            loop {
+                let cut = inline.get(next).map(|(at, _)| *at).filter(|at| cuttable && from < *at && *at < piece.range.end);
+                let to = cut.unwrap_or(piece.range.end);
+                put_stretch(from..to, if cuttable { &text[from..to] } else { drawn }, same, folded.is_some(), &run, marked, start, &mut shown, &mut runs, &mut map);
+                let Some(at) = cut else { break };
+                put_ghost(&input.ghosts[inline[next].1], inline[next].1, at, &run, start, &mut shown, &mut runs, &mut map);
+                next += 1;
+                from = at;
             }
         }
+        // Those at the end of the line.
+        let plain = TextRun { len: 0, font: style.font(), color: base_color, background_color: None, underline: None, strikethrough: None };
+        for &(_, n) in &inline[next..] { put_ghost(&input.ghosts[n], n, line.range.end, &plain, start, &mut shown, &mut runs, &mut map) }
         // A picture without a caption says where one is written, while its line is not being edited. A click on
         // those words lands between the brackets: they stand for the empty caption there.
         if line.picture.is_some() && shown.is_empty() && !revealed && let Some(last) = map.segs.pop() {
@@ -1418,7 +1501,6 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
             Decor::None
         };
         // Room between paragraphs, more over a heading; none inside a list, a quote or code.
-        let empty = |n: usize| text[lines[n].range.clone()].trim().is_empty();
         let gap = if n == 0 || empty(n) || empty(n - 1) {
             px(0.)
         } else if line.heading > 0 {
@@ -1451,7 +1533,71 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
         // The line break, drawn as written.
         if line.range.end < text.len() { map.segs.push(Seg { src: line.range.end..line.range.end + 1, shown: start - 1..start, same: true }) }
     }
+    // The paragraphs not written that stood after all the text, parted from it as by a blank line.
+    let mut parted = !lines.is_empty() && !empty(lines.len() - 1);
+    for (g, ghost) in input.ghosts.iter().enumerate().filter(|(_, ghost)| ghost.place == Place::End) {
+        if parted { top += blank }
+        put_ghost_row(ghost, g, text.len(), true, style.font(), font_size, base_height, wrap, window, &mut rows, &mut map, &mut start, &mut top);
+        parted = true;
+    }
     (rows, map)
+}
+
+/// The struck look of words drawn where nothing is written, in the font of the words around them.
+fn ghost_run(ghost: &Ghost, font: Font, len: usize) -> TextRun {
+    TextRun { len, font, color: ghost.color, background_color: ghost.ground, underline: None, strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: Some(ghost.color) }) }
+}
+
+/// A stretch of a line drawn: `drawn` for the bytes `src` of the text, in `run`'s look, the letters being composed
+/// (`marked`) underlined where it is drawn as written.
+#[allow(clippy::too_many_arguments)]
+fn put_stretch(src: Range<usize>, drawn: &str, same: bool, folded: bool, run: &TextRun, marked: Option<&Range<usize>>, start: usize, shown: &mut String, runs: &mut Vec<TextRun>, map: &mut DisplayMap) {
+    let from = start + shown.len();
+    map.segs.push(Seg { src: src.clone(), shown: from..from + drawn.len(), same });
+    if folded { map.folds.push((from..from + drawn.len(), src.clone())) }
+    if drawn.is_empty() { return }
+    shown.push_str(drawn);
+    let run = TextRun { len: drawn.len(), ..run.clone() };
+    match marked.filter(|m| same && m.start < src.end && src.start < m.end) {
+        Some(m) => {
+            let (a, b) = (m.start.max(src.start) - src.start, m.end.min(src.end) - src.start);
+            let underline = Some(UnderlineStyle { color: Some(run.color), thickness: px(1.), wavy: false });
+            for (len, underline) in [(a, run.underline), (b - a, underline), (drawn.len() - b, run.underline)] {
+                if len > 0 { runs.push(TextRun { len, underline, ..run.clone() }) }
+            }
+        }
+        None => runs.push(run),
+    }
+}
+
+/// Words not written put into a line at byte `at`, in the font of `run`.
+#[allow(clippy::too_many_arguments)]
+fn put_ghost(ghost: &Ghost, n: usize, at: usize, run: &TextRun, start: usize, shown: &mut String, runs: &mut Vec<TextRun>, map: &mut DisplayMap) {
+    let from = start + shown.len();
+    map.segs.push(Seg { src: at..at, shown: from..from + ghost.text.len(), same: false });
+    map.ghosts.push((from..from + ghost.text.len(), from, n));
+    if ghost.text.is_empty() { return }
+    shown.push_str(&ghost.text);
+    runs.push(ghost_run(ghost, run.font.clone(), ghost.text.len()));
+}
+
+/// A paragraph not written, on a line of its own: before the line that starts at byte `at`, or (`end`) after all the
+/// text. It stands at `at`, a click on it puts the caret there; its line break is drawn with it.
+#[allow(clippy::too_many_arguments)]
+fn put_ghost_row(ghost: &Ghost, n: usize, at: usize, end: bool, font: Font, size: Pixels, line_height: Pixels, wrap: Option<Pixels>, window: &mut Window, rows: &mut Vec<Row>, map: &mut DisplayMap, start: &mut usize, top: &mut Pixels) {
+    let runs = [ghost_run(ghost, font, ghost.text.len())];
+    let runs: &[TextRun] = if ghost.text.is_empty() { &[] } else { &runs };
+    let shaped = window.text_system().shape_text(ghost.text.clone().into(), size, runs, wrap.map(|w| w.max(px(40.))), None).unwrap_or_default();
+    let Some(line) = shaped.into_iter().next() else { return };
+    let (from, len) = (*start, ghost.text.len());
+    // After the text there is no line break of its own before the row: the one drawn there is the row's.
+    let drawn = if end { from.saturating_sub(1)..from + len } else { from..from + len + 1 };
+    map.segs.push(Seg { src: at..at, shown: drawn.clone(), same: false });
+    map.ghosts.push((drawn, from, n));
+    let row = Row { line, start: from, top: *top, x: px(0.), line_height, decor: Decor::None, picture: None };
+    *top += row.height();
+    rows.push(row);
+    *start += len + 1;
 }
 
 impl Element for InputElement {
@@ -1548,8 +1694,19 @@ impl Element for InputElement {
             }
             quads
         };
-        let selection = if input.sel.is_empty() { vec![] } else { quads(input.to_display(&probe.map, input.sel.start), input.to_display(&probe.map, input.sel.end), Theme::selection()) };
-        let mut marks: Vec<PaintQuad> = input.marks.iter().filter(|(range, _)| range.start < range.end && range.end <= input.text.len() && !input.masked).flat_map(|(range, color)| quads(input.to_display(&probe.map, range.start), input.to_display(&probe.map, range.end), *color)).collect();
+        // What is drawn where nothing is written is never selected nor marked: a stretch over it is drawn on either side of it.
+        let apart = |a: usize, b: usize| -> Vec<(usize, usize)> {
+            let (mut out, mut at) = (vec![], a);
+            for (ghost, _, _) in &probe.map.ghosts {
+                if ghost.end <= at || ghost.start >= b { continue }
+                if ghost.start > at { out.push((at, ghost.start)) }
+                at = at.max(ghost.end);
+            }
+            if at < b || out.is_empty() { out.push((at.min(b), b)) }
+            out
+        };
+        let selection = if input.sel.is_empty() { vec![] } else { apart(input.to_display(&probe.map, input.sel.start), input.to_display(&probe.map, input.sel.end)).into_iter().flat_map(|(a, b)| quads(a, b, Theme::selection())).collect() };
+        let mut marks: Vec<PaintQuad> = input.marks.iter().filter(|(range, _)| range.start < range.end && range.end <= input.text.len() && !input.masked).flat_map(|(range, color)| apart(input.to_display(&probe.map, range.start), input.to_display(&probe.map, range.end)).into_iter().flat_map(|(a, b)| quads(a, b, *color)).collect::<Vec<_>>()).collect();
         // The links where they are drawn and can be pointed at; the one under the pointer on a faint tint.
         let shown = bounds.intersect(&window.content_mask().bounds);
         let link_boxes: Vec<(usize, Bounds<Pixels>)> = input
@@ -1655,7 +1812,7 @@ mod tests {
     /// `a **b**` drawn as `a b`, then a line break and `- c` drawn as `• c`.
     fn map() -> DisplayMap {
         let seg = |src: std::ops::Range<usize>, shown: std::ops::Range<usize>, same: bool| Seg { src, shown, same };
-        DisplayMap { segs: vec![seg(0..2, 0..2, true), seg(2..4, 2..2, false), seg(4..5, 2..3, true), seg(5..7, 3..3, false), seg(7..8, 3..4, true), seg(8..9, 4..7, false), seg(9..11, 7..9, true)], invites: vec![], folds: vec![] }
+        DisplayMap { segs: vec![seg(0..2, 0..2, true), seg(2..4, 2..2, false), seg(4..5, 2..3, true), seg(5..7, 3..3, false), seg(7..8, 3..4, true), seg(8..9, 4..7, false), seg(9..11, 7..9, true)], invites: vec![], folds: vec![], ghosts: vec![] }
     }
 
     #[test]
@@ -1666,6 +1823,32 @@ mod tests {
         // A click beside the bold word lands outside its stars; one after the bullet, after the marker.
         assert_eq!([0, 2, 3, 4, 7, 9].map(|d| map.to_source(d)), [0, 2, 5, 8, 9, 11]);
         assert_eq!(DisplayMap::default().to_source(5), 5);
+    }
+
+    /// `The cat sat.\nEnd.` drawn with `big ` struck before `cat`, and a paragraph that went (`Gone.`) on a line of
+    /// its own before `End.`: `The big cat sat.` / `Gone.` / `End.`.
+    fn ghosted() -> DisplayMap {
+        let seg = |src: std::ops::Range<usize>, shown: std::ops::Range<usize>, same: bool| Seg { src, shown, same };
+        DisplayMap {
+            // `The ` 0..4, the struck `big ` 4..8 at byte 4, `cat sat.` 8..16, its line break, `Gone.` 17..22 and its own line break at byte 13, `End.` 23..27.
+            segs: vec![seg(0..4, 0..4, true), seg(4..4, 4..8, false), seg(4..12, 8..16, true), seg(12..13, 16..17, true), seg(13..13, 17..23, false), seg(13..17, 23..27, true)],
+            invites: vec![],
+            folds: vec![],
+            ghosts: vec![(4..8, 4, 0), (17..23, 17, 1)],
+        }
+    }
+
+    #[test]
+    fn words_not_written_are_drawn_where_they_stood_and_never_entered() {
+        let map = ghosted();
+        // The caret at the byte they stand at is drawn after them: what is typed there follows what went.
+        assert_eq!([0, 4, 5, 12, 13, 15, 17].map(|o| map.to_shown(o)), [0, 8, 9, 16, 23, 25, 27]);
+        // A click anywhere on them is that byte; beside them, the words beside them.
+        assert_eq!([4, 6, 8, 9].map(|d| map.to_source(d)), [4, 4, 4, 5]);
+        // On the line of a paragraph that went, the start of the one after it.
+        assert_eq!([17, 20, 23, 24].map(|d| map.to_source(d)), [13, 13, 13, 14]);
+        // At the end of the line before it, that line's end.
+        assert_eq!(map.to_source(16), 12);
     }
 
     /// `ab [@Key p.2] cd`: the citation is bytes 3..13.

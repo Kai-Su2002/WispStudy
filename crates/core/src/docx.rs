@@ -774,12 +774,86 @@ impl Para {
         format!("{}{}{body}</w:p>", self.open, self.ppr)
     }
 
+    /// The paragraph with its revisions of the text rejected: what was put in gone, what was taken out back as text,
+    /// the note on its mark taken off. None when it was put in, mark and words, and nothing of it stays. A change of
+    /// formatting (`w:rPrChange`, `w:pPrChange`) is no change of the text: it stays as it is, for Word to decide.
+    fn before(&self) -> Option<Para> {
+        let (ppr, put_in) = mark_settled(&self.ppr);
+        let para = Para { open: self.open.clone(), ppr, items: unrevised(&self.items, false) };
+        if put_in && para.text().trim().is_empty() && !para.must_stay() { return None }
+        Some(para)
+    }
+
+    /// The paragraph with its revisions of the text accepted.
+    fn accepted(&self) -> Para {
+        Para { open: self.open.clone(), ppr: mark_settled(&self.ppr).0, items: unrevised(&self.items, true) }
+    }
+
+    /// What the paragraph said before its revisions.
+    fn before_text(&self) -> String {
+        self.before().map(|para| para.text()).unwrap_or_default()
+    }
+
     /// The paragraph taken out, as a tracked change: its text struck, and its mark with it.
     fn struck(&self, track: &mut Track) -> String {
         let whole = [Op { at: 0, del: self.text().len(), ins: String::new() }];
         let para = Para { open: self.open.clone(), ppr: marked(&self.ppr, &format!("<w:del{}/>", track.attrs())), items: self.items.clone() };
         para.changed(&whole, Some(track))
     }
+}
+
+/// Whether a paragraph as written holds a revision of its text not accepted yet: words or its mark put in, taken
+/// out or moved.
+fn has_revisions(xml: &str) -> bool {
+    ["<w:ins ", "<w:ins>", "<w:ins/>", "<w:del ", "<w:del>", "<w:del/>", "<w:moveFrom ", "<w:moveFrom>", "<w:moveTo ", "<w:moveTo>"].iter().any(|open| xml.contains(open))
+}
+
+/// Words taken out as a revision: `w:del`, or the place words were moved from.
+fn is_deletion(xml: &str) -> bool {
+    ["<w:del ", "<w:del>", "<w:moveFrom ", "<w:moveFrom>"].iter().any(|open| xml.starts_with(open))
+}
+
+/// Items with their revisions of the text accepted (`accept`) or rejected: what was put in is plain text or gone,
+/// what was taken out is gone or text again (its `w:delText` a `w:t`).
+fn unrevised(items: &[Item], accept: bool) -> Vec<Item> {
+    let mut out = vec![];
+    for item in items {
+        match item {
+            Item::Wrap { items, ins: true, .. } => {
+                if accept { out.extend(unrevised(items, accept)) }
+            }
+            Item::Wrap { open, close, items, ins: false } => out.push(Item::Wrap { open: open.clone(), close: close.clone(), items: unrevised(items, accept), ins: false }),
+            Item::Raw(xml) if is_deletion(xml) => {
+                if accept { continue }
+                let inner = inside(xml).replace("<w:delText", "<w:t").replace("</w:delText>", "</w:t>").replace("<w:delInstrText", "<w:instrText").replace("</w:delInstrText>", "</w:instrText>");
+                let parsed: Vec<Item> = children(&inner).into_iter().map(|(name, piece)| parse_item(name, piece)).collect();
+                out.extend(unrevised(&parsed, accept));
+            }
+            item => out.push(item.clone()),
+        }
+    }
+    out
+}
+
+/// A paragraph's properties without the note that its mark was put in or taken out (`w:ins` / `w:del` in the mark's
+/// `w:rPr`), and whether it was put in.
+fn mark_settled(ppr: &str) -> (String, bool) {
+    if !has_content(ppr) { return (ppr.to_string(), false) }
+    let (mut out, mut put_in) = (open_tag(ppr).to_string(), false);
+    for (name, piece) in children(inside(ppr)) {
+        if name == "w:rPr" && has_content(piece) {
+            let inner = inside(piece);
+            put_in |= children(inner).iter().any(|(name, _)| *name == "w:ins" || *name == "w:moveTo");
+            let rest = ["w:ins", "w:del", "w:moveTo", "w:moveFrom"].iter().fold(inner.to_string(), |rest, name| without(&rest, name));
+            if !rest.trim().is_empty() { out.push_str(&format!("{}{rest}</w:rPr>", open_tag(piece))) }
+            continue;
+        }
+        out.push_str(piece);
+    }
+    // Nothing left in it: no properties at all.
+    if out == open_tag(ppr) { return (String::new(), put_in) }
+    out.push_str("</w:pPr>");
+    (out, put_in)
 }
 
 /// A paragraph's properties with its mark (the break after it) noted as put in or taken out.
@@ -1055,7 +1129,7 @@ pub(crate) fn likeness(a: &str, b: &str) -> f32 {
 }
 
 /// The pairs that go together, in order, when each pair is worth `worth(i, j)` (nothing: not a pair) and the worth is to be the most.
-fn best_pairs(rows: usize, columns: usize, worth: impl Fn(usize, usize) -> Option<f32>) -> Vec<(usize, usize)> {
+pub(crate) fn best_pairs(rows: usize, columns: usize, worth: impl Fn(usize, usize) -> Option<f32>) -> Vec<(usize, usize)> {
     let width = columns + 1;
     let mut table = vec![0f32; (rows + 1) * width];
     for i in (0..rows).rev() {
@@ -1141,7 +1215,12 @@ impl Document {
 
     /// The paragraphs a manuscript is made of, by their place among the blocks: those that say something and are not a table of contents.
     fn readable(&self, styles: &Styles) -> Vec<usize> {
-        self.blocks.iter().enumerate().filter(|(_, block)| matches!(block, Block::Para(_, para) if !para.text().trim().is_empty() && !styles.named(&para.style(), "toc"))).map(|(n, _)| n).collect()
+        self.readable_as(styles, Reading::Accepted)
+    }
+
+    /// `readable`, the file read as it says now or as it said before its revisions.
+    fn readable_as(&self, styles: &Styles, reading: Reading) -> Vec<usize> {
+        self.blocks.iter().enumerate().filter(|(_, block)| matches!(block, Block::Para(_, para) if !reading.text(para).trim().is_empty() && !styles.named(&para.style(), "toc"))).map(|(n, _)| n).collect()
     }
 
     fn para(&self, block: usize) -> &Para {
@@ -1197,6 +1276,39 @@ impl Styles {
     fn named(&self, id: &str, start: &str) -> bool {
         self.chain(id).any(|(name, _, _)| name == start || name.strip_prefix(start).is_some_and(|rest| rest.starts_with(' ')))
     }
+}
+
+/// How a file's paragraphs are read: as they say with their revisions accepted (what Word shows as the text), or as
+/// they said before them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    Accepted,
+    Before,
+}
+
+impl Reading {
+    fn text(self, para: &Para) -> String {
+        match self {
+            Reading::Accepted => para.text(),
+            Reading::Before => para.before_text(),
+        }
+    }
+}
+
+/// The file with every revision of its text rejected: what it said before them. A paragraph without one is written
+/// as it was; a file without any comes back as it was.
+pub fn rejected(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut zip = Zip::read(bytes)?;
+    let main = zip.main()?;
+    let xml = zip.text(&main)?;
+    let doc = Document::parse(&xml)?;
+    if !doc.blocks.iter().any(|block| matches!(block, Block::Para(xml, _) if has_revisions(xml))) { return Ok(bytes.to_vec()) }
+    let body: String = doc.blocks.iter().map(|block| match block {
+        Block::Para(xml, para) if has_revisions(xml) => para.before().map_or(String::new(), |para| para.xml()),
+        Block::Para(xml, _) | Block::Other(xml) => xml.clone(),
+    }).collect();
+    zip.set(&main, format!("{}{body}{}", doc.head, doc.tail).as_bytes());
+    Ok(zip.write())
 }
 
 // ---- reading
@@ -2000,13 +2112,92 @@ fn dressed(xml: String, wanted: &Wanted, anchors: &Anchors) -> String {
 /// paragraph, with the comments of `wanted`. See the top of this file for
 /// what is kept and how.
 pub fn rewrite(source: &[u8], wanted: &[Wanted], options: &Options) -> Result<Rewritten> {
+    rewrite_as(source, wanted, options, Reading::Accepted)
+}
+
+/// The Word file `source` saying what a manuscript said when 修订模式 began (`before`), then what it says now
+/// (`after`) with the changes between the two as revisions (`Options::track`): what 修订模式 writes of a manuscript
+/// from a Word file. The revisions the file came with stay, with their authors, on each paragraph whose words the
+/// baseline has as the file had them before those revisions while something of them still stands; a paragraph
+/// whose revisions were decided in the window (all rejected, or the baseline moved past them) is first set as it read
+/// before them, and one the file put in that the baseline took is set as it reads with them. Then the baseline goes
+/// in plainly and the text as revisions, so a paragraph nobody touched comes back as the file has it. Only the words
+/// of `before` are used: its tables, pictures, comments and citations' fields are those of `after`.
+pub fn revised(source: &[u8], before: &[Wanted], after: &[Wanted], options: &Options) -> Result<Rewritten> {
+    let plain: Vec<Wanted> = before.iter().filter(|wanted| wanted.table.is_none()).map(|wanted| Wanted { text: wanted.text.clone(), role: wanted.role, depth: wanted.depth, ..Default::default() }).collect();
+    let settled = settle(source, &plain, after)?;
+    let based = rewrite_as(&settled, &plain, &Options::default(), Reading::Before)?;
+    rewrite(&based.bytes, after, options)
+}
+
+/// `source` with the revisions of each paragraph settled as `revised` says, before the baseline is written into it.
+fn settle(source: &[u8], before: &[Wanted], after: &[Wanted]) -> Result<Vec<u8>> {
     let mut zip = Zip::read(source)?;
     let main = zip.main()?;
     let xml = zip.text(&main)?;
     let styles = styles_of(&zip, &main)?;
     let doc = Document::parse(&xml)?;
-    let readable = doc.readable(&styles);
-    let old: Vec<String> = readable.iter().map(|&block| doc.para(block).text().trim().to_string()).collect();
+    // The file's paragraphs that say something either way: the words they had before their revisions, or (one the
+    // revisions put in) those they have now; whether they hold revisions, and whether they were put in.
+    struct Row { block: usize, words: String, before: String, revised: bool, put_in: bool }
+    let rows: Vec<Row> = doc.blocks.iter().enumerate().filter_map(|(n, block)| {
+        let Block::Para(xml, para) = block else { return None };
+        if styles.named(&para.style(), "toc") { return None }
+        let (was, is) = (para.before_text().trim().to_string(), para.text().trim().to_string());
+        if was.is_empty() && is.is_empty() { return None }
+        Some(Row { block: n, words: if was.is_empty() { is } else { was.clone() }, before: was.clone(), revised: has_revisions(xml), put_in: was.is_empty() })
+    }).collect();
+    if !rows.iter().any(|row| row.revised) { return Ok(source.to_vec()) }
+    let want: Vec<&str> = before.iter().map(|wanted| wanted.text.trim()).collect();
+    let now: Vec<&str> = after.iter().filter(|wanted| wanted.table.is_none()).map(|wanted| wanted.text.trim()).collect();
+    // What each paragraph of the baseline is now.
+    let mut then: Vec<Option<&str>> = vec![None; want.len()];
+    for step in align(&want, &now) {
+        if let Step::Same(w, n) | Step::Changed(w, n) = step { then[w] = Some(now[n]) }
+    }
+    let mut matched: Vec<Option<(usize, bool)>> = vec![None; rows.len()];
+    for step in align(&rows.iter().map(|row| row.words.as_str()).collect::<Vec<_>>(), &want) {
+        match step {
+            Step::Same(o, w) => matched[o] = Some((w, true)),
+            Step::Changed(o, w) => matched[o] = Some((w, false)),
+            _ => {}
+        }
+    }
+    let mut out: Vec<Option<String>> = doc.blocks.iter().map(|block| match block {
+        Block::Para(xml, _) | Block::Other(xml) => Some(xml.clone()),
+    }).collect();
+    for (row, matched) in rows.iter().zip(&matched) {
+        if !row.revised { continue }
+        let para = doc.para(row.block);
+        let settled = match *matched {
+            // Put in by the file's revisions and taken into the baseline: it is the baseline's now, plainly.
+            Some(_) if row.put_in => Some(para.accepted().xml()),
+            // The baseline says what the file said before them, and something of them stands: they stay, with their authors.
+            Some((w, true)) if then[w].unwrap_or("") != row.before => continue,
+            // Decided: as it read before them, for the baseline to be written over.
+            Some(_) => para.before().map(|para| para.xml()),
+            // Put in and taken into the baseline elsewhere (paragraphs moved since): the baseline's, plainly.
+            None if row.put_in && want.contains(&row.words.as_str()) => Some(para.accepted().xml()),
+            // Put in, not in the baseline: still waiting while the text has it, else rejected.
+            None if row.put_in && now.contains(&row.words.as_str()) => continue,
+            None => para.before().map(|para| para.xml()),
+        };
+        out[row.block] = settled;
+    }
+    let body: String = out.into_iter().flatten().collect();
+    zip.set(&main, format!("{}{body}{}", doc.head, doc.tail).as_bytes());
+    Ok(zip.write())
+}
+
+/// `rewrite`, the file's paragraphs read as `reading` says.
+fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Reading) -> Result<Rewritten> {
+    let mut zip = Zip::read(source)?;
+    let main = zip.main()?;
+    let xml = zip.text(&main)?;
+    let styles = styles_of(&zip, &main)?;
+    let doc = Document::parse(&xml)?;
+    let readable = doc.readable_as(&styles, reading);
+    let old: Vec<String> = readable.iter().map(|&block| reading.text(doc.para(block)).trim().to_string()).collect();
     // A table is matched with nothing the file has: the paragraphs are, and each table follows the one before it.
     let flow: Vec<usize> = (0..wanted.len()).filter(|&w| wanted[w].table.is_none()).collect();
     let new: Vec<&str> = flow.iter().map(|&w| wanted[w].text.trim()).collect();
@@ -2348,6 +2539,75 @@ pub(crate) mod tests {
         assert_eq!((done.kept, done.changed, done.added, done.removed), (3, 1, 1, 1));
         // Read as if the changes were accepted, the file says what was wanted.
         assert_eq!(texts(&done.bytes), wanted.iter().map(|w| w.text.clone()).collect::<Vec<_>>());
+    }
+
+    /// Li's revisions not accepted yet: in the second paragraph `water` put in and `nothing` taken out, the third put
+    /// in whole, the fourth taken out whole; the first and the last untouched.
+    const LI: &str = "w:author=\"Li\" w:date=\"2026-01-01T00:00:00Z\"";
+
+    fn with_revisions() -> Vec<u8> {
+        file(&format!("<w:p><w:r><w:t>Nobody touched this one.</w:t></w:r></w:p>\
+<w:p><w:r><w:t xml:space=\"preserve\">Roots take up </w:t></w:r><w:ins w:id=\"9\" {LI}><w:r><w:t>water</w:t></w:r></w:ins><w:del w:id=\"10\" {LI}><w:r><w:delText>nothing</w:delText></w:r></w:del><w:r><w:t xml:space=\"preserve\"> from the soil.</w:t></w:r></w:p>\
+<w:p><w:pPr><w:rPr><w:ins w:id=\"11\" {LI}/></w:rPr></w:pPr><w:ins w:id=\"12\" {LI}><w:r><w:t>A paragraph Li added.</w:t></w:r></w:ins></w:p>\
+<w:p><w:pPr><w:rPr><w:del w:id=\"13\" {LI}/></w:rPr></w:pPr><w:del w:id=\"14\" {LI}><w:r><w:delText>A paragraph Li took out.</w:delText></w:r></w:del></w:p>\
+<w:p><w:r><w:t>Last one.</w:t></w:r></w:p>"), "")
+    }
+
+    const BEFORE: [&str; 4] = ["Nobody touched this one.", "Roots take up nothing from the soil.", "A paragraph Li took out.", "Last one."];
+    const AFTER: [&str; 4] = ["Nobody touched this one.", "Roots take up water from the soil.", "A paragraph Li added.", "Last one."];
+
+    #[test]
+    fn a_file_is_read_as_it_said_before_its_revisions() {
+        let source = with_revisions();
+        assert_eq!(texts(&source), AFTER);
+        assert_eq!(texts(&rejected(&source).unwrap()), BEFORE);
+        // A file without revisions is what it was.
+        let plain = file(BODY.split("<w:p><w:r><w:t>Root hairs").next().unwrap(), "");
+        assert_eq!(rejected(&plain).unwrap(), plain);
+    }
+
+    #[test]
+    fn revisions_nobody_decided_come_back_as_the_file_has_them() {
+        let source = with_revisions();
+        let (before, after): (Vec<Wanted>, Vec<Wanted>) = (BEFORE.iter().map(|text| body(text)).collect(), AFTER.iter().map(|text| body(text)).collect());
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into() };
+        let done = revised(&source, &before, &after, &options).unwrap();
+        assert_eq!(body_of(&done.bytes), body_of(&source));
+        assert_eq!((done.changed, done.added, done.removed), (0, 0, 0));
+    }
+
+    #[test]
+    fn revisions_decided_in_the_window_are_settled_and_the_rest_tracked() {
+        let source = with_revisions();
+        // Li's change rejected, the paragraph Li added accepted, the one Li took out kept: the baseline moved so, and
+        // since then the last paragraph was changed.
+        let before: Vec<Wanted> = ["Nobody touched this one.", "Roots take up nothing from the soil.", "A paragraph Li added.", "A paragraph Li took out.", "Last one."].iter().map(|text| body(text)).collect();
+        let after: Vec<Wanted> = ["Nobody touched this one.", "Roots take up nothing from the soil.", "A paragraph Li added.", "A paragraph Li took out.", "The last one."].iter().map(|text| body(text)).collect();
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into() };
+        let done = revised(&source, &before, &after, &options).unwrap();
+        let out = body_of(&done.bytes);
+        // Nothing of Li's is waiting any more; the change since is Xu's.
+        assert!(!out.contains("w:author=\"Li\""), "{out}");
+        assert!(out.contains("<w:ins w:id=") && out.contains("w:author=\"Xu\""), "{out}");
+        assert!(out.starts_with("<w:p><w:r><w:t>Nobody touched this one.</w:t></w:r></w:p>"), "{out}");
+        // Accepted, the file says the text; rejected, the baseline.
+        assert_eq!(texts(&done.bytes), after.iter().map(|w| w.text.clone()).collect::<Vec<_>>());
+        assert_eq!(texts(&rejected(&done.bytes).unwrap()), before.iter().map(|w| w.text.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_change_over_anothers_revisions_leaves_them_theirs() {
+        let source = with_revisions();
+        let before: Vec<Wanted> = BEFORE.iter().map(|text| body(text)).collect();
+        let mut after: Vec<Wanted> = AFTER.iter().map(|text| body(text)).collect();
+        after[1].text = "Roots take up water from the wet soil.".into();
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into() };
+        let done = revised(&source, &before, &after, &options).unwrap();
+        let out = body_of(&done.bytes);
+        assert!(out.contains(&format!("<w:ins w:id=\"9\" {LI}>")) && out.contains(&format!("<w:del w:id=\"10\" {LI}>")), "{out}");
+        assert!(out.contains("w:author=\"Xu\""), "{out}");
+        assert_eq!(texts(&done.bytes), after.iter().map(|w| w.text.clone()).collect::<Vec<_>>());
+        assert_eq!(texts(&rejected(&done.bytes).unwrap()), BEFORE);
     }
 
     #[test]

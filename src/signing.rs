@@ -51,15 +51,14 @@ impl Workspace {
         signing.signs = signs.into_iter().filter(|sign| sign.range.end <= stored.len()).map(|sign| (changes::key(&stored[sign.range.clone()]).to_string(), sign)).collect();
     }
 
-    /// The lines in the left margin of the editor, one for each run of blocks that are the same person's, in
-    /// their colour; a block being written that the records do not know yet is this person's.
-    pub(crate) fn render_sign_bars(&self, text: &str, cx: &App) -> Vec<AnyElement> {
+    /// The runs of blocks of `text` that are the same person's: (the words' range, member, agent, writer). None while
+    /// fewer than two people wrote in the manuscript; a block being written that the records do not know yet is
+    /// this person's.
+    fn sign_runs(&self, text: &str) -> Vec<(Range<usize>, String, String, String)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let signing = &lib.writing.signing;
         if signing.people < 2 || signing.section != lib.writing.section_id { return vec![] }
-        let editor = lib.writing.editor.read(cx);
         let mut used = vec![false; signing.signs.len()];
-        // (words' range, member, agent, writer)
         let mut runs: Vec<(Range<usize>, String, String, String)> = vec![];
         for range in changes::pieces(text) {
             let piece = &text[range.clone()];
@@ -81,6 +80,23 @@ impl Workspace {
                 _ => runs.push((start..end, member, agent, writer)),
             }
         }
+        runs
+    }
+
+    /// Who last wrote the block byte `at` of `text` is in, once two people write the manuscript: what 修订模式 says
+    /// of a change (`tracking.rs`), whose words are known by the block and not by the word.
+    pub(crate) fn signed_at(&self, text: &str, at: usize) -> Option<String> {
+        let (_, member, agent, _) = self.sign_runs(text).into_iter().find(|(range, member, _, _)| !member.is_empty() && range.start <= at && at <= range.end)?;
+        let name = self.member_name(&member);
+        Some(if agent.is_empty() { name } else { tf!("{name} 的助手", "{name}'s assistant") })
+    }
+
+    /// The lines in the left margin of the editor, one for each run of blocks that are the same person's, in
+    /// their colour; a block being written that the records do not know yet is this person's.
+    pub(crate) fn render_sign_bars(&self, text: &str, cx: &App) -> Vec<AnyElement> {
+        let Some(lib) = self.lib.as_ref() else { return vec![] };
+        let editor = lib.writing.editor.read(cx);
+        let runs = self.sign_runs(text);
         runs.into_iter()
             .enumerate()
             .filter(|(_, (_, member, _, _))| !member.is_empty())

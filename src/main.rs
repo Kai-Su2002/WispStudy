@@ -68,6 +68,7 @@ mod player;
 mod read_aloud;
 mod reader;
 mod revise;
+mod tracking;
 mod screen;
 mod screen_confirm;
 mod screen_record;
@@ -99,6 +100,7 @@ mod write_assist;
 mod write_paint;
 mod write_cite;
 mod write_facing;
+mod write_discuss;
 mod write_translate;
 mod write_source;
 

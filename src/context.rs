@@ -335,12 +335,15 @@ impl Workspace {
                 items.push(item(t("删除这次对话…"), Cmd::AskRemoveChat(*paper, id.clone())));
             }
             MenuKind::Text(text) => {
+                // Words of 讨论本句 selected: they can go before the next question (`write_discuss.rs`).
+                if self.discuss_picked() && self.picked.as_ref().is_some_and(|picked| picked.text.as_ref() == text.as_str()) { items.push(item(t("引用追问"), Cmd::Translate(crate::write_translate::Do::DiscussQuote))) }
                 if self.picked.as_ref().is_some_and(|picked| picked.text.as_ref() == text.as_str() && !picked.chosen().is_empty()) { items.push(MenuItem { label: t("复制").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-c").into()), cmd: Cmd::CopySelected }) }
                 items.push(item(t("复制全部"), Cmd::CopyText(text.clone())));
             }
             MenuKind::ReadPiece(section, piece, facing) => {
                 // What is selected there: the same actions by the same names as beside it.
                 if lib.writing.read.pick.as_ref().is_some_and(|pick| pick.section == *section && pick.piece == *piece && pick.facing == *facing && pick.selects()) {
+                    if lib.writing.translate.editing.is_some() && self.translate_shown().is_some() { items.push(item(t("引用追问"), Cmd::Translate(crate::write_translate::Do::DiscussQuote))) }
                     items.push(item(t("批注"), Cmd::Read(crate::write_read::Do::Comment)));
                     items.push(MenuItem { label: t("复制").into(), checked: false, note: Some(crate::shortcuts::pretty("secondary-c").into()), cmd: Cmd::Read(crate::write_read::Do::Copy) });
                     items.push(item(t("编辑这里"), Cmd::Read(crate::write_read::Do::Edit)));

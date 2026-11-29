@@ -796,6 +796,8 @@ pub enum Cmd {
     WriteCited(crate::write_cite::Do),
     /// The list of what the assistant changed in the section on show (`revise.rs`).
     Revise(crate::revise::Do),
+    /// 修订模式: turning it on and off, and the changes of the section on show (`tracking.rs`).
+    Track(crate::tracking::Do),
     /// 写作's other mode, where the assistant writes (`write_agent.rs`).
     Agent(crate::write_agent::Do),
     /// 写作's 资料库: the pictures a manuscript can show, brought in and put into it (`write_figures.rs`).
@@ -1411,6 +1413,7 @@ impl Workspace {
             Cmd::Glossary(what) => self.run_glossary(what, window, cx),
             Cmd::WriteCited(what) => self.cite_do(what, window, cx),
             Cmd::Revise(what) => self.run_revise(what, cx),
+            Cmd::Track(what) => self.run_track(what, cx),
             Cmd::Seek(what) => self.run_seek(what, window, cx),
             Cmd::LibraryFind(what) => self.run_find(what, window, cx),
             Cmd::Agent(what) => self.run_agent(what, window, cx),

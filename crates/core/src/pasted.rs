@@ -174,28 +174,33 @@ pub fn clip_for_display(text: &str) -> (&str, bool) {
     (&text[..cut], true)
 }
 
+/// The file name and the folder holding it in a path written on any system: `/` and `\` both separate,
+/// so a path a library kept on Windows reads the same on macOS and the other way round.
+fn name_and_folder(entry: &str) -> (&str, Option<&str>) {
+    let mut parts = entry.trim().rsplit(['/', '\\']);
+    (parts.next().unwrap_or_default(), parts.next())
+}
+
 /// Whether a path entry in `Said::User::files` refers to a pasted text file made by Wisp Study.
 pub fn is_pasted_file(entry: &str) -> bool {
-    let normalized = entry.replace('\\', "/");
-    if normalized.starts_with(&format!("{FOLDER}/")) && normalized.ends_with(".txt") { return true }
-    let path = Path::new(entry);
-    let ext_txt = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"));
-    let in_pasted = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) == Some(FOLDER);
-    ext_txt && in_pasted
+    let (name, folder) = name_and_folder(entry);
+    let txt = name.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("txt"));
+    txt && folder == Some(FOLDER)
 }
 
 /// Resolve a pasted or local file entry against `library_dir`.
-/// Relative entries resolve under `library_dir`; an absolute path pointing to a moved `pasted/` folder falls back to `library_dir/pasted/<name>`.
+/// Relative entries resolve under `library_dir`. A pasted file not found where the entry says, such as an
+/// absolute path into the `pasted/` folder of the library's old place (on this computer or another, whatever
+/// its system), falls back to `library_dir/pasted/<name>`.
 pub fn resolve(library_dir: &Path, entry: &str) -> PathBuf {
     let trimmed = entry.trim();
     let path = Path::new(trimmed);
-    if path.is_relative() { return library_dir.join(path) }
-    if path.exists() { return path.to_path_buf() }
-    if is_pasted_file(trimmed) && let Some(name) = path.file_name() {
-        let local = library_dir.join(FOLDER).join(name);
-        if local.exists() { return local }
-    }
-    path.to_path_buf()
+    // On Windows `/old/lib/pasted/x.txt` (a path from macOS or Linux) counts as relative, and joining it
+    // keeps only the drive of `library_dir`: it is no path under the library, so it is checked like any other.
+    let given = if path.is_relative() { library_dir.join(path) } else { path.to_path_buf() };
+    if given.exists() || !is_pasted_file(trimmed) { return given }
+    let local = library_dir.join(FOLDER).join(name_and_folder(trimmed).0);
+    if local.exists() { local } else { given }
 }
 
 /// A saved pasted text file inside a library folder.
@@ -594,9 +599,22 @@ mod tests {
         assert_eq!(stored.stats.lines, 3);
         assert_eq!(read_stored(&dir, &stored.relative).unwrap(), "第一行\n第二行\n第三行");
 
-        // Simulating a library copied elsewhere: an old absolute path under `.../pasted/<name>` falls back to the new library's `pasted/`.
-        let fake_old = PathBuf::from("/nonexistent-old-root/lib/pasted").join(stored.path.file_name().unwrap());
-        assert_eq!(resolve(&dir, &fake_old.display().to_string()), stored.path);
+        assert_eq!(resolve(&dir, &stored.path.display().to_string()), stored.path);
+
+        // A library copied elsewhere: a path into the `pasted/` of its old place, as macOS / Linux or Windows wrote
+        // it, falls back to the new library's `pasted/` on every system (on Windows the first has no drive and
+        // counts as relative; elsewhere the second has no `/` and counts as one relative name).
+        let name = stored.path.file_name().unwrap().to_str().unwrap();
+        for old in [format!("/nonexistent-old-root/lib/pasted/{name}"), format!(r"C:\nonexistent-old-root\lib\pasted\{name}"), format!(r"pasted\{name}")] {
+            assert!(is_pasted_file(&old), "{old}");
+            assert_eq!(resolve(&dir, &old), stored.path, "{old}");
+        }
+        // A pasted file that is nowhere stays where the entry says; other files are not looked for in `pasted/`.
+        assert!(!resolve(&dir, "/nonexistent-old-root/lib/pasted/paste-gone.txt").exists());
+        assert_eq!(resolve(&dir, "notes/a.txt"), dir.join("notes/a.txt"));
+        assert!(!is_pasted_file(&format!("/old/lib/other/{name}")));
+        assert!(!is_pasted_file("pasted/notes.md"));
+        assert!(!is_pasted_file("pasted/.txt"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

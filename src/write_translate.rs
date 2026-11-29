@@ -124,6 +124,22 @@ pub enum Do {
     Look(String),
     /// A version of 译成… whose paragraph has since been translated: put into it now (`Translating::placing`).
     Place,
+    /// 讨论本句 (`write_discuss.rs`): what stands in the question field under the block edited, sent as a turn about
+    /// the sentence the caret is in.
+    Discuss,
+    /// A sentence an answer wrote anew taken into the block's field: the turn, and which of its sentences.
+    DiscussTake(usize, usize),
+    DiscussStop,
+    /// The last turn, which got no answer, asked again.
+    DiscussRetry,
+    /// The turns before the last shown, or folded again.
+    DiscussUnfold,
+    DiscussClose,
+    /// The words selected in the talk put before the next question as a quotation; one of those taken away again.
+    DiscussQuote,
+    DiscussUnquote(usize),
+    /// The keyboard to the question field (`true`), or back to the block's field.
+    DiscussFocus(bool),
 }
 
 /// A version as the window holds it: what it keeps, found against the primary's units.
@@ -344,8 +360,15 @@ pub struct Translating {
     pub compare: Option<Compared>,
     /// A version of 译成… waiting for its paragraph to be translated before it is put into it.
     pub placing: Option<Placing>,
-    /// Counts the comparisons asked for: an answer to an earlier one is dropped.
-    generation: u64,
+    /// 讨论本句: the talk about the sentences of a block (`write_discuss.rs`), the field under the block edited to
+    /// say something of the sentence the caret is in, and what was quoted for the next question.
+    pub discuss: Option<crate::write_discuss::Discussing>,
+    pub ask: Entity<TextInput>,
+    pub ask_quotes: Vec<String>,
+    /// Frames for which the page still follows the end of that field: set with every piece of an answer that comes.
+    pub ask_follow: Rc<std::cell::Cell<u8>>,
+    /// Counts the comparisons and the turns of a talk asked for: an answer to an earlier one is dropped.
+    pub(crate) generation: u64,
     pub(crate) loaded: bool,
 }
 
@@ -358,6 +381,21 @@ impl Translating {
             InputEvent::Changed => this.translate_typed(input.read(cx).text().to_string(), cx),
             InputEvent::Submit => this.translate_advance(cx),
             InputEvent::Cancel => this.translate_letgo(cx),
+            _ => {}
+        }));
+        let ask = cx.new(|cx| {
+            let mut input = TextInput::new(t("讨论这一句：哪里不对，想要什么样…"), cx).multiline(1);
+            input.submit_on_enter = true;
+            input
+        });
+        subscriptions.push(cx.subscribe(&ask, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Submit => this.discuss_send(cx),
+            // Esc in the question goes back to the block's field, not out of the block.
+            InputEvent::Cancel => {
+                if let Some(lib) = this.lib.as_mut() { lib.writing.translate.focus_editor = true }
+                cx.notify();
+            }
+            InputEvent::Changed => cx.notify(),
             _ => {}
         }));
         Translating {
@@ -376,6 +414,10 @@ impl Translating {
             all_tops: Rc::default(),
             compare: None,
             placing: None,
+            discuss: None,
+            ask,
+            ask_quotes: vec![],
+            ask_follow: Rc::default(),
             generation: 0,
             loaded: false,
         }
@@ -629,11 +671,15 @@ impl Workspace {
                 translate.editing = None;
                 translate.compare = None;
             }
+            // A talk about a block whose words have since changed is about nothing that stands there.
+            let gone = translate.discuss.as_ref().is_some_and(|talk| talk.manuscript == id && talk.language == language && translate.kept.get(&(id.clone(), language.clone())).and_then(|v| v.units.get(talk.unit)).is_none_or(|unit| unit.sent != talk.sent));
+            if gone { translate.discuss = None }
             if std::mem::take(&mut translate.focus_editor) {
                 let editor = translate.editor.clone();
                 editor.read(cx).focus(window);
             }
         }
+        self.discuss_tend(cx);
         self.translate_follow(&id, &language, cx);
     }
 
@@ -783,7 +829,7 @@ impl Workspace {
     }
 
     /// The unit `at` of the version on show, while it still says what it said when the click was drawn.
-    fn translate_unit(&self, at: usize) -> Option<(String, String, Unit, Option<Kept>)> {
+    pub(crate) fn translate_unit(&self, at: usize) -> Option<(String, String, Unit, Option<Kept>)> {
         let (id, language) = self.translate_shown()?;
         self.translate_unit_in(&id, &language, at)
     }
@@ -1109,6 +1155,7 @@ impl Workspace {
             Do::Place => {
                 if let Some(placing) = self.lib.as_mut().and_then(|lib| lib.writing.translate.placing.take()) { self.translate_place(placing, false, cx) }
             }
+            what @ (Do::Discuss | Do::DiscussTake(..) | Do::DiscussStop | Do::DiscussRetry | Do::DiscussUnfold | Do::DiscussClose | Do::DiscussQuote | Do::DiscussUnquote(_) | Do::DiscussFocus(_)) => self.run_discuss(what, window, cx),
             Do::Export(lang, out) => self.translate_ask_export(lang, out, cx),
             Do::ExportNow(lang, out) => {
                 self.modal = None;
@@ -1802,7 +1849,7 @@ impl Workspace {
         let name = label(&LANGUAGES, &language);
         let (untranslated, changed) = version.left(|section| writing.facing_holds(section));
         Some(if untranslated + changed == 0 {
-            tf!("{name}译稿实时跟随主稿 · 悬停对照原句，点击任意句子直接修改或单句重译 · 改完点右上角「导出译稿」", "The {name} version follows the primary · Hover to align sentences, click any sentence to edit or retranslate · Click Export over it when ready")
+            tf!("{name}译稿实时跟随主稿 · 悬停对照原句，点击任意句子直接修改、单句重译，或和助手讨论这一句 · 改完点右上角「导出译稿」", "The {name} version follows the primary · Hover to align sentences, click any sentence to edit, retranslate or discuss it · Click Export over it when ready")
         } else {
             tf!("{name}译稿实时跟随主稿 · 点击任意句子直接修改 · 标出的段落待你核对", "The {name} version follows the primary · Click any sentence to edit · Marked paragraphs need your review")
         })
@@ -1882,7 +1929,9 @@ impl Workspace {
 
         // A block of the primary and what stands beside it. The counterpart of the block edited has an accent line at its side.
         let pair = |left: Option<AnyElement>, right: AnyElement, foot: bool, marked: bool| -> AnyElement {
-            let left = left.map(|left| div().relative().child(left).when(marked, |d| d.child(div().absolute().top_0().bottom_0().left(px(-12.)).w(px(2.)).rounded(px(1.)).bg(Theme::accent()))));
+            // A press on the counterpart of the block edited selects words there (to copy, to quote for 讨论本句) and
+            // does not put the editing away, as a press elsewhere on the page does.
+            let left = left.map(|left| div().relative().child(left).when(marked, |d| d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(div().absolute().top_0().bottom_0().left(px(-12.)).w(px(2.)).rounded(px(1.)).bg(Theme::accent()))));
             if alone { return div().flex_none().w(px(half)).child(right).into_any_element() }
             if side {
                 div().flex().flex_none().gap(px(GUTTER)).when(foot, |d| d.items_end()).when(!foot, |d| d.items_start()).child(div().flex_none().w(px(half)).children(left)).child(div().flex_none().w(px(half)).child(right)).into_any_element()
@@ -1924,6 +1973,8 @@ impl Workspace {
                     .text_color(Theme::text())
                     .text_size(text_px(size.map_or(READ_SIZE, |s| s.0)))
                     .line_height(size.map_or(theme::body_line(26.), |s| text_px(s.1)))
+                    // Tab goes on to the question under the block (讨论本句), as Tab there comes back.
+                    .on_action(cx.listener(|this, _: &crate::input::Complete, window, cx| this.run_discuss(Do::DiscussFocus(true), window, cx)))
                     // No toolbar beside a selection here: the strip under the field turns to it (已选中片段) with the same actions.
                     .child(translate.editor.clone());
                 let bar = self.render_translate_edit_bar(u, unit, &key, cx);
@@ -1937,6 +1988,7 @@ impl Workspace {
                     .child(field)
                     .child(bar)
                     .children(compared)
+                    .child(self.render_discuss(u, unit, &key, half, cx))
                     .child(track_all)
                     .child(self.seek_holder(Holder::Unit(u)))
                     .into_any_element();
@@ -2454,6 +2506,40 @@ impl Workspace {
             }
             "look" => Do::Look(rest.to_string()),
             "place" => Do::Place,
+            // 讨论本句: `discuss;<words>` asks them of the sentence the caret is in, `discusstake;<turn>;<n>` is 采用 of
+            // that turn's n-th sentence, `discussquote;<words>` quotes for the next question, `discussfold` shows or
+            // folds the earlier turns, `discussclose` its ×, `discussstop`, `discussretry`; `caret;<n>` puts the caret
+            // in the n-th sentence of the block edited and `pickwords;<words>` selects them there;
+            // `discussdump;<file>` writes the talk as JSON.
+            "discuss" => {
+                if let Some(lib) = self.lib.as_ref() { lib.writing.translate.ask.update(cx, |input, cx| input.set_text(rest, cx)) }
+                Do::Discuss
+            }
+            "discusstake" => {
+                let (turn, n) = rest.split_once(';').unwrap_or((rest, "0"));
+                Do::DiscussTake(turn.parse().unwrap_or(0), n.parse().unwrap_or(0))
+            }
+            "discussquote" => {
+                if let Some(lib) = self.lib.as_mut() { lib.writing.translate.ask_quotes.push(rest.to_string()) }
+                return cx.notify();
+            }
+            "discussfold" => Do::DiscussUnfold,
+            "discussclose" => Do::DiscussClose,
+            "discussstop" => Do::DiscussStop,
+            "discussretry" => Do::DiscussRetry,
+            "caret" | "pickwords" => {
+                let Some(editor) = self.lib.as_ref().map(|lib| lib.writing.translate.editor.clone()) else { return };
+                let text = editor.read(cx).text().to_string();
+                let range = if step == "caret" { wisp_core::citefind::whole_sentences(&text).get(at()).map(|sentence| sentence.end..sentence.end) } else { text.find(rest).map(|found| found..found + rest.len()) };
+                if let Some(range) = range { editor.update(cx, |input, cx| input.select_range(range, cx)) }
+                return cx.notify();
+            }
+            "discussdump" => {
+                let turns: Vec<serde_json::Value> = self.lib.as_ref().and_then(|lib| lib.writing.translate.discuss.as_ref()).map(|talk| talk.turns.iter().map(|turn| serde_json::json!({ "words": turn.words, "quotes": turn.quotes, "sent": turn.sent, "answer": turn.answered(), "busy": turn.answer.busy(), "error": turn.answer.rows.first().map(|row| row.error.clone()), "stands": turn.stands, "taken": turn.taken })).collect()).unwrap_or_default();
+                let field = self.lib.as_ref().map(|lib| lib.writing.translate.editor.read(cx).text().to_string());
+                let _ = std::fs::write(rest, serde_json::to_string_pretty(&serde_json::json!({ "turns": turns, "field": field })).unwrap_or_default());
+                return;
+            }
             // Undo in the field of the block edited, as ⌘Z there does.
             "undo" => {
                 if let Some(lib) = self.lib.as_ref() { lib.writing.translate.editor.update(cx, |input, cx| input.undo_last(cx)) }
