@@ -997,6 +997,24 @@ impl Formatter {
             .collect()
     }
 
+    /// A text shown beside the manuscript (a proposal's card) as a reader of the manuscript reads it: each citation
+    /// group as this formatter (the manuscript's) writes it, and one naming a paper the manuscript does not cite yet
+    /// by its authors and year, since it has no number before it is in. A key nothing has stays as written.
+    pub fn beside(&self, text: &str, index: &Index, language: &str) -> String {
+        if !text.contains('@') { return text.to_string() }
+        let ours = self.labels(text, index);
+        let (mut out, mut at) = (String::new(), 0);
+        for (range, label) in Formatter::new(&[text], index, &Style::AuthorYear, language).labels(text, index) {
+            if range.start < at { continue }
+            let label = ours.iter().find(|(place, _)| *place == range).map_or(label, |(_, said)| said.clone());
+            out.push_str(&text[at..range.start]);
+            out.push_str(&label);
+            at = range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
     /// `rich` as words alone.
     pub fn apply(&self, text: &str, index: &Index) -> String {
         self.rich(text, index).text
@@ -1537,6 +1555,11 @@ mod tests {
         assert_eq!(format.apply(two, &index), "Again [1–4] (Zhang et al., 2024).");
         assert!(format.references()[0].1.text.starts_with("[1] Zhang, W.") && format.references()[3].1.text.starts_with("[4] De Novo"));
         assert_eq!(format.heading(), "参考文献");
+        // Beside the manuscript (a proposal's card): its numbers, and authors and year for a paper not cited in it yet.
+        assert_eq!(format.beside("Shoots [@Zhang2024] and [@Smith2019; @Zhang2024b] [@Gone2000].", &index, "en"), "Shoots [1] and [2, 3] [@Gone2000].");
+        let only = Formatter::new(&["Roots [@Zhang2024]."], &index, &Style::Numeric, "en");
+        assert_eq!(only.beside("New [@Smith2019] after [@Zhang2024].", &index, "en"), "New (Smith & Jones, 2019) after [1].");
+        assert_eq!(only.beside("No citation here.", &index, "en"), "No citation here.");
         let chinese = Formatter::new(&["差异[@Smith2019]。"], &index, &Style::AuthorYear, "zh");
         assert_eq!(chinese.apply("差异[@Smith2019]。", &index), "差异（Smith & Jones, 2019）。");
         // Which words cite which paper: a range by its two ends, an author-year group name by name.

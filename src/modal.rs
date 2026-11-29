@@ -430,7 +430,7 @@ impl Workspace {
             ([], []) => String::new(),
             ([only], []) if single => tf!("已添加：{}", "Added: {}", self.lib.as_ref().and_then(|l| l.paper(only)).map(|p| p.title.clone()).unwrap_or_default()),
             ([], [only]) => only.clone(),
-            (added, skipped) => tf!("导入 {} 篇{}。", "Imported {} papers{}.", added.len(), if skipped.is_empty() { String::new() } else { tf!("，跳过 {} 篇已有的", ", skipped {} existing", skipped.len()) }),
+            (added, skipped) => tn!("导入 {n} 篇{}。", "Imported {n}{}.", added.len(), "paper", if skipped.is_empty() { String::new() } else { tf!("，跳过 {} 篇已有的", ", skipped {} existing", skipped.len()) }),
         };
         // The one paper asked for and already held is said in the dialog, where the identifier still is.
         if run.failed.is_empty() && !(single && run.added.is_empty()) {

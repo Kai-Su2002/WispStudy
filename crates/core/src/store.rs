@@ -556,6 +556,10 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("manuscript_sections", "bare", "INTEGER NOT NULL DEFAULT 0"),
     // 署名: a record's place among the records (`changes::ORDER`), for a library a build of before it recorded in.
     ("changes", "clock", "INTEGER NOT NULL DEFAULT 0"),
+    // A record that counts for nobody here (another's change waiting, dismissed or taken back), and the proposal whose taking wrote one.
+    ("changes", "aside", "INTEGER NOT NULL DEFAULT 0"),
+    ("changes", "proposal", "TEXT NOT NULL DEFAULT ''"),
+    ("change_credits", "proposal", "TEXT NOT NULL DEFAULT ''"),
     // How deep in the outline a section stands: 1 a section, 2 a subsection of the one before it, 3 a subsection of a subsection (`Section::level`).
     ("manuscript_sections", "level", "INTEGER NOT NULL DEFAULT 1"),
     // The style a manuscript cites in; empty follows the settings (`Manuscript::cite_style`).

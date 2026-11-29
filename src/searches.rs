@@ -374,7 +374,7 @@ impl Workspace {
                     if mine.is_empty() { return }
                     this.change(cx, |_| Ok(()));
                     let added: u64 = mine.iter().filter_map(|run| run["added"].as_u64()).sum();
-                    if added > 0 { this.say(tf!("自动更新：新增 {added} 篇待判断的文献", "Automatic update: {added} new papers awaiting screening"), cx) }
+                    if added > 0 { this.say(tn!("自动更新：新增 {n} 篇待判断的文献", "Automatic update: {n} awaiting screening", added, "new paper"), cx) }
                 });
                 if alive.is_err() { break }
                 cx.background_executor().timer(std::time::Duration::from_secs(60)).await;

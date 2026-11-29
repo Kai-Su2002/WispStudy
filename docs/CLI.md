@@ -150,7 +150,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `wisp serve` | 把一个文献库作为小组的服务器：`--library` 指定文献库（只有一个时可省略），`--bind` 监听的地址，默认 `127.0.0.1:4877`，给组里其他电脑用时写 `0.0.0.0:4877`。每个请求在标准错误里记一行（方法、路径、状态），不记令牌。Ctrl+C 停止 |
 | `wisp serve-token` | 发令牌：`--name` 给谁，`--role` 是 `owner`、`writer`（默认）或 `reader`；令牌只打印这一次。`--revoke 名字` 收回 |
 | `wisp connect` | 把这里的一个文献库连到服务器：`--url`、`--token`（或环境变量 `WISP_SERVER_TOKEN`），`--library` 可省略；令牌存进 `settings.json` |
-| `wisp sync-server` | 和服务器同步一次，返回发出、收到、等待的记录数和正在写的人 |
+| `wisp sync-server` | 和服务器同步一次，返回发出、收到、等待的记录数和正在写的人；`theirs` 是收到的里面别人的改动（你自己的字被别人采纳后回来的不算），`role` 是你在服务器上的角色，只读时 `kept` 是留在本机没发出的改动数，`note` 说明它们不会发给小组 |
 
 ## MCP
 
