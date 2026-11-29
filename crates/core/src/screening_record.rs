@@ -48,7 +48,11 @@ CREATE TABLE IF NOT EXISTS screening_write_papers (
 "#;
 
 /// The kinds of write, with the name of the face of 筛选 each is made on.
-pub const KINDS: [(&str, &str); 3] = [("confirm", "确认建议"), ("round", "逐篇"), ("queue", "批量")];
+pub const KINDS: [(&str, &str); 4] = [("confirm", "确认建议"), ("round", "逐篇"), ("queue", "批量"), ("titles", "过标题")];
+
+/// The kinds the first table's CHECK does not take: each is stored as the kind it is a face of, with its own name
+/// in the column `face` (added later). An older build lists such a write as that kind.
+const FACES: [(&str, &str); 1] = [("titles", "queue")];
 
 /// One decision: the paper as it was, and what it becomes.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,7 +134,8 @@ impl Store {
         let id = match standing {
             Some(id) => id,
             None => {
-                tx.execute("INSERT INTO screening_writes(kind, made_at, criteria) VALUES (?1, ?2, ?3)", params![kind, now_iso(), criteria.trim()])?;
+                let (stored, face) = FACES.iter().find(|(face, _)| *face == kind).map_or((kind, ""), |(face, of)| (*of, *face));
+                tx.execute("INSERT INTO screening_writes(kind, made_at, criteria, face) VALUES (?1, ?2, ?3, ?4)", params![stored, now_iso(), criteria.trim(), face])?;
                 tx.last_insert_rowid()
             }
         };
@@ -151,7 +156,7 @@ impl Store {
     /// 筛选记录, the latest first. A write with no paper left (each decision
     /// taken back, or its papers deleted) is not listed.
     pub fn screening_writes(&self) -> Result<Vec<ScreeningWrite>> {
-        let mut stmt = self.db.prepare("SELECT id, kind, made_at, criteria, undone_at FROM screening_writes ORDER BY id DESC")?;
+        let mut stmt = self.db.prepare("SELECT id, CASE WHEN face != '' THEN face ELSE kind END, made_at, criteria, undone_at FROM screening_writes ORDER BY id DESC")?;
         let mut writes = stmt.query_map([], |r| Ok(ScreeningWrite { id: r.get(0)?, kind: r.get(1)?, made_at: r.get(2)?, criteria: r.get(3)?, undone_at: r.get(4)?, ..Default::default() }))?.collect::<rusqlite::Result<Vec<_>>>()?;
         // The last line of each paper in each write, and whether the paper is still as that line left it.
         let mut last: HashMap<(i64, String), (String, bool)> = HashMap::new();
@@ -268,6 +273,19 @@ mod tests {
         assert!(store.record_screenings(None, "queue", "", &[decide(&store, &a.id, "pending", ""), decide(&store, &b.id, "maybe", "")]).is_err());
         assert!(store.record_screenings(None, "elsewhere", "", &[decide(&store, &a.id, "pending", "")]).is_err());
         assert_eq!((status(&store, &a.id).as_str(), store.screening_writes().unwrap().len()), ("included", 1));
+    }
+
+    #[test]
+    fn a_write_of_titles_is_kept_as_a_face_of_the_queue() {
+        let mut store = store();
+        let a = add(&mut store, "One");
+        let id = store.record_screenings(None, "titles", "", &[decide(&store, &a.id, "included", "t1")]).unwrap();
+        assert_eq!(store.screening_writes().unwrap()[0].kind, "titles");
+        // What an older build reads: a write of the queue, which its table's CHECK takes.
+        let stored: (String, String) = store.db.query_row("SELECT kind, face FROM screening_writes WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(stored, ("queue".to_string(), "titles".to_string()));
+        assert_eq!(store.undo_screening_write(id).unwrap(), (1, 0));
+        assert_eq!(status(&store, &a.id), "pending");
     }
 
     #[test]

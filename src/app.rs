@@ -56,7 +56,7 @@ pub enum Page {
     Screen,
     /// The guide of a new library: where to start, and searches composed with the assistant.
     Guide,
-    /// 检索与导入: saved searches for the literature databases and what they brought in.
+    /// 检索: saved searches for the literature databases and what they brought in.
     Sources,
     /// 写作: the manuscript, and beside it how the library's papers put the same part.
     Write,
@@ -272,6 +272,11 @@ pub struct Library {
     pub info: LibraryInfo,
     pub store: Store,
     pub papers: Vec<Paper>,
+    /// The papers searches brought in that wait for a decision outside the list (`Store::inbox`): 筛选's alone,
+    /// found by `paper` like the others. A decision takes one into `papers` with the next `reload`.
+    pub inbox: Vec<Paper>,
+    /// Of the inbox, the run of a search that brought each paper in (its import batch).
+    pub inbox_from: HashMap<String, String>,
     pub fields: Vec<FieldDef>,
     pub files: Vec<PaperFile>,
     pub trash: Vec<TrashEntry>,
@@ -623,7 +628,17 @@ impl Library {
     }
 
     pub fn paper(&self, id: &str) -> Option<&Paper> {
-        self.papers.iter().find(|p| p.id == id)
+        self.papers.iter().chain(&self.inbox).find(|p| p.id == id)
+    }
+
+    /// Whether a paper waits in the inbox of the search that brought it in.
+    pub fn in_inbox(&self, id: &str) -> bool {
+        self.inbox_from.contains_key(id)
+    }
+
+    /// The papers 筛选 decides on: the library's and those waiting in the inbox.
+    pub fn screenable(&self) -> impl Iterator<Item = &Paper> {
+        self.papers.iter().chain(&self.inbox)
     }
 
     /// The papers a question to the library is put to: those it is kept to, else what the panel over the conversation lists.
@@ -771,6 +786,8 @@ impl Library {
     pub fn reload(&mut self) -> anyhow::Result<()> {
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
+        self.inbox = self.store.inbox()?;
+        self.inbox_from = self.store.inbox_batches()?;
         self.fields = self.store.list_fields()?;
         self.files = self.store.list_files()?;
         self.trash = self.store.list_trash()?;
@@ -1113,6 +1130,12 @@ impl Workspace {
         }
         let guide = Guide::new(&info.topic, cx);
         let screen = Screen::new(&info.criteria, cx);
+        // 过标题's rows are narrowed as its field is typed into; the ticks stay with their papers.
+        subscriptions.push(cx.subscribe(&screen.titles_find, |this, _, event: &InputEvent, cx| {
+            if *event != InputEvent::Changed { return }
+            if let Some(lib) = this.lib.as_mut() { lib.screen.titles_scroll = UniformListScrollHandle::new() }
+            cx.notify();
+        }));
         // The goal is the library's, kept with it as it is typed; suggestions made against another one stop counting.
         subscriptions.push(cx.subscribe(&screen.criteria, |this, input, event: &InputEvent, cx| {
             if *event != InputEvent::Changed { return }
@@ -1172,6 +1195,8 @@ impl Workspace {
             info,
             store,
             papers: vec![],
+            inbox: vec![],
+            inbox_from: HashMap::new(),
             fields: vec![],
             files: vec![],
             trash: vec![],

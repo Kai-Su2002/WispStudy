@@ -1,4 +1,4 @@
-//! 检索与导入: the saved searches of a library, a trial run of one of them,
+//! 检索: the saved searches of a library, a trial run of one of them,
 //! and the record of what the runs brought in.
 
 use crate::i18n::{label, t};
@@ -75,6 +75,20 @@ impl Workspace {
 
     pub fn render_searches(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
+        // How many papers of each run still wait in 筛选's inbox, and the way to them by their titles.
+        let mut waiting: HashMap<&str, usize> = HashMap::new();
+        for batch in lib.inbox_from.values() { *waiting.entry(batch.as_str()).or_default() += 1 }
+        let to_titles = |key: (&'static str, usize), batch: &ImportBatch, this: &Self, cx: &mut Context<Self>| {
+            waiting.get(batch.id.as_str()).map(|&n| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tf!("{n} 篇在筛选里等你判断", "{n} waiting in Screening")))
+                    .child(ui::ghost_button(key, Some("list-todo"), Some(t("过标题").into())).h(text_px(24.)).text_size(text_px(12.)).on_click(this.on(Cmd::Titles(crate::screen_titles::Do::Open(batch.id.clone())), cx)))
+            })
+        };
         let mut cards: Vec<AnyElement> = vec![];
         for (i, search) in lib.searches.iter().enumerate() {
             let source = label(&sources::KINDS, &search.kind).to_string();
@@ -89,7 +103,7 @@ impl Workspace {
                 }
                 (None, Some(batch)) => {
                     let (summary, failed) = run_summary(batch);
-                    div().text_size(text_px(12.)).text_color(if failed { Theme::danger() } else { Theme::text_tertiary() }).child(tf!("上次运行 {}：{summary}", "Last run {}: {summary}", time::short_time(&batch.started_at)))
+                    div().flex().items_center().flex_wrap().gap(px(10.)).child(div().text_size(text_px(12.)).text_color(if failed { Theme::danger() } else { Theme::text_tertiary() }).child(tf!("上次运行 {}：{summary}", "Last run {}: {summary}", time::short_time(&batch.started_at)))).children(to_titles(("search-titles", i), batch, self, cx))
                 }
                 (None, None) => div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("还没有运行过")),
             };
@@ -127,7 +141,7 @@ impl Workspace {
                             .when(!search.enabled, |d| d.child(ui::chip(t("已停用"), Theme::text_tertiary(), Theme::bg_sunken())))
                             .child(div().flex_1())
                             .child(ui::secondary_button(("try-search", i), t("试检索")).on_click(self.on(Cmd::TrySearch(search.id.clone()), cx)))
-                            .child(ui::primary_button(("run-search", i), if running { t("运行中…") } else { t("运行并导入") }).when(running, |d| d.opacity(0.5)).on_click(self.on(Cmd::RunSearch(search.id.clone()), cx)))
+                            .child(ui::primary_button(("run-search", i), if running { t("运行中…") } else { t("运行") }).when(running, |d| d.opacity(0.5)).on_click(self.on(Cmd::RunSearch(search.id.clone()), cx)))
                             .child(ui::ghost_button(("toggle-search", i), None, Some(if search.enabled { t("停用").into() } else { t("启用").into() })).on_click(self.on(Cmd::ToggleSearch(search.id.clone()), cx)))
                             .child(ui::ghost_button(("edit-search", i), Some("pen-line"), None).on_click(self.on(Cmd::EditSearch(search.id.clone()), cx)))
                             .child(ui::ghost_button(("remove-search", i), Some("bin"), None).on_click(self.on(Cmd::AskRemoveSearch(search.id.clone()), cx))),
@@ -156,6 +170,7 @@ impl Workspace {
                     .child(div().flex_none().w(px(84.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(time::short_time(&batch.started_at)))
                     .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(text_px(13.)).child(crate::i18n::import_label(&batch.label))).child(div().truncate().text_size(text_px(12.)).text_color(if failed { Theme::danger() } else { Theme::text_tertiary() }).child(summary)))
                     .when(undone, |d| d.child(ui::chip(t("已撤销"), Theme::text_tertiary(), Theme::bg_sunken())))
+                    .children(to_titles(("batch-titles", i), batch, self, cx))
                     .when(!undone && batch.added > 0, |d| d.child(ui::ghost_button(("undo-import", i), None, Some(t("撤销").into())).on_click(self.on(Cmd::AskUndoImport(batch.id.clone()), cx))))
                     .into_any_element()
             })
@@ -190,7 +205,7 @@ impl Workspace {
                     .child(name)
                     .on_click(self.on(Cmd::SetAutoSync(value), cx))
             }))
-            .child(div().pl(px(6.)).min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if hours == 0 { t("只在点「运行并导入」时访问数据库。") } else { t("应用开着时按这个间隔运行已启用的检索式；关着时错过的，下次打开时补上。") }));
+            .child(div().pl(px(6.)).min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if hours == 0 { t("只在点「运行」时访问数据库。") } else { t("应用开着时按这个间隔运行已启用的检索式；关着时错过的，下次打开时补上。") }));
         div()
             .flex()
             .flex_col()
@@ -198,8 +213,8 @@ impl Workspace {
             .child(
                 ui::column_head()
                     .gap(px(8.))
-                    .child(div().min_w_0().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("检索与导入")))
-                    .child(ui::hint("searches-hint", t("为文献数据库保存检索式：先试检索，满意了再运行导入。导入的文献都是「待判断」，已有的会跳过，每次导入可以整批撤销。")))
+                    .child(div().min_w_0().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("检索")))
+                    .child(ui::hint("searches-hint", t("为文献数据库保存检索式：先试检索，满意了再运行。新找到的文献先放在「筛选」里等你判断，判断之后才进入文献列表；已有的会跳过，每次运行可以整批撤销。")))
                     .child(div().flex_1())
                     .when(!empty, |d| d.child(ui::secondary_button("run-all-searches", t("全部运行")).on_click(self.on(Cmd::RunAllSearches, cx))))
                     .child(ui::secondary_button("open-guide", t("让助手拟检索式")).on_click(self.on(Cmd::OpenGuide(false), cx)))
@@ -208,7 +223,7 @@ impl Workspace {
             .children(self.contact_hint(cx).map(|hint| hint.px(px(16.)).pt(px(8.))))
             .when(!empty, |d| d.child(auto))
             .child(if empty {
-                ui::empty_state("search", t("还没有检索式"), t("检索式是写给 PubMed、Europe PMC、Crossref 或 arXiv 的查询。保存后可以反复运行，把新发表的文献带进文献库。")).into_any_element()
+                ui::empty_state("search", t("还没有检索式"), t("检索式是写给 PubMed、Europe PMC、Crossref 或 arXiv 的查询。保存后可以反复运行，新发表的文献先进入「筛选」，由你决定纳入哪些。")).into_any_element()
             } else {
                 div()
                     .id("searches")
@@ -221,7 +236,7 @@ impl Workspace {
                     .pb(px(16.))
                     .gap(px(12.))
                     .children(cards)
-                    .when(!batches.is_empty(), |d| d.child(div().flex().flex_col().pt(px(8.)).child(ui::caption(t("导入记录")).pb(px(4.))).children(batches)))
+                    .when(!batches.is_empty(), |d| d.child(div().flex().flex_col().pt(px(8.)).child(ui::caption(t("运行记录")).pb(px(4.))).children(batches)))
                     .into_any_element()
             })
             .into_any_element()
@@ -260,7 +275,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// 运行并导入: run a saved search on a connection of its own, its card saying how far it is (`SearchProgress`).
+    /// 运行: run a saved search on a connection of its own, its card saying how far it is (`SearchProgress`).
     /// It goes on when the library is left (`works.rs`): what it ends is handled through `in_library`, and said by
     /// it when nobody is looking.
     pub(crate) fn run_saved_search(&mut self, id: String, cx: &mut Context<Self>) {
@@ -323,6 +338,8 @@ impl Workspace {
         if self.away { return }
         match result {
             Ok(run) if run["stopped"].is_string() => self.fail(tf!("{}：新增 {} 篇。{}", "{}: {} added. {}", run["search"].as_str().unwrap_or(t("检索")), run["added"], run["stopped"].as_str().unwrap_or_default()), cx),
+            // What came waits in 筛选's inbox: the toast says where.
+            Ok(run) if run["inbox"].is_number() => self.say(tf!("{}：新增 {} 篇，在「筛选」里等你判断；跳过已有的 {} 篇", "{}: {} added, waiting in Screening; {} existing skipped", run["search"].as_str().unwrap_or(t("检索")), run["added"], run["skipped"]), cx),
             Ok(run) => self.say(tf!("{}：新增 {} 篇，跳过已有的 {} 篇", "{}: {} added, {} existing skipped", run["search"].as_str().unwrap_or(t("检索")), run["added"], run["skipped"]), cx),
             Err(err) => self.fail(err, cx),
         }

@@ -585,7 +585,7 @@ pub fn build_context(library_name: &str, topic: &str, papers: &[&Paper], fields:
     if matches!(scope, Scope::Library) && papers.is_empty() {
         ctx.instructions.push_str("\n\n文献库还是空的，上面的规则按下面的理解：\n\
 - 不要只说「文献库里没有相关信息」就停下：需要文献时用 search_online 在 PubMed、Europe PMC、Crossref、arXiv 里检索（检索式写得具体些，先试一两个来源），依据检索结果里的题目和摘要回答，提到一篇文献时写出第一作者、年份和题目（有 DOI 时附上）；没有检索到的文献不要凭印象列出。\n\
-- 用户要把文献收进文献库时，用 save_search 保存检索式，再用 run_search 导入，导入前用户会在窗口里确认；也可以提醒用户用「检索与导入」或「添加文献」。");
+- 用户要把文献收进文献库时，用 save_search 保存检索式，再用 run_search 导入，导入前用户会在窗口里确认；也可以提醒用户用「检索」或「添加文献」。");
     }
     ctx.documents = documents;
     // A paper cited earlier that is not among these keeps its label too, one read in another library among them.

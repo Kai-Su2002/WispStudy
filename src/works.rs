@@ -28,7 +28,7 @@ pub(crate) enum Kind {
     Translate,
     /// A paper's full text, beside its pages.
     Facing,
-    /// Saved searches run and imported (检索与导入), counted in records.
+    /// Saved searches run and imported (检索), counted in records.
     Search,
     /// A manuscript's version in another language: its first pass, and the blocks that follow the primary (`write_translate.rs`).
     Version,

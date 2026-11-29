@@ -106,9 +106,9 @@ wisp search_fulltext --help             # 一个工具的参数
 | `web_search` | 用网页搜索引擎搜索互联网（DeepSeek、Jina 或 You.com，按桌面「设置 › AI › 任务 › 网页搜索」；`--engine` 指定一个），返回标题、网址、摘要、站点和发布时间；`--content` 附上网页正文，`--count` 默认 8。不需要文献库，不写入。DeepSeek 的 Key 与它的模型共用，Jina、You.com 的 Key 也可以放在环境变量 `JINA_API_KEY`、`YDC_API_KEY` |
 | `find_metadata` | 为缺 DOI 或题目的文献按题目到 Crossref、Europe PMC 和 arXiv 查找可能对应的记录，不写入；返回各来源的情况和候选（相似度、一致与不一致之处、是否已是库里的另一篇）。`--paper-id` 必填，`--title`、`--author`、`--year` 可选。写入由人在窗口里核对后确认 |
 | `list_searches` / `save_search` / `remove_search` | 查看、保存、删除检索式（后两个会改动文献库） |
-| `run_search` | 运行一个保存的检索式并导入，已有的文献跳过，返回批次号（会改动文献库） |
+| `run_search` | 运行一个保存的检索式并导入，已有的文献跳过，返回批次号（会改动文献库）。新文献先放在「筛选」里等用户判断（结果里的 `inbox` 是篇数），判断之前不在文献列表里：`list_papers` 只在 `--screening pending` 时列出它们（带 `inbox: true`），`library_status` 的 `inbox` 是这样的篇数。还没建成文献库的首页对话里，收进来的文献直接是对话的文献 |
 | `list_imports` / `undo_import` | 导入记录；整批撤销一次导入：处理过的文献保留，没动过的移出文献库（不进回收站，以后的检索还能再导入），它们的记录另存为文献库文件夹里的 `removed/undone-import-<批次号>.bib`，路径在结果的 `setAside` 里（撤销会改动文献库） |
-| `sync_searches` | 运行到期的检索式（所有开启了自动更新的文献库，或指定的一个）。「自动更新」关着的文献库不会运行，用 `-l` 指定它也一样，结果里 `runs` 为空；`--force` 不看间隔，也不看这个开关，运行所有已启用的检索式（会改动文献库） |
+| `sync_searches` | 运行到期的检索式（所有开启了自动更新的文献库，或指定的一个），新文献同样先进入「筛选」。「自动更新」关着的文献库不会运行，用 `-l` 指定它也一样，结果里 `runs` 为空；`--force` 不看间隔，也不看这个开关，运行所有已启用的检索式（会改动文献库） |
 | `suggest_screening` | 为一篇文献提出收录建议（结论、理由、逐字引文、把握）；不改变收录判断，由用户在筛选页确认 |
 | `suggest_field` | 为一篇文献的一个自定义词条提出取值（附逐字引文）；不改动词条，由用户在提取页确认。单选词条只接受它的选项 |
 | `organise_papers` | 整理已有的文献：`changes` 是一个 JSON 数组，每项给出文献 `id` 和要改的方面（`addTags`、`removeTags`、`starred`、`reading`、`note`）；全部写入或全部不写。标签按文献库已有的写法写入：开头的 `#` 不算名字，和已有标签只差大小写或全角半角的写成已有的那一个。不能改收录判断和自定义词条 |

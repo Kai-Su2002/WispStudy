@@ -68,6 +68,7 @@ mod screen;
 mod screen_confirm;
 mod screen_record;
 mod screen_single;
+mod screen_titles;
 mod searches;
 mod scrollbar;
 mod select;

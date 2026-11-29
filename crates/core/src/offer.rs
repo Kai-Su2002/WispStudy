@@ -10,7 +10,7 @@ pub const KINDS: [(&str, &str); 4] = [
     ("reply", "替用户说一句话：按下后把 text 作为用户的下一句发出，用来给出几个可选的下一步"),
     ("promote_library", "建成文献库：打开把这次对话建成文献库的对话框（只在还没有建文献库的对话里）"),
     ("find_pdfs", "找全文：为还没有全文的文献找开放获取的 PDF（只在文献库里）"),
-    ("open_page", "打开文献库的一个页面：page 是 screen（筛选）、write（写作）、figures（图片库）、extract（提取）、sources（检索与导入）或 papers（文献列表）（只在文献库里）"),
+    ("open_page", "打开文献库的一个页面：page 是 screen（筛选）、write（写作）、figures（图片库）、extract（提取）、sources（检索）或 papers（文献列表）（只在文献库里）"),
 ];
 
 /// The pages `open_page` may name.

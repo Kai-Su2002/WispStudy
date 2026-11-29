@@ -56,7 +56,11 @@ impl Workspace {
     /// Write a decision made on 筛选, with its record: onto the write of this round of 逐篇, or of this visit to the queue.
     pub(crate) fn record_decision(&mut self, decision: Decision, cx: &mut Context<Self>) -> bool {
         let Some(lib) = self.lib.as_ref() else { return false };
-        let kind = if lib.screen.mode == ScreenMode::Single { "round" } else { "queue" };
+        let kind = match lib.screen.mode {
+            ScreenMode::Single => "round",
+            ScreenMode::Titles => "titles",
+            _ => "queue",
+        };
         let (open, criteria) = (lib.screen.open, lib.info.criteria.clone());
         let mut written = None;
         if !self.change(cx, |lib| {
@@ -108,6 +112,10 @@ impl Workspace {
                 self.round_moved(window, cx);
             }
             ScreenMode::Batch => self.select(Some(id), window, cx),
+            ScreenMode::Titles => {
+                if let Some(lib) = self.lib.as_mut() { lib.screen.titles.cursor = Some(id.clone()) }
+                if self.lib.as_ref().is_some_and(|lib| lib.selected.is_some()) { self.select(Some(id), window, cx) }
+            }
             ScreenMode::Confirm => {}
         }
     }

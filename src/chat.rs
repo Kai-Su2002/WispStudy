@@ -2289,7 +2289,7 @@ fn offer_label(action: &wisp_core::offer::Action) -> &'static str {
         (_, "write") => t("写作"),
         (_, "figures") => t("图片库"),
         (_, "extract") => t("提取"),
-        (_, "sources") => t("检索与导入"),
+        (_, "sources") => t("检索"),
         _ => t("文献"),
     }
 }

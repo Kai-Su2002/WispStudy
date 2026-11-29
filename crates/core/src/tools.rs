@@ -1059,7 +1059,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "list_searches" => Ok(json!({"searches": store.list_searches()?, "syntax": sources::KINDS.iter().map(|(key, _)| (key.to_string(), json!(sources::syntax(key)))).collect::<Map<String, Value>>()})),
         "save_search" => save_search(store, args),
         "remove_search" => store.remove_search(text(args, "id")?).map(|()| json!({"removed": true})),
-        "run_search" => run_search(store, text(args, "id")?, fetch),
+        "run_search" => run_search(store, text(args, "id")?, !info.draft, fetch),
         "list_imports" => Ok(json!({"imports": store.list_batches(number(args, "limit", 20, 200)?)?})),
         "undo_import" => undo_import(store, args),
         "suggest_screening" => suggest_screening(store, info, args),
@@ -1199,6 +1199,8 @@ fn library_status(store: &mut Store, info: &LibraryInfo) -> Result<Value> {
         "screeningGoal": info.criteria,
         "folder": info.dir.display().to_string(),
         "papers": papers.len(),
+        // Brought in by a search and waiting in 筛选 for a decision: not among `papers` until it is made.
+        "inbox": store.inbox()?.len(),
         "inTrash": store.list_trash()?.len(),
         "screening": tally(&papers, &SCREENINGS, |p| &p.screening),
         "reading": tally(&papers, &READINGS, |p| &p.reading),
@@ -1243,7 +1245,14 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
         ..Default::default()
     };
     let (limit, offset) = (number(args, "limit", 50, 500)?, number(args, "offset", 0, usize::MAX)?);
-    let papers = store.list_papers()?;
+    let mut papers = store.list_papers()?;
+    // The inbox waits for a decision: asked for by it, its papers are listed with the library's.
+    let inbox: std::collections::HashSet<String> = if filters.screening == "pending" {
+        let waiting = store.inbox()?;
+        let ids = waiting.iter().map(|p| p.id.clone()).collect();
+        papers.extend(waiting);
+        ids
+    } else { Default::default() };
     // What an assistant has proposed for each paper, beside what its owner decided.
     let suggestions = store.list_suggestions()?;
     let suggested: BTreeMap<&str, &str> = suggestions.iter().map(|s| (s.paper_id.as_str(), s.verdict.as_str())).collect();
@@ -1254,8 +1263,10 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
         .take(limit)
         .map(|&i| {
             let p = &papers[i];
-            json!({"id": p.id, "title": p.title, "authors": p.short_authors(), "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid,
-                "screening": p.screening, "reading": p.reading, "fulltext": p.fulltext, "starred": p.starred, "tags": p.tags, "suggested": suggested.get(p.id.as_str())})
+            let mut row = json!({"id": p.id, "title": p.title, "authors": p.short_authors(), "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid,
+                "screening": p.screening, "reading": p.reading, "fulltext": p.fulltext, "starred": p.starred, "tags": p.tags, "suggested": suggested.get(p.id.as_str())});
+            if inbox.contains(&p.id) { row["inbox"] = json!(true) }
+            row
         })
         .collect();
     Ok(json!({"library": info.name, "total": shown.len(), "offset": offset, "papers": page}))
@@ -1376,6 +1387,8 @@ fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
     out["link"] = json!(paper.link());
     out["journalMetrics"] = json!(crate::journals::find(&paper.journal));
     out["suggestion"] = json!(store.suggestion(&paper.id)?);
+    // Brought in by a search and waiting in 筛选: said only of such a paper, the others read as before.
+    if store.in_inbox(&paper.id)? { out["inbox"] = json!(true) }
     let mut files = vec![];
     for file in store.paper_files(&paper.id)? {
         let pages = match store.fulltext_pages(&file.id)? {
@@ -2023,7 +2036,9 @@ fn save_search(store: &mut Store, args: &Value) -> Result<Value> {
 /// that stopped after some pages imports those and says so (`stopped`).
 /// Once a run has gone through the newest records the search asks for, the
 /// next ones fetch only what the library does not hold (`sources::Known`).
-fn run_search(store: &mut Store, id: &str, fetch: Fetch) -> Result<Value> {
+/// In a library (`to_inbox`) the new papers wait in 筛选 outside the list until the person decides them; a
+/// conversation not yet made a library keeps what it picked by a narrow search as its papers.
+fn run_search(store: &mut Store, id: &str, to_inbox: bool, fetch: Fetch) -> Result<Value> {
     let search = store.list_searches()?.into_iter().find(|s| s.id == id).ok_or_else(|| anyhow!("检索式不存在：{id}"))?;
     let kind_name = sources::KINDS.iter().find(|(key, _)| *key == search.kind).map_or(search.kind.as_str(), |(_, name)| name);
     let label = format!("{kind_name}：{}", search.query);
@@ -2042,13 +2057,20 @@ fn run_search(store: &mut Store, id: &str, fetch: Fetch) -> Result<Value> {
         }
     };
     let stopped = found.stopped.clone();
-    let (batch, result) = store.import_batch(&search.id, &label, found, search.max_results)?;
+    let (batch, result) = store.import_batch(&search.id, &label, found, search.max_results, to_inbox)?;
     let added: Vec<Value> = result.added.iter().take(50).map(|p| json!({"id": p.id, "title": p.title, "year": p.year})).collect();
     let mut run = json!({"batchId": batch.id, "search": search.name, "total": batch.remote_total, "fetched": batch.fetched, "added": batch.added, "skipped": batch.skipped, "addedPapers": added});
+    if to_inbox && batch.added > 0 {
+        run["inbox"] = json!(batch.added);
+        run["inboxNote"] = json!(INBOX_NOTE);
+    }
     if let Some(why) = stopped { run["stopped"] = json!(format!("取回 {} 篇后中断，这些已经导入；再运行一次会接着取回其余的。原因：{why}", batch.fetched)) }
     if !result.invalid.is_empty() { run["invalid"] = invalid_records(&result.invalid) }
     Ok(run)
 }
+
+/// What a run that brought papers in says of them, for the caller to tell.
+const INBOX_NOTE: &str = "新增的文献先放在「筛选」里，等用户判断：判断之前它们不在文献列表里，也不能引用；list_papers 指定 screening 为 pending 时会列出它们（inbox 为 true）。";
 
 /// The records an import left out as they could not be kept (`Store::import_records`), for the caller to tell.
 fn invalid_records(invalid: &[crate::store::Invalid]) -> Value {
@@ -2104,12 +2126,13 @@ fn sync_searches(root: &Path, args: &Value, fetch: Fetch, now_ms: i64) -> Result
         let due: Vec<String> = if force { searches.iter().filter(|s| s.enabled).map(|s| s.id.clone()).collect() } else { due_searches(&searches, info.auto_sync_hours, now_ms).iter().map(|s| s.id.clone()).collect() };
         for id in due {
             // One search failing does not stop the others.
-            match run_search(&mut store, &id, fetch) {
+            match run_search(&mut store, &id, !info.draft, fetch) {
                 Ok(run) => {
                     added += run["added"].as_u64().unwrap_or(0);
                     // A run that stopped short counts as failed: it is due again within the hour.
                     if run["stopped"].is_string() { failed += 1 }
                     let mut entry = json!({"library": info.name, "libraryId": info.id, "search": run["search"], "added": run["added"], "skipped": run["skipped"], "batchId": run["batchId"]});
+                    if run["inbox"].is_number() { entry["inbox"] = run["inbox"].clone() }
                     if run["stopped"].is_string() { entry["stopped"] = run["stopped"].clone() }
                     runs.push(entry);
                 }
@@ -3215,8 +3238,21 @@ pub(crate) mod tests {
         let run = online("run_search", json!({"id": search})).unwrap();
         assert_eq!((run["total"].as_u64(), run["fetched"].as_u64(), run["added"].as_u64(), run["skipped"].as_u64()), (Some(88), Some(2), Some(1), Some(1)));
         assert_eq!(run["addedPapers"][0]["title"], "A new root atlas");
-        let added = call(&root, "list_papers", &json!({"query": "atlas"})).unwrap();
-        assert_eq!((added["papers"][0]["screening"].as_str(), added["papers"][0]["pmid"].as_str()), (Some("pending"), Some("2")));
+        // The new paper waits in 筛选's inbox: not on the list, listed when what waits for a decision is asked for.
+        assert_eq!((run["inbox"].as_u64(), run["inboxNote"].as_str().is_some_and(|note| note.contains("筛选"))), (Some(1), true));
+        let listed = call(&root, "list_papers", &json!({"query": "atlas"})).unwrap();
+        assert!(listed["papers"].as_array().unwrap().iter().all(|p| p["pmid"] != "2"));
+        let added = call(&root, "list_papers", &json!({"query": "atlas", "screening": "pending"})).unwrap();
+        assert_eq!((added["papers"][0]["screening"].as_str(), added["papers"][0]["pmid"].as_str(), added["papers"][0]["inbox"].as_bool()), (Some("pending"), Some("2"), Some(true)));
+        let status = call(&root, "library_status", &json!({})).unwrap();
+        // The sample's two papers, the one judged irrelevant among them, and the new one apart.
+        assert_eq!((status["papers"].as_u64(), status["inbox"].as_u64()), (Some(2), Some(1)));
+        let paper = call(&root, "get_paper", &json!({"id": added["papers"][0]["id"]})).unwrap();
+        assert_eq!(paper["inbox"], true);
+        // An agent may suggest a decision about it; only the person lets it in.
+        let suggested = call(&root, "suggest_screening", &json!({"id": added["papers"][0]["id"], "verdict": "uncertain", "reason": "only a title"})).unwrap();
+        assert!(suggested.is_object());
+        assert_eq!(call(&root, "library_status", &json!({})).unwrap()["inbox"], 1);
         // A failed run is on the record of the search.
         assert!(call(&root, "run_search", &json!({"id": search})).unwrap_err().contains("不应联网"));
         let listed = call(&root, "list_searches", &json!({})).unwrap();

@@ -25,7 +25,7 @@ const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Z / ⌘Z" } else { "Z / 
 
 /// The keys of 筛选, fixed like the arrow keys: what each does is in `Workspace::screen_key`. Bare letters
 /// and digits, so they are heard only while no text field has the keyboard.
-pub const SCREEN_KEYS: [(&str, &str); 11] = [("Y / 1", "已纳入"), ("R / 2", "相关"), ("U / 3", "证据不足"), ("N / 4", "不相关"), ("P / 0", "留待判断"), ("A", "采纳助手的建议"), (UNDO_KEYS, "撤销上一个判断或确认"), ("G", "让助手判断这一篇"), ("S", "加星标 / 取消星标"), ("T", "显示译文 / 显示原文"), ("Space / X", "确认建议：勾选 / 不勾选")];
+pub const SCREEN_KEYS: [(&str, &str); 11] = [("Y / 1", "已纳入"), ("R / 2", "相关"), ("U / 3", "证据不足"), ("N / 4", "不相关"), ("P / 0", "留待判断"), ("A", "采纳助手的建议"), (UNDO_KEYS, "撤销上一个判断或确认"), ("G", "让助手判断这一篇"), ("S", "加星标 / 取消星标"), ("T", "显示译文 / 显示原文"), ("Space / X", "确认建议、过标题：勾选 / 不勾选")];
 
 pub struct Shortcut {
     pub id: &'static str,
