@@ -118,6 +118,16 @@
         </figure>
 
         <p>This time all six quoted sentences read “Exact quote found”, and no other result appeared. But that only shows that “the sentence is in the original”, not that it supports the conclusion before it. Step 5 shows how to check that.</p>
+
+        <h3>Rest on a citation to see which paper it is</h3>
+        <p>A label such as <code>P13</code> only means something within this conversation, and while reading an answer it is easy to forget which paper it stands for. From v0.24.0, rest the pointer on a citation in the text of an answer and a small card comes up below it: the paper's authors, year, title and journal; when the citation quotes a sentence, that sentence with its page and the result of the check, otherwise the start of the abstract; and in its last line, where a click goes. The picture below comes from another question, which papers in the library study trichomes and which sequencing method each used, answered with a table of three rows:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/ask-20-hover.jpg" width="1372" height="870" loading="lazy" alt="An answer on the Assistant page: a table of three papers, P12 (Nepeta tenuifolia), P19 (tea plant) and P26 (Arabidopsis), with their sequencing methods and a quote each. The pointer rests on the green quote of P26, and a card has come up below it: P26 Chen et al., 2026, the title Comprehensive insights into the development of arabidopsis trichomes by single-nucleus RNA-seq, BMC plant biology · 2026; behind a green bar the quoted sentence, To investigate trichome development in Arabidopsis, we reanalyzed publicly available snRNA-seq datasets (PRJNA938501; [20]) spanning four developmental stages, then Page 2 and Exact quote found; the last line reads Click: open the paper at this sentence.">
+          <figcaption><b>Figure 5.</b> Rest on a citation and the card says which paper it is, which sentence it quotes, on which page, and what the check found. Click when you want to look closer.</figcaption>
+        </figure>
+
+        <p>The card is only a glance: a click on the citation itself still goes straight to the paper (next step). As the feature description has it, with several papers written together, such as <code>[P7, P8]</code>, the card is that of the label the pointer is on. The quote for P19 in the same table comes from the abstract, without a page, since the library has no full text of the tea plant paper.</p>
       </section>
 
       <section id="s4">
@@ -126,7 +136,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-05-source.jpg" width="1372" height="870" loading="lazy" alt="The conversation on the left; on the right, page 1 of the PDF of the cotton root protoplast paper, with the sentence about the highest yield and viability highlighted in yellow in the abstract.">
-          <figcaption><b>Figure 5.</b> Click a source card and the PDF stops at the page quoted, with the sentence highlighted. Read its context and judge whether it says what the answer takes it to say.</figcaption>
+          <figcaption><b>Figure 6.</b> Click a source card and the PDF stops at the page quoted, with the sentence highlighted. Read its context and judge whether it says what the answer takes it to say.</figcaption>
         </figure>
 
         <p>In P33 this sentence is from the abstract, where the authors report their own protocol with cotton taproots grown for 72 h; a sentence from an introduction that sums up earlier work would weigh differently. A matching program cannot see that difference; you have to read the context.</p>
@@ -142,7 +152,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-06-verify.jpg" width="1372" height="870" loading="lazy" alt="The end of the /verify answer: claims 3 to 6, each with its original sentence and a grade, and a summary, part of which is selected with two buttons, Quote and ask and Copy, floating beside it; the six source cards below are marked Exact quote found.">
-          <figcaption><b>Figure 6.</b> The end and summary of /verify. Select a passage of text and “Quote and ask” appears beside it.</figcaption>
+          <figcaption><b>Figure 7.</b> The end and summary of /verify. Select a passage of text and “Quote and ask” appears beside it.</figcaption>
         </figure>
 
         <p>To keep asking about one sentence, drag across it; when you let go, “Quote and ask” and “Copy” appear next to the selection. Click “Quote and ask” and the sentence goes into the question box as a quoted block; write your question after it and send.</p>
@@ -168,7 +178,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-07-websearch-tasks.jpg" width="1372" height="870" loading="lazy" alt="The Tasks page of Settings › AI, lower half: a “Web search” card with its switch on at the right of the title, and under it three rows: DeepSeek (marked In use, with “Uses the key of DeepSeek under Models” at the right), Jina and You.com (each with an API Key box and “Get an API key”). The “Text recognition (OCR)” card is below.">
-          <figcaption><b>Figure 7.</b> “Web search” in “Settings › AI › Tasks”. The DeepSeek key is the one of the DeepSeek service under “Models”.</figcaption>
+          <figcaption><b>Figure 8.</b> “Web search” in “Settings › AI › Tasks”. The DeepSeek key is the one of the DeepSeek service under “Models”.</figcaption>
         </figure>
 
         <p>This run uses DeepSeek: its row is marked “In use” and says at the right “Uses the key of DeepSeek under Models”. There is no key to enter here: it is the key of the DeepSeek service in “Settings › AI › Models”, or the environment variable <code>DEEPSEEK_API_KEY</code>, so there is no second key to get. While there is no DeepSeek service or it has no key, the row has a button that goes to “Models”. Keys for Jina and You.com come from their own sites (“Get an API key”) and go in their rows.</p>
@@ -178,7 +188,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-08-search.jpg" width="1372" height="867" loading="lazy" alt="The conversation: the question in a gray bubble at the top right; below it the expanded row of four web searches, each with its search words and DeepSeek with the number of pages found, then the start of the answer and its Scanpy section with a green documentation link.">
-          <figcaption><b>Figure 8.</b> The expanded tool row: each line is one search, its words and the number of pages it brought back.</figcaption>
+          <figcaption><b>Figure 9.</b> The expanded tool row: each line is one search, its words and the number of pages it brought back.</figcaption>
         </figure>
 
         <p>The answer was complete less than two minutes after it was sent. It opens by saying where it comes from:</p>
@@ -187,11 +197,11 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-09-webanswer.jpg" width="1372" height="867" loading="lazy" alt="The second half of the answer: Scanpy and Seurat links underlined in green, a section For your maize ligule data quoting P40, and below it a single source card for P40 p.10 marked Exact quote found.">
-          <figcaption><b>Figure 9.</b> The end of the answer. The web pages are links in the text; the only card below it is the quote from P40 in the library.</figcaption>
+          <figcaption><b>Figure 10.</b> The end of the answer. The web pages are links in the text; the only card below it is the quote from P40 in the library.</figcaption>
         </figure>
 
         <p>Note that the two kinds of source are not treated alike. A quote from a paper is compared word for word and the result is written on its card (step 3): here the one from P40 reads “Exact quote found”. A web page is only a link in the text, with no card and no such check. Before it goes into slides or a paper, open the link and read it yourself.</p>
-        <aside class="note warn"><b>Note</b>What goes to DeepSeek when the assistant searches are the search words it writes (the lines in Figure 8), not your whole question or your library; the snippets that come back are then passed to the model you set up. Web search is billed at the prices of the service chosen, and one answer can search several times (four times here). To keep the assistant off the web, turn off the “Web search” switch in “Settings › AI › Tasks”.</aside>
+        <aside class="note warn"><b>Note</b>What goes to DeepSeek when the assistant searches are the search words it writes (the lines in Figure 9), not your whole question or your library; the snippets that come back are then passed to the model you set up. Web search is billed at the prices of the service chosen, and one answer can search several times (four times here). To keep the assistant off the web, turn off the “Web search” switch in “Settings › AI › Tasks”.</aside>
       </section>
 
       <section id="s8">
@@ -203,21 +213,21 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-10-diagram.jpg" width="1372" height="867" loading="lazy" alt="A left-to-right flowchart in the answer, its ten boxes drawn very small; the pointer rests on the first of three buttons at the diagram's top right, and the tooltip Actual size floats beside it; below are the numbered steps with green quotes.">
-          <figcaption><b>Figure 10.</b> The flowchart in the answer. It is wider than the column, so it is drawn smaller; with the pointer over it, three buttons appear at its top right.</figcaption>
+          <figcaption><b>Figure 11.</b> The flowchart in the answer. It is wider than the column, so it is drawn smaller; with the pointer over it, three buttons appear at its top right.</figcaption>
         </figure>
 
         <p>This flow runs across ten boxes, far wider than the column, and its words come out tiny. Click “Actual size”: the diagram is shown at its own size with a horizontal scrollbar under it, so you can move along it. The magnifier turns green; click it again (it is now “Fit width”) to fit the column once more.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/ask-11-actual.jpg" width="1372" height="867" loading="lazy" alt="After Actual size: the first boxes of the flowchart at full size and easy to read, the rest cut off at the right edge of the column, and a horizontal scrollbar under the diagram.">
-          <figcaption><b>Figure 11.</b> “Actual size”: the words can be read, and a horizontal scrollbar appears under the diagram.</figcaption>
+          <figcaption><b>Figure 12.</b> “Actual size”: the words can be read, and a horizontal scrollbar appears under the diagram.</figcaption>
         </figure>
 
         <p>“Copy image” copies the diagram as a PNG on white, to paste into slides or a manuscript. “Show source” replaces the diagram with the Mermaid source the assistant wrote: <code>flowchart LR</code> on the first line, then one line per box and the arrow into it; click again (it is now “Show diagram”) to go back. When a box says something wrong, the source tells you whether the assistant wrote it wrong or it was drawn wrong.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/ask-12-source.jpg" width="1372" height="867" loading="lazy" alt="After Show source: the diagram replaced by monospaced Mermaid source, flowchart LR on the first line and below it the nodes A to J with their arrows.">
-          <figcaption><b>Figure 12.</b> “Show source”: the Mermaid source of the same diagram.</figcaption>
+          <figcaption><b>Figure 13.</b> “Show source”: the Mermaid source of the same diagram.</figcaption>
         </figure>
 
         <p>Besides flowcharts it can draw timelines, pie charts, mind maps, sequence diagrams and more, for example “draw the papers in the library by year of publication”. Every word in a diagram is the model's: the order of the steps and the numbers (here 65,691 cells or nuclei, 32 clusters) need checking against the original, just like the quotes of step 3.</p>
@@ -230,7 +240,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-13-libfind.jpg" width="1372" height="867" loading="lazy" alt="The results of a search of the whole library: the header reads brassinosteroid, 17 places in 2 papers; under the maize ligule paper are rows marked Title, Abstract and p. 1, 2, 15 and 16, under the Arabidopsis sepal paper a Title row and four Abstract rows, with the word marked in yellow; the footer reads Searched the full text of 1 paper.">
-          <figcaption><b>Figure 13.</b> Searching the whole library: the places are grouped by paper, each saying whether it is in the title, the abstract or on which page, followed by its sentence.</figcaption>
+          <figcaption><b>Figure 14.</b> Searching the whole library: the places are grouped by paper, each saying whether it is in the title, the abstract or on which page, followed by its sentence.</figcaption>
         </figure>
 
         <p>Look at the footer: “Searched the full text of 1 paper”. Of the 40 papers only the maize ligule atlas has a PDF; the others have links only, so only their titles, abstracts and notes were searched. That the Arabidopsis paper shows up only in its “Abstract” does not mean its text never uses the word: its text is not in the library. To search more widely, attach the PDFs of the papers you use most.</p>
@@ -239,14 +249,14 @@
 
         <figure class="shot">
           <img src="../../img/en/t/ask-14-libfind-open.jpg" width="1372" height="867" loading="lazy" alt="On the left the 16 places of auricle, among them a Highlight row and a Highlight note row on p. 1, with the last row, S1 p. 8, selected; on the right page 8 of attachment S1, where sentence e of the legend of Supplementary Fig. 9 is marked in yellow.">
-          <figcaption><b>Figure 14.</b> Click a place and the PDF stops at that page with the sentence marked. This one is in attachment S1.</figcaption>
+          <figcaption><b>Figure 15.</b> Click a place and the PDF stops at that page with the sentence marked. This one is in attachment S1.</figcaption>
         </figure>
 
-        <p>What you write on your marks is found as well. To put a note on that highlight, click “Annotations (1)” at the top right of the PDF, then “Note” beside the highlight, write “For the lab meeting: BR treatment makes auricle and ligule emerge ectopically” and click “Save note”. That is the “Highlight note” row in Figure 14. Now search for <code>lab meeting</code>: “1 place in 1 paper”, marked “Highlight note · p. 1”. These words are nowhere in the paper; they are yours. Click the row and the PDF goes back to page 1, with the place of the highlight marked.</p>
+        <p>What you write on your marks is found as well. To put a note on that highlight, click “Annotations (1)” at the top right of the PDF, then “Note” beside the highlight, write “For the lab meeting: BR treatment makes auricle and ligule emerge ectopically” and click “Save note”. That is the “Highlight note” row in Figure 15. Now search for <code>lab meeting</code>: “1 place in 1 paper”, marked “Highlight note · p. 1”. These words are nowhere in the paper; they are yours. Click the row and the PDF goes back to page 1, with the place of the highlight marked.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/ask-15-libfind-note.jpg" width="1372" height="867" loading="lazy" alt="A search for lab meeting: 1 place in 1 paper, a single row marked Highlight note p. 1 reading For the lab meeting: BR treatment makes auricle and ligule emerge ectopically; on the right page 1 of the PDF with the highlighted sentence of the abstract in yellow.">
-          <figcaption><b>Figure 15.</b> The note written on a highlight is found; click it to go back to the highlight.</figcaption>
+          <figcaption><b>Figure 16.</b> The note written on a highlight is found; click it to go back to the highlight.</figcaption>
         </figure>
 
         <p>The search only reads: it changes nothing in the library and involves no model. Press <kbd>Esc</kbd> or click “Back to list” to return to the list of papers. Because it finds the same words letter for letter, it makes up for what the assistant cannot do: before you ask, check that the original says it; after an answer, search the words it quoted and see what else the library says about them.</p>
@@ -285,14 +295,14 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
 
         <figure class="shot">
           <img src="../../img/en/t/ask-16-skill-folder.jpg" width="1372" height="867" loading="lazy" alt="The Custom page of Settings on its SKILL tab: a row journal-club with its description underneath and a green switch turned on at the right; below it the buttons Import skill folder, Import Markdown file and Open skills folder, and a gray paragraph saying what a skill is.">
-          <figcaption><b>Figure 16.</b> “Settings › Custom › SKILL”: journal-club, put into the skills folder.</figcaption>
+          <figcaption><b>Figure 17.</b> “Settings › Custom › SKILL”: journal-club, put into the skills folder.</figcaption>
         </figure>
 
         <p>A skill that is on is read by the assistant by itself when a request fits its description; you can also name it. Type <code>/</code> in the question box: after the built-in commands the list has one more row, “/journal-club”, followed by “Optional additional content” and the skill's description, and tagged “Skills” at the right (a command of your own is tagged “Custom”).</p>
 
         <figure class="shot">
           <img src="../../img/en/t/ask-17-skill-list.jpg" width="1372" height="867" loading="lazy" alt="A slash typed in the Assistant's question box, and above it the list of commands: /search, /cite, /review, /compare, /write, /slides, /verify, /compact, /new, and last /journal-club with a gray Skills tag at the right.">
-          <figcaption><b>Figure 17.</b> Type <code>/</code>: skills are in the same list as the commands, tagged “Skills”.</figcaption>
+          <figcaption><b>Figure 18.</b> Type <code>/</code>: skills are in the same list as the commands, tagged “Skills”.</figcaption>
         </figure>
 
         <p>The paper to present is the maize ligule atlas, so select it, and in its “Ask” tab type:</p>
@@ -301,7 +311,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
 
         <figure class="shot">
           <img src="../../img/en/t/ask-18-skill-answer.jpg" width="1372" height="867" loading="lazy" alt="The paper's Ask tab: the question /journal-club presenting this at our lab meeting next week; our group works on rice leaf angle in a gray bubble at the top right, and below it the start of the outline, Conclusion in one sentence, Question and Materials and methods, each with green quoted sources with page numbers; the paper's PDF on the right.">
-          <figcaption><b>Figure 18.</b> Calling the skill with <code>/journal-club</code>: the answer follows the six parts the skill lays down, with sources after the numbers.</figcaption>
+          <figcaption><b>Figure 19.</b> Calling the skill with <code>/journal-club</code>: the answer follows the six parts the skill lays down, with sources after the numbers.</figcaption>
         </figure>
 
         <p>It kept to what the skill asks. The numbers under “Materials and methods” come with their sources, such as 65,691 cells or nuclei and the 6,241 nuclei of W22. “Limitations” is split into “Admitted by the authors” and “My judgement”; among the latter, that each line of the three-line comparison has one S2 library, so line is confounded with batch, and that the link between lignification and leaf angle is correlative. “Questions for discussion” puts the rice ones first: the first asks whether the rice homologs of LG1, BZR1, bHLH30/155 and EXPA5 form the same module in a lamina joint, which has no maize-style auricle. It opens by saying what it rests on:</p>
@@ -309,7 +319,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
 
         <figure class="shot">
           <img src="../../img/en/t/ask-19-skill-sources.jpg" width="1372" height="867" loading="lazy" alt="The end of the answer: three questions for discussion, the first headed Rice relevance; below them source cards, seven marked Exact quote found in green and one marked Quote found on p.10 in orange, and a button 10 more sources.">
-          <figcaption><b>Figure 19.</b> The end of the answer. The source cards are checked word for word as usual.</figcaption>
+          <figcaption><b>Figure 20.</b> The end of the answer. The source cards are checked word for word as usual.</figcaption>
         </figure>
 
         <p>The source cards are compared word for word, as in step 3. Of the eight shown, seven read “Exact quote found” and one, “P40 p.12 · "In this study, 83 maize inbred lines"”, reads “Quote found on p.10”: the words are in the paper, on another page than the one given, and clicking the card goes there. The other ten are behind “10 more sources”. A skill sets the method and the layout, not whether the content is right: before you present, open a few cards as in step 4.</p>
@@ -322,6 +332,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
           <li>The scope is the list currently shown in “All papers”; you can search first, or narrow it or read just one paper in the “Papers” panel.</li>
           <li>After you ask, the “Provided…” line and the “Papers” panel show what was handed to the model this time.</li>
           <li>Sources with a page number and a quoted sentence are compared word for word, the result is written on the card, and clicking the card goes back to that page of the PDF.</li>
+          <li>Rest the pointer on a citation in an answer and a card says which paper it is, which sentence it quotes, on which page and what the check found, before you click anything.</li>
           <li>“Exact quote found” says only that the words are in the original; whether the conclusion holds is for /verify and your own reading of the context to decide.</li>
           <li>What the library cannot answer, the assistant can search the web for (“Settings › AI › Tasks › Web search”); what leaves is the search words, the service bills for it, and web pages get no word-for-word check, so open them yourself.</li>
           <li>Ask the assistant to draw a diagram and it writes Mermaid, which the window draws; over the diagram are “Actual size”, “Copy image” and “Show source”.</li>
@@ -351,7 +362,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so your wording and numbers will differ; the steps are the same. Steps 7 and 8 (Figures 7 to 12) come from another run with v0.18.0 on a library of 40 papers, with a real model, Claude Sonnet 5.5 (claude/claude-sonnet-5-5) called through a local gateway, and web search through DeepSeek; their questions were asked in English. Steps 9 and 10 (Figures 13 to 19) come from a run with v0.19.0 in November 2026 on the same 40 papers, of which only the maize ligule atlas has its PDF and its 19 pages of supplementary information (attachment S1); the model of step 10 was again Claude Sonnet 5.5 (claude/claude-sonnet-5-5) through a local gateway, and the skill journal-club was written for this tutorial. Figure 7 shows “Settings › AI › Tasks” of v0.20.0, where web search has been since that version.</p>
+      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so your wording and numbers will differ; the steps are the same. Steps 7 and 8 (Figures 8 to 13) come from another run with v0.18.0 on a library of 40 papers, with a real model, Claude Sonnet 5.5 (claude/claude-sonnet-5-5) called through a local gateway, and web search through DeepSeek; their questions were asked in English. Steps 9 and 10 (Figures 14 to 20) come from a run with v0.19.0 in November 2026 on the same 40 papers, of which only the maize ligule atlas has its PDF and its 19 pages of supplementary information (attachment S1); the model of step 10 was again Claude Sonnet 5.5 (claude/claude-sonnet-5-5) through a local gateway, and the skill journal-club was written for this tutorial. Figure 8 shows “Settings › AI › Tasks” of v0.20.0, where web search has been since that version. Figure 5 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, with 29 papers in the list, most of them with their PDF; its model was again Claude Sonnet 5.5 through a local gateway, and the question was asked in English.</p>
       <p><b>The assistant can be wrong.</b> Confirm its suggestions and answers yourself; check key numbers and conclusions against the original.</p>
     </div>
   </div>

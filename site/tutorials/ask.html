@@ -118,6 +118,16 @@
         </figure>
 
         <p>这一次 21 句原句全部「原文一致」，没有出现别的结果。但这只说明「这句话在原文里」，不说明它撑得起前面那句结论。第 5 步会看到，这些原句都对得上的同一个回答，结论仍然有说过头的地方。</p>
+
+        <h3>先停一下，看是哪一篇</h3>
+        <p><code>P13</code> 这样的编号只在这次对话里有意义，读回答时常常记不住它是哪一篇。v0.24.0 起，鼠标在回答正文的引用上停一下，下面出一张小卡片：这篇文献的作者、年份、题目和期刊；引了原句时是那句原文、页码和核对结果，没引原句时是摘要的开头；最后一行写着点了会去哪里。下面这张来自另一次提问，问的是库里哪几篇研究毛状体、各用了什么测序方法，回答是一张三行的表：</p>
+
+        <figure class="shot">
+          <img src="../img/t/ask-20-hover.jpg" width="1372" height="870" loading="lazy" alt="助手页上一个回答：一张表列出 P12 荆芥、P26 拟南芥、P19 茶树三篇的物种、测序方法和原文。鼠标停在 P26 那一行绿色的引文上，下面浮出一张卡片：P26 Chen et al., 2026，题目 Comprehensive insights into the development of arabidopsis trichomes by single-nucleus RNA-seq，BMC plant biology · 2026；左边一道绿线下是原句 we reanalyzed publicly available snRNA- seq data to investigate the transcriptional dynamics of trichome across multiple developmental stages，第 2 页，原文一致；最后一行是点击：打开原文，定位到这句。">
+          <figcaption><b>图 5</b>　停在引用上，卡片说出是哪一篇、引的哪一句、在第几页、核对的结果。想细看再点。</figcaption>
+        </figure>
+
+        <p>卡片只是看一眼，点引用本身照样直接去那篇文献（下一步）。按功能说明，<code>[P7, P8]</code> 这样写在一起的几篇，鼠标停在哪个编号上就是哪一篇。同一张表里的 <code>[P19]</code> 没有引原句（茶树那篇库里没有全文），停在它上面，卡片里是摘要的开头，最后一行是「点击：打开这篇文献」。</p>
       </section>
 
       <section id="s4">
@@ -126,7 +136,7 @@
 
         <figure class="shot">
           <img src="../img/t/ask-05-source.jpg" width="1372" height="867" loading="lazy" alt="左边是对话，右边打开了一篇水稻颖果文献的 PDF 第 2 页，其中一句关于原生质体制备噪声的话被黄色高亮。">
-          <figcaption><b>图 5</b>　点出处卡片，PDF 停在引用的那一页，原句高亮。读它的上下文，判断它说的是不是回答里那个意思。</figcaption>
+          <figcaption><b>图 6</b>　点出处卡片，PDF 停在引用的那一页，原句高亮。读它的上下文，判断它说的是不是回答里那个意思。</figcaption>
         </figure>
 
         <p>这句话在 P12 里是导言对前人方法的概括，不是这篇论文自己测出来的。回答把它当作「原生质体路线的代价」的依据，可以用，但分量和一项直接比较的实验不同。这种区别比对程序看不出来，要你读上下文。</p>
@@ -142,7 +152,7 @@
 
         <figure class="shot">
           <img src="../img/t/ask-06-verify.jpg" width="1372" height="867" loading="lazy" alt="/verify 回答的末尾：第 95 到 99 条论断和一段总结，总结开头一句被选中，旁边浮出「引用追问」和「复制」两个按钮；下面的出处卡片大多标着原文一致。">
-          <figcaption><b>图 6</b>　/verify 的结尾和总结。选中一段文字，旁边出现「引用追问」。</figcaption>
+          <figcaption><b>图 7</b>　/verify 的结尾和总结。选中一段文字，旁边出现「引用追问」。</figcaption>
         </figure>
 
         <p>想就某一句接着问：拖选这句，松开后选区旁出现「引用追问」和「复制」。点「引用追问」，这句作为引用块进入提问框，接着写问题发送即可。</p>
@@ -168,7 +178,7 @@
 
         <figure class="shot">
           <img src="../img/t/ask-07-websearch-tasks.jpg" width="1372" height="870" loading="lazy" alt="设置 › AI 的「任务」页，下半页：「网页搜索」一张卡片，标题右边是开关（开着），下面三行是 DeepSeek（标着使用中，右边写着用「模型」里 DeepSeek 的 Key）、Jina 和 You.com（各有一个 API Key 输入框和「获取 API Key」）；再下面是「文字识别」的卡片。">
-          <figcaption><b>图 7</b>　「设置 › AI › 任务」里的「网页搜索」。DeepSeek 的 Key 用的是「模型」里 DeepSeek 服务的那一个。</figcaption>
+          <figcaption><b>图 8</b>　「设置 › AI › 任务」里的「网页搜索」。DeepSeek 的 Key 用的是「模型」里 DeepSeek 服务的那一个。</figcaption>
         </figure>
 
         <p>这次用的是 DeepSeek，它那一行标着「使用中」，右边写着「用「模型」里 DeepSeek 的 Key」：这里不另填 Key，用的就是「设置 › AI › 模型」里 DeepSeek 服务的 Key 或环境变量 <code>DEEPSEEK_API_KEY</code>，不用再申请一个。还没有 DeepSeek 服务或它没有 Key 时，这一行有一个按钮直接去「模型」。Jina 和 You.com 的 Key 要自己去各自的网站申请（「获取 API Key」），填在它们那一行。</p>
@@ -178,7 +188,7 @@
 
         <figure class="shot">
           <img src="../img/t/ask-08-search.jpg" width="1372" height="867" loading="lazy" alt="对话：右上是灰色气泡里的提问；回答先说要查两边的官方文档，下面展开的一行搜索网页 ×2 列出两次搜索的词和 DeepSeek：6 个网页，再往下是第二行折叠的搜索网页 ×2 和 Scanpy 一节，带一个绿色的文档网址。">
-          <figcaption><b>图 8</b>　展开的「搜索网页 ×2」：每行是一次搜索的词和它拿回的网页数。第二行还折叠着。</figcaption>
+          <figcaption><b>图 9</b>　展开的「搜索网页 ×2」：每行是一次搜索的词和它拿回的网页数。第二行还折叠着。</figcaption>
         </figure>
 
         <p>整个回答不到一分半钟。Scanpy 一节说官方文档里内置的双细胞检测是 Scrublet（<code>scanpy.pp.scrublet</code>），引了文档页的原话，给出网址。Seurat 一节比较诚实：</p>
@@ -187,11 +197,11 @@
 
         <figure class="shot">
           <img src="../img/t/ask-09-webanswer.jpg" width="1372" height="867" loading="lazy" alt="回答的后半：Scanpy、Seurat 两节各带绿色下划线的网址，补充一节是社区教程的网址，最后一节「和你们数据有关的一点」引用库里的 P40。">
-          <figcaption><b>图 9</b>　回答的后半。网页的出处是正文里可以点开的网址；最后一段把网上查到的和库里的 P40 放在一起。</figcaption>
+          <figcaption><b>图 10</b>　回答的后半。网页的出处是正文里可以点开的网址；最后一段把网上查到的和库里的 P40 放在一起。</figcaption>
         </figure>
 
         <p>注意网页和文献的出处不一样：文献的原句会被逐字比对，结果写在卡片上（第 3 步）；网页的出处只是正文里的网址，下面没有卡片，也没有「原文一致」这样的核对。要用进组会或文章的话，点开网址自己看一眼。</p>
-        <aside class="note warn"><b>注意</b>搜索时，发给 DeepSeek 的是助手写的搜索词（图 8 里那一行），不是你的整个问题和文献库；搜到的网页摘要再交给你配置的模型。网页搜索按所选服务的价格计费，助手一次回答里可能搜好几次（这次是 4 次）。不想让它上网，在「设置 › AI › 任务」里关掉「网页搜索」的开关。</aside>
+        <aside class="note warn"><b>注意</b>搜索时，发给 DeepSeek 的是助手写的搜索词（图 9 里那一行），不是你的整个问题和文献库；搜到的网页摘要再交给你配置的模型。网页搜索按所选服务的价格计费，助手一次回答里可能搜好几次（这次是 4 次）。不想让它上网，在「设置 › AI › 任务」里关掉「网页搜索」的开关。</aside>
       </section>
 
       <section id="s8">
@@ -203,21 +213,21 @@
 
         <figure class="shot">
           <img src="../img/t/ask-10-diagram.jpg" width="1372" height="867" loading="lazy" alt="回答里一张从左到右的流程图，十个框缩得很小；鼠标停在图右上角的三个按钮上，第一个按钮旁浮出「原始大小」；图下面是要点说明和出处卡片，其中一张标着「原文在 p.2」。">
-          <figcaption><b>图 10</b>　回答里的流程图。图比对话栏宽，被缩小了；鼠标停在图上，右上角出现三个按钮。</figcaption>
+          <figcaption><b>图 11</b>　回答里的流程图。图比对话栏宽，被缩小了；鼠标停在图上，右上角出现三个按钮。</figcaption>
         </figure>
 
         <p>这张流程图横着排了十步，比对话栏宽得多，画出来的字很小。点「原始大小」，图按原来的大小显示，下面多出一条横向滚动条，可以左右拖着看；放大镜按钮变成绿色，再点一下（这时它叫「适应宽度」）缩回栏宽。</p>
 
         <figure class="shot">
           <img src="../img/t/ask-11-actual.jpg" width="1372" height="867" loading="lazy" alt="点了原始大小之后：流程图的前几个框按原来的大小显示，字清楚可读，右边的框被截在栏外，图下面有一条横向滚动条。">
-          <figcaption><b>图 11</b>　「原始大小」：字能看清了，图下面多了一条横向滚动条。</figcaption>
+          <figcaption><b>图 12</b>　「原始大小」：字能看清了，图下面多了一条横向滚动条。</figcaption>
         </figure>
 
         <p>「复制图片」把图复制成白底的 PNG，可以直接贴进幻灯片或稿件。「看源码」把图换成助手写的 Mermaid 源码，第一行是 <code>flowchart LR</code>，下面每行是一个框和指向它的箭头；再点一下（这时它叫「看图」）回到图。框里的字写错了，可以从源码看出是助手写错了还是画错了。</p>
 
         <figure class="shot">
           <img src="../img/t/ask-12-source.jpg" width="1372" height="867" loading="lazy" alt="点了看源码之后：图的位置换成一段等宽字体的 Mermaid 源码，第一行 flowchart LR，下面是十个框和它们之间的箭头；右上角只剩一个尖括号按钮。">
-          <figcaption><b>图 12</b>　「看源码」：同一张图的 Mermaid 源码。</figcaption>
+          <figcaption><b>图 13</b>　「看源码」：同一张图的 Mermaid 源码。</figcaption>
         </figure>
 
         <p>除了流程图，时间线、饼图、思维导图、时序图等也能画，比如「把库里的文献按发表年份画成一张图」。图里的每一个字都是模型写的：步骤的先后、数字（这里的 65,691 个细胞 / 核、32 个细胞簇）和第 3 步的引文一样，要回到原文核对。</p>
@@ -230,7 +240,7 @@
 
         <figure class="shot">
           <img src="../img/t/ask-13-libfind.jpg" width="1372" height="867" loading="lazy" alt="全库查找的结果：栏头写着 brassinosteroid 17 处 2 篇；玉米叶枕那篇下面是题目、摘要和第 1、2、15、16 页的句子，拟南芥萼片那篇下面是题目和四处摘要，找到的词标着黄色底色；底栏写着查了 1 篇的全文。">
-          <figcaption><b>图 13</b>　全库查找：结果按文献分组，每处写明在题目、摘要还是第几页，后面是那一句。</figcaption>
+          <figcaption><b>图 14</b>　全库查找：结果按文献分组，每处写明在题目、摘要还是第几页，后面是那一句。</figcaption>
         </figure>
 
         <p>看一眼底栏：「查了 1 篇的全文」。这个库的 40 篇里只有玉米叶枕那篇存了 PDF，其余的只有链接，查的只是它们的题目、摘要和笔记。所以拟南芥那篇只出现在「摘要」里，不说明它的正文没提到这个词：正文根本不在库里。要查得全，先给常用的文献附上 PDF。</p>
@@ -239,14 +249,14 @@
 
         <figure class="shot">
           <img src="../img/t/ask-14-libfind-open.jpg" width="1372" height="867" loading="lazy" alt="左边是 auricle 的 15 处结果，其中有一行「高亮 · 第 1 页」，最后一行「S1 第 8 页」被选中；右边打开了附件 S1 的第 8 页，补充图 9 图注中 e 那一句被黄色标出。">
-          <figcaption><b>图 14</b>　点一处结果，PDF 停在那一页，那一句被标出。这一处在附件 S1 里。</figcaption>
+          <figcaption><b>图 15</b>　点一处结果，PDF 停在那一页，那一句被标出。这一处在附件 S1 里。</figcaption>
         </figure>
 
         <p>标注上自己写的话也找得到。给刚才那条高亮加一句笔记：PDF 右上角点「标注 (1)」，在这条高亮的右边点「笔记」，写「组会要讲：BR 处理让叶耳和叶舌异位长出」，点「保存笔记」。然后查 <code>组会要讲</code>：「1 处，1 篇」，标着「高亮的批注」和页码。这几个字论文里没有，是你自己写的；中文不用空格隔开，词在一句中间也能找到。点这一行，PDF 回到第 1 页，那条高亮所在的位置被标出。</p>
 
         <figure class="shot">
           <img src="../img/t/ask-15-libfind-note.jpg" width="1372" height="867" loading="lazy" alt="查找「组会要讲」：1 处 1 篇，唯一一行标着高亮的批注，内容是「组会要讲：BR 处理让叶耳和叶舌异位长出」；右边的 PDF 第 1 页，摘要里那句被高亮的英文原句是黄色的。">
-          <figcaption><b>图 15</b>　查到自己写在高亮上的笔记；点它回到那条高亮。</figcaption>
+          <figcaption><b>图 16</b>　查到自己写在高亮上的笔记；点它回到那条高亮。</figcaption>
         </figure>
 
         <p>查找只读，不改动文献库，也不经过模型，按 <kbd>Esc</kbd> 或点「返回列表」回到文献列表。它找的是逐字相同的词，正好补助手的短处：问之前，先用它确认原文里有没有这样说；助手回答之后，也可以拿它引的词再查一遍，看看库里别处还说了什么。</p>
@@ -285,14 +295,14 @@ description: 把一篇文献整理成组会讲文献用的提纲：一句话结�
 
         <figure class="shot">
           <img src="../img/t/ask-16-skill-folder.jpg" width="1372" height="867" loading="lazy" alt="设置的自定义页，选在 SKILL 标签：journal-club 一行，下面是它的描述，右边绿色的开关开着；下面是导入技能文件夹、导入 Markdown 文件和打开技能文件夹三个按钮，再下面一段灰字说明技能是什么。">
-          <figcaption><b>图 16</b>　「设置 › 自定义 › SKILL」：放进技能文件夹的 journal-club。</figcaption>
+          <figcaption><b>图 17</b>　「设置 › 自定义 › SKILL」：放进技能文件夹的 journal-club。</figcaption>
         </figure>
 
         <p>开着的技能，助手在请求符合描述时会自己去读；你也可以直接点名。在提问框里输入 <code>/</code>，弹出的列表在内置命令之后多了一行「/journal-club」，后面是「可以接着补充」和技能的描述，最右边标着「技能」（自己存的命令标的是「自定义」）。</p>
 
         <figure class="shot">
           <img src="../img/t/ask-17-skill-list.jpg" width="1372" height="867" loading="lazy" alt="助手页的提问框里输入了一个斜杠，上方弹出命令列表：/search、/cite、/review、/compare、/write、/slides、/verify、/compact、/new，最后一行是 /journal-club，右边有一个灰色的「技能」标签。">
-          <figcaption><b>图 17</b>　输入 <code>/</code>：技能和命令在同一个列表里，标着「技能」。</figcaption>
+          <figcaption><b>图 18</b>　输入 <code>/</code>：技能和命令在同一个列表里，标着「技能」。</figcaption>
         </figure>
 
         <p>这次要讲的是玉米叶枕那篇，所以选中它，在它的「提问」里输入：</p>
@@ -301,7 +311,7 @@ description: 把一篇文献整理成组会讲文献用的提纲：一句话结�
 
         <figure class="shot">
           <img src="../img/t/ask-18-skill-answer.jpg" width="1372" height="867" loading="lazy" alt="文献的提问页：右上灰色气泡是「/journal-club 下周组会讲这篇；我们组做水稻叶夹角」，下面是回答的一句话结论、研究问题和材料与方法几节，每节后面是绿色的带页码的英文原句；右边是这篇文献的 PDF。">
-          <figcaption><b>图 18</b>　用 <code>/journal-club</code> 调用技能：回答按技能写的六节排，数字后面带着出处。</figcaption>
+          <figcaption><b>图 19</b>　用 <code>/journal-club</code> 调用技能：回答按技能写的六节排，数字后面带着出处。</figcaption>
         </figure>
 
         <p>技能里要求的几条它都照做了。「材料与方法」里的数字都跟着出处，例如 65,691 个细胞或细胞核、W22 的 6,241 个核。「局限」分成「作者承认的」和「我的判断」，后者包括只有一个 S2 文库的品系比较缺少重复、木质化和叶夹角的关系只是相关。「讨论问题」把和我们有关的放在前面，标着「（和我们相关）」，第一条问能不能在水稻叶枕（lamina joint）做类似的时序 snRNA-seq。最后它注明：</p>
@@ -309,7 +319,7 @@ description: 把一篇文献整理成组会讲文献用的提纲：一句话结�
 
         <figure class="shot">
           <img src="../img/t/ask-19-skill-sources.jpg" width="1372" height="867" loading="lazy" alt="回答的末尾：讨论问题三条，前两条标着「和我们相关」，下面一句注明没有核对补充数据表；再下面是 8 张出处卡片，都标着绿色的原文一致，和一个「另外 6 个出处」按钮。">
-          <figcaption><b>图 19</b>　回答的末尾。出处卡片照常逐字比对。</figcaption>
+          <figcaption><b>图 20</b>　回答的末尾。出处卡片照常逐字比对。</figcaption>
         </figure>
 
         <p>出处卡片和第 3 步一样经过逐字比对：显示出来的 8 张都是「原文一致」，另外 6 个收在「另外 6 个出处」里。技能管的是做法和格式，管不了内容对不对：讲之前，仍要像第 4 步那样点开几张卡片看原文。</p>
@@ -322,6 +332,7 @@ description: 把一篇文献整理成组会讲文献用的提纲：一句话结�
           <li>范围是「全部文献」里当前显示的列表，可以先搜索，或在「文献」面板里缩小、只读一篇。</li>
           <li>提问后从「已提供……」一行和「文献」面板看清这次交给模型的是什么。</li>
           <li>带页码和原句的出处会被逐字比对，结果写在卡片上；点卡片回到 PDF 那一页。</li>
+          <li>鼠标在回答里的引用上停一下，卡片说出是哪一篇、引的哪一句、在第几页、核对的结果，不用先点开。</li>
           <li>「原文一致」只说明话在原文里；结论是否成立，用 /verify 和你自己读上下文来判断。</li>
           <li>库里答不了的，助手可以搜索网页（「设置 › AI › 任务 › 网页搜索」）；发出去的是搜索词，按服务计费，网页的出处没有逐字核对，要自己点开看。</li>
           <li>让助手「画一张图」，它写 Mermaid、窗口在本机画出来；鼠标移上去有「原始大小」「复制图片」「看源码」。</li>
@@ -351,7 +362,7 @@ description: 把一篇文献整理成组会讲文献用的提纲：一句话结�
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　第 1 到 6 步的截图和数字来自 2026 年 11 月在 macOS 上用 v0.10.0 的一次实际操作；第 7、8 步（图 7 到图 12）来自 2026 年 11 月用 v0.18.0 的另一次操作，那时库里已有 40 篇文献，模型是经本机网关调用的 Claude Sonnet 5.5（claude/claude-sonnet-5-5），网页搜索用的是 DeepSeek。第 9、10 步（图 13 到图 19）来自 2026 年 11 月用 v0.19.0 的又一次操作：库里 40 篇，只有玉米叶枕那篇存了 PDF 和 19 页的补充材料（附件 S1）；第 10 步的模型同样是经本机网关调用的 Claude Sonnet 5.5（claude/claude-sonnet-5-5），技能 journal-club 是这次为教程写的。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。图 7 是 v0.20.0 的「设置 › AI › 任务」：网页搜索从这一版起在那里。</p>
+      <p><b>关于这篇教程</b>　第 1 到 6 步的截图和数字来自 2026 年 11 月在 macOS 上用 v0.10.0 的一次实际操作；第 7、8 步（图 8 到图 13）来自 2026 年 11 月用 v0.18.0 的另一次操作，那时库里已有 40 篇文献，模型是经本机网关调用的 Claude Sonnet 5.5（claude/claude-sonnet-5-5），网页搜索用的是 DeepSeek。第 9、10 步（图 14 到图 20）来自 2026 年 11 月用 v0.19.0 的又一次操作：库里 40 篇，只有玉米叶枕那篇存了 PDF 和 19 页的补充材料（附件 S1）；第 10 步的模型同样是经本机网关调用的 Claude Sonnet 5.5（claude/claude-sonnet-5-5），技能 journal-club 是这次为教程写的。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。图 8 是 v0.20.0 的「设置 › AI › 任务」：网页搜索从这一版起在那里。图 5 来自 2026 年 11 月 29 日用 v0.24.0 的又一次操作：当前列表里 29 篇文献，大多数存了 PDF，模型同样是经本机网关调用的 Claude Sonnet 5.5。</p>
       <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
     </div>
   </div>
