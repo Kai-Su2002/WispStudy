@@ -6,12 +6,12 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/">
 <title>Tutorials · Wisp Study</title>
-<meta name="description" content="Twenty Wisp Study tutorials, each written around a research scenario: build a library from a topic, talk to the assistant before building a library, migrate Zotero, read just one PDF, read one paper closely, turn a paper into a mind map, read several papers side by side, listen to a paper, make lab-meeting slides, ask the library, pick papers by impact factor and zone, read papers into a table, write a review, write a paper, compare writing directly with writing in Wisp Study, revise a manuscript, write one with a co-author, keep up with new papers, move several topics on at once, and share one library with a group.">
+<meta name="description" content="Twenty-one Wisp Study tutorials, each written around a research scenario: build a library from a topic, talk to the assistant before building a library, migrate Zotero, read just one PDF, read one paper closely, turn a paper into a mind map, read several papers side by side, listen to a paper, make lab-meeting slides, ask the library, pick papers by impact factor and zone, read papers into a table, write a review, write a paper, compare writing directly with writing in Wisp Study, revise a manuscript, write one with a co-author, translate a Chinese draft into English, keep up with new papers, move several topics on at once, and share one library with a group.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Wisp Study tutorials: twenty research scenarios">
+<meta property="og:title" content="Wisp Study tutorials: twenty-one research scenarios">
 <meta property="og:description" content="Each one starts from one concrete thing: a new research topic, a paper to read closely, a manuscript to send back.">
 <meta property="og:url" content="https://xuzhougeng.github.io/WispStudy/en/tutorials/">
 <meta property="og:image" content="https://xuzhougeng.github.io/WispStudy/img/library.png">
@@ -39,13 +39,13 @@
 
 <main id="main" class="wrap doc-wrap">
   <header class="doc-head">
-    <p class="kicker">Tutorials · Twenty research scenarios</p>
+    <p class="kicker">Tutorials · Twenty-one research scenarios</p>
     <h1>Start from one concrete thing</h1>
     <p class="lead">Each tutorial is the record of a real run: a research topic you have just taken over, a paper to read closely, a manuscript your advisor has marked up and that has to go back. Apart from 02, which starts from a blank page, they all use the same library, “<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics). Read them from start to end, or read only the one you need right now.</p>
     <dl class="facts">
       <div><dt>Which to read first</dt><dd>No papers yet: start with 01. Only an idea or a manuscript, and no clear topic: start with 02. Papers already in Zotero or in a folder: start with 03. Just one PDF that you want to read first: see 04. After that, the tutorials do not depend on each other.</dd></div>
-      <div><dt>Which need a model</dt><dd>All except 03, 04 and 20 use the assistant (11 only in the last step, 17 in one step), so first set up a model provider of your own in “Settings › AI”. The first step of 01 explains how. The voices in 08 also need a DeepSeek API key, and so do text recognition in 03 and web search in 10.</dd></div>
-      <div><dt>Version</dt><dd>Written for v0.10.0 to v0.22.0, run on macOS. On Windows, read Ctrl for ⌘; everything else is the same.</dd></div>
+      <div><dt>Which need a model</dt><dd>All except 03, 04 and 21 use the assistant (11 only in the last step, 17 in one step), so first set up a model provider of your own in “Settings › AI”. The first step of 01 explains how. The voices in 08 also need a DeepSeek API key, and so do text recognition in 03 and web search in 10.</dd></div>
+      <div><dt>Version</dt><dd>Written for v0.10.0 to v0.24.0, run on macOS. On Windows, read Ctrl for ⌘; everything else is the same.</dd></div>
     </dl>
   </header>
 
@@ -57,7 +57,7 @@
           <span class="num">01</span>
           <div>
             <h3>Start from a topic: search, import, screen</h3>
-            <p>You have just taken over a research direction and have no papers. Write down the topic, let the assistant draft search queries, import in bulk from PubMed and Europe PMC, then have the assistant read each paper while you decide whether to include it.</p>
+            <p>You have just taken over a research direction and have no papers. Write down the topic, let the assistant draft search queries, import in bulk from PubMed and Europe PMC; the new papers wait in Screening, where you rule some out by their titles, then have the assistant read each paper while you decide whether to include it.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
@@ -73,7 +73,7 @@
           <span class="num">03</span>
           <div>
             <h3>Bring in the papers you already have: Zotero, PDFs and records</h3>
-            <p>Your papers are in Zotero, in a folder of PDFs collected over years, or in a .bib file your advisor sent. Bring them into one library with their tags, notes and PDFs, complete the bibliographic records, and find the missing full texts. Shrink a PDF that is too heavy, recognise the text of a scan, and file a supplement that came in on its own under its paper.</p>
+            <p>Your papers are in Zotero, in a folder of PDFs collected over years, or in a .bib file your advisor sent. Bring them into one library with their tags, notes and PDFs, complete the bibliographic records, and find the missing full texts. Shrink a PDF that is too heavy, recognise the text of a scan, and file a supplement that came in on its own under its paper. Then put the tags in order: tag several papers at once, and import with a tag chosen.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>No model</dd></div><div><dt>Time</dt><dd>About 10 minutes</dd></div></dl>
         </a>
@@ -195,7 +195,7 @@
           <span class="num">16</span>
           <div>
             <h3>Revise with co-authors: Word comments and tracked changes</h3>
-            <p>Your advisor left a string of comments in Word. Import the manuscript, deal with them one by one, have the assistant review it once more, and finally export a Word file with tracked changes to send back, with the layout untouched.</p>
+            <p>Your advisor left a string of comments in Word and changed a few places with Track Changes on. Import the manuscript, accept or reject those changes one by one in track changes, deal with the comments, have the assistant review it once more, and finally export a Word file with tracked changes to send back, with the layout untouched.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A .docx manuscript, a model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
@@ -207,6 +207,14 @@
           </div>
           <dl><div><dt>Needs</dt><dd>Wisp Study on both sides, or a co-author with Word</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
+        <a class="entry" href="translate.html">
+          <span class="num">18</span>
+          <div>
+            <h3>Translate a Chinese draft into English: the version, the glossary and talking a sentence over</h3>
+            <p>Write in Chinese and keep an English version that follows it: a glossary keeps every proper noun translated the same way, you edit sentence by sentence and talk a sentence over with the model before changing it; when the Chinese changes, the version changes only where it did, and the assistant can change the English too. Then export the English manuscript or a bilingual one.</p>
+          </div>
+          <dl><div><dt>Needs</dt><dd>A manuscript on the Write page, a model provider</dd></div><div><dt>Time</dt><dd>About 25 minutes</dd></div></dl>
+        </a>
       </div>
     </section>
 
@@ -214,15 +222,15 @@
       <h2><small>V</small>Follow up</h2>
       <div>
         <a class="entry" href="follow.html">
-          <span class="num">18</span>
+          <span class="num">19</span>
           <div>
             <h3>Keep up with new papers, and hand the library to other tools</h3>
-            <p>Let a saved search query run by itself every week, and have the assistant go through the new papers first. Then use <code>wisp</code> and MCP to hand the same library to scripts in the terminal and to outside AI clients.</p>
+            <p>Let a saved search query run by itself every week, and have the assistant go through the new papers first. Then use <code>wisp</code> and MCP to hand the same library to scripts in the terminal and to outside AI clients; for EndNote, export an EndNote XML file.</p>
           </div>
           <dl><div><dt>Needs</dt><dd>A library with a search query; some comfort with the terminal</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
                 </a>
         <a class="entry" href="libraries.html">
-          <span class="num">19</span>
+          <span class="num">20</span>
           <div>
             <h3>Several topics at once: work in the background, ask across libraries</h3>
             <p>Two topics, two libraries: one library has the assistant screen in the background while you work in the other, and the window says when it is done; then ask the home page a question across both, with sources that name their library; and copy a paper both can use from one to the other.</p>
@@ -230,7 +238,7 @@
           <dl><div><dt>Needs</dt><dd>Two libraries, a model provider</dd></div><div><dt>Time</dt><dd>About 15 minutes</dd></div></dl>
         </a>
         <a class="entry" href="share.html">
-          <span class="num">20</span>
+          <span class="num">21</span>
           <div>
             <h3>Share one library with a group: a shared folder and the group's server</h3>
             <p>A lab uses one library together: first through a folder Jianguoyun, OneDrive or a NAS keeps in step, where papers and tags added on one side reach the other and a paragraph both changed keeps both versions; then through the group's own server, <code>wisp serve</code>, with tokens, roles and who is writing which section. Screening, conversations and settings stay each person's own.</p>

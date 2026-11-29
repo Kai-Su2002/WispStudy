@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/start.html">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/start.html">
 <title>Start from a topic · Wisp Study tutorials</title>
-<meta name="description" content="Start from an empty Wisp Study: set up a model, create a library with a topic, have the assistant draft search queries, import 968 papers from PubMed and Europe PMC, let the assistant read the abstracts and make suggestions, then confirm what to include.">
+<meta name="description" content="Start from an empty Wisp Study: set up a model, create a library with a topic, have the assistant draft search queries, import 1184 papers from PubMed and Europe PMC, rule some out by their titles, let the assistant read the abstracts and suggest, then confirm what to include.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -38,7 +38,7 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 01 · Collect</p>
     <h1>Start from a topic: search, import, screen</h1>
-    <p class="lead">Your advisor gave you a direction, plant single-cell transcriptomics, and you have no papers. This tutorial starts from an empty Wisp Study: set up a model, create a library, have the assistant draft search queries, import 968 papers from PubMed and Europe PMC, let the assistant read each abstract and make a suggestion, and finally decide for yourself what to include.</p>
+    <p class="lead">Your advisor gave you a direction, plant single-cell transcriptomics, and you have no papers. This tutorial starts from an empty Wisp Study: set up a model, create a library, have the assistant draft search queries, import 1184 papers from PubMed and Europe PMC, rule out what the titles alone give away, let the assistant read each abstract and make a suggestion, and finally decide for yourself what to include.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>You have just taken over a research topic and want a first batch of papers in one afternoon, sorted into those worth reading and those not.</dd></div>
       <div><dt>Needs</dt><dd>Wisp Study and a model provider of your own (Claude API, OpenAI-compatible or OpenAI Responses endpoint).</dd></div>
@@ -54,8 +54,9 @@
         <li><a href="#s2">Create a library, write the topic</a></li>
         <li><a href="#s3">Have the assistant draft search queries</a></li>
         <li><a href="#s4">Save and import</a></li>
-        <li><a href="#s5">Have the assistant screen</a></li>
-        <li><a href="#s6">Confirm the screening decisions</a></li>
+        <li><a href="#s5">Pass over the titles first</a></li>
+        <li><a href="#s6">Have the assistant screen</a></li>
+        <li><a href="#s7">Confirm the screening decisions</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -94,14 +95,14 @@
         <blockquote><cite>Topic</cite><p>Single-cell and single-nucleus transcriptomics of plants (scRNA-seq / snRNA-seq): cell atlases of each species and organ; developmental trajectories and cell fate; responses to environmental stress; and methods such as protoplasting versus nuclei isolation; cell type annotation; and cross-species integration.</p></blockquote>
 
         <figure class="shot">
-          <img src="../../img/en/04-new-library.jpg" width="1372" height="870" loading="lazy" alt="The “New library” dialog: name, topic and a row of accent colors, with “Cancel” and “Create” at the bottom right.">
+          <img src="../../img/en/t/start-08-new-library.jpg" width="1372" height="870" loading="lazy" alt="The “New library” dialog over the home page: the name is “Plant single-cell transcriptomics”, the topic is the text above, the green dot is chosen in the row of seven accent colors, and “Cancel” and “Create” are at the bottom right.">
           <figcaption><b>Figure 3.</b> Pick an accent color, and it becomes the highlight color of this library from then on.</figcaption>
         </figure>
 
         <p>After you click “Create”, the page asks where to start. If your papers are already in Zotero or in an exported file, choose “Import existing papers” or “Import from Zotero”; see <a href="migrate.html">Tutorial 03</a>. Here you have nothing, so choose the recommended “Start with a database search”.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/start-03-guide-start.jpg" width="1372" height="870" loading="lazy" alt="The new, empty library with a green accent: “Plant single-cell transcriptomics” is ready. Where would you like to start? Four choices below: Start with a database search (Recommended), Import existing papers, Import from Zotero, Leave it empty for now.">
+          <img src="../../img/en/t/start-03-guide-start.jpg" width="1372" height="870" loading="lazy" alt="The new, empty library, with “Plant single-cell trans…” in green at the top of the sidebar: “Plant single-cell transcriptomics” is ready. Where would you like to start? Four choices below: Start with a database search (Recommended), Import existing papers, Import from Zotero, Leave it empty for now.">
           <figcaption><b>Figure 4.</b> The four choices after a library is created.</figcaption>
         </figure>
       </section>
@@ -109,105 +110,138 @@
       <section id="s3">
         <h2><i>3</i>Have the assistant draft search queries</h2>
         <p>The topic is already filled into the input box, and you can edit it. Below it is a row of databases. PubMed is selected by default; also select Europe PMC, which holds preprints, and new work in this field often appears first on bioRxiv. Crossref and arXiv do not help much with this topic, so leave them out.</p>
-        <p>Click “Suggest queries”. After a short wait the assistant has drafted three queries with different orientations for each database: a broad one, one focused on atlases, development and stress, and one from the angle of methods such as sample preparation and annotation. Under each query is the result of a trial search run at once: how many papers the database matched in all, and what the newest few are.</p>
+        <p>Click “Suggest queries”. After about a minute the assistant has drafted three queries with different orientations for each database: a broad one, a focused one (requiring topic words such as atlas, trajectory, stress, protoplast, nuclei or annotation, from 2018 on) and one from another angle (MeSH headings for PubMed, preprints only for Europe PMC). Each starts with a line saying what it aims at and what it may miss or bring in; in this run the assistant wrote those lines in Chinese. Under each query is the result of a trial search run at once: how many papers the database matched in all, and what the newest few are.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/start-04-guide-queries.jpg" width="1372" height="870" loading="lazy" alt="The search page of the guide: PubMed and Europe PMC are selected under the topic box; below is the broad query for PubMed, with a one-line explanation, the full query, 985 results in the database and the six newest titles, among them studies on acute pancreatitis and fracture healing. Under it begins the focused query for PubMed, with 550 results.">
-          <figcaption><b>Figure 5.</b> The broad query for PubMed. Pancreatitis and fracture healing among the newest titles show that it is too wide.</figcaption>
+          <img src="../../img/en/t/start-04-guide-queries.jpg" width="1372" height="870" loading="lazy" alt="The search page of the guide: PubMed and Europe PMC are selected under the topic box; below is the broad query for PubMed, with a one-line explanation in Chinese, the full query, 3771 results in the database and the six newest titles, among them studies on neuropathic pain, pancreatitis and fermented foods; under it the focused query for PubMed, already “Selected”, with 1024 results. At the bottom right is the button to save and import the 2 selected queries.">
+          <figcaption><b>Figure 5.</b> The broad query for PubMed matches 3771 papers, and neuropathic pain and pancreatitis among the newest titles show that it is too wide. The focused query below it is already selected.</figcaption>
         </figure>
 
-        <p>The match counts of this trial search (the counts of the two methods queries were not recorded):</p>
+        <p>The match counts of this trial search:</p>
         <div class="scroll">
           <table>
             <caption><b>Table 1.</b> Papers matched by the trial search of each of the six queries.</caption>
-            <thead><tr><th>Database</th><th>Broad</th><th>Atlases, development and stress</th><th>Methods</th></tr></thead>
+            <thead><tr><th>Database</th><th>Broad</th><th>Focused</th><th>Another angle</th></tr></thead>
             <tbody>
-              <tr><th scope="row">PubMed</th><td>985</td><td>550</td><td>not recorded</td></tr>
-              <tr><th scope="row">Europe PMC</th><td>1192</td><td>914</td><td>not recorded</td></tr>
+              <tr><th scope="row">PubMed</th><td>3771</td><td>1024</td><td>634 (MeSH headings)</td></tr>
+              <tr><th scope="row">Europe PMC</th><td>2951</td><td>801</td><td>247 (preprints only)</td></tr>
             </tbody>
           </table>
         </div>
 
-        <p><b>Look at the titles, not at how elegant the query is.</b> A query that is too broad pulls in unrelated papers, as Figure 5 shows. A trial search writes nothing into the library. If you are not satisfied, edit the topic and click “Suggest again”, or click “Write a query yourself”. This time the two focused queries were chosen, the atlases, development and stress query for PubMed and the same one for Europe PMC. Click “Select”, and the button turns into “Selected”.</p>
+        <p><b>Look at the titles, not at how elegant the query is.</b> The newest papers of the two broad queries include neuropathic pain, liver ischemia and the plant microbiome. A trial search writes nothing into the library. If you are not satisfied, edit the topic and click “Suggest again”, or click “Write a query yourself”. This time the two focused queries were chosen, one for PubMed and one for Europe PMC. Click “Select”, and the button turns into “Selected”.</p>
       </section>
 
       <section id="s4">
         <h2><i>4</i>Save and import</h2>
-        <p>Click “Save and import 2 selected queries” at the bottom right. The two queries are saved to the “Search and import” page and run at once:</p>
+        <p>Click “Save and import 2 selected queries” at the bottom right. The two queries are saved to the “Search” page and run at once:</p>
         <ul>
-          <li>PubMed: 550 matched, 550 added.</li>
-          <li>Europe PMC: 914 matched, 418 added, 496 already held and skipped. The two databases overlap, and Wisp Study removes duplicates by DOI, PMID and title.</li>
+          <li>PubMed: 1024 results, 1024 retrieved, 1024 added.</li>
+          <li>Europe PMC: 801 results, but the run stopped after retrieving 200, because the database did not answer in time (“The request failed: timeout: global”). It added 2 and skipped 198 already held. The 200 it had are kept, and the card says where it stopped. Clicking “Run” on the card a little later fetched all 801: 158 added, 643 skipped. The two databases overlap, and Wisp Study removes duplicates by DOI, PMID and title.</li>
         </ul>
+        <p>Queries saved by the guide retrieve up to the latest 2000 papers each time (200 for Crossref). Change the limit under “Retrieve” of the query, or choose “All hits”. A query is named after the start of the assistant's line about it, here in Chinese; the pencil on its card renames it.</p>
 
         <figure class="shot">
-          <img src="../../img/en/09-searches-imported.jpg" width="1372" height="870" loading="lazy" alt="The Search and import page: two saved queries, each with the numbers matched, retrieved, added and skipped by its last run, and below them two rows of import history with “Undo” on the right of each.">
-          <figcaption><b>Figure 6.</b> The two queries and their import history.</figcaption>
+          <img src="../../img/en/t/start-09-searches.jpg" width="1372" height="870" loading="lazy" alt="The Search page: two saved queries, each with the numbers matched, retrieved, added and skipped by its last run, followed by “1024 waiting in Screening” and “158 waiting in Screening” with a “Title pass” button; below, the run history has three rows, the middle one in red saying that the Europe PMC run stopped after retrieving 200 because the request failed, and each row has “Title pass” and “Undo”. In the sidebar, Screening shows 1184 and All papers shows no number.">
+          <figcaption><b>Figure 6.</b> The two queries and their run history, with the Europe PMC run that broke off and the one that completed it. The 1184 new papers are all waiting in “Screening”.</figcaption>
         </figure>
 
-        <aside class="note"><b>Tip</b>Queries saved by the guide retrieve up to the latest 2000 papers each time (200 for Crossref), asking the database for 200 at a time over several requests. Both queries here matched fewer than 2000 papers, so all of them came back. Change the limit under “Retrieve” of the query.</aside>
+        <p>That makes 1184 papers, all “Pending”: import a little wide first, then judge. They wait in “Screening”, whose number in the sidebar is 1184. Until you judge them they do not appear in “All papers” or any other list, and the assistant's questions, writing and citations do not use them, so a large batch of search results does not swamp the library. Open “All papers” now and the list is empty: it says the papers are all in Screening, with a “Title pass” button below.</p>
 
-        <p>That makes 968 papers, all “Pending”: import a little wide first, then judge paper by paper. If you imported the wrong thing, “Undo” on the row in “Import history” removes that batch of newly added papers that nobody has handled yet. “Automatic updates” at the top of the page lets a query run by itself every 6 hours, daily or weekly, and new papers come in as “Pending” in the same way.</p>
+        <figure class="shot">
+          <img src="../../img/en/t/start-10-inbox.jpg" width="1372" height="870" loading="lazy" alt="The All papers page: the list is empty, with “The papers are all in Screening” and “Waiting in Screening: 1184 new papers. Those you include, mark related or uncertain appear here.” in the middle and a green “Title pass” button below it; the footer says 0 papers.">
+          <figcaption><b>Figure 7.</b> Until you judge them, the papers a search brings in are not in the paper list.</figcaption>
+        </figure>
+
+        <p>If you imported the wrong thing, “Undo” on a row of the run history undoes that whole batch: the papers nobody has touched leave the library without going to the trash, so a later search can bring them in again. “Automatic updates” at the top of the page lets the queries run by themselves every 6 hours, daily or weekly, and new papers go to “Screening” first in the same way.</p>
       </section>
 
       <section id="s5">
-        <h2><i>5</i>Have the assistant screen</h2>
-        <p>The list already shows some unrelated papers mixed in, for example one about the bioenergetic state of Bacillus subtilis. Reading 968 abstracts one by one would take far too long, so first let the assistant read them.</p>
-        <p>Open “Screening” on the left. The page head offers two views, “Batch” and “One by one”; use “Batch” first. Under “Screening criteria”, write what kind of paper belongs in this library. If you leave it empty, papers are judged by the topic alone, and a clearly drawn boundary is much more accurate:</p>
-        <blockquote><cite>Screening criteria</cite><p>Include: original research, methods and data resources that study plants and actually produce or analyze single-cell or single-nucleus transcriptome data (scRNA-seq, snRNA-seq), and reviews of the field. Exclude: studies not on plants, studies that use only bulk RNA-seq, and papers that mention single-cell techniques only in passing.</p></blockquote>
-        <p>Click “Ask assistant to screen 968 papers”. The assistant reads 8 papers at a time, and reads the full text where there is one; the suggestions in the figures here were made from the abstract alone. Under the progress bar are the papers being read, and those it has finished join the queue with their suggestions.</p>
+        <h2><i>5</i>Pass over the titles first</h2>
+        <p>Click that “Title pass” (each run's row on the Search page has one too, which shows only what that run brought) to reach “Title pass” on the Screening page: one paper per row, only the title, followed by the journal and year, so you can go over many at once. The field above narrows the rows to titles holding the words you type.</p>
+        <p>A thousand titles always hold some you can rule out at a glance. This time type gene family: 9 rows are left. <kbd>⌘</kbd> + <kbd>A</kbd> (<kbd>Ctrl</kbd> + <kbd>A</kbd> on Windows) or “Select all” at the top right checks them all. Most identify or analyze a gene family in soybean, cassava or strawberry, with no single-cell work in the title; one is a review of somatic embryogenesis in the Gentianaceae, which matched because “Embryogenesis” holds “gene”. The first row, though, is a gene family paper with a single-cell expression atlas in its title: click its checkbox to uncheck it. The row the keys are on is shown in full under the list, with its authors and abstract, and its abstract does report single-cell analyses.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/start-05-screen-running.jpg" width="1372" height="870" loading="lazy" alt="“Batch” in Screening: under the screening criteria, “968 pending papers, 117 with suggestions under the current criteria” and the progress box “Assistant reading 117 / 968” with the eight titles being read and “8 papers at a time”. Below it are the groups by suggestion: All 968, Included 78, Related 38, Irrelevant 1, No suggestion yet 851, and the first papers of the queue with their suggestions.">
-          <figcaption><b>Figure 7.</b> Screening under way, captured at 117 of 968 papers. The papers that are done already carry their suggestion and confidence.</figcaption>
+          <img src="../../img/en/t/start-11-titles.jpg" width="1372" height="870" loading="lazy" alt="“Title pass” on the Screening page: the page head switches between Batch, One by one and Title pass; the field holds gene family, with “9 of 1184 pending” beside it; of the 9 rows below, the first, a carbonic anhydrase gene family paper with a single-cell expression atlas in maize, is unchecked and the other 8 are checked; under the list the first paper is shown in full with its authors, journal and abstract; at the bottom “8 checked.”, “Mark 8 irrelevant” and “Include 8”, and a line of the keys of this page.">
+          <figcaption><b>Figure 8.</b> Narrowed by two words of the titles to 9 rows; 8 are checked, and the one that does single-cell work is left out. The bottom line lists the keys of this page.</figcaption>
         </figure>
 
-        <p>This round of 968 papers took about two minutes with the stand-in model used for this run, and the suggestions fell into four groups:</p>
+        <p>Click “Mark 8 irrelevant”. The page says “Saved 8 papers: Irrelevant 8. Press Z to undo.”, the 8 leave the list, and the number next to “Screening” becomes 1176. Instead of checking you can also move to a paper with the arrow keys and press <kbd>Y</kbd> for Included, <kbd>R</kbd> for Related, <kbd>U</kbd> for Insufficient evidence or <kbd>N</kbd> for Irrelevant; Enter opens the full record. If you got one wrong, <kbd>Z</kbd> (or <kbd>⌘</kbd> + <kbd>Z</kbd>) takes back the last step, and a write of checked rows is taken back as a whole.</p>
+        <p>That is as far as the titles go this time. Which of the other 1176 papers produce or analyze single-cell or single-nucleus transcriptome data takes reading the abstracts.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Have the assistant screen</h2>
+        <p>Reading 1176 abstracts one by one would take far too long, so first let the assistant read them.</p>
+        <p>Switch to “Batch” in the page head. Under “Screening criteria”, write what kind of paper belongs in this library. If you leave it empty, papers are judged by the topic alone, and a clearly drawn boundary is much more accurate:</p>
+        <blockquote><cite>Screening criteria</cite><p>Include: original research, methods and data resources that study plants and actually produce or analyze single-cell or single-nucleus transcriptome data (scRNA-seq, snRNA-seq), and reviews of the field. Exclude: studies not on plants, studies that use only bulk RNA-seq, and papers that mention single-cell techniques only in passing.</p></blockquote>
+        <p>Click “Ask assistant to screen 1176 papers”. The assistant reads 8 papers at a time, and reads the full text where there is one; here there are only abstracts. Under the progress bar are the papers being read, and those it has finished join the queue with their suggestions.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/start-05-screen-running.jpg" width="1372" height="870" loading="lazy" alt="“Batch” in Screening: under the screening criteria, “Round 1 · 1176 → 0 included” with “Screening history” at the right end, then “1176 pending papers, 74 with suggestions under the current criteria” and a “Stop” button; the progress box says “Assistant reading 74 / 1176” with the eight titles being read, the model name and “8 papers at a time”; below it are the groups by suggestion: All 1176, Included 52, Related 18, Irrelevant 4, No suggestion yet 1102, and the first papers of the queue with their suggestions.">
+          <figcaption><b>Figure 9.</b> Captured at 74 of 1176. The box holds the 8 papers being read; those that are done join the queue below with their suggestion. This picture is from a second run of the screening over the same papers.</figcaption>
+        </figure>
+
+        <p>This round of 1176 papers took about 17 minutes, and the suggestions fell into four groups:</p>
         <div class="scroll">
           <table>
-            <caption><b>Table 2.</b> The assistant's suggestions for the 968 papers.</caption>
+            <caption><b>Table 2.</b> The assistant's suggestions for the 1176 papers.</caption>
             <thead><tr><th>Suggestion</th><th>Papers</th><th>Meaning</th></tr></thead>
             <tbody>
-              <tr><th scope="row">Included</th><td>515</td><td>Meets the screening criteria</td></tr>
-              <tr><th scope="row">Related</th><td>419</td><td>Related to the topic but does not meet the inclusion criteria; kept for reference</td></tr>
-              <tr><th scope="row">Insufficient evidence</th><td>2</td><td>Cannot tell from the abstract (both have no abstract)</td></tr>
-              <tr><th scope="row">Irrelevant</th><td>32</td><td>Not on this topic</td></tr>
+              <tr><th scope="row">Included</th><td>556</td><td>Meets the screening criteria</td></tr>
+              <tr><th scope="row">Related</th><td>412</td><td>Related to the topic but does not meet the inclusion criteria; kept for reference</td></tr>
+              <tr><th scope="row">Insufficient evidence</th><td>20</td><td>Cannot tell from the abstract (6 of them have no abstract)</td></tr>
+              <tr><th scope="row">Irrelevant</th><td>188</td><td>Not on this topic</td></tr>
             </tbody>
           </table>
         </div>
         <p>You can click “Stop” midway, and the papers not yet read wait for the next round. A paper that could not be judged does not interrupt the round. You can change the screening criteria at any time: the existing suggestions are marked as given under the old criteria, you have the assistant judge again under the current ones, and the decisions you already made are left alone.</p>
       </section>
 
-      <section id="s6">
-        <h2><i>6</i>Confirm the screening decisions</h2>
-        <p><b>The assistant's suggestions are only suggestions.</b> It changes no paper's screening decision; only you do. When a round is finished, “The assistant has finished. Review its suggestions” appears under the progress bar, and the button at the top right becomes “Confirm N suggestions”. Click it to enter “Confirm suggestions”:</p>
+      <section id="s7">
+        <h2><i>7</i>Confirm the screening decisions</h2>
+        <p><b>The assistant's suggestions are only suggestions.</b> It changes no paper's screening decision; only you do. When a round is finished, “The assistant has finished. Review its suggestions” appears under the progress bar, and the button at the top right becomes “Confirm 1176 suggestions”. Click it to enter “Confirm suggestions”.</p>
+        <p>Each row is one paper, the assistant's reason and the decision it will get, all checked by default; the 6 with no readable content (no abstract and no saved full text) are unchecked and stay pending. If you disagree, click another decision on the right; if you are unsure, uncheck it. Click a row and the full suggestion with the sentence it quotes is shown under the list. “Lowest confidence first” at the top right puts the ones that most need a look at the top, and “Suggest Included 556”, “Suggest Related 412”, “Suggest Insufficient evidence 20” and “Suggest Irrelevant 188” above the list show one group at a time. In this run the assistant wrote its reasons in Chinese; the sentences it quotes are from the English abstracts.</p>
+        <p>This time the groups are looked at one by one. In “Suggest Irrelevant” with the lowest confidence first, the top rows are reviews and studies of plants that report no single-cell transcriptome data, a resource on model animals, a review of an insect pest of rice and a psoriasis study that only uses a plant compound; their reasons hold, so the group is written as suggested:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/start-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="The Confirm suggestions page with All 420, Suggest Related 418 and Suggest Insufficient evidence 2 above the list. One paper per row, a checkbox on the left, under the title the confidence, what was read and the reason, and on the right four decisions with the suggested one highlighted. “Lowest confidence first” is on; the top two papers, unchecked, read “No readable content” with the suggestion Insufficient evidence. At the bottom it says it will save 418 papers as Related, and “Confirm 418 papers” is at the bottom right.">
-          <figcaption><b>Figure 8.</b> The 420 papers left after the Included and Irrelevant groups were confirmed. With “Lowest confidence first” on, the two papers with no abstract or saved full text are at the top and stay unchecked.</figcaption>
+          <img src="../../img/en/t/start-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="The Confirm suggestions page with “Suggest Irrelevant 188” chosen and “Lowest confidence first” on. One paper per row, a checkbox on the left, under the title the authors, the confidence, what was read and the start of the reason, and on the right four decisions with “Irrelevant” selected. The first row, a review of light and circadian signaling in plant gene regulatory networks, is opened under the list: Irrelevant, confidence 60%, abstract only, a reason in Chinese and a sentence quoted from the abstract. At the bottom it says it will save 188 papers as Irrelevant, and “Confirm 188 papers” is at the bottom right.">
+          <figcaption><b>Figure 10.</b> The “Suggest Irrelevant” group with the lowest confidence first. The opened review mentions single-cell omics only as one of several tools, which the criteria exclude.</figcaption>
         </figure>
 
-        <p>Each row is one paper, the assistant's reason and the decision it will get, all checked by default. If you disagree, click another decision on the right. If you are unsure, uncheck it and it stays pending. “Lowest confidence first” puts the ones that most need a look at the top. In Figure 8 the top two papers have no abstract or saved full text, so the assistant could only say “Insufficient evidence” and they stay unchecked. Further down, a title about Kinetoplastida parasites carries the suggestion “Related”; if you disagree, click “Irrelevant”. Finally click “Confirm N papers”, and the checked ones are written in one step as screening decisions, with the assistant's reasons recorded as the reasons for the decisions. Nothing changes before you write, and afterward “Undo” is available at the top of the page.</p>
-        <p>If you only want to handle one group first, click a group above the queue in “Batch”, for example “Irrelevant 32”, and the button becomes “Confirm 32 “Irrelevant” suggestions”. To look closely paper by paper, switch to “One by one” in the page head: one paper at a time, with the assistant's suggestion, reason and the sentence it relied on at the top (the sentence is quoted word for word from the abstract or full text, and a reason that cannot quote the original is not taken as evidence), the abstract in the middle and the four decisions at the bottom. Press <kbd>Y</kbd> for Included, <kbd>R</kbd> for Related, <kbd>U</kbd> for Insufficient evidence, <kbd>N</kbd> for Irrelevant and <kbd>A</kbd> to accept the suggestion, and it moves on to the next paper by itself.</p>
+        <p>Click “Confirm 188 papers”, and the checked ones are written in one step as screening decisions, with the assistant's reasons recorded as the reasons for the decisions. Nothing changes before you write, and afterward the page says “Confirmed 188 papers: Irrelevant 188.” with “Undo” on its right. Then click “Suggest Included 556” and “Confirm 556 papers”.</p>
+        <p>The “Suggest Related” group was not written this time. Some of its reasons do not hold up: a study of honey bee pupae, for example, is suggested as Related although bees are not plants. To look closely paper by paper, go back to “Batch”, click “Related 412” above the queue, then switch to “One by one” in the page head: one paper at a time, with the assistant's suggestion, reason and the sentence it relied on at the top (the sentence is quoted word for word from the abstract or full text, and a reason that cannot quote the original is not taken as evidence), the abstract in the middle and the four decisions at the bottom. Press <kbd>Y</kbd> for Included, <kbd>R</kbd> for Related, <kbd>U</kbd> for Insufficient evidence, <kbd>N</kbd> for Irrelevant and <kbd>A</kbd> to accept the suggestion, and it moves on to the next paper by itself.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/start-07-single.jpg" width="1372" height="870" loading="lazy" alt="Screening “One by one”: “Paper 1 / 420 · 0 screened” at the top, on the left the numbered list of the 420 pending papers, on the right the first one, “Guard cell redox proteomics reveals a role of lipid transfer protein in plant defense” (Journal of proteomics, 2021). The assistant suggests “Related” with 99% confidence, having read only the abstract, with the reason and a sentence quoted from the abstract under it; below is the abstract and at the bottom four decision buttons, with “Suggestion” marked on “Related”.">
-          <figcaption><b>Figure 9.</b> The first paper of the queue, a proteomics study of one cell type. The reason says it reports no single-cell or single-nucleus transcriptome data and does not meet the inclusion criteria, so the suggestion is “Related” rather than “Included”.</figcaption>
+          <img src="../../img/en/t/start-07-single.jpg" width="1372" height="870" loading="lazy" alt="Screening “One by one”: “Paper 1 / 412 · 0 screened” at the top right, on the left the numbered list of the 412 papers suggested as Related, on the right the first one, “Single-cell proteomics differentiates Arabidopsis root cell types” (The New phytologist, 2024). The assistant suggests “Related” with 90% confidence, having read only the abstract, with its reason and a sentence quoted from the abstract under it; below is the abstract and at the bottom four decision buttons, with “Suggestion” marked on “Related”.">
+          <figcaption><b>Figure 11.</b> A well-judged one: a single-cell proteomics study, not a transcriptome, so the suggestion is “Related” rather than “Included”.</figcaption>
         </figure>
 
-        <p>That run ended up writing the 515 Included and the 32 Irrelevant as suggested, and one more paper was marked Irrelevant by hand. That left 420 pending (418 Related and 2 Insufficient evidence) for a look of your own. Back in “All papers”, the irrelevant ones are hidden by default, so the list shows 935 papers, and the “Screening” column has results.</p>
+        <p>Back in “All papers” after writing, the list shows 556 papers, all Included. The 196 Irrelevant ones (8 from the title pass, 188 now) are hidden by default; the 432 Related and Insufficient evidence ones are not decided yet and still wait in “Screening”, not in the list.</p>
 
         <figure class="shot">
-          <img src="../../img/en/15-papers-included.jpg" width="1372" height="870" loading="lazy" alt="The All papers list: 935 papers in all, with “Included” or “Pending” in each row of the Screening column.">
-          <figcaption><b>Figure 10.</b> All papers after confirming. The ones still “Pending” are the 420 kept for you to look at.</figcaption>
+          <img src="../../img/en/t/start-12-papers.jpg" width="1372" height="870" loading="lazy" alt="The All papers list: 556 papers in all, many of them preprints from bioRxiv and Research Square; at this width the Screening column is folded into “+1 columns”; in the sidebar All papers 556 and Screening 432.">
+          <figcaption><b>Figure 12.</b> All papers after confirming. The 432 next to “Screening” in the sidebar are the ones kept for you to look at.</figcaption>
         </figure>
+
+        <p>Every decision made on the Screening page is recorded. While you are still on the page, <kbd>Z</kbd> or <kbd>⌘</kbd> + <kbd>Z</kbd> (<kbd>Ctrl</kbd> + <kbd>Z</kbd> on Windows) takes back the last decisions step by step, in Batch, One by one, Title pass and Confirm alike, and a confirmation is taken back as a whole; once you leave the page, that chain of undo starts afresh. Older ones are in “Screening history” at the right end of the line under the screening criteria: it lists the latest 30, when, in which view and how many papers each decided, and it survives closing the app.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/start-13-record.jpg" width="1372" height="870" loading="lazy" alt="“Batch” in Screening: under the criteria, “Round 1 · 1176 → 556 included”; the menu opened from “Screening history” at the right end has three rows, two “Confirm suggestions” and one “Title pass · Irrelevant”, each cut short, with “Undo…” on the right. Below are the 432 pending papers with their suggestions.">
+          <figcaption><b>Figure 13.</b> “Screening history” holds this run's three writes, the latest first.</figcaption>
+        </figure>
+
+        <p>Click a row and it first asks “Undo this screening?”, saying how many papers that write decided and that they go back to their decisions before it; papers decided again since then stay as they are. An undone write is marked “Undone”.</p>
       </section>
 
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
           <li>In “Settings › AI” you connected your own model provider and raised the screening concurrency to 8.</li>
-          <li>You wrote a specific topic when creating the library, and from it the assistant drafted 6 queries for two databases. You chose 2 by the titles the trial search matched and imported 968 papers.</li>
-          <li>You wrote the screening criteria, and the assistant read 968 abstracts. You confirmed the Included and Irrelevant groups, and 935 papers stay in the library.</li>
+          <li>You wrote a specific topic when creating the library, and from it the assistant drafted 6 queries for two databases. You chose 2 by the titles the trial search matched and imported 1184 papers; a Europe PMC run that broke off was completed by running it again. The papers waited in “Screening”, outside the paper list, until judged.</li>
+          <li>In “Title pass” you ruled out 8 papers at once by two words of their titles.</li>
+          <li>You wrote the screening criteria, and the assistant read 1176 abstracts in about 17 minutes. You went over the groups in “Confirm”, wrote 556 Included and 188 Irrelevant, and kept the 432 Related and Insufficient evidence ones in Screening to look at yourself.</li>
+          <li>A wrong decision is taken back with <kbd>Z</kbd> on the Screening page, or later from “Screening history”.</li>
           <li>Next: read one of them closely, see <a href="read.html">Tutorial 05</a>; ask questions of the whole library and check the sources, see <a href="ask.html">Tutorial 10</a>; write a review in stages with <code>/review</code>, see <a href="review.html">Tutorial 13</a>.</li>
         </ul>
       </section>
@@ -231,7 +265,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots were retaken on November 24, 2026 on macOS with v0.17.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. Figure 1 was retaken on November 27, 2026 with v0.21.0, where a model is tested before it is added, against the same kind of stand-in model. A real model answers differently each time and the databases are updated every day, so the wording and numbers you see will differ a little. The steps are the same.</p>
+      <p><b>About this tutorial.</b> From section 2 on, the screenshots and numbers are from a run on November 29, 2026 on macOS with v0.24.0 and the English interface, against the real PubMed and Europe PMC, with Claude Sonnet drafting the queries and Claude Haiku screening. Figure 9 is from a second run of the screening over the same papers. Figures 1 and 2 are older: figure 1 was taken on November 27, 2026 with v0.21.0, against a stand-in model that answers by fixed rules. A real model answers differently each time and the databases are updated every day, so the wording and numbers you see will differ. The steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>

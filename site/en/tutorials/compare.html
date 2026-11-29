@@ -91,7 +91,7 @@
           <figcaption><b>Figure 2.</b> Two papers side by side. The pane beside has a single line: title, page number, ×. The current pane has its toolbar on top.</figcaption>
         </figure>
 
-        <p>Each pane beside has only one line on top: which paper, which page, and a × at the right end to close the pane. This line is the same height in every pane, so the pages start from the same line. The toolbar of the current pane is also trimmed down: page number, zoom, “Translation”, “Map”, the pushpin, and the other buttons are under ⋯. While the papers are side by side, the top right corner of the window shows the restore icon. Click it or press <kbd>Esc</kbd> to leave.</p>
+        <p>Each pane beside has only one line on top: which paper, which page, and a × at the right end to close the pane. This line is the same height in every pane, so the pages start from the same line. The toolbar of the current pane is also trimmed down: find, “All pages”, page number, zoom, “Translation”, “Map”, the pushpin, and the other buttons are under ⋯ (all as icons, their names in the hover tips). While the papers are side by side, the top right corner of the window shows the restore icon. Click it or press <kbd>Esc</kbd> to leave.</p>
       </section>
 
       <section id="s3">
@@ -107,7 +107,7 @@
 
       <section id="s4">
         <h2><i>4</i>Layout: choose how to read in one step</h2>
-        <p>The drop-down button to the right of “Info”, “PDF” and “Ask” at the top of the window is “Layout”. While papers are side by side, the button shows the one in use. Opening it gives four: “Reading” shows only the original; “With translation” gives each paper its own translation; “Ask” puts the conversation on one side and the original on the other; “Close reading” fills the window, with the original and the translation one above the other and the conversation on the right. When several papers are side by side, each gets an equal share, and the menu does not state a column ratio.</p>
+        <p>The drop-down button to the right of “Info”, “PDF” and “Ask” at the top of the window is “Layout”. The button also shows the one in use, such as “Layout Reading”. Opening it gives four: “Reading” shows only the original; “With translation” gives each paper its own translation; “Ask” puts the conversation on one side and the original on the other; “Close reading” fills the window, with the original and the translation one above the other and the conversation on the right. When several papers are side by side, each gets an equal share, and the menu does not state a column ratio.</p>
         <h3>With translation</h3>
         <p>Choose “With translation”. Each pane is split into two halves, the original on top and the translation of the same page below; in a window this wide there is no room for four panes in a row. Only one paper is translated at a time: the current pane starts first, and its toolbar shows the progress and “Stop”. In the line of the pane beside it, “Continue translating” appears; click it and its progress is shown in that line too. The rice paper has 122 paragraphs and the wheat paper 219. The translation here is made by the stand-in model “Claude” (<code>claude-opus-5-5</code>), and the translation instruction names Spanish as the target language, so the lower halves read Spanish. Translated paragraphs are saved in the library and shown directly the next time you open the paper.</p>
         <h3>Close reading</h3>
@@ -134,7 +134,7 @@
         </figure>
 
         <p>Below the answer are the source cards. Each shows which paper, which page and one sentence of the original, and a checked one has “Exact quote found” at its right end. Click the “P26 p.2” card: the rice pane becomes the current pane and jumps to page 2, where the sentence “We performed scATAC-seq on root tips isolated from rice Japonica group cultivar Nipponbare (Nip).” is cited. Then click the “P30 p.3” card: the wheat pane jumps to page 3 and marks the sentence about the 0.5-cm root tips in yellow, while the rice pane stays on page 2. Each paper is checked in its own pane, with no flipping back and forth.</p>
-        <p>Whichever pane you read in, it is the same conversation, and in History it is stored under these two papers together. Adding or removing a pane starts a new conversation.</p>
+        <p>Whichever pane you read in, it is the same conversation, and in History it is stored under these two papers together. Adding or removing a pane switches to the conversation about the papers now on show: a new one if they have not been asked about together, and the last one if they have been since the library was opened.</p>
 
         <aside class="note warn"><b>Note</b>“Exact quote found” only shows that the quoted sentence is in the original, not that the comparison in the answer is right. In this example the table carries no quoted sentence, for instance for the 46,758 cells; turn to that page yourself to confirm it before you state it.</aside>
       </section>
@@ -159,7 +159,7 @@
 
       <section id="s8">
         <h2><i>8</i>Find the conversation again in History</h2>
-        <p>The next time you put the two papers side by side and switch to “Ask”, the conversation is empty. Click “History” above the conversation. The title is “Past conversations about these papers”, the switch above reads “These papers”, and below it the conversations are grouped by day. In this run two questions were asked of the two papers together, in two conversations. Both are under “Today”, each with the time and “1 questions”. Click a line and the answer and the source cards come back as they were, and you can keep asking. To ask the second question in a new conversation, click “New chat” above the first one; it is then saved to History.</p>
+        <p>Close the library, and the next time you put the two papers side by side and switch to “Ask”, the conversation is empty (put them side by side again while the library is still open and the last conversation comes back, see step 5). Click “History” above the conversation. The title is “Past conversations about these papers”, the switch above reads “These papers”, and below it the conversations are grouped by day. In this run two questions were asked of the two papers together, in two conversations. Both are under “Today”, each with the time and “1 questions”. Click a line and the answer and the source cards come back as they were, and you can keep asking. To ask the second question in a new conversation, click “New chat” above the first one; it is then saved to History.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/compare-07-history.jpg" width="1372" height="870" loading="lazy" alt="“History” with the two papers side by side. The title is “Past conversations about these papers”, the switch has “These papers” and “All”, the search box reads “Find a conversation: title, paper, what was said”, and under “Today” are two lines: “Which regulators do the two papers propose for r…” and “What material and sequencing method did each pap…”, each reading 13:13 · 1 questions.">
@@ -207,7 +207,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The model answers differently each time, so the wording and numbers will differ when you follow along, but the steps are the same. The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run.</p>
+      <p><b>About this tutorial.</b> The model answers differently each time, so the wording and numbers will differ when you follow along, but the steps are the same. The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. Since then the PDF toolbar has gained find and “All pages”, which the toolbars in Figures 1 and 2 do not show yet; steps 2 to 4 were checked against v0.24.0 on November 29, 2026, in the run for the Chinese version of this page.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>

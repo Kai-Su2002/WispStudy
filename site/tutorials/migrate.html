@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/migrate.html">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/migrate.html">
 <title>把已有的文献搬进来 · Wisp Study 教程</title>
-<meta name="description" content="把 Zotero 里的记录、攒了几年的 PDF 文件夹、导师发来的 .bib 和几个 DOI 搬进同一个文献库，再补齐没认出的题录，找回缺的全文，把过大的 PDF 压小，让扫描件读出文字，再把单独成行的补充材料归到它的文章名下。除了文字识别，全程不需要模型。">
+<meta name="description" content="把 Zotero 里的记录、攒了几年的 PDF 文件夹、导师发来的 .bib 和几个 DOI 搬进同一个文献库，再补齐没认出的题录，找回缺的全文，把过大的 PDF 压小，让扫描件读出文字，再把单独成行的补充材料归到它的文章名下，最后一次给几篇加上已有的标签、选中标签再导入。除了文字识别，全程不需要模型。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -38,7 +38,7 @@
   <header class="doc-head">
     <p class="kicker">教程 03　·　收集</p>
     <h1>把已有的文献搬进来：Zotero、PDF 与题录</h1>
-    <p class="lead">换工具时最怕的是东西散在几处：一部分在 Zotero 里，一部分是这几年随手存下的 PDF，还有导师发来的 .bib 和报告上记下的几个 DOI。这一篇把它们搬进同一个文献库，重复的只留一份，再把没认出来的题录补齐，把缺的全文找回来；最后把一个 90 MB 的 PDF 压小，让一份扫描件读出文字，再把单独占了一行的补充材料归到它的文章名下。</p>
+    <p class="lead">换工具时最怕的是东西散在几处：一部分在 Zotero 里，一部分是这几年随手存下的 PDF，还有导师发来的 .bib 和报告上记下的几个 DOI。这一篇把它们搬进同一个文献库，重复的只留一份，再把没认出来的题录补齐，把缺的全文找回来；然后把一个 90 MB 的 PDF 压小，让一份扫描件读出文字，再把单独占了一行的补充材料归到它的文章名下；最后理一理标签：一次给几篇加上已有的标签，选中标签再导入，新来的文献直接进这个标签。</p>
     <dl class="facts">
       <div><dt>场景</dt><dd>课题已经做了一阵，文献散在 Zotero、一个按物种分了子文件夹的 PDF 文件夹、一份 .bib 和几个 DOI 里。</dd></div>
       <div><dt>需要</dt><dd>一个文献库（可以是空的）和能上网的电脑。不需要模型：除了第 8 步的文字识别（本例用 DeepSeek OCR；用系统自带的文字识别时，这一步也不经过任何服务），每一步都不经过模型服务。</dd></div>
@@ -59,6 +59,8 @@
         <li><a href="#s7">太大的 PDF：压缩</a></li>
         <li><a href="#s8">读不出文字的扫描件：文字识别</a></li>
         <li><a href="#s9">补充材料各占一行：归入已有文献</a></li>
+        <li><a href="#s10">一次给几篇加标签</a></li>
+        <li><a href="#s11">选中标签再导入</a></li>
         <li class="plain"><a href="#recap">回顾</a></li>
       </ol>
     </nav>
@@ -69,12 +71,12 @@
         <p>本例从一个空的文献库「植物单细胞转录组」开始。所有入口都在左上角的「添加文献」里：</p>
 
         <figure class="shot">
-          <img src="../img/t/migrate-01-add-menu.jpg" width="1372" height="867" loading="lazy" alt="空文献库的主页，左上角「添加文献」展开的菜单有六项：通过 DOI / PMID 添加、导入 PDF 文件、导入文件夹、导入 BibTeX / RIS、从 Zotero 导入、手动录入。">
+          <img src="../img/t/migrate-01-add-menu.jpg" width="1372" height="870" loading="lazy" alt="空文献库的主页，左上角「添加文献」展开的菜单有六项：通过 DOI / PMID / 网址添加…、导入 PDF 文件…、导入文件夹…、导入 BibTeX / RIS…、从 Zotero 导入…、手动录入…。中间写着这个文献库还是空的，可以粘贴 DOI 或 PMID、导入 BibTeX / RIS，或者直接把 PDF 或整个文件夹拖进窗口。">
           <figcaption><b>图 1</b>　「添加文献」菜单。中间的空白处也写着：PDF 和整个文件夹可以直接拖进窗口。</figcaption>
         </figure>
 
         <ul>
-          <li>「通过 DOI / PMID 添加…」：一次一篇，快捷键 <kbd>⌘</kbd> + <kbd>N</kbd>（Windows 上是 <kbd>Ctrl</kbd> + <kbd>N</kbd>）。</li>
+          <li>「通过 DOI / PMID / 网址添加…」：粘贴一个或几个 DOI、PMID，也可以是文献网页或 PDF 的网址，快捷键 <kbd>⌘</kbd> + <kbd>N</kbd>（Windows 上是 <kbd>Ctrl</kbd> + <kbd>N</kbd>）。</li>
           <li>「导入 PDF 文件…」「导入文件夹…」：读出文字，在前两页找 DOI 再查题录；文件夹里子文件夹的名字成为标签。</li>
           <li>「导入 BibTeX / RIS…」：只有记录，不带 PDF。</li>
           <li>「从 Zotero 导入…」：读本机 Zotero 的数据库，记录、标签、笔记和 PDF 一起带过来。</li>
@@ -146,14 +148,14 @@
       <section id="s4">
         <h2><i>4</i>导师的 .bib 和报告里的 DOI</h2>
         <p>导师发来的 <code>导师推荐.bib</code> 有 6 条。点「添加文献 › 导入 BibTeX / RIS…」选中它，也可以拖进窗口。窗口顶部提示「导入 5 篇，跳过 1 篇已有的。」：跳过的是 NRTPredictor，Zotero 里已经有了。从 .bib 来的只有记录，全文一栏是「有链接」。</p>
-        <p>报告上记下的两篇，一篇有 DOI，一篇只记了 PMID。点「添加文献 › 通过 DOI / PMID 添加…」，粘贴进去：</p>
+        <p>报告上记下的两篇，一篇有 DOI，一篇只记了 PMID。点「添加文献 › 通过 DOI / PMID / 网址添加…」，粘贴进去：</p>
 
         <figure class="shot">
-          <img src="../img/t/migrate-04-doi.jpg" width="1372" height="867" loading="lazy" alt="「通过 DOI / PMID 添加」对话框，输入框里是 10.3389/fpls.2025.1666531，下面说明题目、作者、期刊、年份和摘要会从 Crossref 与 Europe PMC 查询后填入，查询会把这个编号发送给这两个服务。">
-          <figcaption><b>图 7</b>　一次添加一篇。对话框写明了会把编号发给 Crossref 和 Europe PMC。</figcaption>
+          <img src="../img/t/migrate-04-doi.jpg" width="1372" height="870" loading="lazy" alt="「通过 DOI / PMID / 网址添加」对话框，输入框里是 10.3389/fpls.2025.1666531。下面说明可以一次粘贴多个，多个时在后台查询，进度在左侧栏；题目、作者、期刊、年份和摘要会从 Crossref 与 Europe PMC 查询后填入，已有的文献和认不出的行会跳过，查询会把这些编号发送给这两个服务；也可以粘贴文献网页或 PDF 的网址。按钮是取消和查询并添加。">
+          <figcaption><b>图 7</b>　这里只粘贴了一个 DOI；一次粘贴几个也可以，多个时在后台查询。对话框写明了会把编号发给 Crossref 和 Europe PMC。</figcaption>
         </figure>
 
-        <p>点「查询并添加」，几秒后玉米根的那篇进来，题目、作者、期刊、摘要都填好了。再打开一次，填 PMID <code>42021342</code>，进来的是芦苇入侵那篇（Genome Biology，2026）。也可以粘贴 doi.org 的链接。到这里库里有 21 篇，「缺 PDF」视图里有 9 篇。</p>
+        <p>点「查询并添加」，几秒后玉米根的那篇进来，题目、作者、期刊、摘要都填好了。再打开一次，填 PMID <code>42021342</code>，进来的是芦苇入侵那篇（Genome Biology，2026）。两个编号也可以一行一个一起粘贴，一次查完。也可以粘贴 doi.org 的链接，或者文献网页、PDF 的网址：用本机的网络打开一次，添加文献并下载 PDF，需要登录或验证的网页不会去绕过。到这里库里有 21 篇，「缺 PDF」视图里有 9 篇。</p>
       </section>
 
       <section id="s5">
@@ -293,6 +295,47 @@
         <aside class="note"><b>提示</b>归错了，或者过后想拆开：在「回收站」里恢复原来那一条，文件就回到它名下。本例试过：恢复之后「全部文献」是 41，补充材料又是单独的一行，叶舌区那篇行首的箭头没有了，只剩正文。</aside>
       </section>
 
+      <section id="s10">
+        <h2><i>10</i>一次给几篇加标签</h2>
+        <p>都搬进来以后，理一理标签。第 3 步的子文件夹只给它们里面的 PDF 加了「水稻」，从 Zotero、.bib 和 DOI 来的水稻文献还不在这个标签下。在列表上方的搜索框里输入 <code>rice</code>，本例剩下 8 篇（摘要里提到 rice 的也在内），其中 3 篇带着 <code>#水稻</code>。</p>
+        <p>点第一行 NRTPredictor 选中它，再按住 <kbd>⌘</kbd>（Windows 上是 <kbd>Ctrl</kbd>）点最后一行讲水稻愈伤组织的那篇。两行都成了选中的颜色，右边的详情收起，列表底下写着「已选 2 篇 · 右键批量操作 · Esc 取消」。按住 <kbd>⌘</kbd> 再点一次是去掉一篇，按住 <kbd>Shift</kbd> 点是选中一段，<kbd>⌘</kbd> + <kbd>A</kbd>（<kbd>Ctrl</kbd> + <kbd>A</kbd>）选中列表里显示的全部。右键其中一行，菜单里的每一项都是对这 2 篇的：</p>
+
+        <figure class="shot">
+          <img src="../img/t/migrate-21-marked.jpg" width="1372" height="870" loading="lazy" alt="搜索 rice 后列表有 8 篇，第一行 NRTPredictor 和最后一行讲水稻愈伤组织的那篇是选中的颜色；在最后一行上右键弹出的菜单：就这 2 篇提问、收藏、标为未读（打勾）、标为已浏览、标为已精读、添加标签…、归入已有文献…、批量翻译标题、批量翻译摘要、让助手填写词条…、复制题目、复制 BibTeX、把 2 篇移到回收站…。列表底下写着已选 2 篇 · 右键批量操作 · Esc 取消。">
+          <figcaption><b>图 21</b>　点一行、再按住 <kbd>⌘</kbd> 点另一行，右键出来的是这 2 篇的菜单。</figcaption>
+        </figure>
+
+        <p>选中的几篇里有带标签的，菜单里「添加标签…」下面还有「去掉标签…」。点「添加标签…」，弹出「为 2 篇文献添加标签」。输入框下面一排是文献库已有的标签，用得最多的在前；这几篇全都已经带着的标签不会列出：</p>
+
+        <figure class="shot">
+          <img src="../img/t/migrate-22-tag-dialog.jpg" width="1372" height="870" loading="lazy" alt="「为 2 篇文献添加标签」对话框：说明「点选已有的标签，或输入新的；多个用逗号或分号隔开。文献上已有的标签不动，只添加还没有的。」，空的输入框写着例如 综述、方法，下面一排标签：+ 玉米、+ 拟南芥、+ 水稻、+ 方法、+ 数据库、+ 精读；按钮是取消和添加。">
+          <figcaption><b>图 22</b>　「添加标签」从库里已有的标签里选，不用每次手打，同一个主题也就不会写成两种样子。</figcaption>
+        </figure>
+
+        <p>点「+ 水稻」，它进了输入框，后面跟着一个逗号，可以接着点别的，或者打一个新的。框里写的名字库里还没有时，下面写着「「review」是新标签。」这样一句，按回车之前就看得出它是新的还是已有的。标签多时打几个字，下面只留名字里含这些字的，按 <kbd>Tab</kbd> 用第一个。这里只要「水稻」，点「添加」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/migrate-23-tagged.jpg" width="1372" height="870" loading="lazy" alt="窗口顶部的提示：已给 2 篇加上「水稻」。右边是绿色的撤销。列表里 NRTPredictor 和水稻愈伤组织那篇的作者后面都多了 #水稻；左侧标签栏里水稻排到第一，数字是 5。">
+          <figcaption><b>图 23</b>　「已给 2 篇加上「水稻」。」两行都多了 <code>#水稻</code>，提示还在时点「撤销」就回到原来的样子。</figcaption>
+        </figure>
+
+        <p>只给一篇加，在详情「信息」页的「标签」一栏点标签后面的「+」（还没有标签时写着「添加标签」），打开的是同一个对话框；筛选条右端的「给这 N 篇加标签…」是给列表里显示的全部加。点详情里的一个标签，菜单里是「只看这个标签」和「从这篇文献上去掉」。</p>
+      </section>
+
+      <section id="s11">
+        <h2><i>11</i>选中标签再导入</h2>
+        <p>过了几天，导师又发来一份 <code>水稻胁迫.bib</code>，两条，都讲水稻怎样应对干旱和盐。想让它们一进来就在「水稻」下面，不用导完再一篇篇补：先清空搜索，在侧栏点「水稻」，列表只剩带这个标签的 5 篇，筛选条上是「标签：水稻」。就在这张列表上，把 .bib 拖进窗口（或点「添加文献 › 导入 BibTeX / RIS…」）。几秒钟后：</p>
+
+        <figure class="shot">
+          <img src="../img/t/migrate-24-import-under-tag.jpg" width="1372" height="870" loading="lazy" alt="侧栏选中了标签水稻，数字是 7，筛选条上是「标签：水稻」；窗口顶部的提示：导入 1 篇，跳过 1 篇已有的。这 2 篇现在都带着标签「水稻」。列表第一行是新进来的 Drought and salinity stress remodel Asian rice (Oryza sativa) leaf development…，New Phytologist，2026，有链接，待判断，带着 #水稻；第三行是库里原有的 Single-Cell and Spatial Omics Technologies in Rice Abiotic Stress Biology，也带着 #水稻。">
+          <figcaption><b>图 24</b>　选着「水稻」导入：新进来的和库里已有的那篇都带上了这个标签，导完就在眼前这张列表里。</figcaption>
+        </figure>
+
+        <p>提示是「导入 1 篇，跳过 1 篇已有的。这 2 篇现在都带着标签「水稻」。」新进来的是 New Phytologist 上那篇水稻叶片发育的单细胞核研究（2026），全文一栏是「有链接」。跳过的是讲水稻非生物胁迫的那篇方法综述：库里本来就有，没有多出一条，但同样带上了「水稻」，所以两篇都在眼前这张列表里，「水稻」下面成了 7 篇。</p>
+        <p>拖进来或选择的 PDF 和文件夹、「通过 DOI / PMID / 网址添加…」也是这样。在「水稻」下面打开「通过 DOI / PMID / 网址添加」，查询之前对话框里就写着「侧栏选中了标签「水稻」：添加的文献会带上它。」</p>
+        <aside class="note"><b>提示</b>以开始导入那一刻选中的标签为准。按功能说明：一批 PDF 还在读的时候换了标签，这一批仍然进原来的标签；在回收站里的、没导入成功的不加；被排除的标签不算；从 Zotero 导入不加，它带着自己的标签和分类；不在文献列表这一页（助手、检索、写作）时也不加。没有选中标签时，和前面几步一样。</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>回顾</h2>
         <ul>
@@ -303,6 +346,7 @@
           <li>只勾三个分类从 Zotero 搬了 10 条；带来的 90.9 MB 的 Nature 压缩成 12.6 MB，原文件在 <code>removed/</code> 里。</li>
           <li>35 页的扫描件用 DeepSeek OCR 读出了 34 页的文字，可以拿来提问了。</li>
           <li>单独成行的补充材料用「归入已有文献…」成了玉米叶舌区那篇的附件 S1，原来那一条在回收站里，恢复它文件就回去；在列表里展开那篇，点一下就能读。</li>
+          <li>点一行、按住 <kbd>⌘</kbd> 再点一行，右键「添加标签…」，从库里已有的标签里点「水稻」，一次给 2 篇加上；在侧栏选着「水稻」导入一份 .bib，新进来的和库里已有的那篇都带上了「水稻」。</li>
           <li>除了文字识别，整个过程没有用到模型。接下来可以<a href="read.html">精读其中一篇</a>，或者回到<a href="start.html">从一个课题开始</a>，用检索把库补全。</li>
         </ul>
       </section>
@@ -327,7 +371,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月在 macOS 上用 v0.10.0 的一次实际操作；图 2 是 v0.17.0 上的操作。图 4、图 5 和图 12–16 是 2026 年 11 月 23 日在 v0.18.0 上的另一次操作：库里原有 40 篇文献，Zotero 数据库是为演示做的（条目是真实的论文），扫描件是把一份预印本逐页画成图片做成的，文字识别用的是 DeepSeek OCR（直接连 DeepSeek，没有经过模型服务）。图 17–20 是 2026 年 11 月 24 日在 v0.19.0 上的操作，用的是同样 40 篇的文献库，没有用到模型。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。图 15 是 v0.22.0 的「设置 › AI › 任务」：文字识别从 v0.20.0 起在那里，系统文字识别是 v0.22.0 加的。</p>
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月在 macOS 上用 v0.10.0 的一次实际操作；图 2 是 v0.17.0 上的操作。图 4、图 5 和图 12–16 是 2026 年 11 月 23 日在 v0.18.0 上的另一次操作：库里原有 40 篇文献，Zotero 数据库是为演示做的（条目是真实的论文），扫描件是把一份预印本逐页画成图片做成的，文字识别用的是 DeepSeek OCR（直接连 DeepSeek，没有经过模型服务）。图 17–20 是 2026 年 11 月 24 日在 v0.19.0 上的操作，用的是同样 40 篇的文献库，没有用到模型。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。图 15 是 v0.22.0 的「设置 › AI › 任务」：文字识别从 v0.20.0 起在那里，系统文字识别是 v0.22.0 加的。图 1 和图 7 是 2026 年 11 月 29 日在 v0.24.0 上重新截的（一个新建的空文献库，对话框里只填了编号，没有点查询）。图 21–24 是 2026 年 11 月 29 日在 v0.24.0 上的又一次操作：另一个同名的文献库，列表里 29 篇，「水稻」「拟南芥」「方法」等标签照前面几步的结果事先加好，<code>水稻胁迫.bib</code> 的两条是真实的文献；没有用到模型。</p>
       <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
     </div>
   </div>

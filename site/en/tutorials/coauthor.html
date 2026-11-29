@@ -196,20 +196,29 @@
 
       <section id="s6">
         <h2><i>6</i>A co-author without Wisp Study: Word and tracked changes</h2>
-        <p>A third author, Chen Lu (陈露), only uses Word. Lin Xia chooses “Word (.docx), with comments” from “Export” (that is its name when the manuscript has comments) and sends it; Chen Lu turns on Track Changes, adds “of Nipponbare plants” in the first paragraph of the methods and a paragraph at the end. Lin Xia receives the file and chooses “Import a Word / Markdown file…” from “Manuscript”.</p>
+        <p>A third author, Chen Lu (陈露), only uses Word. Lin Xia chooses “Word (.docx), with comments” from “Export” (that is its name when the manuscript has comments) and sends it; Chen Lu turns on Track Changes, adds “of Nipponbare plants” in the first paragraph of the methods and a paragraph at the end, and sends the file back without accepting her changes. Lin Xia receives the file and chooses “Import a Word / Markdown file…” from “Manuscript”. The notice says:</p>
+        <blockquote><cite>Notice</cite><p>Imported “lamina-joint_陈露.docx”: 3 sections, 1 comments. The file's revisions not accepted yet stay open: the manuscript opens in track changes, each to accept or reject</p></blockquote>
+        <p>The track changes icon left of “History” in the manuscript's bar is lit. Both of Chen Lu's changes are marked in the methods: the words she added and her new paragraph sit on a light green tint, and under “Methods” the outline says “2 changes”. Click one, or step through them with ↑ ↓ in the line under the manuscript, and click “Accept” or “Reject”; words she deleted would stay where they stood, struck through. How track changes works is in section 2 of <a href="revise.html#s2">Revise with co-authors</a>.</p>
 
         <figure class="shot">
-          <img src="../../img/t/coauthor-11-word.jpg" width="1372" height="870" loading="lazy" alt="Authors and contributions after importing Chen Lu's Word file: 林夏 97% of the text, began 15 paragraphs, 1 comment; 陈露 2%, began 1; the statement gives both an original draft role. Behind it the methods, the margin line of the last paragraph in Chen Lu's colour.">
-          <figcaption><b>Figure 11</b> The manuscript back from Word. The paragraph Chen Lu inserted as a tracked change counts for her, listed under the change's author name.</figcaption>
+          <img src="../../img/t/coauthor-11-word.jpg" width="1372" height="870" loading="lazy" alt="The methods after importing Chen Lu's Word file: “of Nipponbare plants” in the first paragraph on a light green tint, the whole last paragraph on the same tint with a line in the margin; in the outline Methods reads “88 词 · 2 处修订”; the line under the manuscript reads “2/2 ＋ Clusters were annotated by two curators independently an…” with 接受, 拒绝, 全部接受 and 全部拒绝; the track changes icon left of 历史 is lit.">
+          <figcaption><b>Figure 11</b> The manuscript back from Word opens in track changes: Chen Lu's two changes she did not accept, waiting for Lin Xia to accept or reject each.</figcaption>
+        </figure>
+
+        <p>“Authors and contributions…” in the “Manuscript” menu:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/coauthor-12-credits.jpg" width="1372" height="870" loading="lazy" alt="Authors and contributions after importing Chen Lu's Word file: 林夏 97% of the text, began 15 paragraphs, 1 comment; 陈露 2%, began 1; the statement gives both an original draft role. Behind it the methods in track changes.">
+          <figcaption><b>Figure 12</b> The paragraph Chen Lu inserted as a tracked change counts for her, listed under the change's author name; her changes are not accepted yet here.</figcaption>
         </figure>
 
         <p>The Word way is not the package; three things to know:</p>
         <ul>
-          <li>What comes in is a new manuscript beside the old one; the changes do not become proposals in the original.</li>
-          <li>A Word file holds no change records: only a paragraph inserted as a whole tracked change counts for its author, and words inserted into a paragraph are read as accepted. The paragraphs Zhou Yuan and the assistant wrote in the original all count as Lin Xia's in the new manuscript, which is why she has 97% in Figure 11 and there is no statement on AI.</li>
+          <li>What comes in is a new manuscript beside the old one; the changes do not become proposals in the original, and the co-author's tracked changes are accepted or rejected one by one in the new manuscript.</li>
+          <li>A Word file holds no records of who changed each paragraph, so the signing can only come from tracked changes: a paragraph inserted as a whole tracked change counts for its author, while words inserted into a paragraph are one change and the paragraph still counts for whoever wrote it. The paragraphs Zhou Yuan and the assistant wrote in the original all count as Lin Xia's in the new manuscript, which is why she has 97% in Figure 12 and there is no statement on AI.</li>
           <li>The citations come back as the text Word shows, and the reference list becomes a section of the manuscript, so the citations have to be added again.</li>
         </ul>
-        <p>So when the co-author has Wisp Study too, use the package; when they only have Word, export Word, read their tracked changes, then import, and only the authors of tracked changes are signed. When the manuscript came from Word in the first place, the export can record the changes as tracked changes; see <a href="revise.html">Revise with co-authors</a>.</p>
+        <p>So when the co-author has Wisp Study too, use the package; when they only have Word, export Word, and once it is back go through their tracked changes in track changes; only the authors of tracked changes are signed. For your co-author to see in Word what you changed, write with track changes on and export with “Word (.docx): track changes as revisions, with comments”; see <a href="revise.html">Revise with co-authors</a>.</p>
       </section>
 
       <section id="recap" class="recap">
@@ -227,7 +236,7 @@
 
   <nav class="pager" aria-label="Previous and next">
     <a class="prev" href="revise.html"><small>Previous · 16</small><strong>Revise with co-authors</strong></a>
-    <a class="next" href="follow.html"><small>Next · 18</small><strong>Keep up with new papers</strong></a>
+    <a class="next" href="translate.html"><small>Next · 18</small><strong>Translate a Chinese draft into English</strong></a>
   </nav>
 </main>
 
@@ -243,7 +252,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, in November 2026 on macOS with a development build after v0.23.0 (these features come with the next release); the labels quoted here are those of the English interface. Lin Xia and Zhou Yuan were two data folders on one computer, each with its own author name, and the packages were copied between the folders as an email attachment would be. Figures 5 and 7–10 were taken again on the same data with a later development build that corrected the signing rule. The assistant's paragraph in section 2 was written by Claude Sonnet 5.5. Chen Lu's tracked changes in section 6 were written into the .docx by a script, in the form Word writes them (<code>w:ins</code>, author 陈露). A model answers differently each time, so the wording and numbers will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, in November 2026 on macOS with a development build after v0.23.0 (these features come with the next release); the labels quoted here are those of the English interface. Lin Xia and Zhou Yuan were two data folders on one computer, each with its own author name, and the packages were copied between the folders as an email attachment would be. Figures 5 and 7–10 were taken again on the same data with a later development build that corrected the signing rule. The assistant's paragraph in section 2 was written by Claude Sonnet 5.5. Chen Lu's tracked changes in section 6 were written into the .docx by a script, in the form Word writes them (<code>w:ins</code>, author 陈露). Figures 11 and 12 were taken again on November 29, 2026 on the same data with the build about to be released as v0.24.0: from that version a Word file with tracked changes opens in track changes. A model answers differently each time, so the wording and numbers will differ when you follow along; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Check the paragraphs it writes; check the roles and numbers in the statements before you submit.</p>
     </div>
   </div>
