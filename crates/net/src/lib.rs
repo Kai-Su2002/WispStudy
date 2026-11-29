@@ -8,6 +8,7 @@ pub mod mcp;
 pub mod notes;
 pub mod oauth;
 pub mod pages;
+pub mod serve;
 pub mod sight;
 
 use serde_json::Value;

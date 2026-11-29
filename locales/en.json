@@ -2532,5 +2532,14 @@
   "加入": "Join",
   "加入共享文件夹": "Join a shared folder",
   "已停止共享。文献库和共享文件夹都还在，之后可以再选同一个文件夹接着同步。": "Sharing stopped. The library and the shared folder are both still there; choose the same folder again to sync on.",
-  "这个文件夹不是 Wisp Study 的共享文件夹：请选别人共享出来的那个文件夹。": "This is not a Wisp Study shared folder: choose the folder the others share."
+  "这个文件夹不是 Wisp Study 的共享文件夹：请选别人共享出来的那个文件夹。": "This is not a Wisp Study shared folder: choose the folder the others share.",
+  "断开服务器": "Disconnect from the server",
+  "连接小组的服务器…": "Connect to the group's server…",
+  "连接小组的服务器": "Connect to the group's server",
+  "服务器的主人在他的电脑上运行 wisp serve，再用 wisp serve-token 给你一个令牌。这个文献库会和服务器上的文献库保持同步，离线时照常写。": "The server's owner runs wisp serve on their computer and gives you a token with wisp serve-token. This library then keeps in step with the one on the server; offline you write as usual.",
+  "地址": "Address",
+  "请填上服务器的地址和你的令牌。": "Fill in the server's address and your token.",
+  "已断开服务器。文献库留着，之后可以再连上接着同步。": "Disconnected. The library stays; connect again to sync on.",
+  "主人": "owner",
+  "可写": "can write"
 }

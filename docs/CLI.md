@@ -141,6 +141,15 @@ wisp search_fulltext --help             # 一个工具的参数
 
 代理用的是应用「设置 › 网络」里的同一个设置。「文献数据库」里的联系邮箱和 NCBI API Key 也一样：`wisp` 的检索和元数据查询带着它们去问 PubMed、Crossref 和 Europe PMC；没有窗口的机器上可以把 Key 放在环境变量 `NCBI_API_KEY`，或者在 `settings.json` 里写 `"contactEmail"` 和 `"ncbiApiKey"`。
 
+## 小组的服务器
+
+| 命令 | 用途 |
+|---|---|
+| `wisp serve` | 把一个文献库作为小组的服务器：`--library` 指定文献库（只有一个时可省略），`--bind` 监听的地址，默认 `127.0.0.1:4877`，给组里其他电脑用时写 `0.0.0.0:4877`。每个请求在标准错误里记一行（方法、路径、状态），不记令牌。Ctrl+C 停止 |
+| `wisp serve-token` | 发令牌：`--name` 给谁，`--role` 是 `owner`、`writer`（默认）或 `reader`；令牌只打印这一次。`--revoke 名字` 收回 |
+| `wisp connect` | 把这里的一个文献库连到服务器：`--url`、`--token`（或环境变量 `WISP_SERVER_TOKEN`），`--library` 可省略；令牌存进 `settings.json` |
+| `wisp sync-server` | 和服务器同步一次，返回发出、收到、等待的记录数和正在写的人 |
+
 ## MCP
 
 把 `wisp mcp` 配置给 AI 客户端，它就能通过 MCP（标准输入输出）使用同一组工具；`wisp mcp --read-only` 不提供会改动文献库的工具。提建议的两个工具 `suggest_screening` 和 `suggest_field` 也在其中：建议虽然不改变收录判断和词条，却要写进文献库，只读时同样不提供。配置如下：

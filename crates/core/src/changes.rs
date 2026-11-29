@@ -203,7 +203,7 @@ fn process_agent() -> String {
 
 /// A person of a library: whom its records name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Member {
     pub id: String,
     pub name: String,

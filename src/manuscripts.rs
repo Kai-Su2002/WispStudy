@@ -922,6 +922,8 @@ impl Workspace {
                 let whole = block.iter().map(|s| s.body.as_str()).collect::<Vec<_>>().join("\n");
                 let empty = whole.trim().is_empty();
                 let noted = writing.comments.open_in(&section.id);
+                // Others writing in it now (a group server's presence, `sharing.rs`): a dot in each one's colour, who on hover.
+                let present = self.writing_in(&section.id);
                 let mut said = vec![];
                 // A subsection says its part only where it is not that of the section it is under.
                 let over = manuscript::parent(sections, n).map(|p| sections[p].kind.as_str());
@@ -954,6 +956,10 @@ impl Workspace {
                         )
                         // The assistant changed it in answer to the last question.
                         .when(writing.agent.changed.get(&section.id).is_some_and(|before| *before != section.body), |d| d.child(div().id(("outline-changed", n)).flex_none().size(px(6.)).rounded(px(3.)).bg(Theme::accent()).tooltip(|_, cx| cx.new(|_| crate::write_assist::Tip(t("助手刚改过这一节").to_string())).into())))
+                        .when(!present.is_empty(), |d| {
+                            let who = present.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
+                            d.child(div().id(("outline-present", n)).flex().flex_none().gap(px(2.)).children(present.iter().take(3).map(|(_, color)| div().size(px(6.)).rounded(px(3.)).bg(crate::theme::accent_of(color).strong()))).tooltip(ui::tip(tf!("{who} 正在写这一节", "{who} is writing this section"))))
+                        })
                         // How many comments wait in the section.
                         .when(noted > 0, |d| d.child(div().flex().flex_none().items_center().justify_center().min_w(px(18.)).h(text_px(18.)).px(px(5.)).rounded(px(9.)).bg(Theme::note_strong()).text_size(text_px(10.)).text_color(Theme::text()).child(noted.to_string())))
                         .when(on, |d| d.child(div().id("outline-section-menu").flex().flex_none().items_center().justify_center().size(px(20.)).rounded(px(10.)).hover(|s| s.bg(Theme::accent().opacity(0.12))).on_click(self.on_menu(MenuKind::Section(section.id.clone()), cx)).child(ui::icon("chevron-down", 12., Theme::accent()))))

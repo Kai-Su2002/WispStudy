@@ -427,6 +427,15 @@ impl Workspace {
                     .child(footer(t("保存"), false, self, cx))
             }
 
+            Modal::Server { url, token } => ui::dialog(460.)
+                .child(ui::dialog_title(t("连接小组的服务器")))
+                .child(body()
+                    .child(div().text_color(Theme::text_secondary()).line_height(text_px(21.)).child(t("服务器的主人在他的电脑上运行 wisp serve，再用 wisp serve-token 给你一个令牌。这个文献库会和服务器上的文献库保持同步，离线时照常写。")))
+                    .child(ui::form_row(t("地址"), ui::field(url, window, cx)))
+                    .child(ui::form_row(t("令牌"), ui::field(token, window, cx)))
+                    .child(error))
+                .child(footer(t("连接"), false, self, cx)),
+
             Modal::Rename { name, .. } => ui::dialog(420.)
                 .child(ui::dialog_title(t("重命名对话")))
                 .child(body().child(ui::field(name, window, cx)).child(error))

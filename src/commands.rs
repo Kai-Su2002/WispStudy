@@ -715,6 +715,9 @@ pub enum Cmd {
     ShareSync,
     ShareLeave,
     ShareJoin,
+    /// `wisp serve` (`sharing.rs`): the dialog that connects the open library to its group's server; disconnecting.
+    ServerAsk,
+    ServerLeave,
     /// The colour this person's part of a manuscript is marked in, by a key of `libraries::COLORS`.
     MemberColor(String),
     HistoryPick(usize),
@@ -2149,6 +2152,8 @@ impl Workspace {
             Cmd::ShareSync => self.share_round(false, cx),
             Cmd::ShareLeave => self.share_leave(cx),
             Cmd::ShareJoin => self.share_join(window, cx),
+            Cmd::ServerAsk => self.server_ask(window, cx),
+            Cmd::ServerLeave => self.server_leave(cx),
             Cmd::MemberColor(color) => {
                 self.settings.member_color = color;
                 self.save_settings(cx);
