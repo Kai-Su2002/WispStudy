@@ -98,6 +98,7 @@ mod write_agent;
 mod write_assist;
 mod write_cite;
 mod write_facing;
+mod write_discuss;
 mod write_translate;
 mod write_source;
 

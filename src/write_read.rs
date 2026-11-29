@@ -436,6 +436,8 @@ impl Workspace {
                 .flex_wrap()
                 .gap(px(2.))
                 .p(px(3.))
+                // Beside a block of a version being edited: the words can go before the next question of 讨论本句.
+                .children((lib.writing.translate.editing.is_some() && self.translate_shown().is_some()).then(|| button("read-quote", "quote", "引用追问").text_color(Theme::accent()).tooltip(ui::tip(t("把选中的字放到下一个问题前面，一起发给模型"))).on_click(self.on(Cmd::Translate(crate::write_translate::Do::DiscussQuote), cx))))
                 .child(button("read-comment", "message-square", "批注").text_color(Theme::accent()).on_click(self.on(Cmd::Read(Do::Comment), cx)))
                 .child(button("read-copy", "copy", "复制").on_click(self.on(Cmd::Read(Do::Copy), cx)))
                 .child(button("read-edit", "pen-line", "编辑这里").tooltip(ui::tip(t("回到这一节写，这些字已经选中：润色、找句子这些工具就在它旁边"))).on_click(self.on(Cmd::Read(Do::Edit), cx)))

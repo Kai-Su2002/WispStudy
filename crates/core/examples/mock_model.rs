@@ -35,6 +35,9 @@
 //! Asked to review a section of the manuscript (批注), it proposes a change
 //! to the first sentence, remarks on the start of the second paragraph, and
 //! makes one remark on words the manuscript does not have, which is dropped.
+//! Asked about a sentence of a version (讨论本句), it streams an answer with the
+//! sentence written anew, one word changed, between `<rewrite>` tags; asked
+//! why (「为什么」, "why"), an answer in words alone.
 //! Asked to work on a paragraph of the manuscript (写作), it streams the
 //! paragraph back in pieces with a few words changed (a translation is
 //! marked as one), so the result card and its marks can be watched.
@@ -327,6 +330,32 @@ fn answer(mut stream: TcpStream, delay: u64) {
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&serde_json::Value::Array(remarks).to_string()))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
+        } else if request.contains("翻译的审校搭档") {
+            // 讨论本句: the sentence talked over is the last one a turn named. Asked why (「为什么」, "why"), it answers in
+            // words alone; asked anything else, it also writes the sentence anew with one word changed, in pieces.
+            let value: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
+            let turns: Vec<String> = value["messages"].as_array().map(|all| all.iter().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+            let sentence = turns.iter().rev().find_map(|turn| turn.split("的译句】\n").nth(1).map(|rest| rest.split("\n\n").next().unwrap_or("").trim().to_string())).unwrap_or_default();
+            let asked = turns.last().cloned().unwrap_or_default();
+            let words = asked.rsplit("\n\n").find(|part| !part.starts_with("(Reply")).unwrap_or("").to_string();
+            let reply = if words.contains("为什么") || words.to_lowercase().contains("why") {
+                "（假模型）这样译没有问题，不用改：原句的意思都在，**术语**也照术语表写了。".to_string()
+            } else {
+                let anew = if sentence.contains(" and ") { sentence.replacen(" and ", " as well as ", 1) } else { format!("Indeed, {sentence}") };
+                format!("（假模型）可以把一处连接词换掉，读起来更顺：\n\n<rewrite>{anew}</rewrite>\n\n别的地方没有动。")
+            };
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            let chars: Vec<char> = reply.chars().collect();
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
+            let _ = stream.write_all(events.as_bytes());
+            for piece in chars.chunks(12) {
+                let piece: String = piece.iter().collect();
+                let _ = stream.write_all(event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&piece).replace('\n', "\\n"))).as_bytes());
+                let _ = stream.flush();
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            let _ = stream.write_all(event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#).as_bytes());
+            return;
         } else if request.contains("学术写作助手") {
             // The paragraph is the message's last block; the rewrite marks itself as one.
             let value: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
