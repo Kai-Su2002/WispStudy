@@ -22,6 +22,7 @@ use wisp_core::comment::{self, Comment};
 use wisp_core::docx;
 use wisp_core::headings::Sign;
 use wisp_core::manuscript::{self, Draft, Manuscript, Source};
+use wisp_core::roundtrip;
 use wisp_core::settings::Task;
 
 /// The comments of the manuscript on show, and the assistant's review of it.
@@ -51,6 +52,9 @@ pub struct Commenting {
     /// The list of cards was drawn in the last frame, so its scroll handle knows where they are.
     list_drawn: bool,
     pub scroll: ScrollHandle,
+    /// The block ids of each section that has another member's proposal, with the text they were read for: those
+    /// proposals are placed by them (`roundtrip::standing`), and without them once the text is another.
+    blocks: std::collections::HashMap<String, (String, Vec<String>)>,
 }
 
 /// What can be done about comments, and with files a manuscript starts from.
@@ -105,7 +109,12 @@ impl Commenting {
                 _ => {}
             }),
         ];
-        (Commenting { list, source, wish, draft, drafting: None, busy: false, error: String::new(), note: String::new(), model: String::new(), generation: 0, show_done: false, focused: None, reveal: None, list_drawn: false, scroll: ScrollHandle::new() }, subscriptions)
+        (Commenting { list, source, wish, draft, drafting: None, busy: false, error: String::new(), note: String::new(), model: String::new(), generation: 0, show_done: false, focused: None, reveal: None, list_drawn: false, scroll: ScrollHandle::new(), blocks: Default::default() }, subscriptions)
+    }
+
+    /// The block ids a section's text was read with (`blocks`), when `text` is that text; else none.
+    pub fn blocks_for(&self, section: &str, text: &str) -> &[String] {
+        self.blocks.get(section).filter(|(read, _)| read == text).map_or(&[], |(_, ids)| ids.as_slice())
     }
 
     /// The comments on a section that are still to be dealt with.
@@ -212,7 +221,28 @@ impl Workspace {
     pub(crate) fn comment_marks(&self, text: &str) -> Vec<(Range<usize>, Hsla, &Comment)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let writing = &lib.writing;
-        writing.comments.list.iter().filter(|comment| comment.section_id == writing.section_id && comment.state != comment::DONE).filter_map(|comment| Some((comment::locate(text, &comment.quote, None)?, if comment.proposes() { Theme::note_strong() } else { Theme::note() }, comment))).collect()
+        let ids = self.comment_blocks(&writing.section_id, text);
+        writing.comments.list.iter().filter(|comment| comment.section_id == writing.section_id && comment.state != comment::DONE).filter_map(|comment| Some((roundtrip::standing(text, comment, ids)?, if comment.proposes() { Theme::note_strong() } else { Theme::note() }, comment))).collect()
+    }
+
+    /// The block ids a section's text was read with (`Commenting::blocks`), when `text` is that text; else none.
+    pub(crate) fn comment_blocks(&self, section: &str, text: &str) -> &[String] {
+        self.lib.as_ref().map_or(&[], |lib| lib.writing.comments.blocks_for(section, text))
+    }
+
+    /// Before the frame: the block ids of each section that has another member's proposal, read again when its text
+    /// is not the one they were read for (the section being written as the editor has it, the others as kept).
+    fn comment_blocks_tend(&mut self, cx: &App) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let writing = &mut lib.writing;
+        let sections: std::collections::HashSet<String> = writing.comments.list.iter().filter(|comment| comment.origin == comment::MEMBER && comment.state != comment::DONE).map(|comment| comment.section_id.clone()).collect();
+        writing.comments.blocks.retain(|section, _| sections.contains(section));
+        for section in sections {
+            let text = if section == writing.section_id { writing.editor.read(cx).text().to_string() } else { writing.current().and_then(|m| m.section(&section)).map(|s| s.body.clone()).unwrap_or_default() };
+            if writing.comments.blocks.get(&section).is_some_and(|(read, _)| *read == text) { continue }
+            let ids = lib.store.section_blocks(&section).unwrap_or_default();
+            writing.comments.blocks.insert(section, (text, ids));
+        }
     }
 
     /// The comments of the section being written in the order the panel lists them: as their words stand in the text,
@@ -220,7 +250,7 @@ impl Workspace {
     fn comments_in_order<'a>(&'a self, text: &str) -> Vec<(Option<usize>, &'a Comment)> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let writing = &lib.writing;
-        let mut shown: Vec<(Option<usize>, &Comment)> = writing.comments.list.iter().filter(|comment| comment.section_id == writing.section_id).map(|comment| (comment::locate(text, &comment.quote, None).map(|range| range.start), comment)).collect();
+        let mut shown: Vec<(Option<usize>, &Comment)> = writing.comments.list.iter().filter(|comment| comment.section_id == writing.section_id).map(|comment| (roundtrip::standing(text, comment, self.comment_blocks(&writing.section_id, text)).map(|range| range.start), comment)).collect();
         shown.sort_by_key(|(at, _)| at.unwrap_or(usize::MAX));
         shown
     }
@@ -238,6 +268,7 @@ impl Workspace {
     /// Before the panel is drawn: scroll to the card asked for, once the list was drawn in the last frame;
     /// a list that was not has no bounds to scroll by, so that waits a frame.
     pub(crate) fn comment_reveal(&mut self, window: &Window, cx: &App) {
+        self.comment_blocks_tend(cx);
         let Some(lib) = self.lib.as_ref() else { return };
         let comments = &lib.writing.comments;
         let drawn = lib.writing.side == Side::Comments && !lib.writing.reading;
@@ -368,8 +399,9 @@ impl Workspace {
         let writing = &mut lib.writing;
         let Some(found) = writing.comments.list.iter().find(|comment| comment.id == id && comment.proposes() && comment.section_id == writing.section_id).cloned() else { return false };
         let text = writing.editor.read(cx).text().to_string();
-        // Where it goes is the engine's (`roundtrip::taking`), as the tests take proposals.
-        let Some((range, words)) = wisp_core::roundtrip::taking(&text, &found) else {
+        // Where it goes is the engine's (`roundtrip::taking`), as the tests take proposals; where it is marked too.
+        let ids = writing.comments.blocks_for(&writing.section_id, &text).to_vec();
+        let Some((range, words)) = roundtrip::taking(&text, &found, &ids) else {
             self.fail(t("这条批注所指的文字已经改动，找不到了：可以照它的建议自己改，再删掉批注。"), cx);
             return false;
         };
@@ -396,7 +428,8 @@ impl Workspace {
         let writing = &mut lib.writing;
         let Some(found) = writing.comments.list.iter().find(|comment| comment.id == id && comment.state == comment::APPLIED && comment.section_id == writing.section_id).cloned() else { return };
         let text = writing.editor.read(cx).text().to_string();
-        let Some((range, words)) = wisp_core::roundtrip::taking_back(&text, &found) else { return self.fail(t("改后的文字又被改动过，找不到了：可以在「历史版本」里找回原来的文字。"), cx) };
+        let ids = writing.comments.blocks_for(&writing.section_id, &text).to_vec();
+        let Some((range, words)) = roundtrip::taking_back(&text, &found, &ids) else { return self.fail(t("改后的文字又被改动过，找不到了：可以在「历史版本」里找回原来的文字。"), cx) };
         let back = found.taken_back();
         if let Err(err) = lib.store.save_comment(&back) { return self.fail(format!("{err:#}"), cx) }
         writing.editor.update(cx, |input, cx| input.replace_range(range, &words, cx));
@@ -419,7 +452,7 @@ impl Workspace {
             writing.read = Default::default();
         }
         let text = writing.editor.read(cx).text().to_string();
-        let Some(range) = comment::locate(&text, &found.quote, None) else { return };
+        let Some(range) = roundtrip::standing(&text, found, writing.comments.blocks_for(&writing.section_id, &text)) else { return };
         let top = writing.editor.read(cx).top_of(range.start).filter(|_| !reading);
         writing.editor.update(cx, |input, cx| input.select_range(range.clone(), cx));
         writing.editor.read(cx).focus(window);

@@ -2527,6 +2527,7 @@
   "加了文字": "Added text",
   "删了这一段": "Removed this paragraph",
   "删了这一段，但你后来改过它：它还留着，要删请自己删": "Removed this paragraph, which you changed since: it stays; remove it yourself if you agree",
+  "改了你删掉的这一段：采纳就按对方改过的放回来": "Changed a paragraph you removed: Apply puts it back in their words",
   "加了这一节": "Added this section",
   "删了这一节：它还留着，要删请在大纲里删": "Removed this section: it stays; remove it in the outline if you agree",
   "调整了大纲，你也调整过，留着你的": "Rearranged the outline; you did too, so yours stays",

@@ -109,6 +109,7 @@ pub(crate) fn proposal_said(kind: &str, body: &str) -> String {
         roundtrip::ADD => t("加了文字").to_string(),
         roundtrip::REMOVE => t("删了这一段").to_string(),
         roundtrip::REMOVE_CHANGED => t("删了这一段，但你后来改过它：它还留着，要删请自己删").to_string(),
+        roundtrip::CHANGED_REMOVED => t("改了你删掉的这一段：采纳就按对方改过的放回来").to_string(),
         roundtrip::SECTION_ADDED => t("加了这一节").to_string(),
         roundtrip::SECTION_REMOVED => t("删了这一节：它还留着，要删请在大纲里删").to_string(),
         roundtrip::RENAMED => tf!("把这一节改名为「{body}」，你也改过名，留着你的", "Renamed this section “{body}”; you renamed it too, so yours stays"),
