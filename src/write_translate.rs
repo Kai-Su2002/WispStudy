@@ -140,6 +140,13 @@ pub enum Do {
     DiscussUnquote(usize),
     /// The keyboard to the question field (`true`), or back to the block's field.
     DiscussFocus(bool),
+    /// 撤销 of what an assistant's tool changed in this unit's translation: what was kept before is the unit's again.
+    Unassist(usize),
+    /// 保留: the change stays, and is no longer marked.
+    AssistKept(usize),
+    /// 查看 after an assistant changed the version of this manuscript in this language: it on show in 写作, over the
+    /// section of the first paragraph changed, that paragraph in view.
+    Assisted(String, String),
 }
 
 /// A version as the window holds it: what it keeps, found against the primary's units.
@@ -166,10 +173,11 @@ impl Version {
         (states.iter().filter(|s| **s == State::Untranslated).count(), states.iter().filter(|s| **s == State::Changed).count())
     }
 
-    /// How many units in view are human-reviewed (`State::Edited`), and total units in view.
+    /// How many units in view are human-reviewed (`State::Edited`, and not an assistant's words the person has yet
+    /// to read over), and total units in view.
     fn reviewed(&self, within: impl Fn(&str) -> bool) -> (usize, usize) {
         let indices: Vec<usize> = (0..self.units.len()).filter(|u| within(&self.units[*u].section)).collect();
-        let edited = indices.iter().filter(|&&u| self.state(u) == State::Edited).count();
+        let edited = indices.iter().filter(|&&u| self.state(u) == State::Edited && !self.kept_at(u).is_some_and(|kept| kept.assisted)).count();
         (edited, indices.len())
     }
 
@@ -233,6 +241,16 @@ pub struct Placing {
     pub choices: Vec<(String, String)>,
     /// The selection ran on past its paragraph: it has no one place, and the paragraph is opened for the person to place it.
     pub loose: bool,
+}
+
+/// A translation an assistant's tool changed in answer to the question in hand (`wisp_core::facing`), by its
+/// manuscript, language and the kept translation's id: what to show as gone, and to take the change back.
+#[derive(Clone, Debug)]
+pub struct Assisted {
+    /// What the unit kept before the first of those changes; none when it had nothing.
+    pub before: Option<Kept>,
+    /// The copy of the person's own words the change set aside, which taking it back makes the unit's again.
+    pub aside: Option<i64>,
 }
 
 /// A run of translations for one version: its first pass, and what follows by itself after.
@@ -360,6 +378,8 @@ pub struct Translating {
     pub compare: Option<Compared>,
     /// A version of 译成… waiting for its paragraph to be translated before it is put into it.
     pub placing: Option<Placing>,
+    /// What an assistant's tools changed in the versions, until the next question to the assistant that writes.
+    pub assisted: HashMap<(String, String, i64), Assisted>,
     /// 讨论本句: the talk about the sentences of a block (`write_discuss.rs`), the field under the block edited to
     /// say something of the sentence the caret is in, and what was quoted for the next question.
     pub discuss: Option<crate::write_discuss::Discussing>,
@@ -414,6 +434,7 @@ impl Translating {
             all_tops: Rc::default(),
             compare: None,
             placing: None,
+            assisted: HashMap::new(),
             discuss: None,
             ask,
             ask_quotes: vec![],
@@ -853,6 +874,8 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(version) = lib.writing.translate.kept.get_mut(&(id.clone(), language.clone())) else { return };
         let mut one = kept.unwrap_or_else(|| Kept { position: at, edited: true, ..follow::made(&unit, "") });
+        // What the window changes is the person's doing: typed, taken, checked. An assistant's words stop being marked as such.
+        one.assisted = false;
         change(&unit, &mut one);
         let saved = lib.store.save_version_block(&id, &language, &mut one);
         match version.pairs[at] {
@@ -1152,6 +1175,16 @@ impl Workspace {
             }
             Do::CompareClose => if let Some(lib) = self.lib.as_mut() { lib.writing.translate.compare = None },
             Do::Look(language) => self.translate_look(language, cx),
+            Do::Unassist(at) => self.translate_unassist(at, cx),
+            Do::AssistKept(at) => {
+                let Some((id, language, _, Some(kept))) = self.translate_unit(at) else { return };
+                if let Some(lib) = self.lib.as_mut() { lib.writing.translate.assisted.remove(&(id, language, kept.id)); }
+            }
+            Do::Assisted(id, language) => {
+                // Asked for in another conversation, on another page: the change is in 写作.
+                if !self.lib.as_ref().is_some_and(|lib| lib.page == crate::app::Page::Write) { self.run(Cmd::SetPage(crate::app::Page::Write), window, cx) }
+                self.translate_assisted_show(id, language, cx);
+            }
             Do::Place => {
                 if let Some(placing) = self.lib.as_mut().and_then(|lib| lib.writing.translate.placing.take()) { self.translate_place(placing, false, cx) }
             }
@@ -1554,6 +1587,113 @@ impl Workspace {
         }
     }
 
+    // ---- what an assistant's tools changed (`wisp_core::facing`)
+
+    /// What every version of the library keeps, read before tools that write versions run: what they changed is
+    /// told from it afterwards (`versions_synced`), whether or not the window had the version on show.
+    pub(crate) fn versions_read(&self) -> HashMap<(String, String), Vec<Kept>> {
+        let Some(lib) = self.lib.as_ref() else { return HashMap::new() };
+        let mut read = HashMap::new();
+        for (id, languages) in lib.store.version_languages().unwrap_or_default() {
+            for language in languages {
+                if let Ok(kept) = lib.store.version_blocks(&id, &language) { read.insert((id.clone(), language), kept); }
+            }
+        }
+        read
+    }
+
+    /// A tool wrote a version (`edit_translation`, `write_translation`): the window reads the versions again. Each
+    /// translation that reads otherwise is kept with what it read `before`, to be shown and taken back; a paragraph
+    /// open for editing that was changed under the person's hands is closed; and the change is gone to: at once
+    /// where the assistant writes and the person watches (助手写), else by a word that offers the way.
+    pub(crate) fn versions_synced(&mut self, before: HashMap<(String, String), Vec<Kept>>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let translate = &mut lib.writing.translate;
+        // Each version changed, with how many of its translations read otherwise.
+        let mut changed: Vec<(String, String, usize)> = vec![];
+        for ((id, language), was) in &before {
+            let Ok(now) = lib.store.version_blocks(id, language) else { continue };
+            let mut count = 0;
+            for one in now.iter().filter(|one| one.gone.is_empty()) {
+                let old = was.iter().find(|old| old.id == one.id);
+                if old.map_or(one.text.trim().is_empty(), |old| old.text == one.text) { continue }
+                count += 1;
+                // The copy of the person's words this change set aside: a row that was not there, saying what the unit said.
+                let aside = old.and_then(|old| now.iter().find(|other| !other.gone.is_empty() && other.text == old.text && other.section == old.section && !was.iter().any(|known| known.id == other.id))).map(|other| other.id);
+                translate.assisted.entry((id.clone(), language.clone(), one.id)).or_insert(Assisted { before: old.cloned(), aside });
+                translate.carry.remove(&one.id);
+                // Its field held the words of before: a key typed there would write them back over the change.
+                if translate.editing.as_ref().is_some_and(|editing| editing.manuscript == *id && editing.language == *language && editing.sent == one.anchor) {
+                    (translate.editing, translate.compare, translate.discuss) = (None, None, None);
+                }
+            }
+            if count > 0 {
+                // Read anew from the library by `translate_settled`.
+                translate.kept.remove(&(id.clone(), language.clone()));
+                changed.push((id.clone(), language.clone(), count));
+            }
+        }
+        // The manuscript on show first: its change is the one to go to.
+        let on = lib.writing.manuscript.clone();
+        let Some((id, language, count)) = changed.iter().find(|(id, _, _)| *id == on).or(changed.first()).cloned() else { return cx.notify() };
+        let following = self.settings.agent_writing && lib.page == crate::app::Page::Write && id == on;
+        if following {
+            self.translate_assisted_show(id, language, cx);
+        } else {
+            let name = label(&LANGUAGES, &language).to_string();
+            self.say_with(tn!("助手改了{name}译稿的 {n} 段", "The assistant changed {n} of the {name} version", count, "paragraph"), t("查看"), Cmd::Translate(Do::Assisted(id, language)), cx);
+        }
+        cx.notify();
+    }
+
+    /// The version in `language` of the manuscript `id` on show, over the section of the first paragraph an assistant
+    /// changed, that paragraph in view: the lens moves there as a pill of the outline moves it.
+    fn translate_assisted_show(&mut self, id: String, language: String, cx: &mut Context<Self>) {
+        if !self.lib.as_ref().is_some_and(|lib| lib.writing.manuscripts.iter().any(|m| m.id == id)) { return }
+        self.translate_settled(&id, &language, cx);
+        let Some(lib) = self.lib.as_ref() else { return };
+        let translate = &lib.writing.translate;
+        let Some(version) = translate.kept.get(&(id.clone(), language.clone())) else { return };
+        let marked = |u: &usize| version.kept_at(*u).is_some_and(|kept| kept.assisted && translate.assisted.contains_key(&(id.clone(), language.clone(), kept.id)));
+        let Some((section, block)) = (0..version.units.len()).find(marked).map(|u| (version.units[u].section.clone(), version.units[u].block)) else { return };
+        let Some(lib) = self.lib.as_mut() else { return };
+        lib.writing.translate.editing = None;
+        // Read whole, the page narrows to the section, where a paragraph can be brought into view.
+        if lib.writing.reading && lib.writing.facing { lib.writing.facing_whole = false }
+        // The section on show holds it, or one above it does: else that section is shown, of another manuscript too.
+        let held = lib.writing.current().filter(|m| m.id == id).is_some_and(|m| m.sections.iter().position(|s| s.id == lib.writing.section_id).is_some_and(|at| m.sections[manuscript::under(&m.sections, at)].iter().any(|s| s.id == section)));
+        if !held { self.write_show(id.clone(), section.clone(), cx) }
+        if !self.translate_shown().is_some_and(|(on, code)| on == id && code == language) { self.translate_language(language, cx) }
+        self.write_facing_keep(&section, block);
+    }
+
+    /// 撤销 of an assistant's change to the unit `at`: what it kept before is its again, the model's or the person's
+    /// as it was, and the copy set aside for the change is dropped (the words are back where they were). A unit that
+    /// had nothing is the translation model's to translate again.
+    fn translate_unassist(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some((id, language, _, Some(kept))) = self.translate_unit(at) else { return };
+        let Some(lib) = self.lib.as_mut() else { return };
+        let key = (id.clone(), language.clone());
+        let Some(assisted) = lib.writing.translate.assisted.remove(&(id.clone(), language.clone(), kept.id)) else { return };
+        if let Some(aside) = assisted.aside && lib.store.save_version(&id, &language, &mut [], &[aside]).is_ok() {
+            // The places in what is kept move with a row taken out: the version is read anew.
+            lib.writing.translate.kept.remove(&key);
+            self.translate_settled(&id, &language, cx);
+        }
+        self.translate_keep_in(&id, &language, at, |unit, one| match &assisted.before {
+            Some(before) => {
+                one.text = follow::renumbered(&before.text, &before.cites, &unit.cites);
+                (one.source, one.edited, one.assisted) = (before.source.clone(), before.edited, before.assisted);
+            }
+            None => {
+                one.text.clear();
+                one.source.clear();
+                one.edited = false;
+            }
+        }, cx);
+        if let Some(lib) = self.lib.as_mut() { lib.writing.translate.paused = false }
+    }
+
     /// Check readiness before exporting a pure translated version; prompt with counts if anything is unfinished.
     fn translate_ask_export(&mut self, lang: String, out: ExportOut, cx: &mut Context<Self>) {
         let Some((id, code)) = self.resolve_export_target(&lang) else { return };
@@ -1926,6 +2066,8 @@ impl Workspace {
         let at: HashMap<(&str, Part, usize), usize> = version.units.iter().enumerate().map(|(u, unit)| ((unit.section.as_str(), unit.part, unit.block), u)).collect();
         let busy = |sent: &str| lib.translations.get(&Self::translate_key(&code, sent, &rules)).cloned();
         let named = |size: f32, line: f32, text: String| div().text_size(text_px(size)).line_height(text_px(line)).font_weight(FontWeight::SEMIBOLD).child(text);
+        // What an assistant changed in a unit in answer to the question in hand, while its words are still the assistant's.
+        let assisted = |u: usize| version.kept_at(u).filter(|kept| kept.assisted).and_then(|kept| translate.assisted.get(&(id.clone(), code.clone(), kept.id)).map(|assisted| (kept, assisted)));
 
         // A block of the primary and what stands beside it. The counterpart of the block edited has an accent line at its side.
         let pair = |left: Option<AnyElement>, right: AnyElement, foot: bool, marked: bool| -> AnyElement {
@@ -2018,9 +2160,10 @@ impl Workspace {
                 (Some(shown), _, _) => {
                     let lacks = kept.map(|k| glossary::check(&unit.sent, &k.text, &glossary::occurring(&unit.sent, &rules.0))).unwrap_or_default();
                     let mark = (!lacks.is_empty()).then(|| div().id(SharedString::from(format!("{key}-lacks"))).absolute().top(px(5.)).right(px(-20.)).child(ui::icon("triangle-alert", 12., Theme::warning())).tooltip(ui::tip(crate::write_assist::lacks_said(&lacks))));
+                    let unread = kept.is_some_and(|k| k.assisted);
                     let reviewed = state == State::Edited;
                     let check_click = self.on(Cmd::Translate(Do::Checked(u)), cx);
-                    let review_action = (state == State::Translated).then(|| {
+                    let review_action = (state == State::Translated || (reviewed && unread)).then(|| {
                         div()
                             .invisible()
                             .group_hover(group_id.clone(), |s| s.visible())
@@ -2055,8 +2198,8 @@ impl Workspace {
                             .left(px(-8.))
                             .w(px(2.))
                             .rounded(px(1.))
-                            .bg(Theme::success().opacity(0.55))
-                            .tooltip(ui::tip(t("已人工修改或审校确认")))
+                            .bg(if unread { Theme::accent().opacity(0.45) } else { Theme::success().opacity(0.55) })
+                            .tooltip(ui::tip(t(if unread { "助手按你的要求改过，你还没有标为已审校" } else { "已人工修改或审校确认" })))
                     });
                     column.child(body.relative().child(shown).children(reviewed_bar).children(mark).children(review_action))
                 }
@@ -2084,6 +2227,9 @@ impl Workspace {
             }
             if let Some(k) = kept.filter(|k| state == State::Changed && k.edited) {
                 column = column.child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(self.render_translate_changed(u, k, unit, &key, cx)));
+            }
+            if let Some((k, change)) = assisted(u) {
+                column = column.child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(self.render_translate_assisted(u, k, change, &key, cx)));
             }
             if wants {
                 let (tops, scroll) = (translate.tops.clone(), lib.citing.read_scroll.clone());
@@ -2160,9 +2306,16 @@ impl Workspace {
                             let mut marks = Vec::new();
                             let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
                             let mut hovered_at = None;
-                            if hovered.is_some() || !query.is_empty() {
+                            let change = assisted(u);
+                            if hovered.is_some() || !query.is_empty() || change.is_some() {
                                 let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
                                 let (written, tr_labels) = written_with_labels(text, &u_ref.cites, &cite_labels);
+                                // What an assistant wrote here: the words that came have the tint of a change made, under the others' marks.
+                                if let Some((_, change)) = change {
+                                    let before = change.before.as_ref().map(|before| written_with_labels(&before.text, &before.cites, &[]).0).unwrap_or_default();
+                                    let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
+                                    marks.extend(wisp_core::revise::added(&before, &written).into_iter().filter_map(|range| reading.drawn(range)).map(|(from, to)| (from, to, Theme::accent_soft())));
+                                }
                                 if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
                                     marks.push((from, to, Theme::accent().opacity(0.11)));
                                     hovered_at = Some((from, to));
@@ -2396,6 +2549,32 @@ impl Workspace {
         card.into_any_element()
     }
 
+    /// Under a translation an assistant changed (design rules 47, 72 and 87): a note with what the unit said before,
+    /// the words that went struck out, and the two ways on: 撤销 puts them back, 保留 ends the marking. The words
+    /// that came are tinted in the translation itself.
+    fn render_translate_assisted(&self, u: usize, kept: &Kept, change: &Assisted, key: &str, cx: &mut Context<Self>) -> AnyElement {
+        let small = |id: String, name: &'static str, what: Do, cx: &mut Context<Self>| ui::ghost_button(SharedString::from(id), None, Some(t(name).into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).on_click(self.on(Cmd::Translate(what), cx));
+        let note = |text: &'static str| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t(text));
+        let old = |text: StyledText| div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(text);
+        let card = div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::note()).border_l_2().border_color(Theme::note_line());
+        let card = match change.before.as_ref().map(|before| plainly(&before.text)).filter(|before| !before.trim().is_empty()) {
+            Some(before) => match ai::word_diff(&before, &plainly(&kept.text)) {
+                Some((went, _)) => card.child(note("助手改了这一段，原来是：")).child(old(crate::write_assist::marked(&went))),
+                // Too unlike to mark word by word: written anew.
+                None => card.child(note("助手重写了这一段，原来是：")).child(old(StyledText::new(before))),
+            },
+            None => card.child(note("这一段的译文是助手写的")),
+        };
+        card.child(
+            div()
+                .flex()
+                .gap(px(4.))
+                .child(small(format!("{key}-unassist"), "撤销", Do::Unassist(u), cx).tooltip(ui::tip(t("换回助手改动之前的译文"))))
+                .child(small(format!("{key}-assistkept"), "保留", Do::AssistKept(u), cx).tooltip(ui::tip(t("留下这处改动，不再标出")))),
+        )
+        .into_any_element()
+    }
+
     /// Header of the translation half: target language selector, live translation/review progress, prominent `导出译稿` button, and `⋯`.
     fn render_translate_head(&self, version: &Version, code: &str, half: f32, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
@@ -2469,6 +2648,11 @@ impl Workspace {
             "fixcites" => Do::FixCites(at()),
             "redo" => Do::Redo(at()),
             "redoall" => Do::RedoAll(None),
+            // 撤销 and 保留 of what an assistant changed in unit u.
+            "unassist" => Do::Unassist(at()),
+            "assistkept" => Do::AssistKept(at()),
+            // 查看 of the toast after an assistant changed a version outside 助手写: `assisted;<code>`.
+            "assisted" => Do::Assisted(self.lib.as_ref().and_then(|lib| lib.writing.translate.assisted.keys().next().map(|(id, _, _)| id.clone())).unwrap_or_default(), rest.to_string()),
             // 全部重译 by the model of this id (换个模型全部重译…).
             "redowith" => Do::RedoAll(Some(rest.to_string())),
             // 重译本句 / 换个说法 of the sentence at the caret of unit u (`sentence;<u>;reword`).
@@ -2567,7 +2751,7 @@ impl Workspace {
                 let Some(version) = self.lib.as_ref().and_then(|lib| lib.writing.translate.kept.get(&(id, language))) else { return };
                 let units: Vec<serde_json::Value> = version.units.iter().enumerate().map(|(u, unit)| {
                     let kept = version.kept_at(u);
-                    serde_json::json!({ "at": u, "part": unit.part.key(), "state": version.state(u).label(), "sent": unit.sent, "source": kept.map(|k| k.source.clone()), "text": kept.map(|k| k.text.clone()), "edited": kept.is_some_and(|k| k.edited) })
+                    serde_json::json!({ "at": u, "part": unit.part.key(), "state": version.state(u).label(), "sent": unit.sent, "source": kept.map(|k| k.source.clone()), "text": kept.map(|k| k.text.clone()), "edited": kept.is_some_and(|k| k.edited), "assisted": kept.is_some_and(|k| k.assisted) })
                 }).collect();
                 let aside: Vec<&str> = version.aside().into_iter().map(|k| k.text.as_str()).collect();
                 let carry: Vec<String> = self.lib.as_ref().map(|lib| lib.writing.translate.carry.iter().map(|(id, c)| format!("{id}: {c:?}")).collect()).unwrap_or_default();

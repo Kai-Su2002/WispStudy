@@ -300,8 +300,12 @@ fn paint_line(
                     first_glyph_x = glyph_origin.x;
                 }
 
+                // quiet.md: Whether this glyph opens a row. An underline or strikethrough that ends
+                // here was drawn to the end of the row before; none of it stands on this one.
+                let mut wrapped_here = false;
                 if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {
                     wraps.next();
+                    wrapped_here = true;
                     if let Some((underline_origin, underline_style)) = current_underline.as_mut() {
                         if glyph_origin.x == underline_origin.x {
                             underline_origin.x -= max_glyph_size.width.half();
@@ -403,7 +407,9 @@ fn paint_line(
                     }
                 }
 
-                if let Some((mut underline_origin, underline_style)) = finished_underline {
+                if let Some((mut underline_origin, underline_style)) =
+                    finished_underline.filter(|_| !wrapped_here)
+                {
                     if underline_origin.x == glyph_origin.x {
                         underline_origin.x -= max_glyph_size.width.half();
                     };
@@ -415,7 +421,7 @@ fn paint_line(
                 }
 
                 if let Some((mut strikethrough_origin, strikethrough_style)) =
-                    finished_strikethrough
+                    finished_strikethrough.filter(|_| !wrapped_here)
                 {
                     if strikethrough_origin.x == glyph_origin.x {
                         strikethrough_origin.x -= max_glyph_size.width.half();

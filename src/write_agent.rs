@@ -18,6 +18,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashMap;
 use std::ops::Range;
 use wisp_core::compose;
+use wisp_core::follow::Part;
 use wisp_core::manuscript::{self, Snapshot};
 
 /// The least the manuscript and the conversation are given of the page's width, and the share the manuscript comes with.
@@ -149,6 +150,8 @@ impl Workspace {
     pub(crate) fn agent_asked(&mut self, question: &str) {
         let Some(lib) = self.lib.as_mut() else { return };
         lib.writing.agent.changed.clear();
+        // So has what it changed in the versions.
+        lib.writing.translate.assisted.clear();
         lib.writing.agent.asked = question.split_whitespace().collect::<Vec<_>>().join(" ");
         lib.writing.agent.versions.at = None;
         lib.writing.revise.leave();
@@ -160,9 +163,24 @@ impl Workspace {
         let writing = &lib.writing;
         let manuscript = writing.manuscripts.iter().find(|m| m.id == writing.agent.about)?;
         // What is on show and selected is said only of the manuscript the conversation is about.
-        let here = writing.manuscript == manuscript.id && !writing.reading;
+        let on_show = writing.manuscript == manuscript.id;
+        let here = on_show && !writing.reading;
         let selection = if here { writing.editor.read(cx).selected().to_string() } else { String::new() };
-        Some(compose::note(&compose::Asked { manuscript, showing: if here { &writing.section_id } else { "" }, selection: &selection }))
+        // The versions it keeps of itself, the one on show beside it and the paragraph whose translation is open there.
+        let languages = lib.store.version_languages().ok().and_then(|mut all| all.remove(&manuscript.id)).unwrap_or_default();
+        let facing = self.translate_shown().filter(|(id, _)| *id == manuscript.id).map(|(_, language)| language).unwrap_or_default();
+        let translate = &writing.translate;
+        let open = translate.editing.as_ref().filter(|editing| !facing.is_empty() && editing.manuscript == manuscript.id && editing.language == facing).and_then(|editing| {
+            let units = &translate.kept.get(&(editing.manuscript.clone(), editing.language.clone()))?.units;
+            let unit = units.get(editing.unit).filter(|unit| unit.sent == editing.sent && unit.part != Part::Title)?;
+            let paragraph = if unit.part == Part::Name { 0 } else { units[..=editing.unit].iter().filter(|other| other.section == unit.section && other.part == Part::Text).count() };
+            Some((unit.section.as_str(), paragraph))
+        });
+        let picked = if open.is_some() { translate.editor.read(cx).selected().to_string() } else { String::new() };
+        let beside = compose::Beside { languages: &languages, showing: &facing, editing: open, selection: &picked };
+        // Read beside its translation over a section, that section is the one on show.
+        let showing = if here || (on_show && !facing.is_empty() && writing.facing_section()) { writing.section_id.as_str() } else { "" };
+        Some(compose::note(&compose::Asked { manuscript, showing, selection: &selection, beside: Some(beside) }))
     }
 
     /// A tool wrote a manuscript: the window reads them again. The editor of the section on show takes each
