@@ -706,6 +706,22 @@ pub enum Cmd {
     AskCiteStyle(String),
     /// The section's earlier versions.
     WriteHistory,
+    /// 署名与贡献: who wrote what of the manuscript, and the statements written from it (`signing.rs`).
+    Credits,
+    /// 稿件往返包 (`roundtrip.rs`): the manuscript on show written out for a co-author, with the cited PDFs or without;
+    /// a package of theirs taken back.
+    PackageOut(bool),
+    PackageIn,
+    /// 共享文件夹 (`sharing.rs`): share the open library through a folder, one round now, stop; join a share as a new library.
+    ShareTo,
+    ShareSync,
+    ShareLeave,
+    ShareJoin,
+    /// `wisp serve` (`sharing.rs`): the dialog that connects the open library to its group's server; disconnecting.
+    ServerAsk,
+    ServerLeave,
+    /// The colour this person's part of a manuscript is marked in, by a key of `libraries::COLORS`.
+    MemberColor(String),
     HistoryPick(usize),
     /// Cite a paper (by id) at the caret: its key, `[@Zhang2024]` (`src/cite.rs`).
     WriteCite(String),
@@ -748,7 +764,7 @@ pub enum Cmd {
     /// Put the term a one-off requirement of the card names into the glossary.
     WriteAssistRecord,
     /// Choose a model for comparisons of versions, or no longer (`Settings::compare_models`).
-    CompareModel(String),
+    CompareModel(Task, String),
     /// 术语: the glossary and the manuscript's requirement (`glossary.rs`).
     Glossary(crate::glossary::Do),
     /// 配引用's card: tick a paper, show more, write the ticked citations (write_cite.rs).
@@ -1360,7 +1376,7 @@ impl Workspace {
             Cmd::WriteAssistUse(how) => self.assist_use(how, window, cx),
             Cmd::WriteAssistTarget(code) => self.assist_retarget(code, cx),
             Cmd::WriteAssistRecord => self.assist_record(cx),
-            Cmd::CompareModel(id) => self.compare_toggle(id, cx),
+            Cmd::CompareModel(task, id) => self.compare_toggle(task, id, cx),
             Cmd::Glossary(what) => self.run_glossary(what, window, cx),
             Cmd::WriteCited(what) => self.cite_do(what, window, cx),
             Cmd::Revise(what) => self.run_revise(what, cx),
@@ -2131,6 +2147,20 @@ impl Workspace {
             Cmd::RemoveReviewEvidence(id) => {
                 self.review_apply(wisp_core::review::ReviewAction::RemoveEvidence { id }, t("证据记录已删除"), cx);
                 self.run(Cmd::CloseModal, window, cx);
+            }
+            Cmd::Credits => self.open_credits(cx),
+            Cmd::PackageOut(pdfs) => self.package_out(pdfs, cx),
+            Cmd::PackageIn => self.package_in(cx),
+            Cmd::ShareTo => self.share_to(cx),
+            Cmd::ShareSync => self.share_round(false, cx),
+            Cmd::ShareLeave => self.share_leave(cx),
+            Cmd::ShareJoin => self.share_join(window, cx),
+            Cmd::ServerAsk => self.server_ask(window, cx),
+            Cmd::ServerLeave => self.server_leave(cx),
+            Cmd::MemberColor(color) => {
+                self.settings.member_color = color;
+                self.save_settings(cx);
+                self.me_changed();
             }
             Cmd::CopyText(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));

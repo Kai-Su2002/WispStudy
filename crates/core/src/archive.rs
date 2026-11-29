@@ -51,7 +51,7 @@ const NOT_ARCHIVE: &str = "这不是 Wisp Study 文献库文件（.wispstudy）�
 /// The largest size an ustar header holds: eleven octal digits.
 const OCTAL_MAX: u64 = 0o77777777777;
 /// The most a manifest, `library.json` or a PAX record may take in memory.
-const SMALL: u64 = 1 << 20;
+pub(crate) const SMALL: u64 = 1 << 20;
 
 /// What an archive holds, written as its first entry.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -178,7 +178,8 @@ fn packed_files(dir: &Path, attachments: bool) -> Result<Vec<(String, PathBuf, u
             let relative = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                if prefix.is_empty() && (name == "removed" || (name == "papers" && !attachments)) { continue }
+                // What a group server or its member was handed by bytes is a cache of what the library holds anyway.
+                if prefix.is_empty() && (name == "removed" || name == ".serve-files" || (name == "papers" && !attachments)) { continue }
                 if prefix == "papers" && name.starts_with("fetching-") { continue }
                 folders.push((relative, entry.path()));
             } else if kind.is_file() {
@@ -216,13 +217,13 @@ pub fn import(root: &Path, path: &Path) -> Result<LibraryInfo> {
     made
 }
 
-fn open(path: &Path) -> Result<TarReader<MultiGzDecoder<BufReader<std::fs::File>>>> {
+pub(crate) fn open(path: &Path) -> Result<TarReader<MultiGzDecoder<BufReader<std::fs::File>>>> {
     let file = std::fs::File::open(path).with_context(|| format!("无法打开 {}", path.display()))?;
     Ok(TarReader { input: MultiGzDecoder::new(BufReader::new(file)), unread: 0, padding: 0 })
 }
 
 /// The resource forks a Mac's tar adds before each file (`._name`) when an archive is made by hand.
-fn apple_fork(path: &str) -> bool {
+pub(crate) fn apple_fork(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|name| name.starts_with("._"))
 }
 
@@ -307,7 +308,7 @@ fn free_name(root: &Path, name: &str) -> String {
 
 /// A path of the archive as `a/b/c`, when it stays inside wherever it is unpacked:
 /// no `..`, no drive, no backslash; `.` and empty parts dropped.
-fn inside(path: &str) -> Option<String> {
+pub(crate) fn inside(path: &str) -> Option<String> {
     let mut parts = vec![];
     for part in path.split('/') {
         match part {
@@ -322,19 +323,19 @@ fn inside(path: &str) -> Option<String> {
 
 // ---- tar
 
-struct TarWriter<W: Write> {
-    out: W,
+pub(crate) struct TarWriter<W: Write> {
+    pub(crate) out: W,
 }
 
 impl<W: Write> TarWriter<W> {
-    fn add_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn add_bytes(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
         self.header(name, bytes.len() as u64, now_seconds())?;
         self.out.write_all(bytes)?;
         self.pad(bytes.len() as u64)
     }
 
     /// The `size` bytes of the file at `path`; a file that changed size meanwhile is an error.
-    fn add_file(&mut self, name: &str, path: &Path, size: u64) -> Result<()> {
+    pub(crate) fn add_file(&mut self, name: &str, path: &Path, size: u64) -> Result<()> {
         let file = std::fs::File::open(path).with_context(|| format!("无法读取 {}", path.display()))?;
         let modified = file.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
         self.header(name, size, modified)?;
@@ -366,7 +367,7 @@ impl<W: Write> TarWriter<W> {
     }
 
     /// The two empty blocks that end an archive; the writer underneath.
-    fn finish(mut self) -> Result<W> {
+    pub(crate) fn finish(mut self) -> Result<W> {
         self.out.write_all(&[0; 1024])?;
         Ok(self.out)
     }
@@ -419,7 +420,7 @@ fn pax_record(key: &str, value: &str) -> String {
     }
 }
 
-struct TarReader<R: Read> {
+pub(crate) struct TarReader<R: Read> {
     input: R,
     /// Bytes of the current entry not read yet, and the padding after them.
     unread: u64,
@@ -429,7 +430,7 @@ struct TarReader<R: Read> {
 impl<R: Read> TarReader<R> {
     /// The next regular file: its path and size. Its bytes are read with
     /// `read_into` or `read_small` before the next call, or skipped by it.
-    fn next(&mut self) -> Result<Option<(String, u64)>> {
+    pub(crate) fn next(&mut self) -> Result<Option<(String, u64)>> {
         self.skip(self.unread + self.padding)?;
         (self.unread, self.padding) = (0, 0);
         let (mut long_path, mut long_size) = (None, None);
@@ -466,7 +467,7 @@ impl<R: Read> TarReader<R> {
         }
     }
 
-    fn read_into(&mut self, out: &mut dyn Write) -> Result<()> {
+    pub(crate) fn read_into(&mut self, out: &mut dyn Write) -> Result<()> {
         let size = self.unread;
         let copied = std::io::copy(&mut (&mut self.input).take(size), out)?;
         if copied < size { bail!("文件不完整") }
@@ -475,7 +476,7 @@ impl<R: Read> TarReader<R> {
     }
 
     /// The current entry's bytes, when it is small.
-    fn read_small(&mut self) -> Result<Vec<u8>> {
+    pub(crate) fn read_small(&mut self) -> Result<Vec<u8>> {
         if self.unread > SMALL { bail!("条目过大") }
         let mut bytes = vec![];
         self.read_into(&mut bytes)?;

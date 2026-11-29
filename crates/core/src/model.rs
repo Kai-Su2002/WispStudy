@@ -321,7 +321,9 @@ pub fn new_id(prefix: &str) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
-    format!("{prefix}-{}-{:08x}", crate::time::now_millis(), hasher.finish() as u32)
+    // 64 random bits after the millisecond: ids made on two machines meet only by a chance of about one in 2^64 for
+    // two made in the same millisecond, so the records of several people's libraries can be put together.
+    format!("{prefix}-{}-{:016x}", crate::time::now_millis(), hasher.finish())
 }
 
 impl Paper {

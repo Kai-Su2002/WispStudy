@@ -220,8 +220,8 @@ impl Workspace {
                     }
                 },
                 // 翻译 (write_translate.rs): `wtranslate:<code>` works on the version in that language, made when there is none;
-                // by a unit's place among the manuscript's units from 0 (the title, each section's name and blocks): `edit;<n>`, `redo;<n>` (`redoall`: 全部重译),
-                // `carry;<n>`, `take;<n>`, `leave;<n>`, `check;<n>`, `compare;<n>` (the models compared, each a version) and `pick;<n>` (the n-th taken); `type;<text>` writes the unit edited, `done`, `next`, `retry`, `stop`,
+                // by a unit's place among the manuscript's units from 0 (the title, each section's name and blocks): `edit;<n>`, `redo;<n>` (`redoall`: 全部重译; `redowith;<model id>`: by that model),
+                // `carry;<n>`, `take;<n>`, `leave;<n>`, `check;<n>`, `compare;<n>` (重译整段), `sentence;<n>` / `sentence;<n>;reword` (重译本句 / 换个说法 of the sentence at the caret of the unit edited), `again` (the card's ↻) and `pick;<n>` (the n-th taken); `type;<text>` writes the unit edited, `done`, `next`, `retry`, `stop`,
                 // `primary`, `remove`, `alone` / `together`, `peek;<unit>;<n>` (read alone, the pointer resting on the n-th sentence of a unit's translation);
                 // `body;<section from 0>;<text>` sets a section's text (¶ between paragraphs);
                 // `dump;<file>` writes each unit's state and translation as JSON.
@@ -230,6 +230,33 @@ impl Workspace {
                     return;
                 }
                 "versions" => Some(Cmd::WriteHistory),
+                // 署名与贡献 of the manuscript on show (signing.rs).
+                "credits" => Some(Cmd::Credits),
+                // 稿件往返包 without a dialog: `packageout:<path>` (`packageout:pdf;<path>` with the cited PDFs), `packagein:<path>`.
+                "packageout" => {
+                    let (pdfs, path) = match arg.strip_prefix("pdf;") { Some(path) => (true, path), None => (false, arg) };
+                    self.package_out_to(path.into(), pdfs, cx);
+                    return;
+                }
+                // 共享文件夹 without a dialog: `shareto:<folder>`, `sharejoin:<folder>`, `sharesync`.
+                "shareto" => {
+                    self.share_to_folder(arg.into(), cx);
+                    return;
+                }
+                "sharejoin" => {
+                    self.share_join_folder(arg.into(), window, cx);
+                    return;
+                }
+                "sharesync" => Some(Cmd::ShareSync),
+                // `wisp serve`: `serverconnect:<address>;<token>` connects the open library without the dialog.
+                "serverconnect" => {
+                    if let Some((url, token)) = arg.split_once(';') { self.server_connect(url.into(), token.into(), cx) }
+                    return;
+                }
+                "packagein" => {
+                    self.package_in_from(arg.into(), cx);
+                    return;
+                }
                 // `importdoc:<path>` starts a manuscript from a Word or Markdown file; `comments` shows the comments beside the manuscript (`comments:off` the candidates);
                 // `comment:<step>` is `review`, `stop`, `write`, `save`, `cancel`, `takeall`, `import`, `fromreview` (a manuscript of the newest review the assistant wrote sections for), and by a comment's place among those of the section from 0: `take;<n>`, `back;<n>`, `drop;<n>`, `done;<n>`, `show;<n>`;
                 // `wish:<text>` / `commenttext:<text>` leave text in the review's box / the comment being written; `exportdoc:<path>` / `exportdoc:track;<path>` write the manuscript as a Word file there.

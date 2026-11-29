@@ -67,12 +67,15 @@ pub enum MenuKind {
     GlossaryLanguage,
     /// 译成…: the language the card's text is translated into.
     WriteAssistTarget,
-    /// 译成… and 换个说法: the models compared (`Settings::compare_models`).
-    CompareModels,
+    /// 译成…, 换个说法 and 重译本句: who writes the versions (`Settings::compare_models`), the task's own model
+    /// while none is chosen.
+    CompareModels(Task),
     /// 翻译: the manuscript's versions to work on and the languages to make one in; 导出译稿 and ⋯ in the version's head.
     TranslateLanguage,
     TranslateExport,
     TranslateMore,
+    /// 换个模型全部重译…: the models a version can be translated anew with.
+    TranslateRedo,
     /// 设置 › 写作: default manuscript language and default translation target language.
     DefaultWriteLanguage,
     DefaultFacingLanguage,
@@ -341,13 +344,20 @@ impl Workspace {
             MenuKind::WriteNarrow => items = self.narrowing_menu(),
             MenuKind::GlossaryLanguage => items = self.glossary_language_menu(),
             MenuKind::WriteAssistTarget => items = self.assist_target_menu(),
-            MenuKind::CompareModels => items = self.compare_menu(),
+            MenuKind::CompareModels(task) => items = self.compare_menu(task),
+            MenuKind::TranslateRedo => {
+                let own = self.settings.profile_for_or_default(Task::Translate).id;
+                self.model_items(|m| Task::Translate.takes(m), &own, |id| Cmd::Translate(crate::write_translate::Do::RedoAll(Some(id))), &mut items, &mut breaks);
+            }
             MenuKind::Export => {
                 items.push(item("BibTeX（.bib）", Cmd::Export(ExportKind::Bibtex)));
                 items.push(item(t("表格（.csv）"), Cmd::Export(ExportKind::Csv)));
                 if let Some(id) = self.lib.as_ref().map(|l| l.info.id.clone()) {
                     items.push(item(t("整个文献库，含 PDF（.wispstudy）…"), Cmd::ExportLibrary(id.clone(), true)));
                     items.push(item(t("整个文献库，不含 PDF（.wispstudy）…"), Cmd::ExportLibrary(id, false)));
+                    // Kept in step with others through a shared folder, not a copy sent once.
+                    breaks.push(items.len());
+                    items.extend(self.share_items());
                 }
             }
             MenuKind::Draft(id) => {

@@ -498,6 +498,7 @@ impl Workspace {
                                     // The whole row is icons, each with its name on hover: none of them is said in words while its neighbours are not.
                                     // The data folder is opened from 设置 › 通用, where it is set, and from the palette.
                                     .child(ui::ghost_button("home-import", Some("library"), None).tooltip(ui::tip(t("导入文献库"))).on_click(self.on(Cmd::ImportLibrary, cx)))
+                                    .child(ui::ghost_button("home-share-join", Some("folder-open"), None).tooltip(ui::tip(t("加入共享文件夹"))).on_click(self.on(Cmd::ShareJoin, cx)))
                                     .child(ui::ghost_button("home-settings", Some("settings-gear"), None).tooltip(ui::tip(t("设置"))).on_click(self.on(Cmd::OpenSettings(SettingsPage::General), cx))),
                             ),
                     )

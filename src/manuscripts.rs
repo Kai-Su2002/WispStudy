@@ -286,6 +286,8 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let section = lib.writing.section_id.clone();
         if !section.is_empty() { let _ = lib.store.take_snapshot(&section, why); }
+        // What was typed is the person's: the margin reads it again.
+        lib.writing.signing.stale = true;
     }
 
     /// Write this section of this manuscript (the first one when it is not
@@ -781,11 +783,14 @@ impl Workspace {
                 // Beside a draft's conversation an empty manuscript would not be shown: there a manuscript is handed in or saved from an answer.
                 if !self.in_draft() { items.push(item(t("新建稿件").into(), false, Cmd::NewManuscript)) }
                 items.push(item(t("导入 Word / Markdown 文件…").into(), false, Cmd::Comment(crate::comments::Do::Import)));
+                // A co-author's package: a manuscript new here, or their changes to one held.
+                items.push(item(t("收回稿件往返包…").into(), false, Cmd::PackageIn));
                 // What the assistant wrote as a review can be gone on with here.
                 for (conversation, title, sections) in self.reviews_written().into_iter().take(5) {
                     let short: String = title.chars().take(24).collect();
                     items.push(MenuItem { label: tf!("从助手的综述新建：{short}", "From the assistant's review: {short}").into(), checked: false, note: Some(tf!("{sections} 节", "{sections} sections").into()), cmd: Cmd::Comment(crate::comments::Do::FromReview(conversation)) });
                 }
+                if writing.current().is_some() { items.push(item(t("署名与贡献…").into(), false, Cmd::Credits)) }
                 if writing.manuscripts.len() > 1 || writing.current().is_some_and(|m| m.sections.iter().any(|s| !s.body.trim().is_empty())) {
                     items.push(item(t("移除这份稿件…").into(), false, Cmd::AskRemoveManuscript(writing.manuscript.clone())));
                 }
@@ -829,6 +834,10 @@ impl Workspace {
                     items.push(item(if writing.comments.list.is_empty() { "Word（.docx）".into() } else { t("Word（.docx），带批注").into() }, false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
                 }
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
+                // For a co-author with Wisp Study: the manuscript, what it cites and whose each change is.
+                breaks.push(items.len());
+                items.push(item(t("稿件往返包（发给合写的人）…").into(), false, Cmd::PackageOut(false)));
+                items.push(item(t("稿件往返包，带所引文献的 PDF…").into(), false, Cmd::PackageOut(true)));
                 // The version read beside it, in its language.
                 let version = self.translate_export_items();
                 if !version.is_empty() {
@@ -913,6 +922,8 @@ impl Workspace {
                 let whole = block.iter().map(|s| s.body.as_str()).collect::<Vec<_>>().join("\n");
                 let empty = whole.trim().is_empty();
                 let noted = writing.comments.open_in(&section.id);
+                // Others writing in it now (a group server's presence, `sharing.rs`): a dot in each one's colour, who on hover.
+                let present = self.writing_in(&section.id);
                 let mut said = vec![];
                 // A subsection says its part only where it is not that of the section it is under.
                 let over = manuscript::parent(sections, n).map(|p| sections[p].kind.as_str());
@@ -945,6 +956,10 @@ impl Workspace {
                         )
                         // The assistant changed it in answer to the last question.
                         .when(writing.agent.changed.get(&section.id).is_some_and(|before| *before != section.body), |d| d.child(div().id(("outline-changed", n)).flex_none().size(px(6.)).rounded(px(3.)).bg(Theme::accent()).tooltip(|_, cx| cx.new(|_| crate::write_assist::Tip(t("助手刚改过这一节").to_string())).into())))
+                        .when(!present.is_empty(), |d| {
+                            let who = present.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
+                            d.child(div().id(("outline-present", n)).flex().flex_none().gap(px(2.)).children(present.iter().take(3).map(|(_, color)| div().size(px(6.)).rounded(px(3.)).bg(crate::theme::accent_of(color).strong()))).tooltip(ui::tip(tf!("{who} 正在写这一节", "{who} is writing this section"))))
+                        })
                         // How many comments wait in the section.
                         .when(noted > 0, |d| d.child(div().flex().flex_none().items_center().justify_center().min_w(px(18.)).h(text_px(18.)).px(px(5.)).rounded(px(9.)).bg(Theme::note_strong()).text_size(text_px(10.)).text_color(Theme::text()).child(noted.to_string())))
                         .when(on, |d| d.child(div().id("outline-section-menu").flex().flex_none().items_center().justify_center().size(px(20.)).rounded(px(10.)).hover(|s| s.bg(Theme::accent().opacity(0.12))).on_click(self.on_menu(MenuKind::Section(section.id.clone()), cx)).child(ui::icon("chevron-down", 12., Theme::accent()))))

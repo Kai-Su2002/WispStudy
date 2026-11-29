@@ -26,7 +26,9 @@
 //! - `bilingual` 译文对照: a manuscript's blocks set beside their translation, citations kept out of what is sent
 //! - `glossary` 术语表: the library's terms and how each is translated, the ones a text holds put into its request, a translation looked over with no model
 //! - `versions` 换个说法 and 译成…: three versions of the words in one answer, read back whatever shape the model gives them
+//! - `changes`  署名: members, devices and the change record of every write to what is shared, each block signed
 //! - `comment`  批注: remarks on words of a manuscript, the person's, the assistant's and those a Word file came with
+//! - `roundtrip` 稿件往返包: one manuscript with what it cites and its change records, sent out and taken back as signed proposals
 //! - `revise`   an assistant's changes to a section of a manuscript: where each goes, and the words to light up
 //! - `markdown` the Markdown of an answer → blocks to draw
 //! - `preview`  a manuscript's 预览 tied to its text: words selected there found where they are written, a comment's words where they are drawn
@@ -40,6 +42,8 @@
 //! - `screening` the person's side of 筛选: the keys, a round of papers one by one, suggestions confirmed together
 //! - `sources`  literature database searches: URLs to ask, records read from the replies
 //! - `openaccess` where a paper's full text can be had for free: addresses to ask, candidates read from the replies
+//! - `share`    共享文件夹: a library kept in step through a shared folder, each device appending its own change records there
+//! - `serve`    `wisp serve`: a group's own server, tokens and roles, one order of the change records, who writes in which section
 //! - `settings` settings.json, and where it and the libraries live
 //! - `storage`  存储空间: what each library takes on the disk, and what in it takes the space
 //! - `tools`    what an agent can do with a library: the one table behind the command line, MCP and the assistant
@@ -56,6 +60,7 @@ pub mod annotpdf;
 pub mod archive;
 pub mod asr;
 pub mod bilingual;
+pub mod changes;
 pub mod cite;
 pub mod collected;
 pub mod citefind;
@@ -109,13 +114,16 @@ pub mod restyle;
 pub mod retrieval;
 pub mod review;
 pub mod revise;
+pub mod roundtrip;
 pub mod screening;
 pub mod screening_record;
 pub mod playback;
 pub mod podcast;
 pub mod speech;
 pub mod selection;
+pub mod serve;
 pub mod settings;
+pub mod share;
 pub mod shrink;
 pub mod sight;
 pub mod skill;

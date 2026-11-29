@@ -180,6 +180,16 @@ pub struct Settings {
     pub agent_manuscript_width: f32,
     /// Whose comments and tracked changes a manuscript exported to Word carries; empty is the name this computer knows the person by.
     pub author: String,
+    /// This person as a member of the libraries they write in (`changes::Me`): an id made once and kept, the same
+    /// on every machine they copy it to, and the colour (a key of `libraries::COLORS`) their part of a manuscript is
+    /// marked in; empty until the first start makes them (`Settings::ensure_member`).
+    pub member: String,
+    pub member_color: String,
+    /// This installation's own id: the change records it writes are numbered per device.
+    pub device: String,
+    /// The group servers (`wisp serve`) libraries here keep in step with, each with this person's token: a secret,
+    /// kept here like the API keys and nowhere else (not in the library, a record or an exported file).
+    pub servers: Vec<ServerToken>,
     /// How a manuscript that chose no style of its own cites (`Manuscript::cite_style`), by the style's key
     /// (`csl::style`): `numeric`, `csl:nature`, …; empty is author-year.
     pub cite_style: String,
@@ -217,7 +227,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., author: String::new(), cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
         settings.tidy();
         settings
     }
@@ -471,7 +481,42 @@ pub fn star_due(settings: &Settings) -> bool {
     !settings.star_answered && settings.days_used >= STAR_AFTER_DAYS
 }
 
+/// A library's group server and this person's token for it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServerToken {
+    pub library: String,
+    pub url: String,
+    pub token: String,
+}
+
 impl Settings {
+    /// This person's token for a library's server, and the server's address.
+    pub fn server_of(&self, library: &str) -> Option<&ServerToken> {
+        self.servers.iter().find(|server| server.library == library)
+    }
+
+    /// Keep (or replace) the token of a library's server.
+    pub fn keep_server(&mut self, library: &str, url: &str, token: &str) {
+        self.servers.retain(|server| server.library != library);
+        self.servers.push(ServerToken { library: library.into(), url: url.trim().trim_end_matches('/').into(), token: token.trim().into() });
+    }
+
+    /// Give this person a member id and a colour, and this installation a device id, where they have none yet;
+    /// true when something was made, so the file is to be saved.
+    pub fn ensure_member(&mut self) -> bool {
+        let mut made = false;
+        if self.member.trim().is_empty() { self.member = crate::model::new_id("U"); made = true }
+        if self.device.trim().is_empty() { self.device = crate::model::new_id("D"); made = true }
+        if !crate::libraries::COLORS.contains(&self.member_color.as_str()) { self.member_color = crate::changes::color_for(&self.member).to_string(); made = true }
+        made
+    }
+
+    /// Who this installation writes as (`changes::set_me`).
+    pub fn me(&self) -> crate::changes::Me {
+        crate::changes::Me { member: self.member.clone(), name: self.author_name(), color: self.member_color.clone(), device: self.device.clone() }
+    }
+
     /// Whose name the person's comments and tracked changes carry: the one set, else the one this computer knows them by.
     pub fn author_name(&self) -> String {
         let named = self.author.trim();
@@ -675,11 +720,23 @@ impl Settings {
         self.profile_for(task).filter(|profile| !profile.judges()).or_else(|| self.profile_for(Task::Chat)).unwrap_or_default()
     }
 
-    /// The models a comparison of versions asks (`compare_models`): those chosen that answer in words and can be
-    /// asked (a key and a model name), at most `COMPARE_MOST`. Fewer than two is no comparison.
+    /// The models chosen to write versions (`compare_models`): those that answer in words and can be asked (a key
+    /// and a model name), at most `COMPARE_MOST`. Who that makes write them is `versions_by`'s.
     pub fn compare_profiles(&self) -> Vec<Profile> {
         let all = self.profiles();
         self.compare_models.iter().filter_map(|id| all.iter().find(|profile| profile.id == *id && profile.missing().is_none())).take(COMPARE_MOST).cloned().collect()
+    }
+
+    /// Who writes the versions a task asks for (译成…, 换个说法, 重译本句), and whether each writes one of them:
+    /// two or more models chosen are compared, a version each (`true`); one chosen writes the three kinds in the
+    /// task's model's place; with none, the task's own model writes them.
+    pub fn versions_by(&self, task: Task) -> (bool, Vec<Profile>) {
+        let chosen = self.compare_profiles();
+        match chosen.len() {
+            0 => (false, vec![self.profile_for_or_default(task)]),
+            1 => (false, chosen),
+            _ => (true, chosen),
+        }
     }
 
     /// The model a task uses; without any model at all, the built-in
@@ -1049,6 +1106,14 @@ mod tests {
         assert!(s.compare_profiles().is_empty());
         s.providers[0].api_key = "k".into();
         assert_eq!(s.compare_profiles().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["m1", "m2", "m2"]);
+        // Two or more chosen write a version each; one alone writes the three kinds in the task's model's place; none, the task's own.
+        let by = |s: &Settings| { let (single, profiles) = s.versions_by(Task::Translate); (single, profiles.into_iter().map(|p| p.model).collect::<Vec<_>>()) };
+        assert!(by(&s).0);
+        let chosen = std::mem::replace(&mut s.compare_models, vec!["m1".into()]);
+        assert_eq!(by(&s), (false, vec![s.profile("m1").unwrap().model]));
+        s.compare_models.clear();
+        assert_eq!(by(&s), (false, vec![uses(&s, Task::Translate)]));
+        s.compare_models = chosen;
         s.remove_model(0, 1);
         assert_eq!((s.tasks.translate.as_str(), uses(&s, Task::Translate).as_str()), ("", "deepseek-flash"));
         assert_eq!(s.compare_models, ["m1"]);

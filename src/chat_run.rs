@@ -1020,6 +1020,10 @@ impl Workspace {
         let info = lib.info.clone();
         let chat = lib.chat_mut(talk);
         let Some(protocol) = chat.protocol else { return };
+        // What the tools write is the assistant's at the person's asking, under its model's name (`changes`).
+        let agent = Arc::new(self.chat_profile(crate::mention::Place::Chat(talk)).model.trim().to_string());
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = lib.chat_mut(talk);
         // What the conversation can cite. A call that reads another library adds the papers it found there, so the calls
         // of a turn share the list: two of them running side by side never give one label to two papers.
         let sources: Arc<std::sync::Mutex<Vec<ai::Source>>> = Arc::new(std::sync::Mutex::new(chat.sources().to_vec()));
@@ -1036,13 +1040,13 @@ impl Workspace {
         let library = info.id.clone();
         let executor = cx.background_executor().clone();
         let tasks: Vec<gpui::Task<Vec<(String, String, bool, String)>>> = if in_order(&calls, allowed) {
-            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, call, allowed)).collect() })]
+            vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, call, allowed)).collect() })]
         } else {
             calls
                 .into_iter()
                 .map(|call| {
-                    let (root, info, sources) = (root.clone(), info.clone(), sources.clone());
-                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, call, allowed)] })
+                    let (root, info, sources, agent) = (root.clone(), info.clone(), sources.clone(), agent.clone());
+                    executor.spawn(async move { vec![run_tool(&root, &info, &sources, &agent, call, allowed)] })
                 })
                 .collect()
         };
@@ -1390,7 +1394,7 @@ fn in_order(calls: &[PreparedCall], allowed: bool) -> bool {
 /// Run one tool call for the assistant on a connection of its own (the
 /// window's stays free while a PDF's text is extracted): the call's id,
 /// what the model reads, whether it failed, and the line for the window.
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, call: PreparedCall, allowed: bool) -> (String, String, bool, String) {
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, call: PreparedCall, allowed: bool) -> (String, String, bool, String) {
     if call.confirm && !allowed {
         return (call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
     }
@@ -1420,6 +1424,7 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         }
         let sources = sources.lock().map(|sources| sources.clone()).unwrap_or_default();
         let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
+        store.set_agent(if agent.is_empty() { "assistant" } else { agent }).map_err(|e| format!("{e:#}"))?;
         // As the tool table has it; what is written into a manuscript cites as the conversation does (`compose::call`).
         let mut value = wisp_core::compose::call_with(&mut store, info, &call.name, &args, &sources, &wisp_net::get_text, &wisp_net::download, wisp_net::reach())?;
         ai::add_labels(&mut value, &sources);

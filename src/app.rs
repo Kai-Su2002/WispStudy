@@ -239,6 +239,8 @@ pub struct Writing {
     pub assist: crate::write_assist::Assisting,
     /// What the assistant that writes changed in the section on show, lit and listed (`revise.rs`).
     pub revise: crate::revise::Revising,
+    /// Whose each block of the section on show is (`signing.rs`).
+    pub signing: crate::signing::Signing,
     /// The comments on the manuscript, and the assistant's review (`comments.rs`).
     pub comments: crate::comments::Commenting,
     /// Where the manuscript's editor is scrolled to.
@@ -477,6 +479,8 @@ pub struct Library {
 }
 
 pub struct Workspace {
+    /// 共享文件夹: the rounds with the open library's folder (`sharing.rs`).
+    pub(crate) sharing: crate::sharing::Sharing,
     pub focus: FocusHandle,
     pub settings: Settings,
     settings_path: PathBuf,
@@ -784,6 +788,7 @@ impl Library {
 
     /// Read everything again after a change.
     pub fn reload(&mut self) -> anyhow::Result<()> {
+        self.writing.signing.stale = true;
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
         self.inbox = self.store.inbox()?;
@@ -845,10 +850,14 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings_path = settings_file();
         let mut toast = None;
-        let settings = Settings::load(&settings_path).unwrap_or_else(|err| {
+        let mut settings = Settings::load(&settings_path).unwrap_or_else(|err| {
             toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None });
             Settings::default()
         });
+        // Who writes here, for the change records of every library (`changes`): made once, kept in the settings.
+        // A file that could not be read is not written over.
+        if settings.ensure_member() && toast.is_none() { let _ = settings.save(&settings_path); }
+        wisp_core::changes::set_me(settings.me());
         crate::i18n::set_language(settings.language);
         wisp_net::set_proxy(&settings.global_proxy());
         wisp_net::set_contact(settings.contact());
@@ -866,7 +875,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), tutorials: None, collected: None, written: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), tutorials: None, collected: None, written: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1069,6 +1078,7 @@ impl Workspace {
             if let Err(err) = lib.reload() { self.fail(format!("{err:#}"), cx) }
             self.close_library(cx);
             self.lib = Some(lib);
+            self.share_watch(cx);
             window.focus(&self.focus);
             self.extract_missing(cx);
             return;
@@ -1182,7 +1192,7 @@ impl Workspace {
         subscriptions.extend(heard);
         let seek = crate::write_seek::Seek::new(&mut subscriptions, cx);
         let translate = crate::write_translate::Translating::new(&mut subscriptions, cx);
-        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false };
+        let writing = Writing { manuscripts, manuscript, section_id, reading: false, facing: false, facing_whole: false, facing_panel: false, facing_reveal: None, facing_room: std::cell::Cell::new(true), translate, title, typed: 0, editor, find, search: Default::default(), structures: BTreeMap::new(), sorting: Sorting::default(), scroll: ScrollHandle::new(), assist: crate::write_assist::Assisting::new(&mut subscriptions, window, cx), revise: Default::default(), signing: Default::default(), comments, editor_scroll: ScrollHandle::new(), side: Side::default(), side_open: false, agent: Default::default(), seek, read: Default::default(), away: false };
         let citing = crate::cite::Citing::new(&store, &writing.manuscript, &mut subscriptions, cx);
         let glossary = crate::glossary::Glossary::new(&mut subscriptions, window, cx);
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);
@@ -1312,6 +1322,7 @@ impl Workspace {
         let last = if draft { lib.store.list_conversations("").ok().and_then(|list| list.into_iter().next()) } else { None };
         self.close_library(cx);
         self.lib = Some(lib);
+        self.share_watch(cx);
         window.focus(&self.focus);
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
         self.extract_missing(cx);

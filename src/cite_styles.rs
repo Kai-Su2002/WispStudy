@@ -795,8 +795,14 @@ impl Workspace {
                     .into_any_element(),
                     row(
                         t("署名"),
-                        Some(t("导出到 Word 的批注和修订用这个名字；留空用这台电脑的用户名。").into()),
+                        Some(t("你写的段落、批注，和导出到 Word 的修订，都署这个名字；留空用这台电脑的用户名。").into()),
                         div().w(px(320.)).child(ui::field(&view.author, window, cx)),
+                    )
+                    .into_any_element(),
+                    row(
+                        t("署名颜色"),
+                        Some(t("和别人合写一份稿件时，你写的段落在页边用这个颜色标出。").into()),
+                        self.render_member_colors(cx),
                     )
                     .into_any_element(),
                 ],

@@ -35,6 +35,9 @@ pub fn handle(root: &Path, message: &Value, server: &Server) -> Option<Value> {
     let result = match method {
         "initialize" => {
             let asked = params["protocolVersion"].as_str().unwrap_or("");
+            // What this client writes is recorded as its, at the asking of the person whose installation this is (`changes`).
+            let client = params["clientInfo"]["name"].as_str().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("MCP");
+            crate::changes::set_process_agent(&format!("MCP · {client}"));
             Ok(json!({
                 "protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]),
                 "capabilities": {"tools": {}},

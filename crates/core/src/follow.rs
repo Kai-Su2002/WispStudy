@@ -710,22 +710,13 @@ pub fn sentences_in(source: &str, target: &str, sel: Range<usize>) -> Option<Ran
     Some(t_sents[s0].start..t_sents[s1].end)
 }
 
-/// What can be asked for a single sentence (or selected span) inside a translated block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SentenceAction {
-    /// Re-translate from its mapped source sentence.
-    Retranslate,
-    /// Reword in the target language with three academic alternatives.
-    Reword,
-    /// Polish grammar and academic conciseness.
-    Polish,
-}
-
-/// Prompt (`(system, message)`) for refining a single sentence inside a translated paragraph.
+/// Prompt (`(system, message)`) for 重译本句: a sentence (or a selected span) of a translated block translated
+/// anew from the source sentence it stands for, with both paragraphs for its sense and for how it fits. 换个说法
+/// of a sentence is no prompt of this kind: it rewords the version's words without the source, as 换个说法 does
+/// anywhere (`versions::reword_message`).
 /// When `single` is false, asks one model for three labeled versions (`[贴近原文]`, `[学术惯用]`, `[更简洁]`) parsed by `versions::parse`;
 /// when `single` is true, asks each compared model for its single best version.
 pub fn sentence_prompt(
-    action: SentenceAction,
     target_code: &str,
     source_sent: &str,
     target_sent: &str,
@@ -736,11 +727,7 @@ pub fn sentence_prompt(
     single: bool,
 ) -> (String, String) {
     let language = if target_code == "zh" { "简体中文" } else { crate::model::label(&manuscript::LANGUAGES, target_code) };
-    let task = match action {
-        SentenceAction::Retranslate => format!("结合整段上下文，把指定的原句重新译成地道、准确的学术{language}。"),
-        SentenceAction::Reword => format!("结合整段上下文，把这句{language}译文换几种更地道、自然的学术论文写法，原意不变。"),
-        SentenceAction::Polish => format!("结合整段上下文，润色并精简这句{language}译文，修正语法与生硬表达，使其紧凑流畅。"),
-    };
+    let task = format!("结合整段上下文，把指定的原句重新译成地道、准确的学术{language}。");
     let format_rule = if single {
         "只输出改写后的这一句译文，不要输出整段，不加解释、不加引号。"
     } else {

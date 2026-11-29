@@ -604,6 +604,35 @@ impl Para {
     }
 
     /// What the paragraph says: text that was struck does not count, text put in does.
+    /// Who inserted most of its words as a tracked change not accepted yet (`w:ins`'s `w:author`): the one
+    /// whose insertions are at least half of them; empty when nobody's are.
+    fn inserted_by(&self) -> String {
+        fn count(items: &[Item], by: Option<&str>, tally: &mut Vec<(String, usize)>, total: &mut usize) {
+            for item in items {
+                match item {
+                    Item::Wrap { open, items, ins, .. } => {
+                        let author = if *ins { attr(open, "w:author") } else { None };
+                        count(items, author.as_deref().or(by), tally, total);
+                    }
+                    Item::Run(run) => {
+                        let words: usize = run.parts.iter().map(|part| match part { Part::Text(text) => text.chars().filter(|c| !c.is_whitespace()).count(), Part::Shown(..) | Part::Raw(_) => 0 }).sum();
+                        *total += words;
+                        if let Some(by) = by.filter(|by| !by.trim().is_empty() && words > 0) {
+                            match tally.iter_mut().find(|(name, _)| name == by) {
+                                Some(held) => held.1 += words,
+                                None => tally.push((by.to_string(), words)),
+                            }
+                        }
+                    }
+                    Item::Raw(_) => {}
+                }
+            }
+        }
+        let (mut tally, mut total) = (vec![], 0);
+        count(&self.items, None, &mut tally, &mut total);
+        tally.into_iter().max_by_key(|(_, n)| *n).filter(|(_, n)| total > 0 && n * 2 >= total).map(|(name, _)| name.trim().to_string()).unwrap_or_default()
+    }
+
     fn text(&self) -> String {
         let mut out = String::new();
         leaves(&self.items, &mut |leaf| {
@@ -1182,6 +1211,8 @@ pub struct ReadPara {
     pub title: bool,
     /// All its words are set in bold.
     pub bold: bool,
+    /// Who inserted it as a tracked change not accepted yet (`Para::inserted_by`); empty when nobody did.
+    pub inserted_by: String,
 }
 
 /// A comment a Word file came with.
@@ -1237,7 +1268,7 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
         .map(|&block| {
             let para = doc.para(block);
             let style = para.style();
-            ReadPara { text: para.text().trim().to_string(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold() }
+            ReadPara { text: para.text().trim().to_string(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
         })
         .collect();
     // Where each comment's range starts and ends: the words between, as far as they are in the paragraph it starts in.
