@@ -1768,27 +1768,6 @@ impl Workspace {
         })
     }
 
-    /// Floating selection toolbar shown when text is selected inside `translate.editor`.
-    fn render_translate_selection_bar(&self, u: usize, cx: &mut Context<Self>) -> Div {
-        let mut btn = |id: &'static str, icon: Option<&'static str>, text: &'static str, action: SentenceAction| {
-            ui::ghost_button(id, icon, Some(t(text).into()))
-                .h(px(28.))
-                .px(px(7.))
-                .text_size(text_px(12.))
-                .on_click(self.on(Cmd::Translate(Do::Sentence(u, action, true)), cx))
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .p(px(3.))
-            .text_color(Theme::text())
-            .child(btn("wt-sel-retranslate", Some("sparkle"), "重译选中", SentenceAction::Retranslate))
-            .child(btn("wt-sel-reword", None, "换个说法", SentenceAction::Reword))
-            .child(btn("wt-sel-polish", None, "润色精简", SentenceAction::Polish))
-    }
-
     /// Compact action strip under the active inline editor: current sentence index, 1-click single-sentence AI tools,
     /// whole-paragraph comparison, and `⌘Enter` / `完成`.
     fn render_translate_edit_bar(&self, u: usize, unit: &Unit, key: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -1893,11 +1872,6 @@ impl Workspace {
                 .size_full()
             };
             if editing == Some(u) {
-                let editor_el = if unit.part == Part::Text {
-                    crate::input::with_selection_toolbar(&translate.editor, self.render_translate_selection_bar(u, cx)).into_any_element()
-                } else {
-                    translate.editor.clone().into_any_element()
-                };
                 let field = div()
                     .relative()
                     .w(px(half))
@@ -1911,7 +1885,8 @@ impl Workspace {
                     .text_color(Theme::text())
                     .text_size(text_px(size.map_or(READ_SIZE, |s| s.0)))
                     .line_height(size.map_or(theme::body_line(26.), |s| text_px(s.1)))
-                    .child(editor_el);
+                    // No toolbar beside a selection here: the strip under the field turns to it (已选中片段) with the same actions.
+                    .child(translate.editor.clone());
                 let bar = self.render_translate_edit_bar(u, unit, &key, cx);
                 let compared = translate.compare.as_ref().filter(|compared| compared.unit == u && compared.sent == unit.sent).map(|compared| self.render_translate_compared(compared, &key, half, cx));
                 return div()

@@ -1028,6 +1028,8 @@ struct InputElement {
 struct SelectionGeometry {
     first: Bounds<Pixels>,
     last: Bounds<Pixels>,
+    /// Where the toolbar may stand: what clips the field (the page it scrolls in), not the field's own bounds,
+    /// which for a field a line or two high leave no room for it.
     viewport: Bounds<Pixels>,
 }
 
@@ -1529,9 +1531,9 @@ impl Element for InputElement {
             })
             .collect();
         let pictures = probe.rows.iter().filter_map(|row| row.picture.as_ref().map(|(image, drawn, left)| (Bounds::new(origin + point(*left, row.top - drawn.height - px(crate::write_figures::SHOT_GAP)), *drawn), image.clone()))).collect();
-        let viewport = bounds.intersect(&window.content_mask().bounds);
-        let visible: Vec<_> = selection.iter().map(|quad| quad.bounds.intersect(&viewport)).filter(|bounds| !bounds.is_empty()).collect();
-        let geometry = visible.first().zip(visible.last()).map(|(&first, &last)| SelectionGeometry { first, last, viewport });
+        // The lines of the selection the field shows; its toolbar may stand outside the field, in what clips it.
+        let visible: Vec<_> = selection.iter().map(|quad| quad.bounds.intersect(&shown)).filter(|bounds| !bounds.is_empty()).collect();
+        let geometry = visible.first().zip(visible.last()).map(|(&first, &last)| SelectionGeometry { first, last, viewport: window.content_mask().bounds });
         self.input.update(cx, |input, cx| {
             // The text moved under the pointer (the page around it changed): the link is let go of, and the owner's card with it.
             if input.hovered.is_some_and(|hovered| !link_boxes.contains(&hovered)) {
