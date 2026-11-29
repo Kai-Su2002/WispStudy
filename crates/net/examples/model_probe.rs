@@ -17,6 +17,10 @@
 //! in which every writing call was refused, and those that wrote nothing. Words lost on the way count too (中途丢过):
 //! a model cut a section of 8,000 characters to a paragraph and then wrote all of it again, which ends right and is
 //! not what anyone wants to watch. `--out` keeps every writing call as the model sent it, one JSON object a line.
+//!
+//! Three cases ask the library's own conversation instead, about papers a search brought in that wait in 筛选 for the
+//! person's decision and are not on the list: whether the answer names the one asked about, and whether every one of
+//! them was given a screening suggestion. They are judged by the answer and by the library, not by the tools called.
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
@@ -46,6 +50,10 @@ enum Wants {
     Rewrite,
     /// The section is cut into subsections under it, its paragraphs in them as they were, nothing else changed.
     Split,
+    /// Asked in the library's conversation of a paper waiting in 筛选: the answer has this word of it (its first author).
+    Find(&'static str),
+    /// Asked in the library's conversation: every paper waiting in 筛选 has a screening suggestion afterwards.
+    Screen,
 }
 
 struct Case {
@@ -58,13 +66,30 @@ struct Case {
     wants: Wants,
 }
 
-const CASES: [Case; 6] = [
+impl Case {
+    /// Asked in the library's conversation, of the papers waiting in 筛选, not of the manuscript.
+    fn library(&self) -> bool {
+        matches!(self.wants, Wants::Find(_) | Wants::Screen)
+    }
+}
+
+const CASES: [Case; 9] = [
     Case { name: "sentence", says: "改一句", middles: 1, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "paragraph", says: "重写一段", middles: 1, ask: "第 3 节第二段太啰嗦，重写得紧凑一些，意思和引用不变。", wants: Wants::Change(1) },
     Case { name: "long", says: "长节里改一句", middles: 46, ask: "第 3 节里「HIF-1α 在常氧下被降解」说得太粗了，改成说明是经 VHL 介导的泛素化、被蛋白酶体降解。只改这一处，别的一个字都不要动。", wants: Wants::Change(0) },
     Case { name: "empty", says: "写空的一节", middles: 1, ask: "把第 4 节「展望」写出来，两三句话就行，不用查文献。", wants: Wants::Fill },
     Case { name: "rewrite", says: "整节重写", middles: 1, ask: "第 3 节整节重写，压缩到 150 字以内，引用保留。我确认要整节重写，直接动笔。", wants: Wants::Rewrite },
     Case { name: "subsections", says: "分成小节", middles: 1, ask: "第 3 节的三段各讲一件事，把它分成三个小节：「HIF 的调控」「在肿瘤中的作用」「靶向药物」，三段原文一字不改地分别放进去。", wants: Wants::Split },
+    Case { name: "inbox", says: "找刚检索到的", middles: 1, ask: "我刚跑了一次检索，新来的文献里有没有讲 roxadustat 治疗肾性贫血的？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
+    Case { name: "unasked", says: "问库里有没有", middles: 1, ask: "文献库里有讲 roxadustat 治疗肾性贫血的文献吗？有的话告诉我第一作者和年份。", wants: Wants::Find("Provenzano") },
+    Case { name: "screen", says: "给新来的提建议", middles: 1, ask: "检索刚带进来几篇还没判断的文献，帮我逐篇提收录建议。", wants: Wants::Screen },
+];
+
+/// The papers a search of the library brought in, waiting in 筛选 for the person's decision in the library's cases.
+const WAITING: [(&str, &str, i32, &str, &str); 3] = [
+    ("Roxadustat for anemia in patients with chronic kidney disease not on dialysis", "Provenzano, Robert; Besarab, Anatole", 2019, "Journal of the American Society of Nephrology", "Roxadustat, an oral HIF prolyl hydroxylase inhibitor, raised hemoglobin in patients with anemia of chronic kidney disease not receiving dialysis."),
+    ("Hypoxia-inducible factor 2α regulates intestinal iron absorption", "Mastrogiannaki, Matina; Peyssonnaux, Carole", 2009, "Journal of Clinical Investigation", "HIF-2α, not HIF-1α, controls the expression of iron transporters in the duodenum and so the absorption of dietary iron."),
+    ("A small-molecule HIF-1α inhibitor slows glioblastoma growth in mice", "Okada, Kenji; Fischer, Anna", 2020, "Neuro-Oncology", "A HIF-1α translation inhibitor reduced the growth of orthotopic glioblastoma xenografts and their expression of VEGF."),
 ];
 
 /// The paragraphs of the section a case works on.
@@ -80,7 +105,7 @@ fn gone(case: &Case, manuscript: &wisp_core::manuscript::Manuscript) -> usize {
     let meant = match case.wants {
         Wants::Change(meant) => Some(meant),
         Wants::Fill | Wants::Split => None,
-        Wants::Rewrite => return 0,
+        Wants::Rewrite | Wants::Find(_) | Wants::Screen => return 0,
     };
     let body = held(case, manuscript);
     paragraphs(case).iter().enumerate().filter(|(at, paragraph)| Some(*at) != meant && !body.contains(paragraph.as_str())).count()
@@ -132,6 +157,10 @@ struct Run {
     seconds: f32,
     /// Tokens in and out over the steps, where the service says.
     used: (usize, usize),
+    /// Every tool it called, in order; a list_papers call with the screening it asked for.
+    called: Vec<String>,
+    /// The text of its answer over all steps.
+    said: String,
 }
 
 struct Options {
@@ -194,13 +223,20 @@ fn seed(root: &Path, case: &Case) -> Result<(LibraryInfo, Store, String), String
     }
     let sections = [("摘要", String::new()), ("引言", INTRODUCTION.to_string()), ("HIF 通路的调控与靶向", paragraphs(case).join("\n\n")), ("展望", String::new())].map(|(name, body)| (name.to_string(), body));
     let made = store.create_manuscript_from_sections("HIF 通路与肿瘤", "zh", &sections, &[]).map_err(said)?;
+    // A search run in the window brought these in: they wait in 筛选 and are not on the list.
+    if case.library() {
+        let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "HIF 新文献".into(), query: "hypoxia-inducible factor[Title]".into(), max_results: 50, enabled: true, ..Default::default() };
+        store.save_search(&mut search).map_err(said)?;
+        let papers = WAITING.iter().map(|(title, authors, year, journal, about)| Paper { title: (*title).into(), authors: (*authors).into(), year: Some(*year), journal: (*journal).into(), abstract_text: (*about).into(), ..Default::default() }).collect();
+        store.import_batch(&search.id, "PubMed：hypoxia-inducible factor[Title]", wisp_core::sources::Found { total: Some(3), papers, ..Default::default() }, 50, true).map_err(said)?;
+    }
     Ok((info, store, made.id))
 }
 
 /// One model asked one case once: the conversation of 助手写 about the section on show, until the model stops calling tools.
 fn run(options: &Options, model: &str, case: &'static Case, root: &Path) -> Run {
     let started = Instant::now();
-    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0) };
+    let mut run = Run { model: model.to_string(), case: case.name, outcome: Outcome::Nothing, wrote: vec![], steps: 0, seconds: 0., used: (0, 0), called: vec![], said: String::new() };
     let ended = talk(options, model, case, root, &mut run);
     run.outcome = match ended {
         Ok(outcome) => outcome,
@@ -220,8 +256,9 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     // What the window hands the conversation that writes: the whole library, and with every question where the manuscript stands.
     let mut ctx = ai::build_context(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[]);
     ctx.add_sources(&papers);
-    let note = compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, selection: "" });
-    let mut wire = vec![ai::user_message_with(protocol, &format!("{}\n\n{note}", case.ask), &[])];
+    // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
+    let asked = if case.library() { case.ask.to_string() } else { format!("{}\n\n{}", case.ask, compose::note(&Asked { manuscript: &before, showing: &before.sections[2].id, selection: "" })) };
+    let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
     let catalog = tools::library_catalog();
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     while run.steps < options.steps {
@@ -234,7 +271,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
                 ChatEvent::Done(done) => turn = Some(done),
                 ChatEvent::Used(used) => run.used = (run.used.0 + used.input, run.used.1 + used.output),
                 ChatEvent::Error(error) => return Err(error),
-                ChatEvent::Text(_) | ChatEvent::Retrying(..) => {}
+                ChatEvent::Text(text) => run.said.push_str(&text),
+                ChatEvent::Retrying(..) => {}
             }
         }
         let turn = turn.ok_or("the stream ended without a turn")?;
@@ -243,6 +281,8 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         if !turn.runnable() { return Err(format!("the answer was cut off: {}", turn.stop)) }
         let mut results = vec![];
         for call in turn.calls {
+            let screening = call.args.as_ref().ok().and_then(|args| args["screening"].as_str()).filter(|screening| !screening.is_empty() && call.name == "list_papers");
+            run.called.push(screening.map_or(call.name.clone(), |screening| format!("{}·{screening}", call.name)));
             let ended = call.args.clone().and_then(|mut args| {
                 // As the window does: a paper may be named by its label, and a call that names no manuscript is about the one on show.
                 ai::resolve_labels(&mut args, &ctx.sources);
@@ -265,8 +305,23 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
         }
         wire.extend(ai::tool_results(protocol, &results));
     }
+    if case.library() { return asked_library(case, &store, &run.said) }
     let after = store.manuscript(&manuscript_id).map_err(said)?.ok_or("the manuscript is gone")?;
     Ok(judge(case, &before, &after, &run.wrote))
+}
+
+/// What the library's conversation answered, or left in the library, against what the case asked for.
+fn asked_library(case: &Case, store: &Store, answer: &str) -> Result<Outcome, String> {
+    match case.wants {
+        Wants::Find(word) => Ok(if answer.contains(word) { Outcome::Right } else { Outcome::Other("回答里没有这篇".into()) }),
+        Wants::Screen => {
+            let suggested: std::collections::HashSet<String> = store.list_suggestions().map_err(said)?.into_iter().map(|suggestion| suggestion.paper_id).collect();
+            let waiting = store.inbox().map_err(said)?;
+            let given = waiting.iter().filter(|paper| suggested.contains(&paper.id)).count();
+            Ok(if given == waiting.len() { Outcome::Right } else if given == 0 { Outcome::Nothing } else { Outcome::Other(format!("{given}/{} 篇有建议", waiting.len())) })
+        }
+        _ => unreachable!("a case of the manuscript"),
+    }
 }
 
 /// What became of the manuscript, against what the case asked for.
@@ -308,6 +363,7 @@ fn judge(case: &Case, before: &wisp_core::manuscript::Manuscript, after: &wisp_c
             Outcome::Right
         }
         Wants::Split => unreachable!("judged above"),
+        Wants::Find(_) | Wants::Screen => unreachable!("judged by asked_library"),
     }
 }
 
@@ -365,7 +421,9 @@ fn line(run: &Run) -> String {
     };
     // Each writing call: ✗ refused, ? the window would ask first, ! paragraphs nobody asked it to touch were gone after it.
     let tools: Vec<String> = run.wrote.iter().map(|call| format!("{}{}{}", call.name, if call.ended.is_err() { "✗" } else if call.asks { "?" } else { "" }, if call.cut > 0 { "!" } else { "" })).collect();
-    format!("{outcome} · {} 步 · {:.0} 秒{}", run.steps, run.seconds, if tools.is_empty() { String::new() } else { format!(" · {}", tools.join(" ")) })
+    // A run that wrote nothing of the manuscript: what it called instead.
+    let shown = if !tools.is_empty() { format!(" · {}", tools.join(" ")) } else if run.called.is_empty() { String::new() } else { format!(" · 调用 {}", run.called.join(" ")) };
+    format!("{outcome} · {} 步 · {:.0} 秒{shown}", run.steps, run.seconds)
 }
 
 /// Every model's runs of every case, counted: a table in Markdown.
