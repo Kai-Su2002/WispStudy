@@ -322,7 +322,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let located: Vec<(Range<usize>, &comment::Comment)> = lib.writing.comments.list.iter()
             .filter(|c| c.section_id == section && c.state != comment::DONE)
-            .filter_map(|c| Some((comment::locate(body, &c.quote, None)?, c)))
+            .filter_map(|c| Some((wisp_core::roundtrip::standing(body, c, lib.writing.comments.blocks_for(section, body))?, c)))
             .filter(|(range, _)| within.start <= range.start && range.end <= within.end)
             .collect();
         if located.is_empty() { return vec![] }

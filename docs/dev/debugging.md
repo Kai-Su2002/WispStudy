@@ -36,6 +36,8 @@ Debug builds only: `WISP_STUDY_DEV=open:0,select:0,tab:pdf` scripts the window i
 
 A window that is not on screen draws no frames: in a scripted run, pointer steps need a `shot:` before them, or there are no hitboxes to hit. For the same reason the first `shot:` after a list changed can catch its new rows at the start of their fade-in (`ui::fade_in`), drawn at no opacity: cards missing between cards that were there before are that, not a gap in the layout. Take a second shot a second later before reading anything into it.
 
+Two people in a scripted run: two `WISP_STUDY_HOME`s sharing a local folder (`wisp create_library`, `import_manuscript` and `share_folder` in one, `create_library` and `share_folder` in the other), each window scripted, or one of them `wisp write_section` and `sync_shared_folder`. `editor` prints the section being written as its editor holds it (the selection, how far it is scrolled, the text), so `2@caret:11;11,2.5@draft:_A1_,8@sharesync,9@editor,10@undo,11@editor` shows whether a round that brought the other's change moved the caret or took Undo away.
+
 ## Progress previews
 
 Progress previews in an isolated demo library, without network requests or imported files: `fetch-preview` / `fetch-preview:empty|stopped|complete`, `import-preview` / `import-preview:complete`, and `zotero-preview` / `zotero-preview:complete`. Use `fetched`, `report`, or `zotero-report` to open each live dialog; delayed preview steps can exercise updates while a dialog stays open. These only populate in-memory progress state in debug builds.

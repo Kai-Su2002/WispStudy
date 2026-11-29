@@ -2,7 +2,9 @@
 //! and every piece of it stays somebody's.
 //!
 //! A member is a person (`Me`: a stable id unique across machines, a name and a colour, kept in `settings.json`);
-//! a device is one installation (its own id, also in `settings.json`). A library keeps the members it has seen
+//! a device is one installation (its own id, kept beside the settings in `this-device.json` so that settings copied
+//! to another computer make the same member there and another device; a library whose device id another copy wrote
+//! under too writes under one of its own, `share::renewed_device`). A library keeps the members it has seen
 //! (`members`). Every change to what will be shared is a `Change`: who (member, device, and the assistant when it
 //! wrote at a member's asking), a sequence number of that device, when, what (`entity`, `entity_id`, `field`,
 //! with the section and manuscript it is in), and the value before and after. One form for everything: a
@@ -105,6 +107,8 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS idx_changes_entity ON changes(entity, entity_id, clock);
 CREATE INDEX IF NOT EXISTS idx_changes_manuscript ON changes(manuscript);
+-- The records of a section's blocks: read whenever its blocks are put in order (`share::arrange`).
+CREATE INDEX IF NOT EXISTS idx_changes_parent ON changes(entity, parent);
 -- The blocks of each section's text as it now stands, in order, each with the id its records name.
 CREATE TABLE IF NOT EXISTS section_blocks (
     section_id TEXT NOT NULL,
@@ -266,6 +270,7 @@ pub(crate) fn watch(db: &Connection, me: &Me) -> Result<()> {
     db.execute_batch("CREATE TEMP TABLE IF NOT EXISTS wisp_acting (member TEXT NOT NULL, device TEXT NOT NULL, agent TEXT NOT NULL, quiet INTEGER NOT NULL)")?;
     db.execute("DELETE FROM temp.wisp_acting", [])?;
     db.execute("INSERT INTO temp.wisp_acting(member, device, agent, quiet) VALUES (?1, ?2, ?3, 0)", params![me.member, me.device, process_agent()])?;
+    watch_blocks(db)?;
     let mut sql = String::new();
     for (table, key) in TOUCHING {
         for (when, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
@@ -302,6 +307,76 @@ pub(crate) fn watch(db: &Connection, me: &Me) -> Result<()> {
     }
     db.execute_batch(&sql)?;
     Ok(())
+}
+
+/// The sections whose block ids are to be measured against their text at the next settling (`fill_blocks`): every
+/// one when a connection opens, since a build that keeps no ids may have written since, and each written quietly
+/// after (changes from elsewhere put in, which keep their ids themselves or not).
+fn watch_blocks(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS wisp_unchecked (section TEXT PRIMARY KEY NOT NULL);
+        INSERT OR IGNORE INTO temp.wisp_unchecked(section) SELECT id FROM main.manuscript_sections;
+        CREATE TEMP TRIGGER IF NOT EXISTS wisp_quiet_section_insert AFTER INSERT ON main.manuscript_sections WHEN (SELECT quiet FROM wisp_acting) = 1 BEGIN
+            INSERT OR IGNORE INTO wisp_unchecked(section) VALUES (NEW.id);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS wisp_quiet_section_body AFTER UPDATE OF body ON main.manuscript_sections WHEN (SELECT quiet FROM wisp_acting) = 1 BEGIN
+            INSERT OR IGNORE INTO wisp_unchecked(section) VALUES (NEW.id);
+        END;",
+    )?;
+    Ok(())
+}
+
+/// Sections with words and no block ids at all: written before records were kept, by a build that keeps none, and
+/// not changed since (one changed with records has them). Blank space as SQL can say it; `pieces` decides the rest.
+const UNBLOCKED: &str = "SELECT id, body FROM manuscript_sections s WHERE NOT EXISTS (SELECT 1 FROM section_blocks b WHERE b.section_id = s.id) AND trim(body, char(9, 10, 13, 32)) != ''";
+
+/// Whether a section may have fewer or more block ids than blocks (`fill_blocks`): cheap, as every reader asks it.
+fn blocks_wanted(db: &Connection) -> Result<bool> {
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM temp.wisp_unchecked)", [], |r| r.get(0))? { return Ok(true) }
+    let mut stmt = db.prepare(UNBLOCKED)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if !pieces(&row.get::<_, String>(1)?).is_empty() { return Ok(true) }
+    }
+    Ok(false)
+}
+
+/// Give every section whose ids are not as many as its blocks the ids `Settling::blocks_of` would (`found_again`),
+/// without a record: the text stays nobody's (`unsigned`), and from now on each block is known by the same id in
+/// every reader, in the packages sent and in the copies that take them. Run inside settling's IMMEDIATE
+/// transaction, which reads again what it decides on, so two processes never give one section two sets.
+fn fill_blocks(tx: &Connection) -> Result<()> {
+    let wanting: Vec<(String, String)> = {
+        let mut stmt = tx.prepare(&format!("{UNBLOCKED} UNION SELECT id, body FROM manuscript_sections WHERE id IN (SELECT section FROM temp.wisp_unchecked)"))?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    for (section, body) in wanting {
+        let texts: Vec<String> = pieces(&body).into_iter().map(|range| body[range].to_string()).collect();
+        let stored: Vec<(String, String)> = {
+            let mut stmt = tx.prepare("SELECT block_id, hash FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
+            stmt.query_map([&section], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        if stored.len() == texts.len() { continue }
+        tx.execute("DELETE FROM section_blocks WHERE section_id = ?1", [&section])?;
+        for (position, (block, text)) in found_again(stored, texts).iter().enumerate() {
+            tx.execute("INSERT INTO section_blocks(section_id, position, block_id, hash) VALUES (?1, ?2, ?3, ?4)", params![section, position as i64, block, hash(text)])?;
+        }
+    }
+    tx.execute("DELETE FROM temp.wisp_unchecked", [])?;
+    Ok(())
+}
+
+/// The blocks of a text (`texts`, its pieces) with the ids a section kept for it (`stored`: id and `hash`): all of
+/// them in order when there are as many; else a build that kept no records changed the text, and the blocks whose
+/// words are as they were keep their ids, the others get new ones.
+fn found_again(stored: Vec<(String, String)>, texts: Vec<String>) -> Vec<(String, String)> {
+    if stored.len() == texts.len() { return stored.into_iter().zip(texts).map(|((id, _), text)| (id, text)).collect() }
+    let mut free = stored;
+    texts.into_iter().map(|text| {
+        let h = hash(&text);
+        let id = free.iter().position(|(_, stored)| *stored == h).map(|at| free.remove(at).0).unwrap_or_else(|| new_id("B"));
+        (id, text)
+    }).collect()
 }
 
 /// A section's text cut into the pieces its records are about: one per block of `bilingual::blocks`, each running
@@ -491,6 +566,8 @@ pub fn ai_statement(contributions: &Contributions, language: &str) -> Option<Str
     let theirs: Vec<&Share> = contributions.shares.iter().filter(|share| !share.agent.is_empty()).collect();
     if theirs.is_empty() { return None }
     let mut models: Vec<&str> = theirs.iter().map(|share| share.agent.as_str()).collect();
+    // Each model once, however many asked it and in whatever order their shares stand.
+    models.sort();
     models.dedup();
     let mut askers: Vec<String> = theirs.iter().map(|share| contributions.name(&share.member)).collect();
     askers.sort();
@@ -642,17 +719,7 @@ impl Settling<'_> {
         let mut stmt = self.tx.prepare("SELECT block_id, hash FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
         let stored: Vec<(String, String)> = stmt.query_map([section], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         let texts: Vec<String> = pieces(body).into_iter().map(|range| body[range].to_string()).collect();
-        let list: Vec<(String, String)> = if stored.len() == texts.len() {
-            stored.into_iter().zip(texts).map(|((id, _), text)| (id, text)).collect()
-        } else {
-            // A build that kept no records changed the text: the blocks whose words are as they were keep their ids.
-            let mut free = stored;
-            texts.into_iter().map(|text| {
-                let h = hash(&text);
-                let id = free.iter().position(|(_, stored)| *stored == h).map(|at| free.remove(at).0).unwrap_or_else(|| new_id("B"));
-                (id, text)
-            }).collect()
-        };
+        let list = found_again(stored, texts);
         self.blocks.insert(section.to_string(), list.clone());
         Ok(list)
     }
@@ -829,8 +896,11 @@ fn write(tx: &Connection, actor: &Actor, change: &Change, proposal: &str) -> Res
         if let Some((last, sealed, aside, taking)) = last {
             let same = last.member == actor.member && last.device == actor.device && last.agent == actor.agent && sealed == 0 && aside == 0 && taking.is_empty() && last.field == change.field && (last.op == SET || last.op == ADD);
             if same && seconds_between(&last.at, &actor.at).is_some_and(|gap| gap < FOLD_SECS) {
-                // Folded, it is as late as the write it now holds: after everything held.
-                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, next_clock(tx)?])?;
+                // Folded, it is as late as the write it now holds: after everything held. Not a block's `add`: its
+                // clock is where the block stands among its neighbours on every copy (`share::arrange`), and a word
+                // typed in the paragraph later does not move the paragraph.
+                let clock = if last.op == ADD { last.clock } else { next_clock(tx)? };
+                tx.execute("UPDATE changes SET after = ?3, at = ?4, clock = ?5 WHERE device = ?1 AND seq = ?2", params![last.device, last.seq, change.after, actor.at, clock])?;
                 return Ok(());
             }
         }
@@ -955,7 +1025,8 @@ impl Store {
     /// from several processes: each entry is cut once, in one transaction with its removal from the queue.
     pub fn settle_changes(&self) -> Result<()> {
         let queued: i64 = self.db.query_row("SELECT count(*) FROM change_queue", [], |r| r.get(0))?;
-        if queued == 0 { return Ok(()) }
+        // Nothing queued: settled, unless a section's text has no ids for its blocks yet (`fill_blocks`).
+        if queued == 0 && !blocks_wanted(&self.db)? { return Ok(()) }
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let rows: Vec<(i64, Actor, String, String, String, Option<String>, Option<String>)> = {
             let mut stmt = tx.prepare("SELECT id, at, member, device, agent, entity, entity_id, op, old, new FROM change_queue ORDER BY id")?;
@@ -1118,6 +1189,9 @@ impl Store {
                 tx.execute("INSERT INTO section_blocks(section_id, position, block_id, hash) VALUES (?1, ?2, ?3, ?4)", params![section, position as i64, block, hash(text)])?;
             }
         }
+        // After the queue: a section it changed has its ids from that change (measured against the text before it);
+        // the others are measured against their text as it stands.
+        fill_blocks(&tx)?;
         tx.execute("DELETE FROM change_queue WHERE id <= ?1", [last])?;
         tx.commit()?;
         Ok(())
@@ -1158,12 +1232,21 @@ impl Store {
     /// waiting, dismissed or taken back), so a block is signed by whoever wrote the words that stand.
     pub fn block_signs(&self, section: &str) -> Result<Vec<Sign>> {
         self.settle_changes()?;
-        let body: Option<String> = self.db.query_row("SELECT body FROM manuscript_sections WHERE id = ?1", [section], |r| r.get(0)).optional()?;
-        let Some(body) = body else { return Ok(vec![]) };
-        let ranges = pieces(&body);
-        let mut stmt = self.db.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
-        let ids: Vec<String> = stmt.query_map([section], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        if ids.len() != ranges.len() { return Ok(vec![]) }
+        let mut measured = false;
+        let (ids, ranges) = loop {
+            let body: Option<String> = self.db.query_row("SELECT body FROM manuscript_sections WHERE id = ?1", [section], |r| r.get(0)).optional()?;
+            let Some(body) = body else { return Ok(vec![]) };
+            let ranges = pieces(&body);
+            let mut stmt = self.db.prepare("SELECT block_id FROM section_blocks WHERE section_id = ?1 ORDER BY position")?;
+            let ids: Vec<String> = stmt.query_map([section], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            if ids.len() == ranges.len() { break (ids, ranges) }
+            if measured { return Ok(vec![]) }
+            // Its text changed where nothing kept its blocks (a build that keeps no ids, with this library open
+            // here): they are found again now, as settling finds them.
+            self.db.execute("INSERT OR IGNORE INTO temp.wisp_unchecked(section) VALUES (?1)", [section])?;
+            self.settle_changes()?;
+            measured = true;
+        };
         let mut records = self.db.prepare(&format!("SELECT member, agent, at, op FROM changes WHERE entity = 'block' AND entity_id = ?1 AND op IN ('add', 'set') AND aside = 0 AND NOT (op = 'set' AND before IS after) ORDER BY {ORDER}"))?;
         let mut signs = vec![];
         for (block, range) in ids.into_iter().zip(ranges) {
@@ -1191,14 +1274,20 @@ impl Store {
         };
         for section in sections {
             let body: String = self.db.query_row("SELECT body FROM manuscript_sections WHERE id = ?1", [&section], |r| r.get(0))?;
+            // The whole text counts, whether or not its blocks are known: what no block names as someone's is nobody's.
+            let (whole, _) = crate::manuscript::text_length(&body);
+            let mut signed = 0;
             for sign in self.block_signs(&section)? {
-                let (length, _) = crate::manuscript::text_length(&body[sign.range.clone()]);
-                total += length;
-                if sign.member.is_empty() { unsigned += length; continue }
+                if sign.member.is_empty() { continue }
+                let Some(piece) = body.get(sign.range.clone()) else { continue };
+                let (length, _) = crate::manuscript::text_length(piece);
+                signed += length;
                 let held = share(&mut shares, &sign.member, &sign.agent);
                 held.standing += length;
                 held.blocks += 1;
             }
+            total += whole;
+            unsigned += whole.saturating_sub(signed);
         }
         // Who began each block, and who changed one another began.
         let mut writers: HashMap<String, (String, String)> = HashMap::new();
@@ -1430,5 +1519,173 @@ mod tests {
         assert_eq!(store.members().unwrap(), vec![Member { id: "U-ann".into(), name: "Ann".into(), color: ann.color.clone() }]);
         store.act_as(&Me { name: "Ann Lee".into(), ..ann }).unwrap();
         assert_eq!(store.members().unwrap()[0].name, "Ann Lee");
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wisp-changes-{name}-{}", new_id("T")));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn on_disk(dir: &std::path::Path, me: &Me) -> Store {
+        let mut store = Store::open(dir).unwrap();
+        store.act_as(me).unwrap();
+        store.set_agent("").unwrap();
+        store
+    }
+
+    fn block_ids(store: &Store, section: &str) -> Vec<String> {
+        store.block_signs(section).unwrap().into_iter().map(|sign| sign.block).collect()
+    }
+
+    const OLD: &str = "Roots sense water.\n\nDrought changes branching.\n\nThe question is open.";
+
+    #[test]
+    fn a_section_written_before_records_comes_back_as_an_edit() {
+        let (ann_me, ben_me) = (person("U-ann", "Ann", "D-1"), person("U-ben", "Ben", "D-2"));
+        let (mut ann, mut ben) = (on_disk(&folder("ann"), &ann_me), on_disk(&folder("ben"), &ben_me));
+        let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+        let intro = manuscript.sections[0].id.clone();
+        // An older build wrote it, and nobody changed it since: no records, no block ids.
+        ann.quietly(|store| { store.save_section_body(&intro, OLD)?; Ok(()) }).unwrap();
+        let there = folder("files").join("roots.wispms");
+        ann.export_manuscript_package(&manuscript.id, &there, false).unwrap();
+        ben.take_manuscript_package(&there).unwrap();
+        assert_eq!(block_ids(&ben, &intro), block_ids(&ann, &intro), "Ben's copy has Ann's blocks");
+        ben.save_section_body(&intro, "Roots sense water.\n\nDrought changes branching, as Ben found in rice.\n\nThe question is open.").unwrap();
+        let back = folder("files").join("back.wispms");
+        ben.export_manuscript_package(&manuscript.id, &back, false).unwrap();
+        let taken = ann.take_manuscript_package(&back).unwrap();
+        let proposals: Vec<crate::comment::Comment> = ann.comments(&manuscript.id).unwrap().into_iter().filter(|c| c.origin == crate::comment::MEMBER).collect();
+        assert_eq!((taken.proposals, proposals.len()), (1, 1), "{proposals:#?}");
+        let edit = &proposals[0];
+        assert_eq!((edit.proposal.as_str(), edit.quote.as_str(), edit.suggestion.as_str(), edit.member.as_str()), (crate::roundtrip::EDIT, "Drought changes branching.", "Drought changes branching, as Ben found in rice.", "U-ben"));
+        // Taken as the window takes it: the block is Ben's, the rest stays nobody's.
+        let body: String = ann.db.query_row("SELECT body FROM manuscript_sections WHERE id = ?1", [&intro], |r| r.get(0)).unwrap();
+        let range = crate::comment::locate(&body, &edit.quote, None).expect("the quote stands in Ann's text");
+        let mut now = body.clone();
+        now.replace_range(range, &edit.suggestion);
+        ann.credit_proposal(edit).unwrap();
+        ann.save_section_body(&intro, &now).unwrap();
+        ann.save_comment(&edit.taken()).unwrap();
+        let signs = ann.block_signs(&intro).unwrap();
+        assert_eq!(signs.iter().map(|s| s.member.as_str()).collect::<Vec<_>>(), vec!["", "U-ben", ""]);
+    }
+
+    #[test]
+    fn block_ids_given_to_old_text_last() {
+        let ann_me = person("U-ann", "Ann", "D-1");
+        let dir = folder("stable");
+        let mut ann = on_disk(&dir, &ann_me);
+        let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+        let intro = manuscript.sections[0].id.clone();
+        ann.quietly(|store| { store.save_section_body(&intro, OLD)?; Ok(()) }).unwrap();
+        let first = block_ids(&ann, &intro);
+        assert_eq!(first.len(), 3);
+        assert_eq!(block_ids(&ann, &intro), first, "read twice, the same ids");
+        // Given without a record: the text is nobody's.
+        assert!(ann.manuscript_changes(&manuscript.id).unwrap().iter().all(|c| c.entity != BLOCK));
+        assert!(ann.block_signs(&intro).unwrap().iter().all(|s| s.member.is_empty() && s.writer.is_empty()));
+        drop(ann);
+        let ann = on_disk(&dir, &ann_me);
+        assert_eq!(block_ids(&ann, &intro), first, "the same ids when the library is opened again");
+        drop(ann);
+        // An older build adds a paragraph in the middle while this one is closed: the blocks whose words stand keep their ids.
+        let raw = rusqlite::Connection::open(dir.join(crate::store::DB_FILE)).unwrap();
+        raw.execute("UPDATE manuscript_sections SET body = ?2 WHERE id = ?1", params![intro, "Roots sense water.\n\nA new thought.\n\nDrought changes branching.\n\nThe question is open."]).unwrap();
+        drop(raw);
+        let mut ann = on_disk(&dir, &ann_me);
+        let now = block_ids(&ann, &intro);
+        assert_eq!((now.len(), &now[0], &now[2], &now[3]), (4, &first[0], &first[1], &first[2]), "{now:?}");
+        assert!(!first.contains(&now[1]));
+        // Written quietly while open (changes from elsewhere put in), the same.
+        ann.quietly(|store| { store.save_section_body(&intro, "Roots sense water.\n\nThe question is open.")?; Ok(()) }).unwrap();
+        assert_eq!(block_ids(&ann, &intro), vec![first[0].clone(), first[2].clone()]);
+        // And by an older build while this one has the library open.
+        let raw = rusqlite::Connection::open(dir.join(crate::store::DB_FILE)).unwrap();
+        raw.execute("UPDATE manuscript_sections SET body = ?2 WHERE id = ?1", params![intro, OLD]).unwrap();
+        let again = block_ids(&ann, &intro);
+        assert_eq!((again.len(), &again[0], &again[2]), (3, &first[0], &first[2]), "{again:?}");
+        assert_eq!(block_ids(&ann, &intro), again);
+        assert!(ann.manuscript_changes(&manuscript.id).unwrap().iter().all(|c| c.entity != BLOCK));
+    }
+
+    #[test]
+    fn two_processes_give_old_text_one_set_of_ids() {
+        let ann_me = person("U-ann", "Ann", "D-1");
+        let dir = folder("two");
+        let (manuscript, sections) = {
+            let mut ann = on_disk(&dir, &ann_me);
+            let manuscript = ann.create_manuscript("Roots", "en").unwrap();
+            let sections: Vec<String> = manuscript.sections.iter().map(|s| s.id.clone()).collect();
+            ann.quietly(|store| { for section in &sections { store.save_section_body(section, OLD)?; } Ok(()) }).unwrap();
+            (manuscript.id, sections)
+        };
+        // Two stores opened on the file before either gave the text ids, both reading at once.
+        let stores: Vec<Store> = (0..2).map(|_| Store::open(&dir).unwrap()).collect();
+        let barrier = std::sync::Barrier::new(stores.len());
+        let seen: Vec<Vec<Vec<String>>> = std::thread::scope(|scope| {
+            let running: Vec<_> = stores.into_iter().map(|store| {
+                let (barrier, sections) = (&barrier, &sections);
+                scope.spawn(move || {
+                    barrier.wait();
+                    sections.iter().map(|section| block_ids(&store, section)).collect::<Vec<_>>()
+                })
+            }).collect();
+            running.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        assert_eq!(seen[0], seen[1]);
+        assert!(seen[0].iter().all(|ids| ids.len() == 3), "{seen:?}");
+        let ann = on_disk(&dir, &ann_me);
+        let rows: i64 = ann.db.query_row("SELECT count(*) FROM section_blocks", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows as usize, 3 * sections.len());
+        assert_eq!(sections.iter().map(|section| block_ids(&ann, section)).collect::<Vec<_>>(), seen[0]);
+        assert!(ann.manuscript_changes(&manuscript).unwrap().iter().all(|c| c.entity != BLOCK));
+    }
+
+    #[test]
+    fn the_assistants_share_is_of_the_whole_text() {
+        let ann = person("U-ann", "Ann", "D-1");
+        let (_dir, mut store) = store(&ann);
+        let manuscript = store.create_manuscript("Draft", "en").unwrap();
+        let (first, second) = (manuscript.sections[0].id.clone(), manuscript.sections[1].id.clone());
+        let old: String = (0..10).map(|n| format!("Old paragraph number {n} with quite a few words in it to make it long enough to count.")).collect::<Vec<_>>().join("\n\n");
+        store.quietly(|store| { store.save_section_body(&first, &old)?; Ok(()) }).unwrap();
+        store.set_agent("claude-sonnet-5-5").unwrap();
+        let new = "One short paragraph by the assistant.";
+        store.save_section_body(&second, new).unwrap();
+        store.set_agent("").unwrap();
+        let contributions = store.contributions(&manuscript.id).unwrap();
+        let (old_length, new_length) = (crate::manuscript::text_length(&old).0, crate::manuscript::text_length(new).0);
+        assert_eq!((contributions.total, contributions.unsigned), (old_length + new_length, old_length));
+        let standing: usize = contributions.shares.iter().map(|share| share.standing).sum();
+        assert_eq!(standing + contributions.unsigned, contributions.total);
+        let ai = ai_statement(&contributions, "en").unwrap();
+        let percent = (new_length * 100 + contributions.total / 2) / contributions.total;
+        assert!(percent < 10 && ai.contains(&format!("about {percent}% of the text")), "{ai}");
+        // A section whose ids no longer match its blocks (a row too many) still counts whole.
+        store.db.execute("INSERT INTO section_blocks(section_id, position, block_id, hash) VALUES (?1, 99, 'B-stray', '')", [&first]).unwrap();
+        let again = store.contributions(&manuscript.id).unwrap();
+        assert_eq!((again.total, again.unsigned), (contributions.total, contributions.unsigned));
+    }
+
+    #[test]
+    fn each_model_is_named_once() {
+        let member = |id: &str, name: &str| Member { id: id.into(), name: name.into(), color: String::new() };
+        let contributions = Contributions {
+            members: vec![member("a", "Ann"), member("b", "Ben"), member("c", "Cy")],
+            shares: vec![
+                Share { member: "a".into(), agent: "claude-sonnet-5-5".into(), standing: 300, blocks: 3, wrote: 3, ..Default::default() },
+                Share { member: "b".into(), agent: "gpt-6.1".into(), standing: 200, blocks: 2, wrote: 2, ..Default::default() },
+                Share { member: "c".into(), agent: "claude-sonnet-5-5".into(), standing: 100, blocks: 1, wrote: 1, ..Default::default() },
+            ],
+            total: 1000,
+            unsigned: 0,
+        };
+        let ai = ai_statement(&contributions, "en").unwrap();
+        assert_eq!(ai.matches("claude-sonnet-5-5").count(), 1, "{ai}");
+        assert!(ai.contains("(claude-sonnet-5-5, gpt-6.1)") && ai.contains("Ann, Ben, Cy") && ai.contains("about 60%"), "{ai}");
+        let zh = ai_statement(&contributions, "zh").unwrap();
+        assert!(zh.contains("（claude-sonnet-5-5、gpt-6.1）"), "{zh}");
     }
 }
