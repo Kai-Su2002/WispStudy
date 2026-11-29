@@ -632,6 +632,9 @@ pub struct SentenceLink {
     pub target: Range<usize>,
     /// Byte range of the mapped counterpart sentence(s) in `source`.
     pub source: Range<usize>,
+    /// `source` is surely the counterpart: the two have as many sentences, which pair one to one, or one of them is a
+    /// single sentence, which stands for the whole of the other. Else it is guessed from where the sentence stands.
+    pub sure: bool,
 }
 
 /// Pair the sentence(s) covering `sel` in `target` with their corresponding sentence(s) in `source`.
@@ -683,7 +686,7 @@ pub fn sentence_pair(source: &str, target: &str, sel: Range<usize>) -> Option<Se
             (best, best)
         }
     };
-    Some(SentenceLink { index: t0, total: t_sents.len(), target: t_sents[t0].start..t_sents[t1].end, source: s_sents[s0].start..s_sents[s1].end })
+    Some(SentenceLink { index: t0, total: t_sents.len(), target: t_sents[t0].start..t_sents[t1].end, source: s_sents[s0].start..s_sents[s1].end, sure: t_sents.len() == s_sents.len() || s_sents.len() == 1 || t_sents.len() == 1 })
 }
 
 /// Where a stretch `sel` of a block of the primary (`source`) stands in its translation (`target`), when that is
@@ -1327,6 +1330,7 @@ mod tests {
         assert_eq!((link.index, link.total), (1, 3));
         assert_eq!(&en[link.target], "We compared primary root length across three soils.");
         assert_eq!(&zh[link.source], "我们比较了三种土壤里主根的长度。");
+        assert!(link.sure);
 
         // Differing sentence counts (2 Chinese sentences -> 3 English sentences) still map proportionally.
         let zh2 = "根在紧实的土壤里长得很慢，我们比较了三种土壤里主根的长度。突变体的根毛显著更短而且稀疏。";
@@ -1334,6 +1338,7 @@ mod tests {
         let link_last = sentence_pair(zh2, en, at_last..at_last).unwrap();
         assert_eq!(link_last.index, 2);
         assert_eq!(&zh2[link_last.source], "突变体的根毛显著更短而且稀疏。");
+        assert!(!link_last.sure);
     }
 
     #[test]

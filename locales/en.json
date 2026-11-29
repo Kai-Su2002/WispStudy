@@ -2406,6 +2406,7 @@
   "只带改动：只改了下面标出的地方": "Carry the change: only what is marked below changed",
   "只带改动：译文不用改，已经合乎改后的原文": "Carry the change: the translation needs no change, it already fits the changed source",
   "只看译稿": "Version alone",
+  "两边句数不同，这一句是按位置估的": "The two have different numbers of sentences: this one is matched by where it stands",
   "只看译稿、设为主稿、搁置的译文": "Read the version alone, make it the primary, set-aside translations",
   "已复制这段搁置的译文。": "Set-aside translation copied.",
   "已核对": "Checked",

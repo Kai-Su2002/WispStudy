@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use wisp_core::ai;
 use wisp_core::bilingual::{self, Kind};
 use wisp_core::cite;
@@ -212,6 +213,91 @@ pub struct Run {
     pub again: bool,
 }
 
+/// A sentence of the version under the pointer, and the sentence of the primary it stands for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peek {
+    pub unit: usize,
+    /// The sentence in the unit's translation as written (`follow::as_written`).
+    pub target: Range<usize>,
+    /// Its counterpart in the section's body.
+    pub source: Range<usize>,
+    /// The counterpart is sure, not guessed from where the sentence stands (`follow::SentenceLink::sure`).
+    pub sure: bool,
+}
+
+/// Where the sentence a card stands over was drawn, in terms scrolling leaves alone: its first character's top
+/// left and the place it ends, from the text's top left, and the height of that line; the text's top left in the
+/// scrolled page and its size; the size of the page's view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PeekSpot {
+    start: Point<Pixels>,
+    end: Point<Pixels>,
+    line: Pixels,
+    text: Point<Pixels>,
+    size: Size<Pixels>,
+    view: Size<Pixels>,
+}
+
+/// While the version is read alone (只看译稿) there is no primary beside it: the sentence the pointer rests on has a
+/// card over it with the primary's sentence it stands for (`render_translate_peek`).
+#[derive(Default)]
+pub struct Peeking {
+    /// The sentence the pointer is on.
+    pub on: Option<Peek>,
+    /// Its card is up: the pointer rested on it for `PEEK_WAIT`, or came onto it while a card was up a moment ago.
+    pub up: bool,
+    /// When the pointer last left a sentence whose card was up.
+    left: Option<Instant>,
+    /// The wait before the card comes up; dropped, it never does.
+    wait: Option<gpui::Task<()>>,
+    /// Where the sentence was drawn, by the unit and sentence it was drawn for: a card is drawn only where its own
+    /// sentence was, never for a frame where the last one was.
+    spot: Option<((usize, Range<usize>), PeekSpot)>,
+    /// How high the card came out, the last time one was drawn: whether it fits over its sentence goes by it.
+    height: Option<Pixels>,
+}
+
+impl Peeking {
+    /// No sentence under the pointer and no card: the block is being edited, the version put away.
+    pub fn put_away(&mut self) {
+        self.on = None;
+        self.up = false;
+        self.wait = None;
+    }
+}
+
+/// How long the pointer rests on a sentence before its card comes up: passing over the page brings up none.
+const PEEK_WAIT: Duration = Duration::from_millis(350);
+/// How soon after a card went the next comes up at once: from one sentence or paragraph to the next while reading.
+const PEEK_WARM: Duration = Duration::from_millis(500);
+/// How far the card's words stand in from its edge (its padding and border): its words begin where the page's do.
+const PEEK_INSET: f32 = 11.;
+/// How high a card is taken to be before one was drawn: three lines.
+const PEEK_GUESS: f32 = 76.;
+
+/// Which side of its sentence a card goes, in the visible part of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PeekSide {
+    /// Over the sentence: where the card's bottom stands.
+    Over(f32),
+    /// Under it: where the card's top stands.
+    Under(f32),
+}
+
+/// Where the card of a sentence goes in the visible part of the page (`view` high, its top at 0), for a sentence
+/// whose first line's top is at `top` and whose last line's bottom is at `bottom`, and a card `card` high: over the
+/// line the sentence begins on, where the eye is when the pointer stops on it, so the sentence itself stays in
+/// sight; else, too near the top of the view, under the line it ends on; else (a sentence taller than the view)
+/// at the view's top. None while the sentence is out of view.
+fn peek_side(view: f32, top: f32, bottom: f32, card: f32) -> Option<PeekSide> {
+    const GAP: f32 = 4.;
+    const EDGE: f32 = 6.;
+    if bottom <= 0. || top >= view { return None }
+    if top - GAP - card >= EDGE { return Some(PeekSide::Over(top - GAP)) }
+    if bottom + GAP + card <= view - EDGE { return Some(PeekSide::Under(bottom + GAP)) }
+    Some(PeekSide::Under(EDGE))
+}
+
 pub struct Translating {
     /// The languages each manuscript keeps a version in, besides its own (`Store::version_languages`).
     pub versions: HashMap<String, Vec<String>>,
@@ -221,6 +307,8 @@ pub struct Translating {
     pub editor: Entity<TextInput>,
     /// Sentence hovered in a non-edited translated block: `(unit, target_sentence_range_in_written)`.
     pub hovered: Option<(usize, Range<usize>)>,
+    /// The card over the sentence hovered while the version is read alone.
+    pub peek: Peeking,
     /// Requests focus for `editor` on the next frame (after `⌘Enter` advances to the next block).
     pub focus_editor: bool,
     /// 只带改动, by the id of the kept translation.
@@ -260,6 +348,7 @@ impl Translating {
             editing: None,
             editor,
             hovered: None,
+            peek: Peeking::default(),
             focus_editor: false,
             carry: HashMap::new(),
             run: None,
@@ -352,6 +441,26 @@ fn char_span_at(shown: &str, place: Place) -> Option<(Place, Place)> {
         .or_else(|| (clamped..piece_text.len()).find(|&b| piece_text.is_char_boundary(b) && !piece_text[b..].chars().next().is_some_and(char::is_whitespace)))?;
     let ch = piece_text[start..].chars().next()?;
     Some(((place.0, start), (place.0, start + ch.len_utf8())))
+}
+
+/// What the sentence hovered in the version read alone is told once it is drawn: where, in terms scrolling leaves
+/// alone, kept for the unit and sentence it was drawn for (`Peeking::spot`).
+fn peek_told(me: WeakEntity<Workspace>, scroll: ScrollHandle, drawn_for: (usize, Range<usize>)) -> crate::markdown::OnDrawn {
+    Rc::new(move |drawn, window, cx| {
+        let (view, offset) = (scroll.bounds(), scroll.offset());
+        let spot = PeekSpot { start: drawn.start - drawn.origin, end: drawn.end - drawn.origin, line: drawn.line, text: drawn.origin - view.origin - offset, size: drawn.size, view: view.size };
+        let (me, drawn_for) = (me.clone(), drawn_for.clone());
+        window.defer(cx, move |_, cx| {
+            me.update(cx, |this, cx| {
+                let Some(peeking) = this.lib.as_mut().map(|lib| &mut lib.writing.translate.peek) else { return };
+                if peeking.spot.as_ref() != Some(&(drawn_for.clone(), spot)) {
+                    peeking.spot = Some((drawn_for, spot));
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+    })
 }
 
 /// Format a manuscript's Markdown with CSL citations resolved and a formatted reference list appended when available.
@@ -737,6 +846,7 @@ impl Workspace {
         let translate = &mut lib.writing.translate;
         translate.compare = None;
         translate.hovered = None;
+        translate.peek.put_away();
         translate.editing = Some(Editing { manuscript: id, language, unit: next, sent: unit.sent.clone() });
         translate.focus_editor = true;
         let shown = kept.map(|kept| follow::as_written(&kept.text, &unit.cites)).unwrap_or_default();
@@ -775,6 +885,7 @@ impl Workspace {
         let translate = &mut lib.writing.translate;
         translate.compare = None;
         translate.hovered = None;
+        translate.peek.put_away();
         translate.editing = Some(Editing { manuscript: id, language, unit: at, sent: unit.sent.clone() });
         let shown = kept.map(|kept| follow::as_written(&kept.text, &unit.cites)).unwrap_or_default();
         let pos = caret_pos.unwrap_or(shown.len()).min(shown.len());
@@ -787,31 +898,70 @@ impl Workspace {
         editor.read(cx).focus(window);
     }
 
+    /// The sentence of unit `at`'s translation that `pick` chooses, given the translation as written, how it is read
+    /// and the Markdown drawn, paired with the sentence of the primary it stands for (`follow::sentence_pair`).
+    fn translate_paired(&self, at: usize, pick: impl FnOnce(&str, &Reading, &str) -> Option<Range<usize>>) -> Option<Peek> {
+        let (_, _, unit, Some(kept)) = self.translate_unit(at)? else { return None };
+        if unit.part != Part::Text || kept.text.trim().is_empty() { return None }
+        let lib = self.lib.as_ref()?;
+        let manuscript = lib.writing.current()?;
+        let (n, section) = manuscript.sections.iter().enumerate().find(|(_, s)| s.id == unit.section)?;
+        let blocks = bilingual::blocks(&section.body);
+        let block = blocks.get(unit.block)?;
+        let sec_labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
+        let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| sec_labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
+        let (written, tr_labels) = written_with_labels(&kept.text, &unit.cites, &cite_labels);
+        let shown_md = manuscript::section_markdown(&bilingual::restored(&kept.text, &section.body, block, sec_labels), 1);
+        let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
+        let range = pick(&written, &reading, &shown_md)?;
+        let link = follow::sentence_pair(&section.body[block.range.clone()], &written, range)?;
+        let start = block.range.start;
+        Some(Peek { unit: at, target: link.target, source: start + link.source.start..start + link.source.end, sure: link.sure })
+    }
+
     /// Update hovered sentence state when moving over a rendered translated block.
     fn translate_hover(&mut self, hit: Option<(usize, Place)>, cx: &mut Context<Self>) {
-        let computed = hit.and_then(|(at, place)| {
-            let (_, _, unit, Some(kept)) = self.translate_unit(at)? else { return None };
-            if unit.part != Part::Text || kept.text.trim().is_empty() { return None }
-            let lib = self.lib.as_ref()?;
-            let manuscript = lib.writing.current()?;
-            let (n, section) = manuscript.sections.iter().enumerate().find(|(_, s)| s.id == unit.section)?;
-            let blocks = bilingual::blocks(&section.body);
-            let block = blocks.get(unit.block)?;
-            let sec_labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
-            let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| sec_labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
-            let (written, tr_labels) = written_with_labels(&kept.text, &unit.cites, &cite_labels);
-            let shown_md = manuscript::section_markdown(&bilingual::restored(&kept.text, &section.body, block, sec_labels), 1);
-            let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
-            let (from, to) = char_span_at(&shown_md, place)?;
-            let range = reading.written(from, to)?;
-            let link = follow::sentence_pair(&section.body[block.range.clone()], &written, range)?;
-            Some((at, link.target))
-        });
+        let peek = hit.and_then(|(at, place)| self.translate_paired(at, |_, reading, shown| {
+            let (from, to) = char_span_at(shown, place)?;
+            reading.written(from, to)
+        }));
         let Some(lib) = self.lib.as_mut() else { return };
-        if lib.writing.translate.hovered != computed {
-            lib.writing.translate.hovered = computed;
+        let hovered = peek.as_ref().map(|peek| (peek.unit, peek.target.clone()));
+        if lib.writing.translate.hovered != hovered {
+            lib.writing.translate.hovered = hovered;
             cx.notify();
         }
+        let alone = lib.writing.translate.alone;
+        self.translate_peek(peek.filter(|_| alone), cx);
+    }
+
+    /// The sentence the pointer is on while the version is read alone. Its card comes up once the pointer has rested
+    /// on it for `PEEK_WAIT`, or at once while a card was up a moment ago (`PEEK_WARM`), so reading on from sentence to
+    /// sentence the card follows, and passing over the page brings up none.
+    fn translate_peek(&mut self, on: Option<Peek>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let library = lib.info.id.clone();
+        let peek = &mut lib.writing.translate.peek;
+        if peek.on == on { return }
+        let warm = peek.up || peek.left.is_some_and(|left| left.elapsed() < PEEK_WARM);
+        if peek.up && on.is_none() { peek.left = Some(Instant::now()) }
+        peek.up = on.is_some() && warm;
+        peek.wait = (on.is_some() && !peek.up).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PEEK_WAIT).await;
+                this.update(cx, |this, cx| {
+                    let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                    let peek = &mut lib.writing.translate.peek;
+                    if peek.on.is_some() && !peek.up {
+                        peek.up = true;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+        });
+        peek.on = on;
+        cx.notify();
     }
 
     /// When 译文对照 is turned on for a manuscript that keeps versions, the language beside it is one of them.
@@ -920,11 +1070,15 @@ impl Workspace {
                 lib.writing.translate.kept.remove(&(id, language.clone()));
                 lib.writing.translate.editing = None;
                 lib.writing.translate.hovered = None;
+                lib.writing.translate.peek.put_away();
                 self.translate_versions();
                 let name = label(&LANGUAGES, &language).to_string();
                 self.say(tf!("不再跟随{name}译稿；它保留的译文还在，再打开就回来", "The {name} version is no longer kept in step; what it kept is still there for when you open it again"), cx);
             }
-            Do::Alone(on) => if let Some(lib) = self.lib.as_mut() { lib.writing.translate.alone = on },
+            Do::Alone(on) => if let Some(lib) = self.lib.as_mut() {
+                lib.writing.translate.alone = on;
+                lib.writing.translate.peek.put_away();
+            },
             Do::Compare(at) => self.translate_compare(at, cx),
             Do::CompareTake(n) => self.translate_compare_take(n, window, cx),
             Do::CompareClose => if let Some(lib) = self.lib.as_mut() { lib.writing.translate.compare = None },
@@ -1698,6 +1852,8 @@ impl Workspace {
         let rules = self.translate_rules(&id, &code);
         let query = self.seek_query(cx);
         let alone = translate.alone;
+        // The card of a sentence's source is not drawn under a menu or a dialog.
+        let covered = self.menu.is_some() || self.modal.is_some() || self.palette.is_some();
         let (side, half, whole) = crate::write_facing::measures(width, !alone && !self.settings.write_facing_interleaved);
         let editing = translate.editing.as_ref().filter(|editing| editing.manuscript == id && editing.language == code).map(|editing| editing.unit);
         translate.tops.borrow_mut().clear();
@@ -1937,28 +2093,39 @@ impl Workspace {
                             let shown_md = manuscript::section_markdown(&restored(text), 1);
                             let mut marks = Vec::new();
                             let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
+                            let mut hovered_at = None;
                             if hovered.is_some() || !query.is_empty() {
                                 let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
                                 let (written, tr_labels) = written_with_labels(text, &u_ref.cites, &cite_labels);
-                                if let Some(tr_range) = hovered && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
+                                if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
                                     marks.push((from, to, Theme::accent().opacity(0.11)));
+                                    hovered_at = Some((from, to));
                                 }
                                 // What the search over the manuscript found in the version (write_seek.rs), last.
                                 marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &written, &tr_labels, 0..written.len(), &shown_md).0);
                             }
+                            // Read alone, the sentence hovered is told where it was drawn, and once its card is up the card stands over it.
+                            let peek = translate.peek.on.as_ref().filter(|peek| alone && !covered && peek.unit == u && hovered.as_ref() == Some(&peek.target));
+                            let spot = peek.zip(hovered_at).map(|(peek, at)| (at, peek_told(me.clone(), lib.citing.read_scroll.clone(), (u, peek.target.clone()))));
+                            let card = peek.filter(|_| translate.peek.up).and_then(|peek| self.render_translate_peek(peek, read(peek.source.clone()), &id, me.clone()));
                             let (hover_me, click_me) = (me.clone(), me.clone());
-                            crate::markdown::render_page_interactive(
+                            let page = crate::markdown::render_page_interactive(
                                 &format!("{id}-t"),
                                 &shown_md,
                                 READ_SIZE,
                                 marks,
+                                spot,
                                 Rc::new(move |place, window, cx| {
                                     hover_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::Hover(place.map(|p| (u, p)))), window, cx)).ok();
                                 }),
                                 Rc::new(move |place, window, cx| {
                                     click_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::EditAt(u, place)), window, cx)).ok();
                                 }),
-                            )
+                            );
+                            match card {
+                                Some(card) => div().relative().child(page).child(deferred(card).with_priority(1)).into_any_element(),
+                                None => page,
+                            }
                         };
                         let beside = match unit { Some(u) => right(u, None, &drawn, cx), None => div().into_any_element() };
                         let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &manuscript::section_markdown(&read(block.range.clone()), 1), true, window, cx));
@@ -2010,6 +2177,68 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.translate_letgo(cx)))
             .child(div().flex().justify_center().px(px(PAD)).pb(px(24.)).child(div().relative().flex().flex_col().flex_none().gap(px(30.)).w(px(whole)).pt(px(12.)).text_color(Theme::text()).when(side, |d| d.child(divider())).children(title).children(sections).children(references)));
         div().flex().flex_col().flex_1().min_h_0().child(head).child(sheet).into_any_element()
+    }
+
+    /// The card over the sentence hovered in the version read alone: the primary's sentence it stands for, `said` as
+    /// the preview reads it, its words where the page's begin, over the line the sentence begins on (`peek_side`).
+    /// It has no hitbox, so the pointer goes through it to the words under it and the card follows to their sentence:
+    /// nothing under it is hidden from the pointer, and a press never lands on a card.
+    fn render_translate_peek(&self, peek: &Peek, said: String, key: &str, me: WeakEntity<Self>) -> Option<AnyElement> {
+        let lib = self.lib.as_ref()?;
+        let peeking = &lib.writing.translate.peek;
+        let (drawn_for, spot) = peeking.spot.as_ref()?;
+        if *drawn_for != (peek.unit, peek.target.clone()) { return None }
+        // The text's top left in the view now: what scrolled since it was drawn is in the offset.
+        let shift = spot.text + lib.citing.read_scroll.offset();
+        let (top, bottom) = (f32::from(spot.start.y + shift.y), f32::from(spot.end.y + spot.line + shift.y));
+        let side = peek_side(f32::from(spot.view.height), top, bottom, peeking.height.map_or(PEEK_GUESS, f32::from))?;
+        // A sentence of a heading is shown as words, not as a heading.
+        let said = said.trim().trim_start_matches('#').trim_start().to_string();
+        let words = div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::markdown::render(&format!("{key}-peek"), &said, None, None));
+        let guessed = (!peek.sure).then(|| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("两边句数不同，这一句是按位置估的")));
+        // How high it came out: whether the next fits over its sentence goes by it.
+        let measured = canvas(
+            move |bounds, window, cx| {
+                let height = bounds.size.height;
+                window.defer(cx, move |_, cx| {
+                    me.update(cx, |this, cx| {
+                        let Some(peeking) = this.lib.as_mut().map(|lib| &mut lib.writing.translate.peek) else { return };
+                        if peeking.height != Some(height) {
+                            peeking.height = Some(height);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let card = div()
+            .absolute()
+            .left(px(-PEEK_INSET))
+            .w(spot.size.width + px(2. * PEEK_INSET))
+            .map(|card| match side {
+                PeekSide::Over(y) => card.bottom(spot.size.height - (px(y) - shift.y)),
+                PeekSide::Under(y) => card.top(px(y) - shift.y),
+            })
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .px(px(PEEK_INSET - 1.))
+            .py(px(7.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(Theme::line_strong())
+            .bg(Theme::bg_body())
+            .shadow(theme::shadow_card())
+            .child(words)
+            .children(guessed)
+            .child(measured);
+        Some(card.into_any_element())
     }
 
     /// The versions asked of several models (or three kinds from one model) for the unit or sentence edited.
@@ -2174,6 +2403,19 @@ impl Workspace {
             "remove" => Do::Remove,
             "alone" => Do::Alone(true),
             "together" => Do::Alone(false),
+            // The pointer resting on the n-th sentence of unit u (`peek;<u>;<n>`), its card up at once while read alone.
+            "peek" => {
+                let (u, n) = rest.split_once(';').unwrap_or((rest, "0"));
+                let (u, n) = (u.parse::<usize>().unwrap_or(0), n.parse::<usize>().unwrap_or(0));
+                let peek = self.translate_paired(u, |written, _, _| wisp_core::citefind::whole_sentences(written).get(n).cloned());
+                let Some(lib) = self.lib.as_mut() else { return };
+                let translate = &mut lib.writing.translate;
+                translate.hovered = peek.as_ref().map(|peek| (peek.unit, peek.target.clone()));
+                translate.peek.put_away();
+                translate.peek.up = peek.is_some() && translate.alone;
+                translate.peek.on = peek.filter(|_| translate.alone);
+                return cx.notify();
+            }
             "look" => Do::Look(rest.to_string()),
             "place" => Do::Place,
             // Undo in the field of the block edited, as ⌘Z there does.
@@ -2213,5 +2455,25 @@ impl Workspace {
             code => Do::Language(code.to_string()),
         };
         self.run(Cmd::Translate(what), window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PeekSide, peek_side};
+
+    #[test]
+    fn a_sentence_has_its_card_over_it_unless_too_near_the_top() {
+        // A view 600 high, a card 76 high, a sentence on lines from 300 down to 348.
+        assert_eq!(peek_side(600., 300., 348., 76.), Some(PeekSide::Over(296.)));
+        // Too near the top for the card over it: under the line it ends on.
+        assert_eq!(peek_side(600., 40., 88., 76.), Some(PeekSide::Under(92.)));
+        // Begun above the view: under it.
+        assert_eq!(peek_side(600., -30., 18., 76.), Some(PeekSide::Under(22.)));
+        // Taller than the view, room on neither side: at the view's top.
+        assert_eq!(peek_side(600., 20., 590., 76.), Some(PeekSide::Under(6.)));
+        // Out of view: none.
+        assert_eq!(peek_side(600., -80., -10., 76.), None);
+        assert_eq!(peek_side(600., 610., 650., 76.), None);
     }
 }
