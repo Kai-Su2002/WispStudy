@@ -377,6 +377,8 @@ pub struct Translating {
     pub tops: Rc<RefCell<BTreeMap<usize, f32>>>,
     /// Where every unit in view was drawn, for stepping with `⌘Enter`.
     pub all_tops: Rc<RefCell<BTreeMap<usize, f32>>>,
+    /// The rows of the page as last drawn: those out of view stand as empty blocks (rows.rs).
+    pub rows: crate::rows::Rows,
     /// Several versions of the unit (or sentence) edited, to take one.
     pub compare: Option<Compared>,
     /// A version of 译成… waiting for its paragraph to be translated before it is put into it.
@@ -435,6 +437,7 @@ impl Translating {
             alone: false,
             tops: Rc::default(),
             all_tops: Rc::default(),
+            rows: Default::default(),
             compare: None,
             placing: None,
             assisted: HashMap::new(),
@@ -2113,11 +2116,52 @@ impl Workspace {
         let editing = translate.editing.as_ref().filter(|editing| editing.manuscript == id && editing.language == code).map(|editing| editing.unit);
         translate.tops.borrow_mut().clear();
         translate.all_tops.borrow_mut().clear();
+        // Only the rows in or near the view are drawn whole (rows.rs); the others stand as empty blocks of their height.
+        let (page_rows, scroll) = (&translate.rows, &lib.citing.read_scroll);
+        page_rows.frame();
+        let common = crate::memo::key((crate::rows::look(), half.to_bits(), whole.to_bits(), side, alone, &id, &code, &rules));
         let at: HashMap<(&str, Part, usize), usize> = version.units.iter().enumerate().map(|(u, unit)| ((unit.section.as_str(), unit.part, unit.block), u)).collect();
         let busy = |sent: &str| lib.translations.get(&Self::translate_key(&code, sent, &rules)).cloned();
         let named = |size: f32, line: f32, text: String| div().text_size(text_px(size)).line_height(text_px(line)).font_weight(FontWeight::SEMIBOLD).child(text);
         // What an assistant changed in a unit in answer to the question in hand, while its words are still the assistant's.
         let assisted = |u: usize| version.kept_at(u).filter(|kept| kept.assisted).and_then(|kept| translate.assisted.get(&(id.clone(), code.clone(), kept.id)).map(|assisted| (kept, assisted)));
+        // What a unit's row is drawn from besides the primary's words: what is kept for it and what is going on with it.
+        let unit_print = |u: Option<usize>| -> u64 {
+            let Some(u) = u else { return 0 };
+            let unit = &version.units[u];
+            let kept = version.kept_at(u).map(|k| (k.id, &k.section, &k.anchor, &k.source, &k.text, &k.cites, k.edited, k.assisted, &k.gone));
+            let carry = version.kept_at(u).and_then(|k| translate.carry.get(&k.id)).map(|carry| match carry { Carry::Busy => (0, ""), Carry::Ready(text) => (1, text.as_str()), Carry::Failed(error) => (2, error.as_str()) });
+            let asked = busy(&unit.sent).map(|asked| match asked { Translated::Busy => (0, String::new()), Translated::Done(_) => (1, String::new()), Translated::Failed(error) => (2, error) });
+            let change = assisted(u).map(|(_, change)| (change.before.as_ref().map(|before| (&before.text, &before.cites)), change.aside));
+            crate::memo::key((&unit.sent, &unit.cites, kept, carry, asked, change))
+        };
+        // A row the pointer or the keyboard is in, or that a card, a selection or a going-to stands in, is drawn whole.
+        let live_unit = |u: Option<usize>| u.is_some_and(|u| {
+            editing == Some(u) || translate.hovered.as_ref().is_some_and(|(on, _)| *on == u) || translate.peek.on.as_ref().is_some_and(|peek| peek.unit == u)
+                || translate.compare.as_ref().is_some_and(|compared| compared.unit == u) || translate.discuss.as_ref().is_some_and(|talk| talk.unit == u)
+        });
+        let live_block = |section: &str, b: usize, unit: Option<usize>, range: &Range<usize>| {
+            self.facing_reveals(section, b) || lib.writing.read.pick.as_ref().is_some_and(|pick| pick.facing && pick.section == section && pick.piece == b) || self.seek_going_in(section, unit, range)
+        };
+        // What a row records while painted, recorded again by its empty block: where search finds places in it, and its unit's tops.
+        let held = self.seek_held_list();
+        let recording = |unit: Option<usize>| -> crate::rows::Recording {
+            let (marked, held, tops, all_tops) = (held.clone(), held.clone(), translate.tops.clone(), translate.all_tops.clone());
+            crate::rows::Recording {
+                mark: Rc::new(move || marked.borrow().len()),
+                taken: Rc::new(move |mark, top| {
+                    let holders: Vec<(Holder, f32, f32)> = held.borrow().get(mark..).unwrap_or(&[]).iter().map(|(holder, from, to)| (holder.clone(), from - top, to - top)).collect();
+                    let from = |tops: &Rc<RefCell<BTreeMap<usize, f32>>>| unit.and_then(|u| tops.borrow().get(&u).map(|at| (u, at - top)));
+                    let (own, all) = (from(&tops), from(&all_tops));
+                    let (held, tops, all_tops) = (held.clone(), tops.clone(), all_tops.clone());
+                    Rc::new(move |top| {
+                        held.borrow_mut().extend(holders.iter().map(|(holder, from, to)| (holder.clone(), top + from, top + to)));
+                        if let Some((u, at)) = own { tops.borrow_mut().insert(u, top + at); }
+                        if let Some((u, at)) = all { all_tops.borrow_mut().insert(u, top + at); }
+                    })
+                }),
+            }
+        };
 
         // A block of the primary and what stands beside it. The counterpart of the block edited has an accent line at its side.
         let pair = |left: Option<AnyElement>, right: AnyElement, foot: bool, marked: bool| -> AnyElement {
@@ -2315,13 +2359,15 @@ impl Workspace {
                 .child(named(20., 28., section.name.clone()).text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
                 .when(section.kind != "other", |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
             let mut rows = vec![];
-            match at.get(&(section.id.as_str(), Part::Name, 0)) {
-                Some(&u) => {
+            let named_unit = at.get(&(section.id.as_str(), Part::Name, 0)).copied();
+            let print = crate::memo::key((common, 'h', &section.name, &section.kind, unit_print(named_unit)));
+            rows.push(page_rows.row(scroll, crate::memo::key((&section.id, "heading")), print, live_unit(named_unit), Some(&recording(named_unit)), || match named_unit {
+                Some(u) => {
                     let drawn = |text: &str| named(20., 28., ui::one_line(&plainly(text))).into_any_element();
-                    rows.push(pair(Some(heading.into_any_element()), right(u, Some((20., 28.)), &drawn, cx), false, editing == Some(u)));
+                    pair(Some(heading.into_any_element()), right(u, Some((20., 28.)), &drawn, cx), false, editing == Some(u))
                 }
-                None => rows.push(pair(Some(heading.into_any_element()), div().into_any_element(), false, false)),
-            }
+                None => pair(Some(heading.into_any_element()), div().into_any_element(), false, false),
+            }));
             let blocks = crate::memo::blocks(&section.body);
             if blocks.is_empty() {
                 rows.push(pair(Some(div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("这一节还没有写。")).into_any_element()), div().into_any_element(), false, false))
@@ -2342,68 +2388,79 @@ impl Workspace {
                         rows.push(self.facing_revealed(&section.id, b, pair((!alone).then_some(drawn), beside, true, unit.is_some() && editing == unit)));
                     }
                     Kind::Kept => {
-                        let same = page(format!("{id}-t"), &section.body[block.range.clone()]);
-                        let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
-                        let row = if alone { pair(None, same, false, false) } else if side { pair(Some(original), same, false, false) } else { pair(Some(original), div().into_any_element(), false, false) };
+                        let print = crate::memo::key((common, 'k', &section.body[block.range.clone()], labels));
+                        let row = page_rows.row(scroll, crate::memo::key((&section.id, b)), print, live_block(&section.id, b, None, &block.range), Some(&recording(None)), || {
+                            let same = page(format!("{id}-t"), &section.body[block.range.clone()]);
+                            let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
+                            if alone { pair(None, same, false, false) } else if side { pair(Some(original), same, false, false) } else { pair(Some(original), div().into_any_element(), false, false) }
+                        });
                         rows.push(self.facing_revealed(&section.id, b, row));
                     }
                     Kind::Words => {
-                        let drawn = |text: &str| -> AnyElement {
-                            let Some(u) = unit else { return page(format!("{id}-t"), &restored(text)) };
-                            let u_ref = &version.units[u];
-                            let shown_md = crate::memo::section_markdown(&restored(text), 1);
-                            let mut marks = Vec::new();
-                            let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
-                            let mut hovered_at = None;
-                            let change = assisted(u);
-                            if hovered.is_some() || !query.is_empty() || change.is_some() {
-                                let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
-                                let (written, tr_labels) = written_with_labels(text, &u_ref.cites, &cite_labels);
-                                // What an assistant wrote here: the words that came have the tint of a change made, under the others' marks.
-                                if let Some((_, change)) = change {
-                                    let before = change.before.as_ref().map(|before| written_with_labels(&before.text, &before.cites, &[]).0).unwrap_or_default();
-                                    marks.extend(assisted_drawn(&before, &written, &tr_labels, &shown_md).iter().map(|&(from, to)| (from, to, Theme::accent_soft())));
+                        let print = crate::memo::key((common, 'w', &section.body[block.range.clone()], labels, unit_print(unit)));
+                        let live = live_unit(unit) || live_block(&section.id, b, unit, &block.range);
+                        let row = page_rows.row(scroll, crate::memo::key((&section.id, b)), print, live, Some(&recording(unit)), || {
+                            let drawn = |text: &str| -> AnyElement {
+                                let Some(u) = unit else { return page(format!("{id}-t"), &restored(text)) };
+                                let u_ref = &version.units[u];
+                                let shown_md = crate::memo::section_markdown(&restored(text), 1);
+                                let mut marks = Vec::new();
+                                let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
+                                let mut hovered_at = None;
+                                let change = assisted(u);
+                                if hovered.is_some() || !query.is_empty() || change.is_some() {
+                                    let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
+                                    let (written, tr_labels) = written_with_labels(text, &u_ref.cites, &cite_labels);
+                                    // What an assistant wrote here: the words that came have the tint of a change made, under the others' marks.
+                                    if let Some((_, change)) = change {
+                                        let before = change.before.as_ref().map(|before| written_with_labels(&before.text, &before.cites, &[]).0).unwrap_or_default();
+                                        marks.extend(assisted_drawn(&before, &written, &tr_labels, &shown_md).iter().map(|&(from, to)| (from, to, Theme::accent_soft())));
+                                    }
+                                    if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
+                                        marks.push((from, to, Theme::accent().opacity(0.11)));
+                                        hovered_at = Some((from, to));
+                                    }
+                                    // What the search over the manuscript found in the version (write_seek.rs), last.
+                                    marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &written, &tr_labels, 0..written.len(), &shown_md).0);
                                 }
-                                if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
-                                    marks.push((from, to, Theme::accent().opacity(0.11)));
-                                    hovered_at = Some((from, to));
+                                // Read alone, the sentence hovered is told where it was drawn, and once its card is up the card stands over it.
+                                let peek = translate.peek.on.as_ref().filter(|peek| alone && !covered && peek.unit == u && hovered.as_ref() == Some(&peek.target));
+                                let spot = peek.zip(hovered_at).map(|(peek, at)| (at, peek_told(me.clone(), lib.citing.read_scroll.clone(), (u, peek.target.clone()))));
+                                let card = peek.filter(|_| translate.peek.up).and_then(|peek| self.render_translate_peek(peek, read(peek.source.clone()), &id, me.clone()));
+                                let (hover_me, click_me) = (me.clone(), me.clone());
+                                let page = crate::markdown::render_page_interactive(
+                                    &format!("{id}-t"),
+                                    &shown_md,
+                                    READ_SIZE,
+                                    marks,
+                                    spot,
+                                    Rc::new(move |place, window, cx| {
+                                        hover_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::Hover(place.map(|p| (u, p)))), window, cx)).ok();
+                                    }),
+                                    Rc::new(move |place, window, cx| {
+                                        click_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::EditAt(u, place)), window, cx)).ok();
+                                    }),
+                                );
+                                match card {
+                                    Some(card) => div().relative().child(page).child(deferred(card).with_priority(1)).into_any_element(),
+                                    None => page,
                                 }
-                                // What the search over the manuscript found in the version (write_seek.rs), last.
-                                marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &written, &tr_labels, 0..written.len(), &shown_md).0);
-                            }
-                            // Read alone, the sentence hovered is told where it was drawn, and once its card is up the card stands over it.
-                            let peek = translate.peek.on.as_ref().filter(|peek| alone && !covered && peek.unit == u && hovered.as_ref() == Some(&peek.target));
-                            let spot = peek.zip(hovered_at).map(|(peek, at)| (at, peek_told(me.clone(), lib.citing.read_scroll.clone(), (u, peek.target.clone()))));
-                            let card = peek.filter(|_| translate.peek.up).and_then(|peek| self.render_translate_peek(peek, read(peek.source.clone()), &id, me.clone()));
-                            let (hover_me, click_me) = (me.clone(), me.clone());
-                            let page = crate::markdown::render_page_interactive(
-                                &format!("{id}-t"),
-                                &shown_md,
-                                READ_SIZE,
-                                marks,
-                                spot,
-                                Rc::new(move |place, window, cx| {
-                                    hover_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::Hover(place.map(|p| (u, p)))), window, cx)).ok();
-                                }),
-                                Rc::new(move |place, window, cx| {
-                                    click_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::EditAt(u, place)), window, cx)).ok();
-                                }),
-                            );
-                            match card {
-                                Some(card) => div().relative().child(page).child(deferred(card).with_priority(1)).into_any_element(),
-                                None => page,
-                            }
-                        };
-                        let beside = match unit { Some(u) => right(u, None, &drawn, cx), None => div().into_any_element() };
-                        let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx));
-                        rows.push(self.facing_revealed(&section.id, b, pair(original, beside, false, unit.is_some() && editing == unit)));
+                            };
+                            let beside = match unit { Some(u) => right(u, None, &drawn, cx), None => div().into_any_element() };
+                            let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx));
+                            pair(original, beside, false, unit.is_some() && editing == unit)
+                        });
+                        rows.push(self.facing_revealed(&section.id, b, row));
                     }
                 }
             }
             sections.push(div().flex().flex_col().flex_none().gap(theme::paragraph_gap(10.)).text_size(text_px(READ_SIZE)).children(rows).into_any_element());
         }
+        let (refs_id, refs_print) = (crate::memo::key("references"), crate::memo::key((common, 'r', lib.citing.read.made_from, lib.citing.listed_from, lib.papers.len())));
         let references = if !whole_shown {
             None
+        } else if page_rows.stands_empty(refs_id, refs_print, false, &crate::rows::band(scroll)) {
+            Some(page_rows.row(scroll, refs_id, refs_print, false, None, || div().into_any_element()))
         } else if alone {
             self.render_references_for(Some(&code), cx).map(|list| pair(None, list, false, false))
         } else {
@@ -2415,6 +2472,7 @@ impl Workspace {
                 None
             }
         };
+        let references = references.map(|list| if whole_shown { page_rows.row(scroll, refs_id, refs_print, false, None, || list) } else { list });
 
         let divider = || div().absolute().top_0().bottom_0().left(px(half + GUTTER / 2.)).w(px(1.)).bg(Theme::line());
         let small = |text: &str| div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(text.to_string());

@@ -374,6 +374,19 @@ impl Workspace {
         })
     }
 
+    /// What the holders of a page read through recorded in this frame (`seek_holder`): a row drawn as an empty
+    /// block records again what it recorded when it was drawn (`rows.rs`).
+    pub(crate) fn seek_held_list(&self) -> Rc<RefCell<Vec<(Holder, f32, f32)>>> {
+        self.lib.as_ref().map(|lib| lib.writing.seek.held.clone()).unwrap_or_default()
+    }
+
+    /// Whether the place the search went to is in `within` of the section (or in the unit `unit` of the version):
+    /// the row that holds it is drawn whole, so it is brought into view by where its words are drawn.
+    pub(crate) fn seek_going_in(&self, section: &str, unit: Option<usize>, within: &Range<usize>) -> bool {
+        let Some(at) = self.lib.as_ref().and_then(|lib| lib.writing.seek.at.as_ref()) else { return false };
+        at.section == section && match at.unit { Some(u) => unit == Some(u), None => within.contains(&at.range.start) }
+    }
+
     /// What records where something that holds places on a page read through is drawn, laid over it.
     pub(crate) fn seek_holder(&self, holder: Holder) -> Canvas<()> {
         let (held, scroll) = self.lib.as_ref().map(|lib| (lib.writing.seek.held.clone(), lib.citing.read_scroll.clone())).unzip();

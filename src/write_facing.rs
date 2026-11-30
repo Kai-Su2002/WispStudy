@@ -215,6 +215,11 @@ impl Workspace {
     }
 
     /// A row of the section beside its translation, with what records its top while it is the paragraph to keep in view.
+    /// Whether the block `block` of `section` is the one the page is being brought to (`write_facing_keep`).
+    pub(crate) fn facing_reveals(&self, section: &str, block: usize) -> bool {
+        self.lib.as_ref().and_then(|lib| lib.writing.facing_reveal.as_ref()).is_some_and(|reveal| reveal.section == section && reveal.block == block)
+    }
+
     pub(crate) fn facing_revealed(&self, section: &str, block: usize, row: AnyElement) -> AnyElement {
         let Some(lib) = self.lib.as_ref() else { return row };
         let Some(reveal) = lib.writing.facing_reveal.as_ref().filter(|reveal| reveal.section == section && reveal.block == block) else { return row };
