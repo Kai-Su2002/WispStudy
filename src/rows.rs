@@ -49,13 +49,15 @@ pub struct Rows {
     kept: Rc<RefCell<HashMap<u64, Row>>>,
 }
 
-/// The part of a scrolled page whose rows are drawn whole: what is in view and a view's height over and under it,
-/// in terms of the scrolled page. Everything, before the page was first laid out.
+/// The part of a scrolled page whose rows are drawn whole: what is in view and half a view's height over and under
+/// it, in terms of the scrolled page. Everything, before the page was first laid out. A scroll is drawn with the
+/// offset it comes to, so a row coming into view is drawn whole in the frame it shows in, however far the scroll
+/// went; the half view over and under is for what measures a row's place in the frame before it is shown.
 pub fn band(scroll: &ScrollHandle) -> Range<f32> {
     let height = f32::from(scroll.bounds().size.height);
     if height <= 0. { return f32::MIN..f32::MAX }
     let seen = -f32::from(scroll.offset().y);
-    seen - height..seen + 2. * height
+    seen - height / 2.0..seen + 1.5 * height
 }
 
 /// Where `bounds` stand in the scrolled page of `scroll`.
