@@ -245,6 +245,8 @@ pub struct Chat {
     pub(crate) running: Vec<(String, Unanswered)>,
     /// The groups of tool lines (by the place of their first) that are unfolded.
     pub tools_open: HashSet<usize>,
+    /// The items of the conversation as last drawn: those out of view stand as empty blocks (rows.rs).
+    pub rows: crate::rows::Rows,
     /// The list of what the model was (or will be) given is unfolded.
     pub materials_open: bool,
     /// The review this conversation writes, as last read from the library (`Library::load_review`); only the conversation with the library has one.
@@ -410,6 +412,7 @@ impl Chat {
             allow_changes: false,
             running: vec![],
             tools_open: Default::default(),
+            rows: Default::default(),
             materials_open: false,
             review: None,
             review_checks: HashMap::new(),

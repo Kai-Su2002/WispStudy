@@ -1081,7 +1081,7 @@ impl Workspace {
                     .border_color(Theme::line())
                     // What the manuscript draws on besides papers: pictures to bring in and to put into it (write_figures.rs).
                     .child({
-                        let pictures = manuscript::pictures_used(manuscript).len();
+                        let pictures = crate::write::pictures_used(manuscript).len();
                         small_row("outline-materials", "image", t("资料库").into(), matches!(self.modal, Some(Modal::WriteFigures)))
                             .on_click(self.on(Cmd::WriteFigures(crate::write_figures::Do::Open), cx))
                             .when(pictures > 0, |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(pictures.to_string())))
@@ -1507,7 +1507,25 @@ impl Workspace {
     pub(crate) fn render_manuscript_reading(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let Some(manuscript) = lib.writing.current() else { return div().into_any_element() };
-        let sections: Vec<AnyElement> = (0..manuscript.sections.len()).map(|n| self.render_section_read(n, 1, false, window, cx)).collect();
+        // Only the sections in or near the view are drawn whole (rows.rs); the others stand as empty blocks of their height.
+        let (rows, scroll, recording) = (&lib.writing.read.rows, &lib.citing.read_scroll, self.seek_recording());
+        rows.frame();
+        let (look, under) = (crate::rows::look(), f32::from(theme::manuscript_width()).to_bits());
+        let sections: Vec<AnyElement> = (0..manuscript.sections.len())
+            .map(|n| {
+                let section = &manuscript.sections[n];
+                // What the section is drawn from: its words and how its citations read, and where it stands in the outline.
+                let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
+                let over = manuscript::parent(&manuscript.sections, n).map(|p| manuscript.sections[p].kind.as_str());
+                let comments: Vec<(&str, &str, &str)> = lib.writing.comments.list.iter().filter(|c| c.section_id == section.id).map(|c| (c.id.as_str(), c.state.as_str(), c.quote.as_str())).collect();
+                let print = crate::memo::key(((look, under, n == 0), (&section.name, &section.kind, section.level, &section.body, labels), (over, manuscript::under(&manuscript.sections, n).len() == 1, comments)));
+                // A picture's height comes when it is read: a section with one is always drawn whole.
+                let live = !crate::memo::picture_lines(&section.body).is_empty() || lib.writing.read.pick.as_ref().is_some_and(|pick| !pick.facing && pick.section == section.id) || self.seek_going_in(&section.id, None, &(0..section.body.len()));
+                rows.row(scroll, crate::memo::key(("read", &section.id)), print, live, Some(&recording), || self.render_section_read(n, 1, false, window, cx))
+            })
+            .collect();
+        let (refs_id, refs_print) = (crate::memo::key(("read", "references")), crate::memo::key((look, under, lib.citing.read.made_from, lib.citing.listed_from, lib.papers.len())));
+        let references = if rows.stands_empty(refs_id, refs_print, false, &crate::rows::band(scroll)) { Some(rows.row(scroll, refs_id, refs_print, false, None, || div().into_any_element())) } else { self.render_references_read(cx).map(|list| rows.row(scroll, refs_id, refs_print, false, None, || list)) };
         div()
             .id("write-reading-view")
             .flex_1()
@@ -1517,7 +1535,7 @@ impl Workspace {
             // No frame, like the section being written: one line under it, where the text scrolls away.
             .border_b_1()
             .border_color(Theme::line())
-            .child(div().flex().justify_center().px(px(28.)).py(px(24.)).child(div().flex().flex_col().gap(px(22.)).w_full().max_w(theme::manuscript_width()).child(div().text_size(text_px(24.)).font_weight(FontWeight::SEMIBOLD).line_height(text_px(32.)).child(crate::i18n::manuscript_title(manuscript).to_string())).children(sections).children(self.render_references_read(cx))))
+            .child(div().flex().justify_center().px(px(28.)).py(px(24.)).child(div().flex().flex_col().gap(px(22.)).w_full().max_w(theme::manuscript_width()).child(div().text_size(text_px(24.)).font_weight(FontWeight::SEMIBOLD).line_height(text_px(32.)).child(crate::i18n::manuscript_title(manuscript).to_string())).children(sections).children(references)))
             .into_any_element()
     }
 

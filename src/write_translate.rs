@@ -5,8 +5,8 @@
 //! editable block by block and sentence by sentence; in any other language it is 译文对照's look, read only,
 //! whose language menu keeps it as a version («保留成译稿»).
 //!
-//! Following: before each frame the version on show is found against the primary as it now stands
-//! (`follow::align`, `settle`) and what changed is saved. A block a model made follows by itself: it is asked
+//! Following: before each frame in which the primary's words changed, the version on show is found against the
+//! primary as it now stands (`follow::align`, `settle`) and what changed is saved. A block a model made follows by itself: it is asked
 //! for again (`Run`, a run of `works` that goes on when the library is left, one block at a time through
 //! `translate_text`, so it is cached as every translation is). A block the person changed keeps their words
 //! and says 「原文已改」 with the words that differ, until they choose 重译, 只带改动 (a comparison to take or
@@ -156,6 +156,9 @@ pub struct Version {
     pub pairs: Vec<Option<usize>>,
     /// What the units were when it was last settled.
     signature: u64,
+    /// What the manuscript's words were when it was last settled (`words_print`): before every frame the version is
+    /// found against them again only when they changed.
+    print: u64,
 }
 
 impl Version {
@@ -374,6 +377,8 @@ pub struct Translating {
     pub tops: Rc<RefCell<BTreeMap<usize, f32>>>,
     /// Where every unit in view was drawn, for stepping with `⌘Enter`.
     pub all_tops: Rc<RefCell<BTreeMap<usize, f32>>>,
+    /// The rows of the page as last drawn: those out of view stand as empty blocks (rows.rs).
+    pub rows: crate::rows::Rows,
     /// Several versions of the unit (or sentence) edited, to take one.
     pub compare: Option<Compared>,
     /// A version of 译成… waiting for its paragraph to be translated before it is put into it.
@@ -432,6 +437,7 @@ impl Translating {
             alone: false,
             tops: Rc::default(),
             all_tops: Rc::default(),
+            rows: Default::default(),
             compare: None,
             placing: None,
             assisted: HashMap::new(),
@@ -466,9 +472,50 @@ fn signature(units: &[Unit]) -> u64 {
     hasher.finish()
 }
 
+/// The words of two texts that differ (`ai::word_diff`), kept for the next frame (`memo.rs`): a note under a unit
+/// is drawn with every frame, and the diff is a table of every word of one against every word of the other.
+pub(crate) fn word_diff(before: &str, after: &str) -> Rc<Option<(Vec<(ai::Change, String)>, Vec<(ai::Change, String)>)>> {
+    crate::memo!(DIFFS: Rc<Option<(Vec<(ai::Change, String)>, Vec<(ai::Change, String)>)>>, 256);
+    DIFFS.with(|memo| memo.get(crate::memo::key((before, after)), || Rc::new(ai::word_diff(before, after))))
+}
+
+/// Where the words an assistant wrote into a unit are drawn (`revise::added` of what the unit said before, found
+/// in the Markdown drawn), kept for the next frame: the tint under them stands for as long as the note does.
+fn assisted_drawn(before: &str, written: &str, labels: &[(Range<usize>, String)], shown: &str) -> Rc<Vec<(Place, Place)>> {
+    crate::memo!(ADDED: Rc<Vec<(Place, Place)>>, 256);
+    ADDED.with(|memo| {
+        memo.get(crate::memo::key((before, written, labels, shown)), || {
+            let reading = Reading::new(written, labels, 0..written.len(), shown);
+            Rc::new(wisp_core::revise::added(before, written).into_iter().filter_map(|range| reading.drawn(range)).collect())
+        })
+    })
+}
+
+/// What a manuscript's units are made of, as one number (`follow::units` reads its title and each section's id,
+/// name and text): cheap to tell before every frame, where reading the units is not.
+fn words_print(manuscript: &Manuscript) -> u64 {
+    crate::memo::key((&manuscript.title, manuscript.sections.iter().map(|s| (&s.id, &s.name, s.bare, &s.body)).collect::<Vec<_>>()))
+}
+
+/// The units of a version whose translation leaves out a term of the glossary (`follow::lacking`), kept for the
+/// next frame: it is asked before every frame, and checks every unit's words against every term.
+fn lacking(version: &Version, terms: &[(String, String)]) -> Rc<Vec<usize>> {
+    crate::memo!(LACKING: Rc<Vec<usize>>, 8);
+    if terms.is_empty() { return Rc::default() }
+    let made: Vec<(&str, &str, &str, bool, Option<usize>)> = version.pairs.iter().zip(&version.units).map(|(k, unit)| { let kept = k.map(|k| &version.kept[k]); (unit.sent.as_str(), kept.map_or("", |k| k.text.as_str()), kept.map_or("", |k| k.source.as_str()), kept.is_some_and(|k| k.edited), *k) }).collect();
+    let anchors: Vec<&str> = version.kept.iter().map(|k| k.anchor.as_str()).collect();
+    LACKING.with(|memo| memo.get(crate::memo::key((&made, &anchors, terms)), || Rc::new(follow::lacking(&version.units, &version.kept, &version.pairs, terms))))
+}
+
+/// What a unit's translation lacks of its source (`glossary::check`: a term, a number), kept for the next frame.
+fn lacks(sent: &str, text: &str, terms: &[(String, String)]) -> Rc<Vec<glossary::Lack>> {
+    crate::memo!(LACKS: Rc<Vec<glossary::Lack>>, 512);
+    LACKS.with(|memo| memo.get(crate::memo::key((sent, text, terms)), || Rc::new(glossary::check(sent, text, &glossary::occurring(sent, terms)))))
+}
+
 /// A block's Markdown drawn as the preview draws it.
 fn page(id: String, text: &str) -> AnyElement {
-    crate::markdown::render_page(&id, &manuscript::section_markdown(text, 1), READ_SIZE).into_any_element()
+    crate::markdown::render_page(&id, &crate::memo::section_markdown(text, 1), READ_SIZE).into_any_element()
 }
 
 /// A text with its citation placeholders as the person reads them while deciding: `[1]`.
@@ -638,8 +685,10 @@ impl Workspace {
     }
 
     /// The key a block's translation is kept under in the library's translations.
+    /// Kept for the next frame (`memo.rs`): every unit on show is looked up by it with every frame.
     fn translate_key(code: &str, sent: &str, rules: &(Vec<(String, String)>, String)) -> String {
-        translation_key(sent.trim(), ai::translation_prompt(&Self::translate_prompt(code, sent, rules)))
+        crate::memo!(KEYS: String, 512);
+        KEYS.with(|memo| memo.get(crate::memo::key((code, sent, rules)), || translation_key(sent.trim(), ai::translation_prompt(&Self::translate_prompt(code, sent, rules)))))
     }
 
     /// The versions read from the library once it is open, and again after a change to them.
@@ -655,10 +704,12 @@ impl Workspace {
     fn translate_settled(&mut self, id: &str, language: &str, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(manuscript) = lib.writing.manuscripts.iter().find(|m| m.id == id) else { return };
+        let key = (id.to_string(), language.to_string());
+        let print = words_print(manuscript);
+        if lib.writing.translate.kept.get(&key).is_some_and(|version| version.print == print) { return }
         let units = follow::units(manuscript);
         let sign = signature(&units);
-        let key = (id.to_string(), language.to_string());
-        if lib.writing.translate.kept.get(&key).is_some_and(|version| version.signature == sign) { return }
+        if let Some(version) = lib.writing.translate.kept.get_mut(&key).filter(|version| version.signature == sign) { return version.print = print }
         let kept = match lib.writing.translate.kept.remove(&key) {
             Some(version) => version.kept,
             None => match lib.store.version_blocks(id, language) {
@@ -669,7 +720,7 @@ impl Workspace {
         let pairs = follow::align(&kept, &units);
         let mut settled = follow::settle(kept, &units, &pairs, &wisp_core::time::now_iso());
         let saved = if settled.changed { lib.store.save_version(id, language, &mut settled.kept, &settled.dropped) } else { Ok(()) };
-        lib.writing.translate.kept.insert(key, Version { kept: settled.kept, units, pairs: settled.pairs, signature: sign });
+        lib.writing.translate.kept.insert(key, Version { kept: settled.kept, units, pairs: settled.pairs, signature: sign, print });
         if let Err(err) = saved { return self.fail(tf!("译稿没有保存：{err:#}", "Translation not saved: {err:#}"), cx) }
         if settled.set_aside > 0 {
             self.say(tn!("原文删去或合并了段落：{n} 段改过的译文已搁置，在 ⋯ › 搁置的译文 里", "Paragraphs were removed or merged in the primary: {n} edited translations set aside, under ⋯ › Set aside", settled.set_aside, "translation"), cx)
@@ -717,7 +768,7 @@ impl Workspace {
         let Some(version) = translate.kept.get(&(id.to_string(), language.to_string())) else { return };
         let asked = |sent: &str| lib.translations.get(&Self::translate_key(language, sent, &rules));
         let mut texts: Vec<String> = follow::wanted(&version.kept, &version.pairs).into_iter().map(|u| version.units[u].sent.clone()).filter(|sent| !matches!(asked(sent), Some(Translated::Failed(_)))).collect();
-        for u in follow::lacking(&version.units, &version.kept, &version.pairs, &rules.0) {
+        for &u in lacking(version, &rules.0).iter() {
             let (sent, kept) = (&version.units[u].sent, version.pairs[u].map(|k| version.kept[k].text.trim()));
             // Not asked yet under these instructions, or answered with what the unit does not hold yet.
             let again = match asked(sent) {
@@ -956,12 +1007,12 @@ impl Workspace {
             && let Some(manuscript) = lib.writing.current()
             && let Some((n, section)) = manuscript.sections.iter().enumerate().find(|(_, s)| s.id == unit.section)
         {
-            let blocks = bilingual::blocks(&section.body);
+            let blocks = crate::memo::blocks(&section.body);
             if let Some(block) = blocks.get(unit.block) {
                 let sec_labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
                 let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| sec_labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
                 let (written, tr_labels) = written_with_labels(&k.text, &unit.cites, &cite_labels);
-                let shown_md = manuscript::section_markdown(&bilingual::restored(&k.text, &section.body, block, sec_labels), 1);
+                let shown_md = crate::memo::section_markdown(&bilingual::restored(&k.text, &section.body, block, sec_labels), 1);
                 let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
                 if let Some((from, to)) = char_span_at(&shown_md, place) && let Some(range) = reading.written(from, to) {
                     let source_text = &section.body[block.range.clone()];
@@ -994,12 +1045,12 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let manuscript = lib.writing.current()?;
         let (n, section) = manuscript.sections.iter().enumerate().find(|(_, s)| s.id == unit.section)?;
-        let blocks = bilingual::blocks(&section.body);
+        let blocks = crate::memo::blocks(&section.body);
         let block = blocks.get(unit.block)?;
         let sec_labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
         let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| sec_labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
         let (written, tr_labels) = written_with_labels(&kept.text, &unit.cites, &cite_labels);
-        let shown_md = manuscript::section_markdown(&bilingual::restored(&kept.text, &section.body, block, sec_labels), 1);
+        let shown_md = crate::memo::section_markdown(&bilingual::restored(&kept.text, &section.body, block, sec_labels), 1);
         let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
         let range = pick(&written, &reading, &shown_md)?;
         let link = follow::sentence_pair(&section.body[block.range.clone()], &written, range)?;
@@ -2065,11 +2116,52 @@ impl Workspace {
         let editing = translate.editing.as_ref().filter(|editing| editing.manuscript == id && editing.language == code).map(|editing| editing.unit);
         translate.tops.borrow_mut().clear();
         translate.all_tops.borrow_mut().clear();
+        // Only the rows in or near the view are drawn whole (rows.rs); the others stand as empty blocks of their height.
+        let (page_rows, scroll) = (&translate.rows, &lib.citing.read_scroll);
+        page_rows.frame();
+        let common = crate::memo::key((crate::rows::look(), half.to_bits(), whole.to_bits(), side, alone, &id, &code, &rules));
         let at: HashMap<(&str, Part, usize), usize> = version.units.iter().enumerate().map(|(u, unit)| ((unit.section.as_str(), unit.part, unit.block), u)).collect();
         let busy = |sent: &str| lib.translations.get(&Self::translate_key(&code, sent, &rules)).cloned();
         let named = |size: f32, line: f32, text: String| div().text_size(text_px(size)).line_height(text_px(line)).font_weight(FontWeight::SEMIBOLD).child(text);
         // What an assistant changed in a unit in answer to the question in hand, while its words are still the assistant's.
         let assisted = |u: usize| version.kept_at(u).filter(|kept| kept.assisted).and_then(|kept| translate.assisted.get(&(id.clone(), code.clone(), kept.id)).map(|assisted| (kept, assisted)));
+        // What a unit's row is drawn from besides the primary's words: what is kept for it and what is going on with it.
+        let unit_print = |u: Option<usize>| -> u64 {
+            let Some(u) = u else { return 0 };
+            let unit = &version.units[u];
+            let kept = version.kept_at(u).map(|k| (k.id, &k.section, &k.anchor, &k.source, &k.text, &k.cites, k.edited, k.assisted, &k.gone));
+            let carry = version.kept_at(u).and_then(|k| translate.carry.get(&k.id)).map(|carry| match carry { Carry::Busy => (0, ""), Carry::Ready(text) => (1, text.as_str()), Carry::Failed(error) => (2, error.as_str()) });
+            let asked = busy(&unit.sent).map(|asked| match asked { Translated::Busy => (0, String::new()), Translated::Done(_) => (1, String::new()), Translated::Failed(error) => (2, error) });
+            let change = assisted(u).map(|(_, change)| (change.before.as_ref().map(|before| (&before.text, &before.cites)), change.aside));
+            crate::memo::key((&unit.sent, &unit.cites, kept, carry, asked, change))
+        };
+        // A row the pointer or the keyboard is in, or that a card, a selection or a going-to stands in, is drawn whole.
+        let live_unit = |u: Option<usize>| u.is_some_and(|u| {
+            editing == Some(u) || translate.hovered.as_ref().is_some_and(|(on, _)| *on == u) || translate.peek.on.as_ref().is_some_and(|peek| peek.unit == u)
+                || translate.compare.as_ref().is_some_and(|compared| compared.unit == u) || translate.discuss.as_ref().is_some_and(|talk| talk.unit == u)
+        });
+        let live_block = |section: &str, b: usize, unit: Option<usize>, range: &Range<usize>| {
+            self.facing_reveals(section, b) || lib.writing.read.pick.as_ref().is_some_and(|pick| pick.facing && pick.section == section && pick.piece == b) || self.seek_going_in(section, unit, range)
+        };
+        // What a row records while painted, recorded again by its empty block: where search finds places in it, and its unit's tops.
+        let held = self.seek_held_list();
+        let recording = |unit: Option<usize>| -> crate::rows::Recording {
+            let (marked, held, tops, all_tops) = (held.clone(), held.clone(), translate.tops.clone(), translate.all_tops.clone());
+            crate::rows::Recording {
+                mark: Rc::new(move || marked.borrow().len()),
+                taken: Rc::new(move |mark, top| {
+                    let holders: Vec<(Holder, f32, f32)> = held.borrow().get(mark..).unwrap_or(&[]).iter().map(|(holder, from, to)| (holder.clone(), from - top, to - top)).collect();
+                    let from = |tops: &Rc<RefCell<BTreeMap<usize, f32>>>| unit.and_then(|u| tops.borrow().get(&u).map(|at| (u, at - top)));
+                    let (own, all) = (from(&tops), from(&all_tops));
+                    let (held, tops, all_tops) = (held.clone(), tops.clone(), all_tops.clone());
+                    Rc::new(move |top| {
+                        held.borrow_mut().extend(holders.iter().map(|(holder, from, to)| (holder.clone(), top + from, top + to)));
+                        if let Some((u, at)) = own { tops.borrow_mut().insert(u, top + at); }
+                        if let Some((u, at)) = all { all_tops.borrow_mut().insert(u, top + at); }
+                    })
+                }),
+            }
+        };
 
         // A block of the primary and what stands beside it. The counterpart of the block edited has an accent line at its side.
         let pair = |left: Option<AnyElement>, right: AnyElement, foot: bool, marked: bool| -> AnyElement {
@@ -2160,7 +2252,7 @@ impl Workspace {
                 }
                 (None, _, _) => column.child(body.child(div().text_size(text_px(13.)).line_height(theme::body_line(24.)).text_color(Theme::text_tertiary()).child(t("未译 · 点这里自己写")))),
                 (Some(shown), _, _) => {
-                    let lacks = kept.map(|k| glossary::check(&unit.sent, &k.text, &glossary::occurring(&unit.sent, &rules.0))).unwrap_or_default();
+                    let lacks = kept.map(|k| lacks(&unit.sent, &k.text, &rules.0)).unwrap_or_default();
                     let mark = (!lacks.is_empty()).then(|| div().id(SharedString::from(format!("{key}-lacks"))).absolute().top(px(5.)).right(px(-20.)).child(ui::icon("triangle-alert", 12., Theme::warning())).tooltip(ui::tip(crate::write_assist::lacks_said(&lacks))));
                     let unread = kept.is_some_and(|k| k.assisted);
                     let reviewed = state == State::Edited;
@@ -2267,18 +2359,20 @@ impl Workspace {
                 .child(named(20., 28., section.name.clone()).text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
                 .when(section.kind != "other", |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
             let mut rows = vec![];
-            match at.get(&(section.id.as_str(), Part::Name, 0)) {
-                Some(&u) => {
+            let named_unit = at.get(&(section.id.as_str(), Part::Name, 0)).copied();
+            let print = crate::memo::key((common, 'h', &section.name, &section.kind, unit_print(named_unit)));
+            rows.push(page_rows.row(scroll, crate::memo::key((&section.id, "heading")), print, live_unit(named_unit), Some(&recording(named_unit)), || match named_unit {
+                Some(u) => {
                     let drawn = |text: &str| named(20., 28., ui::one_line(&plainly(text))).into_any_element();
-                    rows.push(pair(Some(heading.into_any_element()), right(u, Some((20., 28.)), &drawn, cx), false, editing == Some(u)));
+                    pair(Some(heading.into_any_element()), right(u, Some((20., 28.)), &drawn, cx), false, editing == Some(u))
                 }
-                None => rows.push(pair(Some(heading.into_any_element()), div().into_any_element(), false, false)),
-            }
-            let blocks = bilingual::blocks(&section.body);
+                None => pair(Some(heading.into_any_element()), div().into_any_element(), false, false),
+            }));
+            let blocks = crate::memo::blocks(&section.body);
             if blocks.is_empty() {
                 rows.push(pair(Some(div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("这一节还没有写。")).into_any_element()), div().into_any_element(), false, false))
             }
-            let pictures = manuscript::picture_lines(&section.body);
+            let pictures = crate::memo::picture_lines(&section.body);
             for (b, block) in blocks.iter().enumerate() {
                 let id = format!("write-translate-{n}-{b}");
                 let unit = at.get(&(section.id.as_str(), Part::Text, b)).copied();
@@ -2294,69 +2388,79 @@ impl Workspace {
                         rows.push(self.facing_revealed(&section.id, b, pair((!alone).then_some(drawn), beside, true, unit.is_some() && editing == unit)));
                     }
                     Kind::Kept => {
-                        let same = page(format!("{id}-t"), &section.body[block.range.clone()]);
-                        let original = self.render_read_piece(section, n, b, block.range.clone(), &manuscript::section_markdown(&read(block.range.clone()), 1), true, window, cx);
-                        let row = if alone { pair(None, same, false, false) } else if side { pair(Some(original), same, false, false) } else { pair(Some(original), div().into_any_element(), false, false) };
+                        let print = crate::memo::key((common, 'k', &section.body[block.range.clone()], labels));
+                        let row = page_rows.row(scroll, crate::memo::key((&section.id, b)), print, live_block(&section.id, b, None, &block.range), Some(&recording(None)), || {
+                            let same = page(format!("{id}-t"), &section.body[block.range.clone()]);
+                            let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
+                            if alone { pair(None, same, false, false) } else if side { pair(Some(original), same, false, false) } else { pair(Some(original), div().into_any_element(), false, false) }
+                        });
                         rows.push(self.facing_revealed(&section.id, b, row));
                     }
                     Kind::Words => {
-                        let drawn = |text: &str| -> AnyElement {
-                            let Some(u) = unit else { return page(format!("{id}-t"), &restored(text)) };
-                            let u_ref = &version.units[u];
-                            let shown_md = manuscript::section_markdown(&restored(text), 1);
-                            let mut marks = Vec::new();
-                            let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
-                            let mut hovered_at = None;
-                            let change = assisted(u);
-                            if hovered.is_some() || !query.is_empty() || change.is_some() {
-                                let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
-                                let (written, tr_labels) = written_with_labels(text, &u_ref.cites, &cite_labels);
-                                // What an assistant wrote here: the words that came have the tint of a change made, under the others' marks.
-                                if let Some((_, change)) = change {
-                                    let before = change.before.as_ref().map(|before| written_with_labels(&before.text, &before.cites, &[]).0).unwrap_or_default();
-                                    let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
-                                    marks.extend(wisp_core::revise::added(&before, &written).into_iter().filter_map(|range| reading.drawn(range)).map(|(from, to)| (from, to, Theme::accent_soft())));
+                        let print = crate::memo::key((common, 'w', &section.body[block.range.clone()], labels, unit_print(unit)));
+                        let live = live_unit(unit) || live_block(&section.id, b, unit, &block.range);
+                        let row = page_rows.row(scroll, crate::memo::key((&section.id, b)), print, live, Some(&recording(unit)), || {
+                            let drawn = |text: &str| -> AnyElement {
+                                let Some(u) = unit else { return page(format!("{id}-t"), &restored(text)) };
+                                let u_ref = &version.units[u];
+                                let shown_md = crate::memo::section_markdown(&restored(text), 1);
+                                let mut marks = Vec::new();
+                                let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
+                                let mut hovered_at = None;
+                                let change = assisted(u);
+                                if hovered.is_some() || !query.is_empty() || change.is_some() {
+                                    let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
+                                    let (written, tr_labels) = written_with_labels(text, &u_ref.cites, &cite_labels);
+                                    // What an assistant wrote here: the words that came have the tint of a change made, under the others' marks.
+                                    if let Some((_, change)) = change {
+                                        let before = change.before.as_ref().map(|before| written_with_labels(&before.text, &before.cites, &[]).0).unwrap_or_default();
+                                        marks.extend(assisted_drawn(&before, &written, &tr_labels, &shown_md).iter().map(|&(from, to)| (from, to, Theme::accent_soft())));
+                                    }
+                                    if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
+                                        marks.push((from, to, Theme::accent().opacity(0.11)));
+                                        hovered_at = Some((from, to));
+                                    }
+                                    // What the search over the manuscript found in the version (write_seek.rs), last.
+                                    marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &written, &tr_labels, 0..written.len(), &shown_md).0);
                                 }
-                                if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
-                                    marks.push((from, to, Theme::accent().opacity(0.11)));
-                                    hovered_at = Some((from, to));
+                                // Read alone, the sentence hovered is told where it was drawn, and once its card is up the card stands over it.
+                                let peek = translate.peek.on.as_ref().filter(|peek| alone && !covered && peek.unit == u && hovered.as_ref() == Some(&peek.target));
+                                let spot = peek.zip(hovered_at).map(|(peek, at)| (at, peek_told(me.clone(), lib.citing.read_scroll.clone(), (u, peek.target.clone()))));
+                                let card = peek.filter(|_| translate.peek.up).and_then(|peek| self.render_translate_peek(peek, read(peek.source.clone()), &id, me.clone()));
+                                let (hover_me, click_me) = (me.clone(), me.clone());
+                                let page = crate::markdown::render_page_interactive(
+                                    &format!("{id}-t"),
+                                    &shown_md,
+                                    READ_SIZE,
+                                    marks,
+                                    spot,
+                                    Rc::new(move |place, window, cx| {
+                                        hover_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::Hover(place.map(|p| (u, p)))), window, cx)).ok();
+                                    }),
+                                    Rc::new(move |place, window, cx| {
+                                        click_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::EditAt(u, place)), window, cx)).ok();
+                                    }),
+                                );
+                                match card {
+                                    Some(card) => div().relative().child(page).child(deferred(card).with_priority(1)).into_any_element(),
+                                    None => page,
                                 }
-                                // What the search over the manuscript found in the version (write_seek.rs), last.
-                                marks.extend(self.seek_read_marks(&query, &section.id, Some(u), &written, &tr_labels, 0..written.len(), &shown_md).0);
-                            }
-                            // Read alone, the sentence hovered is told where it was drawn, and once its card is up the card stands over it.
-                            let peek = translate.peek.on.as_ref().filter(|peek| alone && !covered && peek.unit == u && hovered.as_ref() == Some(&peek.target));
-                            let spot = peek.zip(hovered_at).map(|(peek, at)| (at, peek_told(me.clone(), lib.citing.read_scroll.clone(), (u, peek.target.clone()))));
-                            let card = peek.filter(|_| translate.peek.up).and_then(|peek| self.render_translate_peek(peek, read(peek.source.clone()), &id, me.clone()));
-                            let (hover_me, click_me) = (me.clone(), me.clone());
-                            let page = crate::markdown::render_page_interactive(
-                                &format!("{id}-t"),
-                                &shown_md,
-                                READ_SIZE,
-                                marks,
-                                spot,
-                                Rc::new(move |place, window, cx| {
-                                    hover_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::Hover(place.map(|p| (u, p)))), window, cx)).ok();
-                                }),
-                                Rc::new(move |place, window, cx| {
-                                    click_me.update(cx, |this, cx| this.run(Cmd::Translate(Do::EditAt(u, place)), window, cx)).ok();
-                                }),
-                            );
-                            match card {
-                                Some(card) => div().relative().child(page).child(deferred(card).with_priority(1)).into_any_element(),
-                                None => page,
-                            }
-                        };
-                        let beside = match unit { Some(u) => right(u, None, &drawn, cx), None => div().into_any_element() };
-                        let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &manuscript::section_markdown(&read(block.range.clone()), 1), true, window, cx));
-                        rows.push(self.facing_revealed(&section.id, b, pair(original, beside, false, unit.is_some() && editing == unit)));
+                            };
+                            let beside = match unit { Some(u) => right(u, None, &drawn, cx), None => div().into_any_element() };
+                            let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx));
+                            pair(original, beside, false, unit.is_some() && editing == unit)
+                        });
+                        rows.push(self.facing_revealed(&section.id, b, row));
                     }
                 }
             }
             sections.push(div().flex().flex_col().flex_none().gap(theme::paragraph_gap(10.)).text_size(text_px(READ_SIZE)).children(rows).into_any_element());
         }
+        let (refs_id, refs_print) = (crate::memo::key("references"), crate::memo::key((common, 'r', lib.citing.read.made_from, lib.citing.listed_from, lib.papers.len())));
         let references = if !whole_shown {
             None
+        } else if page_rows.stands_empty(refs_id, refs_print, false, &crate::rows::band(scroll)) {
+            Some(page_rows.row(scroll, refs_id, refs_print, false, None, || div().into_any_element()))
         } else if alone {
             self.render_references_for(Some(&code), cx).map(|list| pair(None, list, false, false))
         } else {
@@ -2368,6 +2472,7 @@ impl Workspace {
                 None
             }
         };
+        let references = references.map(|list| if whole_shown { page_rows.row(scroll, refs_id, refs_print, false, None, || list) } else { list });
 
         let divider = || div().absolute().top_0().bottom_0().left(px(half + GUTTER / 2.)).w(px(1.)).bg(Theme::line());
         let small = |text: &str| div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(text.to_string());
@@ -2510,8 +2615,8 @@ impl Workspace {
         let small = |id: String, name: &'static str, what: Do, cx: &mut Context<Self>| ui::ghost_button(SharedString::from(id), None, Some(t(name).into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).on_click(self.on(Cmd::Translate(what), cx));
         let note = |text: &'static str| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t(text));
         let (before, after) = (plainly(&kept.source), plainly(&unit.sent));
-        let changed: AnyElement = match ai::word_diff(&before, &after) {
-            Some((_, now)) => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(&now)).into_any_element(),
+        let changed: AnyElement = match &*word_diff(&before, &after) {
+            Some((_, now)) => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(now)).into_any_element(),
             None => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(after.clone()).into_any_element(),
         };
         let card = div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::note()).border_l_2().border_color(Theme::note_line());
@@ -2519,13 +2624,13 @@ impl Workspace {
             Some(Carry::Ready(proposed)) => {
                 let (now, then) = (plainly(&kept.text), plainly(proposed));
                 let said = if now.trim() == then.trim() { "只带改动：译文不用改，已经合乎改后的原文" } else { "只带改动：只改了下面标出的地方" };
-                let compared: AnyElement = match ai::word_diff(&now, &then) {
+                let compared: AnyElement = match &*word_diff(&now, &then) {
                     Some((old, new)) => div()
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(&old)))
-                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(crate::write_assist::marked(&new)))
+                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(old)))
+                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(crate::write_assist::marked(new)))
                         .into_any_element(),
                     None => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(then).into_any_element(),
                 };
@@ -2559,8 +2664,8 @@ impl Workspace {
         let old = |text: StyledText| div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(text);
         let card = div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::note()).border_l_2().border_color(Theme::note_line());
         let card = match change.before.as_ref().map(|before| plainly(&before.text)).filter(|before| !before.trim().is_empty()) {
-            Some(before) => match ai::word_diff(&before, &plainly(&kept.text)) {
-                Some((went, _)) => card.child(note("助手改了这一段，原来是：")).child(old(crate::write_assist::marked(&went))),
+            Some(before) => match &*word_diff(&before, &plainly(&kept.text)) {
+                Some((went, _)) => card.child(note("助手改了这一段，原来是：")).child(old(crate::write_assist::marked(went))),
                 // Too unlike to mark word by word: written anew.
                 None => card.child(note("助手重写了这一段，原来是：")).child(old(StyledText::new(before))),
             },
@@ -2656,6 +2761,28 @@ impl Workspace {
             "assisted" => Do::Assisted(self.lib.as_ref().and_then(|lib| lib.writing.translate.assisted.keys().next().map(|(id, _, _)| id.clone())).unwrap_or_default(), rest.to_string()),
             // 全部重译 by the model of this id (换个模型全部重译…).
             "redowith" => Do::RedoAll(Some(rest.to_string())),
+            // `mimic;<n>;<old>;<new>`: an assistant's `edit_translation` without a model, as frames are measured with its
+            // notes standing: the first n units in view whose translation holds `old` have it replaced with `new`, each
+            // kept as the assistant's, and the window told as after the tool (`versions_synced`).
+            "mimic" => {
+                let mut parts = rest.splitn(3, ';');
+                let (n, old, new) = (parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(1), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                let Some((id, language)) = self.translate_shown() else { return };
+                if old.is_empty() { return }
+                let before = self.versions_read();
+                let Some(lib) = self.lib.as_mut() else { return };
+                let Some(version) = lib.writing.translate.kept.get(&(id.clone(), language.clone())) else { return };
+                let within = lib.writing.facing_sections();
+                let shown: Vec<&str> = lib.writing.current().map(|m| m.sections[within].iter().map(|s| s.id.as_str()).collect()).unwrap_or_default();
+                let mut changed: Vec<Kept> = (0..version.units.len()).filter(|u| shown.contains(&version.units[*u].section.as_str())).filter_map(|u| version.kept_at(u)).filter(|kept| kept.text.contains(old)).take(n).cloned().collect();
+                for one in &mut changed {
+                    (one.text, one.edited, one.assisted) = (one.text.replacen(old, new, 1), true, true);
+                    if let Err(err) = lib.store.save_version_block(&id, &language, one) { eprintln!("mimic: {err:#}") }
+                }
+                eprintln!("mimic: {} units changed", changed.len());
+                self.versions_synced(before, cx);
+                return;
+            }
             // 重译本句 / 换个说法 of the sentence at the caret of unit u (`sentence;<u>;reword`).
             "sentence" => {
                 let (u, how) = rest.split_once(';').unwrap_or((rest, ""));

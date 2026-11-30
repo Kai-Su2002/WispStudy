@@ -49,6 +49,8 @@ diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 | 28 | `elements/text.rs`、`text_system/line_wrapper.rs` | 单行截断的文字排完版后如果仍比给的宽度宽，就在省略号前再去掉一个字重排，直到放得下（最多 24 次）；`update_runs_after_truncation` 改为 crate 内可见 | `truncate_line` 按逐字宽度相加来估算截断位置，中英混排的长行估得偏短（一行 600 px 少算约 30 px），文字连同省略号伸出列外，被外层裁掉半个字 |
 | 29 | `text_system/line.rs` | `paint_line`：下划线或删除线正好在换行处结束时（下一行的第一个字已不带它），不再在新一行行首左边补画半个字宽的一小截 | 划线的字在行尾结束时，下一行行首左边多出一小截线，伸到文字块外面（润色、只带改动和「助手改了这一段」便签里划掉的原文） |
 | 30 | `platform/windows/events.rs` | `handle_hit_test_msg`：应用标成拖动区（`WindowControlArea::Drag`）的地方不再立刻回 `HTCAPTION`，先让边框的判断过一遍（顶边 `SM_CYFRAME` 以内回 `HTTOP`），都不是才回 `HTCAPTION`；最小化、最大化、关闭三个按钮仍然立刻回 | Windows 上自绘标题栏的窗口顶边可以拖着改大小。原来标题条一直铺到窗口顶边，顶边那几像素也被当成标题栏，左、右、下三边能拉，唯独上边不行（#446） |
+| 31 | `elements/div.rs` | `ScrollHandle::bottom_wanted`：`scroll_to_bottom` 设的标记还在等下一次布局时返回 true | 写作的长页面和对话只画视野里的行（`src/rows.rs`）：`scroll_to_bottom` 要到布局时才改偏移，建元素时据此按要去的底部决定画哪些行，不按要离开的位置 |
+| 32 | `window.rs` | `Window::play_frame`：做一次显示器的一帧要做的事（等下一帧的回调先跑，有东西要画就画一帧），返回画了没有 | 脚本窗口不在屏幕上，显示器不向它要帧；调试步骤 `display:` 每秒六十次替它要，数出说明文字流出、转圈的标记各要了多少帧（`docs/dev/debugging.md`） |
 
 
 ## taffy 0.9.0

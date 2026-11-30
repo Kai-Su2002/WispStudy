@@ -452,6 +452,63 @@ impl Workspace {
                     });
                     return;
                 }
+                // `memos` / `memos:<label>`: how often each memo (memo.rs) was asked since the last `memos`, and how often it
+                // had to make what was asked: in frames that change nothing it should make nothing.
+                "memos" => {
+                    for (name, asked, made) in crate::memo::tallied() { eprintln!("memos: {name} asked {asked}, made {made}{}", if arg.is_empty() { String::new() } else { format!(" ({arg})") }) }
+                    return;
+                }
+                // `rows`: how the long pages' rows were drawn in the last frame (rows.rs): empty, and whole because new or
+                // made of something else since, live, or in view.
+                "rows" => {
+                    if let Some(lib) = self.lib.as_mut() {
+                        let said = |name: &str, [empty, changed, live, band]: [usize; 4]| eprintln!("rows: {name}: {empty} empty, whole {changed} new or changed, {live} live, {band} in view");
+                        said("version", lib.writing.translate.rows.drawn());
+                        said("read", lib.writing.read.rows.drawn());
+                        for talk in [Talk::Library, Talk::Paper, Talk::Write] { said(talk.side(), chat_of!(lib, talk).rows.drawn()) }
+                    }
+                    return;
+                }
+                // `display:<seconds>` / `display:<seconds>;<label>`: the window shown on a screen of 60 Hz for that long, which a
+                // scripted window is not (its display asks for no frames): sixty times a second what a frame of the display
+                // does is done (`Window::play_frame`), and how many frames were drawn, because something asked for them, is
+                // printed. What asks for frames while nothing is done, an answer streams or a mark turns is counted so.
+                "display" => {
+                    let (seconds, label) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (ticks, label) = ((seconds.parse::<f64>().unwrap_or(5.) * 60.).round() as usize, label.to_string());
+                    cx.spawn_in(window, async move |_, cx| {
+                        let (mut drawn, from) = (0, std::time::Instant::now());
+                        for tick in 1..=ticks {
+                            let at = from + std::time::Duration::from_secs_f64(tick as f64 / 60.);
+                            cx.background_executor().timer(at.saturating_duration_since(std::time::Instant::now())).await;
+                            if cx.update(|window, cx| window.play_frame(cx)).unwrap_or(false) { drawn += 1 }
+                        }
+                        eprintln!("display: {drawn} frames drawn of {ticks} in {:.1} s{}", ticks as f64 / 60., if label.is_empty() { String::new() } else { format!(" ({label})") });
+                    })
+                    .detach();
+                    return;
+                }
+                // `frames` / `frames:<n>` / `frames:<n>;<label>`: what one frame of the window as it stands costs. The
+                // window is drawn n times (60 when not said), each as a change anywhere draws it (the whole tree built,
+                // laid out and painted; nothing is sent to the screen), and the milliseconds a frame took are printed.
+                "frames" => {
+                    let (count, label) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (count, label) = (count.parse::<usize>().unwrap_or(60).max(1), label.to_string());
+                    window.defer(cx, move |window, cx| {
+                        let mut took: Vec<f64> = (0..count + 3)
+                            .map(|_| {
+                                window.refresh();
+                                let from = std::time::Instant::now();
+                                window.draw(cx).clear();
+                                from.elapsed().as_secs_f64() * 1000.
+                            })
+                            .collect();
+                        // The first frames lay out text no frame before them had: they are not what a frame costs.
+                        took.drain(..3);
+                        eprintln!("frames: {}{}", frame_cost(&mut took), if label.is_empty() { String::new() } else { format!(" ({label})") });
+                    });
+                    return;
+                }
                 // The pointer, as the window hears of it: `press:x;y`, `move:x;y` (the button held), `release:x;y`,
                 // `click:x;y`, `click2:x;y` / `click3:x;y` (the second click of a double click, the third of a triple), and `wheel:x;y;dy;cmd` (dy in pixels;
                 // `cmd` or `shift` held, or nothing).
@@ -1471,5 +1528,25 @@ impl Workspace {
             };
             if let Some(cmd) = cmd { self.run(cmd, window, cx) }
         }
+    }
+}
+
+/// What `frames` prints of the milliseconds its frames took: the one in the middle, the one only a twentieth were
+/// slower than, the slowest, and how many a second that middle one allows.
+#[cfg(debug_assertions)]
+fn frame_cost(took: &mut [f64]) -> String {
+    if took.is_empty() { return "none drawn".into() }
+    took.sort_by(f64::total_cmp);
+    let at = |share: f64| took[((took.len() - 1) as f64 * share).round() as usize];
+    format!("median {:.1} ms, p95 {:.1} ms, max {:.1} ms over {} frames: {:.0} a second at most", at(0.5), at(0.95), at(1.), took.len(), 1000. / at(0.5).max(0.001))
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    #[test]
+    fn frame_cost_reads_the_middle_and_the_slow_end() {
+        let mut took: Vec<f64> = (1..=21).rev().map(f64::from).collect();
+        assert_eq!(super::frame_cost(&mut took), "median 11.0 ms, p95 20.0 ms, max 21.0 ms over 21 frames: 91 a second at most");
+        assert_eq!(super::frame_cost(&mut []), "none drawn");
     }
 }

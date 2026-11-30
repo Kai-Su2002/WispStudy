@@ -110,6 +110,8 @@ struct Kept<'a> {
 /// the last end in tool calls. With the results before the last one the
 /// model is told to answer from what it has (`ai::LAST_STEP_NOTE`).
 const MAX_CHAT_STEPS: usize = 24;
+/// How often an answer being streamed is drawn, at most: thirty times a second reads as streaming.
+const STREAM_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
 /// The tools that write a new file outside the library, a Word file cited anew and slides: where the file goes is asked in a save dialog (`place_outputs`).
 const PLACED: [&str; 2] = ["restyle_docx", SLIDES];
@@ -1027,92 +1029,109 @@ impl Workspace {
         let deepseek = usage::is_deepseek(&profile).then(|| profile.model.clone());
         cx.background_executor().spawn(async move { wisp_net::stream_chat(request, protocol, sender) }).detach();
         cx.spawn(async move |this, cx| {
-            while let Ok(event) = events.recv().await {
-                // The conversation's library, on show or answering off screen (`in_library`), and the conversation, in its place or set aside (`in_chat`).
-                let alive = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
-                    let Some(lib) = this.lib.as_mut() else { return false };
-                    let chat = chat_of!(lib, talk);
-                    if chat.generation != generation { return false }
-                    // Keep following the answer while the reader is at the bottom.
-                    let at_bottom = chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
-                    let mut calls = None;
-                    let mut again = false;
-                    let more = match event {
-                        ChatEvent::Text(text) => {
-                            chat.note.clear();
-                            if let Some(ChatItem::Answer(answer)) = chat.messages.last_mut() { answer.push_str(&text) }
-                            true
-                        }
-                        ChatEvent::Retrying(attempt, why) => {
-                            chat.note = tf!("模型服务暂时没有回应（{why}），正在重试，第 {attempt} 次…", "The model service has not responded ({why}). Retrying, attempt {attempt}…");
-                            true
-                        }
-                        ChatEvent::Used(used) => {
-                            // The service's own count corrects the estimate the next step is measured with.
-                            if chat.sent_estimate > 0 && used.input > 0 { chat.calibration = (used.input as f32 / chat.sent_estimate as f32).clamp(0.5, 3.) }
-                            if let Some(held) = chat.held.as_mut() { held.counted_as(&used) }
-                            chat.used.add(&used);
-                            chat.requests += 1;
-                            if let Some(model) = &deepseek {
-                                let spent = chat.spent.get_or_insert_with(Spent::default);
-                                spent.usage.add(&used);
-                                spent.requests += 1;
-                                // Priced request by request: the hour it was made in decides the rate.
-                                if let Some(cost) = usage::deepseek_cost(model, &used, time::now_millis() / 1000) { spent.cost = Some(spent.cost.unwrap_or(0.) + cost) }
+            // When the answer was last drawn: what comes of it within `STREAM_FRAME` is drawn together.
+            let mut drawn = Instant::now() - STREAM_FRAME;
+            while let Ok(first) = events.recv().await {
+                // Text comes in pieces faster than a frame is worth drawing (each frame is the whole window): a piece
+                // that comes soon after the last frame waits for the rest of a thirtieth of a second, and what came
+                // meanwhile is shown with it, in one frame. What ends a step is not kept waiting.
+                if matches!(first, ChatEvent::Text(_)) {
+                    let wait = (drawn + STREAM_FRAME).saturating_duration_since(Instant::now());
+                    if !wait.is_zero() { cx.background_executor().timer(wait).await }
+                }
+                let mut batch = vec![first];
+                while let Ok(more) = events.try_recv() { batch.push(more) }
+                drawn = Instant::now();
+                let last = batch.len() - 1;
+                let mut alive = Ok(true);
+                for (n, event) in batch.into_iter().enumerate() {
+                    // The conversation's library, on show or answering off screen (`in_library`), and the conversation, in its place or set aside (`in_chat`).
+                    alive = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
+                        let Some(lib) = this.lib.as_mut() else { return false };
+                        let chat = chat_of!(lib, talk);
+                        if chat.generation != generation { return false }
+                        // Keep following the answer while the reader is at the bottom.
+                        let at_bottom = chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
+                        let mut calls = None;
+                        let mut again = false;
+                        let more = match event {
+                            ChatEvent::Text(text) => {
+                                chat.note.clear();
+                                if let Some(ChatItem::Answer(answer)) = chat.messages.last_mut() { answer.push_str(&text) }
+                                true
                             }
-                            true
-                        }
-                        // Too long for the model after all (its window is smaller than assumed): the conversation is compacted and the step taken again, once for a question.
-                        ChatEvent::Error(error) if compact::context_exceeded(&error) && !chat.squeezed => {
-                            chat.note.clear();
-                            chat.squeezed = true;
-                            chat.overflow = Some(error);
-                            chat.drop_empty_answer();
-                            chat.steps = chat.steps.saturating_sub(1);
-                            again = true;
-                            false
-                        }
-                        ChatEvent::Error(error) => {
-                            chat.note.clear();
-                            chat.error = error;
-                            chat.end_run();
-                            false
-                        }
-                        ChatEvent::Done(turn) => {
-                            chat.note.clear();
-                            let said = turn.wire();
-                            // A service that did not count the answer: the ring goes by the estimate of it, as the next request will carry it.
-                            if let Some(held) = chat.held.as_mut().filter(|held| held.answer == 0) { held.answer = (compact::wire_tokens(&said) as f32 * chat.calibration) as usize }
-                            chat.wire.extend(said);
-                            if turn.calls.is_empty() {
-                                chat.note = ai::stop_note(&turn.stop).unwrap_or_default().to_string();
-                                chat.end_run();
-                            } else if !turn.runnable() || chat.steps >= MAX_CHAT_STEPS {
-                                // The calls still get an answer: a conversation that ends on an unanswered call cannot continue.
-                                let (why, note) = if turn.runnable() {
-                                    (t("已达到单次提问的步数上限，工具没有执行。"), t("已达到单次提问的步数上限。可以继续提问，让它接着做。"))
-                                } else {
-                                    (t("回答被截断，工具没有执行。"), ai::stop_note(&turn.stop).unwrap_or(t("回答没有正常结束。")))
-                                };
-                                let results: Vec<(String, String, bool)> = turn.calls.iter().map(|call| (call.id.clone(), why.to_string(), true)).collect();
-                                chat.wire.extend(ai::tool_results(protocol, &results));
-                                chat.note = note.to_string();
-                                chat.end_run();
-                            } else {
+                            ChatEvent::Retrying(attempt, why) => {
+                                chat.note = tf!("模型服务暂时没有回应（{why}），正在重试，第 {attempt} 次…", "The model service has not responded ({why}). Retrying, attempt {attempt}…");
+                                true
+                            }
+                            ChatEvent::Used(used) => {
+                                // The service's own count corrects the estimate the next step is measured with.
+                                if chat.sent_estimate > 0 && used.input > 0 { chat.calibration = (used.input as f32 / chat.sent_estimate as f32).clamp(0.5, 3.) }
+                                if let Some(held) = chat.held.as_mut() { held.counted_as(&used) }
+                                chat.used.add(&used);
+                                chat.requests += 1;
+                                if let Some(model) = &deepseek {
+                                    let spent = chat.spent.get_or_insert_with(Spent::default);
+                                    spent.usage.add(&used);
+                                    spent.requests += 1;
+                                    // Priced request by request: the hour it was made in decides the rate.
+                                    if let Some(cost) = usage::deepseek_cost(model, &used, time::now_millis() / 1000) { spent.cost = Some(spent.cost.unwrap_or(0.) + cost) }
+                                }
+                                true
+                            }
+                            // Too long for the model after all (its window is smaller than assumed): the conversation is compacted and the step taken again, once for a question.
+                            ChatEvent::Error(error) if compact::context_exceeded(&error) && !chat.squeezed => {
+                                chat.note.clear();
+                                chat.squeezed = true;
+                                chat.overflow = Some(error);
                                 chat.drop_empty_answer();
-                                calls = Some(turn.calls);
+                                chat.steps = chat.steps.saturating_sub(1);
+                                again = true;
+                                false
                             }
-                            false
-                        }
-                    };
-                    if at_bottom { chat.scroll.scroll_to_bottom() }
-                    let ended = !chat.busy;
-                    if let Some(calls) = calls { this.run_tools(talk, calls, cx) }
-                    if ended || (again && !this.chat_step(talk, cx)) { this.save_chat(talk, cx) }
-                    if ended { this.read_balance(talk, cx) }
-                    cx.notify();
-                    more
-                }).unwrap_or(false)).unwrap_or(false));
+                            ChatEvent::Error(error) => {
+                                chat.note.clear();
+                                chat.error = error;
+                                chat.end_run();
+                                false
+                            }
+                            ChatEvent::Done(turn) => {
+                                chat.note.clear();
+                                let said = turn.wire();
+                                // A service that did not count the answer: the ring goes by the estimate of it, as the next request will carry it.
+                                if let Some(held) = chat.held.as_mut().filter(|held| held.answer == 0) { held.answer = (compact::wire_tokens(&said) as f32 * chat.calibration) as usize }
+                                chat.wire.extend(said);
+                                if turn.calls.is_empty() {
+                                    chat.note = ai::stop_note(&turn.stop).unwrap_or_default().to_string();
+                                    chat.end_run();
+                                } else if !turn.runnable() || chat.steps >= MAX_CHAT_STEPS {
+                                    // The calls still get an answer: a conversation that ends on an unanswered call cannot continue.
+                                    let (why, note) = if turn.runnable() {
+                                        (t("已达到单次提问的步数上限，工具没有执行。"), t("已达到单次提问的步数上限。可以继续提问，让它接着做。"))
+                                    } else {
+                                        (t("回答被截断，工具没有执行。"), ai::stop_note(&turn.stop).unwrap_or(t("回答没有正常结束。")))
+                                    };
+                                    let results: Vec<(String, String, bool)> = turn.calls.iter().map(|call| (call.id.clone(), why.to_string(), true)).collect();
+                                    chat.wire.extend(ai::tool_results(protocol, &results));
+                                    chat.note = note.to_string();
+                                    chat.end_run();
+                                } else {
+                                    chat.drop_empty_answer();
+                                    calls = Some(turn.calls);
+                                }
+                                false
+                            }
+                        };
+                        if at_bottom { chat.scroll.scroll_to_bottom() }
+                        let ended = !chat.busy;
+                        if let Some(calls) = calls { this.run_tools(talk, calls, cx) }
+                        if ended || (again && !this.chat_step(talk, cx)) { this.save_chat(talk, cx) }
+                        if ended { this.read_balance(talk, cx) }
+                        if n == last || !more { cx.notify() }
+                        more
+                    }).unwrap_or(false)).unwrap_or(false));
+                    if !matches!(alive, Ok(true)) { break }
+                }
                 if !matches!(alive, Ok(true)) { break }
             }
         })

@@ -21,7 +21,7 @@ use std::rc::Rc;
 use wisp_core::bilingual;
 use wisp_core::cite::read_as;
 use wisp_core::comment;
-use wisp_core::manuscript::{self, PictureLine, Section};
+use wisp_core::manuscript::{PictureLine, Section};
 use wisp_core::preview::Reading;
 
 /// What stands beside a stretch of the manuscript read through.
@@ -76,6 +76,8 @@ pub struct Read {
     size: Option<Size<Pixels>>,
     /// The comment's field beside it is to have the keyboard once it is drawn (`read_tend`): a field not in the frame loses it.
     focus: bool,
+    /// The rows of the page read through, or of 译文对照, as last drawn: those out of view stand as empty blocks (rows.rs).
+    pub rows: crate::rows::Rows,
 }
 
 impl Read {
@@ -118,14 +120,14 @@ pub(crate) fn parts(body: &str, labels: &[(Range<usize>, String)], depth: u8) ->
     let read = |within: Range<usize>| read_as(body, labels, within);
     let mut parts = vec![];
     let mut from = 0;
-    for picture in manuscript::picture_lines(body) {
-        let before = manuscript::section_markdown(&read(from..picture.line.start), depth);
+    for picture in crate::memo::picture_lines(body).iter() {
+        let before = crate::memo::section_markdown(&read(from..picture.line.start), depth);
         if !before.is_empty() { parts.push(Part::Words(from..picture.line.start, before)) }
         let caption = body[picture.line.clone()].find(picture.caption.as_str()).filter(|_| !picture.caption.is_empty()).map(|start| read(picture.line.start + start..picture.line.start + start + picture.caption.len()));
         from = picture.line.end;
-        parts.push(Part::Picture(PictureLine { caption: caption.unwrap_or_else(|| picture.caption.clone()), ..picture }));
+        parts.push(Part::Picture(PictureLine { caption: caption.unwrap_or_else(|| picture.caption.clone()), ..picture.clone() }));
     }
-    let rest = manuscript::section_markdown(&read(from..body.len()), depth);
+    let rest = crate::memo::section_markdown(&read(from..body.len()), depth);
     if !rest.is_empty() { parts.push(Part::Words(from..body.len(), rest)) }
     parts
 }
@@ -246,7 +248,7 @@ impl Workspace {
         let labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
         if facing {
             let block = bilingual::blocks(body).into_iter().nth(piece).filter(|block| block.kind != bilingual::Kind::Picture)?;
-            return Some((n, block.range.clone(), manuscript::section_markdown(&read_as(body, labels, block.range), 1)));
+            return Some((n, block.range.clone(), crate::memo::section_markdown(&read_as(body, labels, block.range), 1)));
         }
         // As the manuscript read through draws it (`render_section_read` with the page's first level at 1).
         let depth = manuscript.sections[n].level.saturating_sub(1) + 1;

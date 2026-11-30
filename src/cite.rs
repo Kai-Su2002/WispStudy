@@ -33,6 +33,9 @@ pub struct Citing {
     pub whole: bool,
     /// What the manuscript cites, as worked out before the page was last drawn (`cite_refresh`).
     pub listed: Listed,
+    /// What `listed` was worked out from (`listed_from`): before a frame it is worked out again only when that
+    /// changed. `Library::reload` sets it to 0, as a paper's record may have changed.
+    pub listed_from: u64,
     /// Where the manuscript read through is scrolled to: its references are at its end.
     pub read_scroll: ScrollHandle,
     /// Where in its paper each citation is from (write_source.rs).
@@ -50,6 +53,8 @@ pub struct Read {
     style: Option<(String, cite::Style)>,
     /// A fingerprint of what the formatter was made from; 0 is nothing yet (`Library::reload` sets it so).
     pub made_from: u64,
+    /// What `here` was labelled from: the formatter it came from and the text being written.
+    here_from: u64,
     formatter: Option<cite::Formatter>,
     /// Each citation group of the part being written that names papers: where it is written, and how it reads.
     pub here: Vec<(std::ops::Range<usize>, String)>,
@@ -156,7 +161,7 @@ impl Citing {
             InputEvent::Cancel => input.update(cx, |input, cx| input.set_text("", cx)),
             _ => {}
         }));
-        Citing { find, kept: store.cite_keys().unwrap_or_default(), whole: false, listed: Listed::default(), read_scroll: ScrollHandle::new(), sources: crate::write_source::Sourcing::new(store.passages(manuscript).unwrap_or_default()), read: Read::default() }
+        Citing { find, kept: store.cite_keys().unwrap_or_default(), whole: false, listed: Listed::default(), listed_from: 0, read_scroll: ScrollHandle::new(), sources: crate::write_source::Sourcing::new(store.passages(manuscript).unwrap_or_default()), read: Read::default() }
     }
 }
 
@@ -166,14 +171,15 @@ pub(crate) fn index(lib: &Library) -> Index<'_> {
     Index::new(lib.papers.iter().chain(&lib.inbox), lib.trash.iter().map(|entry| &entry.paper), &lib.citing.kept)
 }
 
-/// How the citations of the part being written read in the style kept under `key`; a style that cannot be read is author and year.
-fn read_here(lib: &mut Library, key: &str, root: &std::path::Path, cx: &App) -> Vec<(std::ops::Range<usize>, String)> {
+/// How the citations of the part being written read in the style kept under `key` (`Read::here`), and those of
+/// every section; a style that cannot be read is author and year. Each worked out again only when what it reads changed.
+fn read_here(lib: &mut Library, key: &str, root: &std::path::Path, cx: &App) {
     use std::hash::{Hash, Hasher};
     if lib.citing.read.style.as_ref().is_none_or(|(kept, _)| kept != key) {
         lib.citing.read.style = Some((key.to_string(), wisp_core::csl::style(key, root).unwrap_or_default()));
         lib.citing.read.made_from = 0;
     }
-    let Some(manuscript) = lib.writing.current() else { return vec![] };
+    let Some(manuscript) = lib.writing.current() else { return lib.citing.read.here.clear() };
     let section = lib.writing.section_id.as_str();
     let current = lib.writing.editor.read(cx).text();
     let texts: Vec<&str> = manuscript.sections.iter().map(|part| if part.id == section { current } else { part.body.as_str() }).collect();
@@ -192,9 +198,28 @@ fn read_here(lib: &mut Library, key: &str, root: &std::path::Path, cx: &App) -> 
         lib.citing.read.formatter = Some(formatter);
         lib.citing.read.whole = whole;
         lib.citing.read.made_from = made_from;
+        // A formatter made anew may read a paper otherwise (its record changed): what is being written is labelled again.
+        lib.citing.read.here_from = 0;
     }
     let current = lib.writing.editor.read(cx).text();
-    lib.citing.read.formatter.as_ref().map(|formatter| formatter.labels(current, &index(lib))).unwrap_or_default()
+    let here_from = crate::memo::key((lib.citing.read.made_from, current));
+    if here_from != lib.citing.read.here_from {
+        lib.citing.read.here = lib.citing.read.formatter.as_ref().map(|formatter| formatter.labels(current, &index(lib))).unwrap_or_default();
+        lib.citing.read.here_from = here_from;
+    }
+}
+
+/// What the list of what the manuscript cites is worked out from (`listed`), as one number: every section's
+/// text (the one being written as the editor has it), the keys kept, the passages, the words looked for, and how
+/// many papers there are; what else of a paper's record may have changed is told by `Library::reload`.
+fn listed_from(lib: &Library, cx: &App) -> u64 {
+    let Some(manuscript) = lib.writing.current() else { return 0 };
+    let section = lib.writing.section_id.as_str();
+    let current = lib.writing.editor.read(cx).text();
+    let texts: Vec<(&str, &str, &str)> = manuscript.sections.iter().map(|part| (part.id.as_str(), part.name.as_str(), if part.id == section { current } else { part.body.as_str() })).collect();
+    let passages: Vec<(&str, &str, &str, &str, &str)> = lib.citing.sources.kept.iter().map(|p| (p.id.as_str(), p.section_id.as_str(), p.paper_id.as_str(), p.claim.as_str(), p.passage.as_str())).collect();
+    let counts = (lib.papers.len(), lib.inbox.len(), lib.trash.len(), crate::i18n::is_english());
+    crate::memo::key((&manuscript.id, section, &texts, &lib.citing.kept, &passages, lib.citing.find.read(cx).text(), counts)).max(1)
 }
 
 /// The comments' words that cite, as the manuscript reads them: a card says a citation as the page around it does.
@@ -275,8 +300,12 @@ impl Workspace {
     pub(crate) fn cite_refresh(&mut self, cx: &App) {
         let (style, root) = (self.cite_style_key(), self.data_root());
         let Some(lib) = self.lib.as_mut() else { return };
-        lib.citing.listed = listed(lib, cx);
-        lib.citing.read.here = read_here(lib, &style, &root, cx);
+        let from = listed_from(lib, cx);
+        if from != lib.citing.listed_from {
+            lib.citing.listed = listed(lib, cx);
+            lib.citing.listed_from = from;
+        }
+        read_here(lib, &style, &root, cx);
         lib.citing.read.beside = beside(lib);
     }
 

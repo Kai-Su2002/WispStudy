@@ -130,6 +130,15 @@ struct Draw<'a> {
 /// The size an answer's text is set in, which the sizes of its headings are chosen for.
 const ANSWER_SIZE: f32 = 14.;
 
+/// The blocks `text` reads as (`wisp_core::markdown::parse`), kept for the next frame (`memo.rs`): a manuscript's
+/// paragraphs and an answer that is not being written stand as they were, and their Markdown is not read again.
+/// An answer being streamed is a new text with every piece, read once each; the memo is bounded by how much text
+/// it holds, so those go as it fills.
+pub fn parsed(text: &str) -> Rc<Vec<Block>> {
+    crate::memo!(PARSED: Rc<Vec<Block>>, 1 << 22);
+    PARSED.with(|memo| memo.get_weighed(crate::memo::key(text), text.len(), || Rc::new(parse(text))))
+}
+
 /// `text` as elements.
 pub fn render(id: &str, text: &str, cite: Option<Citing>, selecting: Option<Selecting>) -> Div {
     render_lifted(id, text, cite, selecting, 0.)
@@ -159,7 +168,7 @@ pub fn render_page_interactive(
     on_click_place: Rc<dyn Fn(Option<Place>, &mut Window, &mut App)>,
 ) -> AnyElement {
     let mut draw = Draw { id, links: 0, diagrams: 0, cite: None, cited: vec![], selected: None, marks, layouts: vec![], lift: size - ANSWER_SIZE };
-    let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parse(text), &mut draw)).text_size(text_px(size));
+    let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parsed(text), &mut draw)).text_size(text_px(size));
     let layouts = Rc::new(draw.layouts);
     let measure = spot.map(|((from, to), told)| {
         let layouts = layouts.clone();
@@ -208,7 +217,7 @@ pub fn render_page_interactive(
 fn render_lifted(id: &str, text: &str, cite: Option<Citing>, selecting: Option<Selecting>, lift: f32) -> Div {
     let (selected, marks) = selecting.as_ref().map_or((None, vec![]), |selecting| (selecting.selected, selecting.marks.clone()));
     let mut draw = Draw { id, links: 0, diagrams: 0, cite, cited: vec![], selected, marks, layouts: vec![], lift };
-    let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parse(text), &mut draw));
+    let drawn = div().flex().flex_col().gap(theme::paragraph_gap(10.)).children(blocks(&parsed(text), &mut draw));
     let layouts = Rc::new(draw.layouts);
     let hovering = draw.cite.and_then(|citing| citing.hover).filter(|_| !draw.cited.is_empty()).map(|told| hover_layer(id.to_string(), layouts.clone(), Rc::new(draw.cited), told));
     let drawn = drawn.children(hovering);

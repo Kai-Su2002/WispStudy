@@ -335,6 +335,13 @@ fn face_on_box(side: &str, chat: &Chat) -> Div {
     )
 }
 
+/// Whether a text's key (`Workspace::selectable`) is of the message `at` of a conversation on `side`: `<name>-<side>-<at>`,
+/// with or without more after it (`asked-quote-text-write-3-0`).
+fn keyed_by(key: &str, side: &str, at: usize) -> bool {
+    let needle = format!("-{side}-{at}");
+    key.match_indices(&needle).any(|(found, _)| key[found + needle.len()..].is_empty() || key[found + needle.len()..].starts_with('-'))
+}
+
 /// A line of the conversation that says the assistant is at work, for the window without the animation: a turning
 /// mark, in words what it is doing, and for how long.
 fn working_line(side: &str, activity: Activity, words: Option<&'static str>, time: Option<String>) -> AnyElement {
@@ -1423,10 +1430,39 @@ impl Workspace {
         let covered = self.menu.is_some() || self.modal.is_some() || self.palette.is_some() || (talk == Talk::Library && chat.materials_open);
         // The review's card under the conversation offers to take the last answer.
         let offered = review.is_some_and(|review| !chat.busy && chat.pending.is_none() && review_offer(&chat.messages, chat.review_mark, review).is_some());
+        // Only what is in or near the view is drawn whole (rows.rs): an item out of it, as it was when last drawn, stands
+        // as an empty block of its height. The last two, a selection, a citation's card are always drawn whole.
+        let (rows, band) = (&chat.rows, crate::rows::band(&chat.scroll));
+        rows.frame();
+        let papers = self.lib.as_ref().map_or(0, |lib| lib.papers.len());
+        let common = crate::memo::key(((crate::rows::look(), chat.drawn_width.to_bits(), chat.busy, chat.pending.is_some(), chat.running.len(), chat.steps), (quiet, has_manuscript, draft, offered, covered), (review.map(|review| review.step()), chat.review_mark, chat.sources().len(), chat.checks.len(), papers)));
+        let item_print = |from: usize, to: usize| -> u64 {
+            let said: Vec<u64> = (from..to).map(|k| match &chat.messages[k] {
+                ChatItem::User { text, images, files, .. } => {
+                    let pasted: Vec<Option<(usize, usize, bool)>> = files.iter().map(|file| chat.pasted_cache.get(file).map(|c| (c.chars, c.lines, c.missing))).collect();
+                    let open: Vec<usize> = (0..files.len()).filter(|f| chat.pasted_open.contains(&(k, *f))).collect();
+                    crate::memo::key((0, text, images.iter().map(|image| &image.id).collect::<Vec<_>>(), files, pasted, open, chat.expanded_messages.contains(&k)))
+                }
+                ChatItem::Answer(text) => crate::memo::key((1, text, chat.sources_open.contains(&k), k + 1 == chat.messages.len(), matches!(chat.messages.get(k + 1), Some(ChatItem::User { .. }))))
+                ,
+                ChatItem::Tool { call, result } => crate::memo::key((2, call, result, chat.tools_open.contains(&k))),
+            }).collect();
+            crate::memo::key((common, said))
+        };
+        let picked_in = |from: usize, to: usize| self.picked.as_ref().is_some_and(|picked| (from..to).any(|k| keyed_by(&picked.key, side, k)));
         let mut i = 0;
         while i < chat.messages.len() {
             // Where a compacted conversation goes on from its summary: above the first thing the model still has as it was said.
             if chat.compacted.as_ref().is_some_and(|compacted| compacted.at == i) { items.push(self.render_compacted(talk, chat, cx)) }
+            let next = if matches!(chat.messages[i], ChatItem::Tool { .. }) { (i..chat.messages.len()).find(|k| !matches!(chat.messages[*k], ChatItem::Tool { .. })).unwrap_or(chat.messages.len()) } else { i + 1 };
+            let (row, print) = (crate::memo::key((side, i)), item_print(i, next));
+            let live = next + 2 > chat.messages.len() || picked_in(i, next) || chat.picked.is_some_and(|(at, ..)| (i..next).contains(&at)) || chat.cite_hover.as_ref().is_some_and(|hover| hover.at.answer == format!("answer-{side}-{i}"));
+            if rows.stands_empty(row, print, live, &band) {
+                items.push(rows.row(&chat.scroll, row, print, live, None, || div().into_any_element()));
+                i = next;
+                continue;
+            }
+            let kept = |item: AnyElement| rows.row(&chat.scroll, row, print, live, None, || item);
             let content = match &chat.messages[i] {
                 ChatItem::User { text, images, files, .. } => {
                     // The things named with @ read as their short names, in the accent; 复制 copies the question so.
@@ -1614,7 +1650,7 @@ impl Workspace {
                     });
                     // What can be done with a question shows under it while the pointer is over it: quiet otherwise, and nothing while an answer is on its way.
                     let group = SharedString::from(format!("asked-row-{side}-{i}"));
-                    items.push(
+                    items.push(kept(
                         div()
                             .group(group.clone())
                             .flex()
@@ -1640,7 +1676,7 @@ impl Workspace {
                                 )
                             })
                             .into_any_element(),
-                    );
+                    ));
                     i += 1;
                     continue;
                 }
@@ -1652,7 +1688,7 @@ impl Workspace {
                         run.push((call.as_str(), result));
                         i += 1;
                     }
-                    items.push(self.render_tools(talk, chat, first, &run, cx));
+                    items.push(kept(self.render_tools(talk, chat, first, &run, cx)));
                     continue;
                 }
                 ChatItem::Answer(text) => text,
@@ -1762,7 +1798,7 @@ impl Workspace {
                 };
                 (question, chat.messages[from..=i].iter().filter_map(|item| if let ChatItem::Answer(text) = item { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join("\n\n"))
             });
-            items.push(
+            items.push(kept(
                 div()
                     .flex()
                     .flex_col()
@@ -1850,7 +1886,7 @@ impl Workspace {
                         )
                     })
                     .into_any_element(),
-            );
+            ));
             i += 1;
         }
         // All that was said is summarised: the line stands under it.
@@ -2782,9 +2818,19 @@ pub(crate) const WRITE_PLACEHOLDER: &str = "告诉助手写什么、改什么，
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{COLUMN_GROWTH, beside_selection, column_width, paper_placeholder, tools_summary};
+    use super::{COLUMN_GROWTH, beside_selection, column_width, keyed_by, paper_placeholder, tools_summary};
     use crate::i18n::translate;
     use wisp_core::settings::Language;
+
+    #[test]
+    fn a_selection_is_known_by_the_message_it_is_in() {
+        // The keys `selectable` texts of a conversation are drawn with: a question, a passage it quotes.
+        assert!(keyed_by("asked-write-3", "write", 3));
+        assert!(keyed_by("asked-quote-text-write-3-0", "write", 3));
+        assert!(!keyed_by("asked-write-30", "write", 3), "another message whose place begins the same");
+        assert!(!keyed_by("asked-write-3", "library", 3), "another conversation");
+        assert!(!keyed_by("asked-quote-text-write-13-0", "write", 3));
+    }
 
     #[test]
     fn the_box_says_how_many_papers_are_asked_about() {
