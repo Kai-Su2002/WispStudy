@@ -153,10 +153,19 @@ impl Workspace {
         }
     }
 
-    /// The tag that `name`, as another name for `tag`, would join: one the library has under it, case and width aside.
+    /// The tag that `name`, as another name for the branch `tag`, would join: one the library has under that name
+    /// outside the branch, case and width aside, or the parent of tags it has there (`单细胞` when only `单细胞/植物` is
+    /// held). Spelt as the library spells it, with how many papers are in its branch now.
     pub(crate) fn tag_merged(&self, tag: &str, name: &str) -> Option<(String, usize)> {
-        let (tags, key) = (&self.lib.as_ref()?.tags, tag_key(name));
-        tags.iter().find(|(kept, _)| kept != tag && kept == name).or_else(|| tags.iter().find(|(kept, _)| kept != tag && tag_key(kept) == key)).cloned()
+        let lib = self.lib.as_ref()?;
+        let there: Vec<&String> = lib.tags.iter().map(|(kept, _)| kept).filter(|kept| !filter::tag_under(kept, tag) && filter::tag_under(kept, name)).collect();
+        let key = filter::branch_key(name);
+        let kept = match there.iter().find(|kept| kept.as_str() == name).or_else(|| there.iter().find(|kept| filter::branch_key(kept) == key)) {
+            Some(kept) => kept.to_string(),
+            None => filter::tag_levels(there.first()?).into_iter().take(filter::tag_levels(name).len()).collect::<Vec<_>>().join("/"),
+        };
+        let held = filter::branch_use(&lib.papers, &kept).1;
+        Some((kept, held))
     }
 
     /// The dialogs' 添加 and 去掉: written as a whole, said with its numbers, and with the way back beside them.

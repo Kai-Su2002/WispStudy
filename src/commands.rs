@@ -282,6 +282,8 @@ pub enum Cmd {
     ClickTag(String, bool),
     /// Exclude a tag, or let an excluded one go (⌥ / Alt-click, the tag's menu).
     ExcludeTag(String),
+    /// A click on the arrow of a parent in the sidebar's tree of tags: the branch (by its `filter::branch_key`) unfolded or folded.
+    FoldTag(String),
     /// The keyboard to the sidebar's tag search; true empties it first (its ×).
     FindTag(bool),
     ClearFilters,
@@ -1476,23 +1478,27 @@ impl Workspace {
             }
             Cmd::ClickTag(tag, add) => {
                 if let Some(lib) = self.lib.as_mut() {
+                    // Chosen from elsewhere (a paper's row, a mention), a tag is seen in the tree: what it stands under unfolds.
+                    lib.tags_open.extend(filter::branches_above(&tag));
                     // Away from the list the tags are not lit, so a plain click chooses just this one.
-                    if lib.page == Page::Papers || add {
-                        lib.filters.click_tag(&tag, add);
-                    } else {
-                        lib.filters.not_tags.retain(|t| *t != tag);
-                        lib.filters.tags = vec![tag];
-                    }
+                    if lib.page == Page::Papers || add { lib.filters.click_tag(&tag, add) } else { lib.filters.only_tag(tag) }
                     lib.refilter();
                 }
+                self.keep_tags_open(cx);
                 self.turn_page(Page::Papers, None, window, cx);
             }
             Cmd::ExcludeTag(tag) => {
                 if let Some(lib) = self.lib.as_mut() {
+                    lib.tags_open.extend(filter::branches_above(&tag));
                     if lib.page == Page::Papers || !lib.filters.excluded(&tag) { lib.filters.exclude_tag(&tag) }
                     lib.refilter();
                 }
+                self.keep_tags_open(cx);
                 self.turn_page(Page::Papers, None, window, cx);
+            }
+            Cmd::FoldTag(branch) => {
+                if let Some(lib) = self.lib.as_mut() && !lib.tags_open.remove(&branch) { lib.tags_open.insert(branch); }
+                self.keep_tags_open(cx);
             }
             Cmd::FindTag(empty) => {
                 if let Some(lib) = self.lib.as_ref() {
@@ -2278,13 +2284,20 @@ impl Workspace {
                 self.modal = Some(Modal::Tag { tag, name });
             }
             Cmd::AskRemoveTag(tag) => {
-                let count = self.lib.as_ref().map_or(0, |lib| lib.papers.iter().filter(|p| p.tags.contains(&tag)).count());
+                // A parent goes with its branch: how many tags that is and how many papers hold one is said before anything is done.
+                let (tags, count) = self.lib.as_ref().map_or((0, 0), |lib| filter::branch_use(&lib.papers, &tag));
                 self.modal_error.clear();
-                self.modal = Some(Modal::Confirm { title: tf!("去掉标签「{tag}」？", "Remove tag “{tag}”?"), message: tf!("它会从 {count} 篇文献上去掉。文献本身不动。", "It will be removed from {count} papers. The papers are kept."), action: t("去掉标签").into(), cmd: Cmd::RemoveTag(tag) });
+                let (title, message) = if tags > 1 {
+                    (tf!("去掉「{tag}」和它下面的标签？", "Remove “{tag}” and the tags under it?"), tf!("「{tag}」这一支一共 {tags} 个标签，会从 {count} 篇文献上去掉。文献本身不动。", "The branch “{tag}” is {tags} tags. They will be removed from {count} papers. The papers are kept."))
+                } else {
+                    (tf!("去掉标签「{tag}」？", "Remove tag “{tag}”?"), tf!("它会从 {count} 篇文献上去掉。文献本身不动。", "It will be removed from {count} papers. The papers are kept."))
+                };
+                self.modal = Some(Modal::Confirm { title, message, action: t("去掉标签").into(), cmd: Cmd::RemoveTag(tag) });
             }
             Cmd::RemoveTag(tag) => {
                 self.modal = None;
-                if self.retag(&tag, None, cx) { self.say(t("标签已去掉。"), cx) }
+                let tags = self.lib.as_ref().map_or(0, |lib| filter::branch_use(&lib.papers, &tag).0);
+                if self.retag(&tag, None, cx) { self.say(if tags > 1 { tf!("{tags} 个标签已去掉。", "{tags} tags removed.") } else { t("标签已去掉。").to_string() }, cx) }
             }
             Cmd::AnswerToNote(question, answer) => {
                 let Some(lib) = self.lib.as_ref() else { return };

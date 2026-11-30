@@ -316,7 +316,7 @@ impl Workspace {
                 vec![]
             } else {
                 let found: Vec<(u8, &(String, usize))> = if alone { lib.tags.iter().take(OFFERED).map(|tag| (0, tag)).collect() } else { mention::matching_tags(query, &lib.tags, OFFERED) };
-                found.into_iter().map(|(rank, (name, count))| (rank, Hit { kind: Kind::Tag, token: mention::token(TAG, name), title: name.clone(), side: tf!("{} 篇", "{} papers", count) })).collect()
+                found.into_iter().map(|(rank, (name, count))| (rank, Hit { kind: Kind::Tag, token: mention::token(TAG, name), title: name.clone(), side: tf!("{} 篇", "{} papers", lib.tag_papers(name).max(*count)) })).collect()
             };
             let sections: Vec<(u8, Hit)> = match self.mention_manuscript(place) {
                 Some(manuscript) => {
@@ -667,9 +667,10 @@ impl Workspace {
     /// A tag's mention clicked: the papers' list kept to that tag, as a click on the tag in the sidebar away from the list does.
     pub(crate) fn mention_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        lib.filters.not_tags.retain(|known| *known != tag);
-        lib.filters.tags = vec![tag];
+        lib.tags_open.extend(wisp_core::filter::branches_above(&tag));
+        lib.filters.only_tag(tag);
         lib.refilter();
+        self.keep_tags_open(cx);
         self.turn_page(Page::Papers, None, window, cx);
     }
 

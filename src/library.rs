@@ -16,9 +16,12 @@ const SIDEBAR_W: f32 = 224.;
 /// How narrow and how wide the sidebar is dragged. Pulled in past half its narrowest, it is put away.
 const SIDEBAR_MIN: f32 = 176.;
 const SIDEBAR_MAX: f32 = 420.;
-/// The sidebar lists this many of the most used tags until a search is typed; the search shows past `TAGS_FIND_FROM`.
+/// The sidebar lists this many of the most used top rows of its tree of tags, each with its branch, until a search is
+/// typed; the search shows past `TAGS_FIND_FROM` tags.
 const TAGS_LISTED: usize = 30;
 const TAGS_FIND_FROM: usize = 12;
+/// How far a row of the tree of tags stands in from the row it is under.
+const TAG_STEP: f32 = 14.;
 pub const DETAIL_W: f32 = 448.;
 /// The narrowest the detail panel is dragged to, and what the list beside it keeps.
 const DETAIL_MIN: f32 = 320.;
@@ -652,37 +655,42 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        let tags = filter::tag_counts(&lib.papers);
+        // The tags are a tree read off their names (`filter::tag_tree`, made in `Library::reload`): `单细胞/植物` is a row
+        // under 单细胞, one step in, and a parent has an arrow where a tag has its dot, which folds its branch.
         // Past a dozen tags a field beside the caption, seen while the pointer is over them, finds one by its words, and every tag holding them is listed.
-        // Unsearched, the most used are listed and the tags chosen or excluded besides; a last line says how many are not.
+        // Unsearched, the most used top rows are listed with their branches, and those with a tag chosen or excluded besides; a last line says how many tags are not.
+        let tree = &lib.tag_tree;
         let words = lib.tag_find.read(cx).text().to_string();
         let finding = !words.trim().is_empty();
-        let find_shown = tags.len() > TAGS_FIND_FROM || finding;
-        let listed: Vec<&(String, usize)> = tags
-            .iter()
-            .enumerate()
-            .filter(|(i, (tag, _))| if finding { filter::tag_matches(tag, &words) } else { *i < TAGS_LISTED || (on_papers && (lib.filters.chosen(tag) || lib.filters.excluded(tag))) })
-            .map(|(_, tag)| tag)
-            .collect();
-        let unlisted = if finding { 0 } else { tags.len() - listed.len() };
+        let find_shown = lib.tags.len() > TAGS_FIND_FROM || finding;
+        let (listed, unlisted) = if finding { (filter::tag_hits(tree, &words), 0) } else { filter::tag_rows(tree, |node| lib.tags_open.contains(&node.key), |node| on_papers && lib.filters.set_under(&node.path), TAGS_LISTED) };
         let mut tag_rows: Vec<AnyElement> = listed
             .into_iter()
-            .enumerate()
-            .map(|(i, (tag, _))| {
+            .map(|at| {
                 // Listed in the order of the whole library, so the rows stay put while the search is typed.
                 // Chosen (all must be held) is lit; excluded is struck through, quiet, and a click lets it go.
-                // Its number is then how many papers it hides.
-                let count = lib.counts.tag(tag);
-                let active = on_papers && lib.filters.chosen(tag);
-                let excluded = on_papers && lib.filters.excluded(tag);
-                let clicked = tag.clone();
+                // Its number is then how many papers it hides. A parent stands for its branch in all of this.
+                let node = &tree[at];
+                let count = lib.counts.tag(&node.path);
+                let active = on_papers && lib.filters.chosen(&node.path);
+                let excluded = on_papers && lib.filters.excluded(&node.path);
+                // Found by its words a tag is a row by itself: its own name, then quietly what it stands under.
+                let (label, above) = if finding { filter::tag_place(&node.path) } else { (node.label.clone(), String::new()) };
+                let (parent, depth) = (node.parent && !finding, if finding { 0. } else { node.depth as f32 });
+                let open = parent && lib.tags_open.contains(&node.key);
+                // Folded over a tag that is chosen or excluded, the arrow is lit: the choice is in there.
+                let within = parent && !open && !active && !excluded && on_papers && lib.filters.set_under(&node.path);
+                let mark = if active || within { Theme::accent() } else if excluded { Theme::text_tertiary() } else { Theme::text_placeholder() };
+                let clicked = node.path.clone();
                 div()
-                    .id(("tag", i))
+                    .id(SharedString::from(format!("tag-{}", node.key)))
+                    .relative()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .h(text_px(28.))
-                    .px(px(8.))
+                    .pl(px(8. + TAG_STEP * depth))
+                    .pr(px(8.))
                     .rounded(px(6.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(Theme::accent_soft()).text_color(Theme::accent()))
@@ -693,10 +701,26 @@ impl Workspace {
                         let held = ev.modifiers();
                         this.run(if held.alt { Cmd::ExcludeTag(clicked.clone()) } else { Cmd::ClickTag(clicked.clone(), held.secondary()) }, window, cx)
                     }))
-                    .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::Tag(tag.clone()), cx))
-                    .child(if excluded { div().w(px(6.)).h(px(1.5)).flex_none().rounded_full().bg(Theme::text_tertiary()) } else { div().size(px(6.)).flex_none().rounded_full().bg(if active { Theme::accent() } else { Theme::text_placeholder() }) })
-                    .child(div().flex_1().min_w_0().truncate().when(excluded, |d| d.line_through()).child(tag.clone()))
-                    .child(div().text_size(text_px(12.)).text_color(if count == 0 || excluded { Theme::text_placeholder() } else { Theme::text_tertiary() }).child(count.to_string()))
+                    .on_mouse_down(MouseButton::Right, self.on_context(MenuKind::Tag(node.path.clone()), cx))
+                    // The mark keeps its place whatever it is, so every name of one depth begins on one line: a dot, the
+                    // line of an excluded tag, or over the same spot the arrow of a parent, which takes a click of its own.
+                    .child(if parent { div().w(px(6.)).flex_none() } else if excluded { div().w(px(6.)).h(px(1.5)).flex_none().rounded_full().bg(mark) } else { div().size(px(6.)).flex_none().rounded_full().bg(mark) })
+                    .when(parent, |d| d.child(
+                        div()
+                            .id("fold")
+                            .absolute()
+                            .left(px(1. + TAG_STEP * depth))
+                            .top_0()
+                            .h_full()
+                            .w(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(ui::icon(if open { "chevron-down" } else { "chevron-right" }, 12., if active || within { Theme::accent() } else { Theme::text_tertiary() }))
+                            .on_click(self.on_alone(Cmd::FoldTag(node.key.clone()), cx)),
+                    ))
+                    .child(div().flex().flex_1().min_w_0().gap(px(6.)).child(div().flex_shrink().min_w_0().truncate().when(excluded, |d| d.line_through()).child(label)).when(!above.is_empty(), |d| d.child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(above))))
+                    .child(div().flex_none().text_size(text_px(12.)).text_color(if count == 0 || excluded { Theme::text_placeholder() } else { Theme::text_tertiary() }).child(count.to_string()))
                     .into_any_element()
             })
             .collect();
@@ -783,7 +807,7 @@ impl Workspace {
                             .children(tag_find)
                             .when(tags_set, |d| d.child(div().id("tags-clear").text_size(text_px(11.)).text_color(Theme::text_tertiary()).cursor_pointer().hover(|s| s.text_color(Theme::text_secondary())).on_click(self.on(Cmd::SetFilter(FilterKey::Tag, String::new()), cx)).child(t("清除")))),
                     )
-                    .child(div().id("tags").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(1.)).children(tag_rows).when(tags.is_empty(), |d| d.child(div().px(px(8.)).text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("编辑文献时添加标签")))))
+                    .child(div().id("tags").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(1.)).children(tag_rows).when(tree.is_empty(), |d| d.child(div().px(px(8.)).text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(t("编辑文献时添加标签")))))
             )
             .children(self.render_import(cx))
             .when_some(lib.zotero.as_ref(), |d, run| d.child(

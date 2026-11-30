@@ -1654,7 +1654,7 @@ fn find_sentences(store: &mut Store, args: &Value) -> Result<Value> {
     let language = choice(args, "language", &crate::structure::LANGUAGES)?;
     let limit = number(args, "limit", 20, 100)?.max(1);
     extract_missing(store, (!only.is_empty()).then_some(only))?;
-    let papers: Vec<Paper> = store.list_papers()?.into_iter().filter(|p| p.screening != "irrelevant" && (only.is_empty() || p.id == only) && (tag.is_empty() || p.tags.iter().any(|t| t == tag)) && (!starred || p.starred)).collect();
+    let papers: Vec<Paper> = store.list_papers()?.into_iter().filter(|p| p.screening != "irrelevant" && (only.is_empty() || p.id == only) && (tag.is_empty() || filter::holds(&p.tags, tag)) && (!starred || p.starred)).collect();
     let by_id: BTreeMap<&str, &Paper> = papers.iter().map(|p| (p.id.as_str(), p)).collect();
     // The abstract is the record's; the other parts are read off the stored full text.
     let found: Vec<crate::store::PaperSentence> = if section == "abstract" {

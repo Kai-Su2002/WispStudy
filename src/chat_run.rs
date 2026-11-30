@@ -35,10 +35,10 @@ fn mention_note(prompt: &str, keys: &wisp_core::mention::Keys, papers: &[Paper],
     let Some(sources) = sources else { return prompt.to_string() };
     let tokens = mention::tokens(prompt);
     if tokens.is_empty() { return prompt.to_string() }
-    // The papers of a tag, as the list counts them: those judged irrelevant apart.
+    // The papers of a tag, as the list counts them: those judged irrelevant apart, and those of the tags under it with them.
     let tagged = |name: &str| -> Vec<&Paper> {
         if !offers.tags || !tags.iter().any(|(known, _)| known == name) { return vec![] }
-        papers.iter().filter(|paper| paper.screening != "irrelevant" && paper.tags.iter().any(|tag| tag == name)).collect()
+        papers.iter().filter(|paper| paper.screening != "irrelevant" && wisp_core::filter::holds(&paper.tags, name)).collect()
     };
     let own = |sources: &[ai::Source], id: &str| sources.iter().any(|source| source.paper_id == id && source.library.is_empty());
     // The paper of a figure named is the conversation's: a source already, unless it was taken up from 历史.

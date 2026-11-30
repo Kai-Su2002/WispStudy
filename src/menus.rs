@@ -596,9 +596,10 @@ impl Workspace {
                 // Several tags can be chosen and some excluded: each chosen one is ticked, an excluded one says so.
                 if key == FilterKey::Tag {
                     items.push(MenuItem { label: t("全部").into(), checked: f.tags.is_empty() && f.not_tags.is_empty(), note: None, cmd: Cmd::SetFilter(key.clone(), String::new()) });
-                    for (tag, n) in filter::tag_counts(&lib.papers).into_iter().take(40) {
-                        let note = if f.excluded(&tag) { t("已排除").to_string() } else { n.to_string() };
-                        items.push(MenuItem { label: tag.clone().into(), checked: f.chosen(&tag), note: Some(note.into()), cmd: Cmd::SetFilter(key.clone(), tag) });
+                    // The rows of the sidebar's tree by their whole names, those on the most papers first: a parent is here for its branch.
+                    for node in filter::tag_hits(&lib.tag_tree, "").into_iter().take(40).map(|at| &lib.tag_tree[at]) {
+                        let note = if f.excluded(&node.path) { t("已排除").to_string() } else { node.papers.to_string() };
+                        items.push(MenuItem { label: node.path.clone().into(), checked: f.chosen(&node.path), note: Some(note.into()), cmd: Cmd::SetFilter(key.clone(), node.path.clone()) });
                     }
                 } else {
                     // A span of numbers: the usual ones by name with how many papers each keeps, then one typed.
