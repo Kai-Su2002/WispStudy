@@ -352,7 +352,7 @@ impl Workspace {
                             .child(ui::primary_button("titles-include", tf!("纳入所选 {ticked} 篇", "Include {ticked}")).on_click(self.on(Cmd::Titles(Do::Decide("included".into())), cx)))
                     }),
             )
-            .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).text_size(text_px(11.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(hint("↑↓", t("移动"))).child(hint("Space", t("勾选 / 不勾选"))).child(hint("Shift ↑↓", t("连续勾选"))).child(hint("Y", t("已纳入"))).child(hint("U", t("不确定"))).child(hint("N", t("排除"))).child(hint("Enter", t("完整记录"))).child(hint("Z", t("撤销"))).child(hint("Esc", t("回到队列"))));
+            .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).text_size(text_px(11.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(hint("↑↓", t("移动"))).child(hint("Space", t("勾选 / 不勾选"))).child(hint("Shift ↑↓", t("连续勾选"))).child(hint("Y", t("纳入"))).child(hint("U", t("不确定"))).child(hint("N", t("排除"))).child(hint("Enter", t("完整记录"))).child(hint("Z", t("撤销"))).child(hint("Esc", t("回到队列"))));
 
         div().flex().flex_col().size_full().child(top).child(tools).child(div().flex().flex_col().flex_1().min_h(px(200.)).border_t_1().border_color(Theme::line()).child(list)).children(cursor).child(foot).into_any_element()
     }
