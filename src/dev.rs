@@ -1233,6 +1233,16 @@ impl Workspace {
                     self.chat_input(Talk::Library, InputEvent::Changed, cx);
                     None
                 }
+                // `paste:<file>` pastes the file's text into the library's question box, as ⌘V / Ctrl+V does with it on the
+                // clipboard: a very long one becomes a pending text file (`TextInput::paste_text`).
+                "paste" => {
+                    let text = std::fs::read_to_string(arg).unwrap_or_default();
+                    if let Some(lib) = self.lib.as_ref() {
+                        lib.library_chat.input.read(cx).focus(window);
+                        lib.library_chat.input.update(cx, |input, cx| input.paste_text(&text, cx));
+                    }
+                    None
+                }
                 // `typewrite:/jo` does the same in the box of the assistant that writes the manuscript on show.
                 "typewrite" => {
                     self.agent_attend(cx);
