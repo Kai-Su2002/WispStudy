@@ -71,6 +71,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.shortcut("zoom-out", window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.shortcut("zoom-fit", window, cx)))
             .on_action(cx.listener(|this, _: &CopyPicked, window, cx| this.shortcut("copy-picked", window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shortcuts::PasteHere, window, cx| this.shortcut("paste", window, cx)))
             .on_action(cx.listener(|this, _: &FindCandidates, window, cx| this.shortcut("write-find", window, cx)))
             .on_action(cx.listener(|this, _: &OpenWriteFigures, window, cx| this.shortcut("write-figures", window, cx)))
             .on_action(cx.listener(|this, _: &SwitchWriteMode, window, cx| this.shortcut("write-mode", window, cx)))
@@ -503,7 +504,7 @@ impl Workspace {
                     )
                     // Said by the card of 新手引导 while that is on: one thing is said once.
                     .when(empty && !self.tour.on, |d| {
-                        d.child(div().p(px(16.)).rounded(px(10.)).bg(Theme::accent_soft()).text_color(Theme::text_secondary()).child(t("还没有文献库。先为一个研究主题新建文献库，再往里添加文献：粘贴 DOI、拖入 PDF，或导入 BibTeX / RIS。")))
+                        d.child(div().p(px(16.)).rounded(px(10.)).bg(Theme::accent_soft()).text_color(Theme::text_secondary()).child(t("还没有文献库。先为一个研究主题新建文献库，再往里添加文献：粘贴 DOI、拖入 PDF，或导入题录文件（BibTeX、RIS、EndNote 等）。")))
                     })
                     .child(match rows {
                         Some(rows) => rows,

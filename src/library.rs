@@ -1107,7 +1107,7 @@ impl Workspace {
                     .child(ui::primary_button("empty-titles", t("过标题")).on_click(self.on(Cmd::ScreenMode(crate::app::ScreenMode::Titles), cx)))
                     .into_any_element()
             } else if lib.papers.is_empty() {
-                ui::empty_state("library", t("这个文献库还是空的"), t("点击左侧「添加文献」：粘贴 DOI 或 PMID、导入 BibTeX / RIS，或者直接把 PDF 或整个文件夹拖进窗口（子文件夹的名字会成为标签）。")).into_any_element()
+                ui::empty_state("library", t("这个文献库还是空的"), t("点击左侧「添加文献」：粘贴 DOI 或 PMID、导入题录文件，或者直接把 PDF、题录文件或整个文件夹拖进窗口（子文件夹的名字会成为标签）。")).into_any_element()
             } else {
                 ui::empty_state("search", t("没有匹配的文献"), t("调整搜索词或筛选条件。"))
                     .child(div().flex().gap(px(8.)).child(ui::secondary_button("empty-clear", t("清空筛选")).on_click(self.on(Cmd::ClearFilters, cx)))

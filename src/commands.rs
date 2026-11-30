@@ -1208,7 +1208,8 @@ impl Workspace {
             Cmd::AddById => {
                 let input = self.modal_input("DOI、PMID 或它们的链接；多个时一行一个，或用空格分开", "", true, window, cx);
                 // Enter looks them up, as when the field held one line; a pasted list brings its own line breaks.
-                input.update(cx, |input, _| input.submit_on_enter = true);
+                // The field scrolls in itself once the text is long (`ui::field_up_to`), the caret kept in sight.
+                input.update(cx, |input, _| (input.submit_on_enter, input.follow) = (true, Some(ScrollHandle::new())));
                 let submit = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| if *event == InputEvent::Submit { this.run(Cmd::SubmitModal, window, cx) });
                 self.modal_subscriptions.push(submit);
                 input.read(cx).focus(window);
@@ -2755,7 +2756,7 @@ impl Workspace {
             // a manuscript the manuscript's; a PDF with the keyboard looks in itself in any layout (pdf.rs).
             "search" if self.lib.as_ref().is_some_and(|l| l.selected.is_some() && l.pdf.is_some() && l.pdf_on_show() && (l.reading || !matches!(l.page, Page::Papers | Page::Write))) || (pdf_shown && self.asking(window)) => Cmd::PdfFind(true),
             // A conversation not yet made a library has no list to search or add to, no sidebar and no manuscript to find for.
-            "search" | "add" | "import-pdf" | "ask" | "sidebar" | "write-find" | "write-figures" | "write-mode" if self.in_draft() => return,
+            "search" | "add" | "paste" | "import-pdf" | "ask" | "sidebar" | "write-find" | "write-figures" | "write-mode" if self.in_draft() => return,
             // On the writing page the words are looked for in the manuscript, not among the papers.
             "search" if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && !l.reading) => return self.seek_open(window, cx),
             "search" => {
@@ -2770,6 +2771,8 @@ impl Workspace {
                 return;
             }
             "add" => Cmd::AddById,
+            // Over the list of papers, what the clipboard holds goes to the dialog that adds papers, when it is of its kind.
+            "paste" if self.lib.as_ref().is_some_and(|l| l.page == Page::Papers && !l.reading) => return self.paste_to_add(window, cx),
             "import-pdf" => Cmd::ImportPdfs,
             "ask" => Cmd::SetPage(Page::Ask),
             "detail" if self.lib.as_ref().is_some_and(|l| l.selected.is_some()) => Cmd::ToggleWide,

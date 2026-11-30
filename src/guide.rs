@@ -95,7 +95,7 @@ impl Workspace {
                 .child(div().text_size(text_px(18.)).font_weight(FontWeight::SEMIBOLD).child(tf!("「{}」建好了，从哪里开始？", "“{}” is ready. Where would you like to start?", lib.info.name)))
                 .child(div().pb(px(8.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("之后随时可以用其他方式继续添加。")))
                 .child(choice("guide-search", "search", t("从检索文献开始"), t("写下主题或关键词，助手为 PubMed 等数据库拟出几条检索式并逐条试检索；你挑出靠谱的，一次导入，之后还能定期运行。"), true).on_click(self.on(Cmd::GuideSearch, cx)).children(self.tour_spot("guide-choice")))
-                .child(choice("guide-import", "folder-open", t("导入已有的文献"), t("从 Zotero、EndNote 等导出的 BibTeX / RIS 文件，一批 PDF，或整个文件夹（子文件夹的名字成为标签）。"), false).on_click(self.on(Cmd::ImportReferences, cx)).children(self.tour_spot("guide-choice")))
+                .child(choice("guide-import", "folder-open", t("导入已有的文献"), t("从 Zotero、EndNote、谷歌学术、PubMed、知网等导出的题录文件，一批 PDF，或整个文件夹（子文件夹的名字成为标签）。"), false).on_click(self.on(Cmd::ImportReferences, cx)).children(self.tour_spot("guide-choice")))
                 .child(choice("guide-zotero", "folder-open", t("从 Zotero 导入"), t("读取本机 Zotero 数据库，带入文献信息、标签、笔记和已下载的 PDF。"), false).on_click(self.on(Cmd::ImportZotero, cx)).children(self.tour_spot("guide-choice")))
                 .child(choice("guide-empty", "plus", t("先空着，自己添加"), t("通过 DOI / PMID 添加，或者手动录入。"), false).on_click(self.on(Cmd::SetPage(Page::Papers), cx)).children(self.tour_spot("guide-choice")))
                 .into_any_element();

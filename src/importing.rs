@@ -2,7 +2,7 @@
 //! database, identifiers (DOI / PMID) and addresses. Each run keeps what came of every file (`ImportRun`), which
 //! the report shows.
 
-use crate::app::{Library, Page, Talk, Workspace};
+use crate::app::{Cmd, Library, Page, Talk, Workspace};
 use crate::modal::Modal;
 use crate::i18n::t;
 use gpui::*;
@@ -299,7 +299,7 @@ impl Workspace {
     }
 
     pub(crate) fn pick_files(&mut self, prompt: &'static str, pdfs: bool, cx: &mut Context<Self>) {
-        let extensions: Vec<SharedString> = if pdfs { vec!["pdf".into()] } else { vec!["bib".into(), "ris".into(), "txt".into(), "enw".into()] };
+        let extensions: Vec<SharedString> = if pdfs { vec!["pdf".into()] } else { import::EXTENSIONS.iter().map(|&extension| extension.into()).collect() };
         let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(prompt.into()), extensions: Some(extensions) });
         self.import_picked(picked, cx);
     }
@@ -366,6 +366,39 @@ impl Workspace {
             return self.fail(tf!("文件夹「{}」里没有 PDF。", "No PDFs in folder “{}”.", empty_folders.join("」「")), cx);
         }
         for (_, tags) in &mut pdfs { tags.extend(chosen.iter().cloned()) }
+        // A reference file is told by what it holds, whatever its name ends in (`import::parse_references`).
+        let files = others.into_iter().map(|path| {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let parsed = std::fs::read(&path).map_err(|e| tf!("无法读取 {name}：{e}", "Cannot read {name}: {e}")).and_then(|bytes| import::parse_references(&import::decode(&bytes), &tf!("导入 · {name}", "Import · {name}")).map_err(|e| format!("{name}：{e}")));
+            (name, parsed)
+        }).collect();
+        self.take_references(files, &chosen, cx);
+        if pdfs.is_empty() { return }
+        self.read_pdfs(pdfs, &chosen, cx);
+    }
+
+    /// ⌘V over the list of papers while no text field has the keyboard: what the clipboard holds is put into
+    /// 通过 DOI / PMID / 网址添加 when it is something that dialog takes (identifiers, web addresses, or the text
+    /// of a reference file), for the person to look at and confirm there. Any other text is not meant for here:
+    /// a number among other words is no PMID.
+    pub(crate) fn paste_to_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        self.add_pasted(&text, window, cx);
+    }
+
+    /// What `paste_to_add` does with the clipboard's text (and the debug step `addpaste:<file>` with a file's).
+    pub(crate) fn add_pasted(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (ids, words) = lookup::parse_identifiers(text);
+        let listed = (!ids.is_empty() || !words.is_empty()) && words.iter().all(|word| wisp_core::webpage::is_address(word));
+        if !listed && import::parse_references(text, "").is_err() { return }
+        self.run(Cmd::AddById, window, cx);
+        if let Some(Modal::AddById { input, .. }) = &self.modal { input.update(cx, |input, cx| input.set_text(text.trim(), cx)) }
+    }
+
+    /// The records of reference files, or of a text pasted that is one (`Modal::AddById`), taken into the library:
+    /// each set under its file's name, or the reason the file could not be read. What came of them is said at
+    /// once. `chosen` are the tags chosen in the sidebar as this began (#411).
+    pub(crate) fn take_references(&mut self, sets: Vec<(String, Result<Vec<Paper>, String>)>, chosen: &[String], cx: &mut Context<Self>) {
         let mut added = vec![];
         let mut skipped = 0;
         let mut errors = vec![];
@@ -373,16 +406,14 @@ impl Workspace {
         let mut under: Vec<String> = vec![];
         // Records a file holds that could not be kept as they are: the rest of the file comes in all the same.
         let mut left_out = vec![];
-        let several = others.len() > 1;
-        for path in others {
-            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let parsed = std::fs::read(&path).map_err(|e| tf!("无法读取 {name}：{e}", "Cannot read {name}: {e}")).and_then(|bytes| import::parse_references(&String::from_utf8_lossy(&bytes), &tf!("导入 · {name}", "Import · {name}")).map_err(|e| format!("{name}：{e}")));
+        let several = sets.len() > 1;
+        for (name, parsed) in sets {
             match parsed {
                 Ok(papers) => {
                     let mut result = None;
                     self.change(cx, |lib| {
                         let taken = result.insert(lib.store.import_records(papers)?);
-                        under.extend(lib.store.tag_imported(taken, &chosen)?);
+                        under.extend(lib.store.tag_imported(taken, chosen)?);
                         Ok(())
                     });
                     if let Some(result) = result {
@@ -399,7 +430,7 @@ impl Workspace {
             }
         }
         let done = tn!("导入 {n} 篇{}", "Imported {n}{}", added.len(), "paper", if skipped > 0 { tf!("，跳过 {skipped} 篇已有的", ", skipped {skipped} existing") } else { String::new() });
-        let under = under_tags(&chosen, clean_strings(&under).len());
+        let under = under_tags(chosen, clean_strings(&under).len());
         if !errors.is_empty() {
             self.fail(errors.join("；"), cx);
         } else if !left_out.is_empty() {
@@ -408,7 +439,10 @@ impl Workspace {
         } else if !added.is_empty() || skipped > 0 {
             self.say(tf!("{done}。{under}", "{done}.{under}"), cx);
         }
-        if pdfs.is_empty() { return }
+    }
+
+    /// The PDFs of an import read a few at a time in the background, each joining the import's report as it is done.
+    fn read_pdfs(&mut self, pdfs: Vec<(PathBuf, Vec<String>)>, chosen: &[String], cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         // More files while some are still being read join them; a report already read gives way.
         let run = match lib.import.as_mut().filter(|run| run.running()) {
@@ -416,7 +450,7 @@ impl Workspace {
             None => lib.import.insert(ImportRun::default()),
         };
         run.total += pdfs.len();
-        run.under(&chosen);
+        run.under(chosen);
         let library = lib.info.id.clone();
         cx.notify();
         // Most of the wait is the two services asked about each DOI: a few files are read side by side.

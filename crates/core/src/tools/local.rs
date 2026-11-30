@@ -46,7 +46,7 @@ pub(super) fn import_references(store: &mut Store, args: &Value) -> Result<Value
     let path = input_path(args)?;
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let papers = import::parse_references(&String::from_utf8_lossy(&bytes), &format!("导入 · {name}")).map_err(anyhow::Error::msg)?;
+    let papers = import::parse_references(&import::decode(&bytes), &format!("导入 · {name}")).map_err(anyhow::Error::msg)?;
     let total = papers.len();
     let result = store.import_records(papers)?;
     let mut out = json!({
@@ -769,11 +769,21 @@ mod tests {
         let third = fixture.call("import_references", json!({"path": ris})).unwrap();
         assert_eq!((third["added"].as_u64(), third["skipped"].as_u64()), (Some(1), Some(1)));
         assert_eq!(fixture.store().get_paper(id).unwrap().notes, "Keep my notes");
+        // A file is read by what it holds, under any name, in UTF-16 too: the "EndNote" download of Google Scholar, and
+        // a PubMed record (an address in it, which is no BibTeX) of a paper already held.
+        let enw = fixture.root.join("scholar.enw");
+        std::fs::write(&enw, [0xFF, 0xFE].into_iter().chain("%0 Journal Article\n%T Attention is all you need\n%A Vaswani, Ashish\n%D 2017\n".encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>()).unwrap();
+        let nbib = fixture.root.join("pubmed.txt");
+        std::fs::write(&nbib, "PMID- 30550787\nTI  - Root atlas.\nLID - 10.1234/atlas [doi]\nAD  - A lab. someone@example.org\n").unwrap();
+        let (scholar, pubmed) = (fixture.call("import_references", json!({"path": enw})).unwrap(), fixture.call("import_references", json!({"path": nbib})).unwrap());
+        assert_eq!((scholar["added"].as_u64(), pubmed["added"].as_u64(), pubmed["skipped"].as_u64()), (Some(1), Some(0), Some(1)));
+        let taken = fixture.store().get_paper(scholar["addedPapers"][0]["id"].as_str().unwrap()).unwrap();
+        assert_eq!((taken.title.as_str(), taken.authors.as_str(), taken.year, taken.source.as_str()), ("Attention is all you need", "Vaswani, Ashish", Some(2017), "导入 · scholar.enw"));
         std::fs::write(&ris, "Not a reference file").unwrap();
         assert!(fixture.call("import_references", json!({"path": ris})).is_err());
         assert!(fixture.call("import_references", json!({"path": fixture.root.join("absent.bib")})).is_err());
         assert!(fixture.call("import_references", json!({"path": ""})).is_err());
-        assert_eq!(fixture.store().list_papers().unwrap().len(), 2); // The other record stays in trash.
+        assert_eq!(fixture.store().list_papers().unwrap().len(), 3); // The other record stays in trash.
     }
 
     #[test]

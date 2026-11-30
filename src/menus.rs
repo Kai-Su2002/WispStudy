@@ -322,7 +322,7 @@ impl Workspace {
                 items.push(item(t("通过 DOI / PMID / 网址添加…"), Cmd::AddById));
                 items.push(item(t("导入 PDF 文件…"), Cmd::ImportPdfs));
                 items.push(item(t("导入文件夹…"), Cmd::ImportFolder));
-                items.push(item(t("导入 BibTeX / RIS…"), Cmd::ImportReferences));
+                items.push(item(t("导入题录文件…"), Cmd::ImportReferences));
                 items.push(item(t("从 Zotero 导入…"), Cmd::ImportZotero));
                 items.push(item(t("手动录入…"), Cmd::AddManual));
             }

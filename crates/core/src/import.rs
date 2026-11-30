@@ -1,19 +1,55 @@
-//! BibTeX and RIS readers: what reference managers and publisher sites export.
+//! Readers of reference files: what reference managers, databases and publisher sites hand out for a paper or
+//! a list of them. A file is told by what it holds, not by its name (`parse_references`): BibTeX, RIS, EndNote's
+//! tagged text and its XML, PubMed's `.nbib`, Web of Science's tagged text, RefWorks, NoteExpress and CSL JSON.
 
-use crate::model::{Paper, clean_strings, normalize_doi, normalize_pmid, split_list, valid_doi};
+use crate::model::{Paper, clean_pages, clean_strings, normalize_doi, normalize_pmid, split_list, valid_doi};
 
-/// Read a file by its content: RIS records start with `TY  -`, anything
-/// holding an `@entry{` is BibTeX.
+/// The kinds of file read, as a sentence names them to a person.
+pub const FORMATS: &str = "BibTeX、RIS、EndNote（.enw 和 XML）、PubMed（.nbib）、Web of Science、RefWorks、NoteExpress、CSL JSON";
+
+/// What the names of such files end in, for a dialog that offers files to choose: a file dropped or named is read
+/// whatever its name.
+pub const EXTENSIONS: [&str; 9] = ["bib", "ris", "enw", "nbib", "ciw", "xml", "net", "json", "txt"];
+
+/// A file's bytes as text: UTF-16 when it begins with that mark, else UTF-8.
+pub fn decode(bytes: &[u8]) -> String {
+    let wide = |big: bool| String::from_utf16_lossy(&bytes[2..].as_chunks::<2>().0.iter().map(|&pair| if big { u16::from_be_bytes(pair) } else { u16::from_le_bytes(pair) }).collect::<Vec<_>>());
+    match bytes {
+        [0xFF, 0xFE, ..] => wide(false),
+        [0xFE, 0xFF, ..] => wide(true),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Read a file by its content. The marks are looked for from the most telling to the least: XML and JSON by
+/// how the file begins, the tagged formats by the tag a record begins with, and BibTeX last, by an `@`, which
+/// an address in any of the others holds as well (and EndNote's `%@`).
 pub fn parse_references(text: &str, source: &str) -> Result<Vec<Paper>, String> {
     let text = text.trim_start_matches('\u{FEFF}');
-    let mut papers = if text.lines().any(|l| l.trim_start().starts_with("TY  -")) {
+    let head = text.trim_start();
+    let begins = |tag: &str| text.lines().any(|line| line.starts_with(tag));
+    let mut papers = if head.starts_with('<') {
+        parse_endnote_xml(text)
+    } else if let Some(records) = csl_records(head) {
+        records.iter().filter_map(crate::csl::paper_of).collect()
+    } else if text.lines().any(|l| l.trim_start().starts_with("TY  -")) {
         parse_ris(text)
+    } else if begins("PMID-") {
+        parse_medline(text)
+    } else if begins("%0 ") {
+        parse_endnote_tagged(text)
+    } else if begins("{Reference Type}") {
+        parse_noteexpress(text)
+    } else if begins("RT ") && begins("T1 ") {
+        parse_refworks(text)
+    } else if begins("PT ") && text.lines().any(|line| line.trim_end() == "ER") {
+        parse_wos(text)
     } else if text.contains('@') {
         parse_bibtex(text)
     } else {
         vec![]
     };
-    if papers.is_empty() { return Err("没有在文件中找到文献条目（支持 BibTeX 和 RIS）。".into()) }
+    if papers.is_empty() { return Err(format!("没有在文件中找到文献条目（支持 {FORMATS}）。")) }
     for paper in &mut papers {
         paper.source = source.to_string();
     }
@@ -332,6 +368,323 @@ pub fn parse_ris(text: &str) -> Vec<Paper> {
     papers
 }
 
+// ---- Tagged text: EndNote, PubMed, Web of Science, RefWorks, NoteExpress
+
+/// The records of a file of tagged lines, each the (tag, value) pairs in the order written. `split` gives a
+/// line's tag and value when it has one, and a record begins at the tag `first`. A line without a tag goes on
+/// with the field above it: joined to it by a space, or, under the tags of `apart`, as a value of its own (the
+/// way some files list authors and keywords under one tag).
+fn tagged(text: &str, first: &str, apart: &[&str], split: fn(&str) -> Option<(&str, &str)>) -> Vec<Vec<(String, String)>> {
+    let mut records: Vec<Vec<(String, String)>> = vec![];
+    for line in text.lines() {
+        let line = line.trim_end();
+        if let Some((tag, value)) = split(line) {
+            if tag == first { records.push(vec![]) }
+            if let Some(record) = records.last_mut() { record.push((tag.to_string(), value.trim().to_string())) }
+        } else if !line.trim().is_empty() && let Some(record) = records.last_mut() && let Some((tag, value)) = record.last_mut() {
+            if apart.contains(&tag.as_str()) {
+                let tag = tag.clone();
+                record.push((tag, line.trim().to_string()));
+            } else {
+                if !value.is_empty() { value.push(' ') }
+                value.push_str(line.trim());
+            }
+        }
+    }
+    records
+}
+
+/// `%T value`: EndNote's tags are one character after a `%`.
+fn percent_tag(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix('%')?;
+    let tag = rest.chars().next()?;
+    let value = &rest[tag.len_utf8()..];
+    (value.is_empty() || value.starts_with(' ')).then_some((&rest[..tag.len_utf8()], value))
+}
+
+/// `TI  - value`: PubMed's tags are up to four capitals, filled to four, before a `-`.
+fn dashed_tag(line: &str) -> Option<(&str, &str)> {
+    let (tag, value) = (line.get(..4)?.trim_end(), line.get(4..)?.strip_prefix('-')?);
+    (!tag.is_empty() && tag.bytes().all(|b| b.is_ascii_uppercase()) && (value.is_empty() || value.starts_with(' '))).then_some((tag, value))
+}
+
+/// `TI value`: two capitals or digits and a blank at the very start of the line (Web of Science, RefWorks).
+fn two_letter_tag(line: &str) -> Option<(&str, &str)> {
+    let (tag, value) = (line.get(..2)?, line.get(2..)?);
+    (tag.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) && (value.is_empty() || value.starts_with(' '))).then_some((tag, value))
+}
+
+/// `{Title}: value`: NoteExpress names its fields in braces.
+fn braced_tag(line: &str) -> Option<(&str, &str)> {
+    let (tag, value) = line.strip_prefix('{')?.split_once("}:")?;
+    (!tag.is_empty() && !tag.contains(['{', '}'])).then_some((tag, value))
+}
+
+/// A record's fields by tag.
+struct Fields<'a>(&'a [(String, String)]);
+
+impl Fields<'_> {
+    /// Every value written under one of `tags`, in the order of the file.
+    fn all(&self, tags: &[&str]) -> Vec<String> {
+        self.0.iter().filter(|(tag, value)| tags.contains(&tag.as_str()) && !value.is_empty()).map(|(_, value)| value.clone()).collect()
+    }
+
+    /// The value under the first of `tags` that has one.
+    fn get(&self, tags: &[&str]) -> String {
+        tags.iter().find_map(|wanted| self.0.iter().find(|(tag, value)| tag.as_str() == *wanted && !value.is_empty()).map(|(_, value)| value.clone())).unwrap_or_default()
+    }
+}
+
+/// Authors as the library keeps them, `; ` between: several written on one line (`张三;李四`) are taken apart.
+fn names(written: &[String]) -> String {
+    written.iter().flat_map(|line| line.split([';', '；'])).map(|name| name.trim().trim_end_matches(',').trim()).filter(|name| !name.is_empty()).collect::<Vec<_>>().join("; ")
+}
+
+/// An accession number as a PMID when it is one: a number, or said to be (`PMID: 123`); a database's own (`WOS:000…`) is not.
+fn accession(value: &str) -> String {
+    if value.to_lowercase().starts_with("pmid") || value.bytes().all(|b| b.is_ascii_digit()) { pmid_field(value) } else { String::new() }
+}
+
+/// What a record's kind, as a file names it (`Journal Article`, `Unpublished Work`), says of the work: published, a preprint, or nothing.
+fn status_of(kind: &str) -> &'static str {
+    let kind = kind.to_lowercase();
+    if kind.contains("unpublished") || kind.contains("preprint") { "preprint" } else if ["journal", "conference", "book"].iter().any(|word| kind.contains(word)) { "published" } else { "" }
+}
+
+/// The pages of a record that writes the first and the last apart; either may already be the whole range.
+fn page_range(first: &str, last: &str) -> String {
+    clean_pages(&if first.is_empty() { last.to_string() } else if last.is_empty() || first.contains('-') { first.to_string() } else if last.contains('-') { last.to_string() } else { format!("{first}-{last}") })
+}
+
+/// Where every reader below ends: none without a title, and a DOI that stands only in the link is taken from it.
+fn finished(mut paper: Paper) -> Option<Paper> {
+    if paper.title.is_empty() { return None }
+    if paper.doi.is_empty() && let Some(doi) = crate::webpage::doi_in_address(&paper.url) { paper.doi = doi }
+    Some(paper)
+}
+
+/// EndNote's tagged text, a record from each `%0`: what EndNote exports as "Refer", and what Google Scholar
+/// and CNKI hand out under EndNote's name (`.enw`, `.txt`).
+pub fn parse_endnote_tagged(text: &str) -> Vec<Paper> {
+    tagged(text, "0", &["A", "E", "K", "U"], percent_tag).iter().filter_map(|record| {
+        let f = Fields(record);
+        let (doi, page) = doi_field(&f.get(&["R"]));
+        finished(Paper {
+            title: f.get(&["T"]),
+            authors: names(&f.all(&["A"])),
+            journal: f.get(&["J", "B", "I"]),
+            volume: f.get(&["V"]),
+            issue: f.get(&["N"]),
+            pages: clean_pages(&f.get(&["P"])),
+            year: [f.get(&["D"]), f.get(&["8"])].iter().find_map(|v| first_year(v)),
+            doi,
+            pmid: accession(&f.get(&["M"])),
+            url: [f.get(&["U"]), page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+            abstract_text: f.get(&["X"]),
+            tags: clean_strings(f.all(&["K"]).iter().flat_map(|line| split_list(line))),
+            notes: f.get(&["Z"]),
+            publication_status: status_of(&f.get(&["0"])).into(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+/// PubMed's citation file (`.nbib`, the MEDLINE format), a record from each `PMID-`. Its MeSH headings (`MH`)
+/// are not taken as tags, being a dozen a paper and most of them `Humans` or `Female`; the authors' own
+/// keywords (`OT`) are.
+pub fn parse_medline(text: &str) -> Vec<Paper> {
+    tagged(text, "PMID", &[], dashed_tag).iter().filter_map(|record| {
+        let f = Fields(record);
+        // The full names when the record has them; else `Wang J` is written as the others are, the family name first and apart.
+        let mut authors = f.all(&["FAU"]);
+        if authors.is_empty() {
+            authors = f.all(&["AU"]).iter().map(|name| match name.rsplit_once(' ') {
+                Some((family, given)) if given.len() <= 4 && given.bytes().all(|b| b.is_ascii_uppercase()) => format!("{family}, {given}"),
+                _ => name.clone(),
+            }).collect();
+        }
+        if authors.is_empty() { authors = f.all(&["CN"]) }
+        finished(Paper {
+            // PubMed ends a title with a full stop; its search results are read without it too (`sources`).
+            title: f.get(&["TI", "BTI", "TT"]).trim_end_matches('.').to_string(),
+            authors: names(&authors),
+            journal: f.get(&["JT", "TA"]),
+            volume: f.get(&["VI"]),
+            issue: f.get(&["IP"]),
+            pages: clean_pages(&f.get(&["PG"])),
+            year: first_year(&f.get(&["DP"])),
+            // `LID` and `AID` hold several identifiers, each saying what it is: `S0092-8674(18)31564-2 [pii]`.
+            doi: f.all(&["LID", "AID"]).iter().filter_map(|id| id.strip_suffix("[doi]")).map(normalize_doi).find(|doi| !doi.is_empty() && valid_doi(doi)).unwrap_or_default(),
+            pmid: pmid_field(&f.get(&["PMID"])),
+            abstract_text: f.get(&["AB"]),
+            tags: clean_strings(f.all(&["OT"])),
+            publication_status: if f.all(&["PT"]).iter().any(|kind| kind == "Preprint") { "preprint" } else { "published" }.into(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+/// Web of Science's tagged text ("Plain text file", and the `.ciw` it makes for EndNote), a record from each
+/// `PT` to its `ER`. A journal's name stays as the file writes it, in capitals: which of its words are
+/// initials (`PLOS ONE`, `BMC GENOMICS`) the file does not say, and a name guessed looks right when it is not.
+pub fn parse_wos(text: &str) -> Vec<Paper> {
+    tagged(text, "PT", &["AU", "AF"], two_letter_tag).iter().filter_map(|record| {
+        let f = Fields(record);
+        let (first, number) = (f.get(&["BP"]), f.get(&["AR"]));
+        let (doi, _) = doi_field(&f.get(&["DI"]));
+        // The names in full when the record has them (`AF`), else as `Zhang, W` (`AU`).
+        let authors = Some(f.all(&["AF"])).filter(|full| !full.is_empty()).unwrap_or_else(|| f.all(&["AU"]));
+        finished(Paper {
+            title: f.get(&["TI"]),
+            authors: names(&authors),
+            journal: f.get(&["SO"]),
+            volume: f.get(&["VL"]),
+            issue: f.get(&["IS"]),
+            pages: if first.is_empty() { clean_pages(&number) } else { page_range(&first, &f.get(&["EP"])) },
+            year: first_year(&f.get(&["PY"])),
+            doi,
+            pmid: pmid_field(&f.get(&["PM"])),
+            abstract_text: f.get(&["AB"]),
+            tags: split_list(&f.get(&["DE"])),
+            publication_status: "published".into(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+/// RefWorks' tagged text, a record from each `RT`: one of the files CNKI offers.
+pub fn parse_refworks(text: &str) -> Vec<Paper> {
+    tagged(text, "RT", &["A1", "K1"], two_letter_tag).iter().filter_map(|record| {
+        let f = Fields(record);
+        let (doi, page) = doi_field(&f.get(&["DO"]));
+        finished(Paper {
+            title: f.get(&["T1"]),
+            authors: names(&f.all(&["A1"])),
+            journal: f.get(&["JF", "JO", "T2", "PB"]),
+            volume: f.get(&["VO"]),
+            issue: f.get(&["IS"]),
+            pages: page_range(&f.get(&["SP"]), &f.get(&["OP"])),
+            year: [f.get(&["YR"]), f.get(&["FD"])].iter().find_map(|v| first_year(v)),
+            doi,
+            url: [f.get(&["UL", "LK"]), page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+            abstract_text: f.get(&["AB"]),
+            tags: clean_strings(f.all(&["K1"]).iter().flat_map(|line| split_list(line))),
+            notes: f.get(&["NO"]),
+            publication_status: status_of(&f.get(&["RT"])).into(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+/// NoteExpress's text (`.net`), a record from each `{Reference Type}`: another of the files CNKI offers.
+pub fn parse_noteexpress(text: &str) -> Vec<Paper> {
+    tagged(text, "Reference Type", &["Author", "Keywords"], braced_tag).iter().filter_map(|record| {
+        let f = Fields(record);
+        let (doi, page) = doi_field(&f.get(&["DOI"]));
+        finished(Paper {
+            title: f.get(&["Title"]),
+            authors: names(&f.all(&["Author"])),
+            journal: f.get(&["Journal", "Secondary Title", "Publisher"]),
+            volume: f.get(&["Volume"]),
+            issue: f.get(&["Issue"]),
+            pages: clean_pages(&f.get(&["Pages"])),
+            year: [f.get(&["Year"]), f.get(&["Date"])].iter().find_map(|v| first_year(v)),
+            doi,
+            url: [f.get(&["URL"]), page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+            abstract_text: f.get(&["Abstract"]),
+            tags: clean_strings(f.all(&["Keywords"]).iter().flat_map(|line| split_list(line))),
+            notes: f.get(&["Notes"]),
+            publication_status: status_of(&f.get(&["Reference Type"])).into(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+// ---- EndNote XML
+
+/// The records of EndNote's XML (File › Export, "XML"), which is also what this app writes for EndNote
+/// (`export::endnote_xml`). EndNote wraps a value in `<style>` runs, one for each change of typeface: the text
+/// of them together is the value.
+pub fn parse_endnote_xml(text: &str) -> Vec<Paper> {
+    inside_all(text, "record").into_iter().filter_map(|record| {
+        let one = |name: &str| inside_all(record, name).first().map(|inside| xml_text(inside)).unwrap_or_default();
+        // `<ref-type name="Journal Article">17</ref-type>`: the name says it, the number is EndNote's own.
+        let kind = record.split_once("<ref-type").and_then(|(_, rest)| rest.split_once('>')).and_then(|(tag, _)| tag.split_once("name=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(name, _)| name).unwrap_or_default();
+        // The authors, not the editors beside them (`<secondary-authors>`).
+        let authors: Vec<String> = inside_all(record, "authors").first().map(|authors| inside_all(authors, "author").into_iter().map(xml_text).collect()).unwrap_or_default();
+        let (doi, page) = doi_field(&one("electronic-resource-num"));
+        // The record's pages on the web; the PDFs EndNote keeps for it (`<pdf-urls>`) are addresses inside its own library.
+        let link = inside_all(record, "related-urls").first().and_then(|urls| inside_all(urls, "url").first().map(|url| xml_text(url))).unwrap_or_default();
+        finished(Paper {
+            title: one("title"),
+            authors: names(&authors),
+            journal: [one("secondary-title"), one("full-title"), one("alt-title"), one("publisher")].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+            volume: one("volume"),
+            issue: one("number"),
+            pages: clean_pages(&one("pages")),
+            year: first_year(&one("year")),
+            doi,
+            pmid: accession(&one("accession-num")),
+            url: [link, page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+            abstract_text: one("abstract"),
+            tags: clean_strings(inside_all(record, "keyword").into_iter().map(xml_text)),
+            notes: [one("notes"), one("research-notes")].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
+            publication_status: status_of(kind).into(),
+            ..Default::default()
+        })
+    }).collect()
+}
+
+/// What stands inside each `<name …>` … `</name>` of `xml`, in order. One of the same name inside another is
+/// not found apart, which no element read here has.
+fn inside_all<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
+    let (mut found, mut rest) = (vec![], xml);
+    while let Some(at) = rest.find(&open) {
+        let after = &rest[at + open.len()..];
+        // `<title` is also how `<titles` begins.
+        if !after.starts_with(['>', '/', ' ', '\t', '\r', '\n']) { rest = after; continue }
+        let Some(tag_end) = after.find('>') else { break };
+        // `<name/>` holds nothing.
+        if after[..tag_end].ends_with('/') { rest = &after[tag_end + 1..]; continue }
+        let body = &after[tag_end + 1..];
+        let Some(end) = body.find(&close) else { break };
+        found.push(&body[..end]);
+        rest = &body[end + close.len()..];
+    }
+    found
+}
+
+/// The text of what an element holds: its tags left out, its entities read, its blanks one each.
+fn xml_text(inside: &str) -> String {
+    let (mut text, mut rest) = (String::new(), inside);
+    while let Some(at) = rest.find('<') {
+        text.push_str(&rest[..at]);
+        rest = rest[at..].find('>').map_or("", |end| &rest[at + end + 1..]);
+    }
+    text.push_str(rest);
+    crate::docx::unescape(&text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// ---- CSL JSON
+
+/// The records of a CSL JSON file (Zotero's "CSL JSON", a Pandoc bibliography): a list of them, one alone,
+/// or a list under `items`. None when the text is not JSON of that shape.
+fn csl_records(text: &str) -> Option<Vec<crate::csl::Record>> {
+    use serde_json::Value;
+    if !text.starts_with(['[', '{']) { return None }
+    let list = match serde_json::from_str(text).ok()? {
+        Value::Array(list) => list,
+        Value::Object(mut one) => match one.remove("items") {
+            Some(Value::Array(list)) => list,
+            Some(_) => return None,
+            None => vec![Value::Object(one)],
+        },
+        _ => return None,
+    };
+    Some(list.into_iter().filter_map(|item| match item { Value::Object(record) => Some(record), _ => None }).collect())
+}
+
 /// The PDFs under a folder, at any depth, each with the folders between the
 /// one picked and the file as its tags: `Root/植物/光合/a.pdf` is tagged
 /// 「植物」 and 「光合」, a PDF lying in `Root` itself none. The picked folder's
@@ -386,6 +739,142 @@ pub fn scan_pdf_folder(root: &std::path::Path) -> PdfFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_told_by_what_it_holds() {
+        // An address in a PubMed record, and EndNote's own `%@`, do not make BibTeX of a file.
+        assert_eq!(parse_references("PMID- 1\nTI  - One.\nAD  - A lab. a@b.org\n", "").unwrap()[0].title, "One");
+        assert_eq!(parse_references("%0 Journal Article\n%T Two\n%@ 1674-3466\n", "").unwrap()[0].title, "Two");
+        let said = parse_references("just words", "").unwrap_err();
+        assert!(said.contains("EndNote") && said.contains("PubMed"), "{said}");
+        // A web page saved under a reference file's name holds no record.
+        assert!(parse_references("<html><body>Sign in</body></html>", "").is_err());
+        // Braces begin NoteExpress's text as they do JSON.
+        assert_eq!(parse_references("{Reference Type}: Journal Article\n{Title}: Three\n", "").unwrap()[0].title, "Three");
+        // A file that begins with the mark of UTF-16.
+        let wide: Vec<u8> = [0xFF, 0xFE].into_iter().chain("%0 Journal Article\n%T 题目\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert_eq!(parse_references(&decode(&wide), "x").unwrap()[0].title, "题目");
+        assert_eq!(decode("\u{FEFF}%0 Book".as_bytes()), "\u{FEFF}%0 Book");
+    }
+
+    #[test]
+    fn endnote_tagged_records() {
+        // What the "EndNote" link of Google Scholar's Cite box downloads (`scholar.enw`).
+        let scholar = "%0 Journal Article\n%T Attention is all you need\n%A Vaswani, Ashish\n%A Shazeer, Noam\n%J Advances in neural information processing systems\n%V 30\n%D 2017\n";
+        let papers = parse_references(scholar, "导入 · scholar.enw").unwrap();
+        assert_eq!(papers.len(), 1);
+        let p = &papers[0];
+        assert_eq!((p.title.as_str(), p.authors.as_str(), p.journal.as_str(), p.volume.as_str(), p.year), ("Attention is all you need", "Vaswani, Ashish; Shazeer, Noam", "Advances in neural information processing systems", "30", Some(2017)));
+        assert_eq!((p.publication_status.as_str(), p.source.as_str()), ("published", "导入 · scholar.enw"));
+        // Records as CNKI and EndNote write them: authors one a line or several on one, keywords on one line or one a line,
+        // an abstract that goes on, a DOI with its label, a PMID as the accession number; a record without a title is no paper.
+        let text = "%0 Journal Article\n%A 张伟\n%A 李娜;王芳\n%+ 某大学生命科学学院;\n%T 拟南芥根尖干细胞的维持\n%J 植物学报\n%D 2023\n%V 58\n%N 03\n%K 根尖;干细胞\n%X 以拟南芥根尖为材料，\n构建了单细胞转录组图谱。\n%P 345-356\n%@ 1674-3466\n%W CNKI\n\n\
+                    %0 Journal Article\n%T A root atlas\n%A Smith, John A.\n%J Nature\n%D 2020 Dec 16\n%P 123-30\n%K Root\nStem cell\n%R doi:10.1038/S41586-020-00000-1\n%M 33333333\n%U https://www.nature.com/articles/s41586-020-00000-1\n%Z read twice\n\n\
+                    %0 Unpublished Work\n%A Nobody\n\n%0 Thesis\n%T A thesis\n%A 赵六\n%I 某大学\n%D 2021\n%M WOS:000600000000001\n%U https://example.org/doi/10.1000/thesis.1\n";
+        let papers = parse_endnote_tagged(text);
+        assert_eq!(papers.len(), 3);
+        let p = &papers[0];
+        assert_eq!((p.title.as_str(), p.authors.as_str(), p.journal.as_str(), p.year, p.volume.as_str(), p.issue.as_str(), p.pages.as_str()), ("拟南芥根尖干细胞的维持", "张伟; 李娜; 王芳", "植物学报", Some(2023), "58", "03", "345-356"));
+        assert_eq!((p.tags.clone(), p.abstract_text.as_str()), (vec!["根尖".to_string(), "干细胞".to_string()], "以拟南芥根尖为材料， 构建了单细胞转录组图谱。"));
+        let p = &papers[1];
+        assert_eq!((p.authors.as_str(), p.year, p.pages.as_str(), p.doi.as_str(), p.pmid.as_str(), p.url.as_str(), p.notes.as_str()), ("Smith, John A.", Some(2020), "123-130", "10.1038/s41586-020-00000-1", "33333333", "https://www.nature.com/articles/s41586-020-00000-1", "read twice"));
+        assert_eq!(p.tags, vec!["Root".to_string(), "Stem cell".to_string()]);
+        // A thesis is of its school, a database's own number is no PMID, and the DOI is read out of the link.
+        let p = &papers[2];
+        assert_eq!((p.journal.as_str(), p.pmid.as_str(), p.doi.as_str(), p.publication_status.as_str()), ("某大学", "", "10.1000/thesis.1", ""));
+    }
+
+    #[test]
+    fn pubmed_records() {
+        // PMID 30550787 as PubMed's "Citation manager" file gives it, with fewer authors and less of the abstract.
+        let text = "\nPMID- 30550787\nOWN - NLM\nSTAT- MEDLINE\nIS  - 1097-4172 (Electronic)\nIS  - 0092-8674 (Linking)\nVI  - 175\nIP  - 7\nDP  - 2018 Dec 13\n\
+TI  - Asymmetric Expression of LincGET Biases Cell Fate in Two-Cell Mouse Embryos.\nPG  - 1887-1901.e18\nLID - S0092-8674(18)31564-2 [pii]\nLID - 10.1016/j.cell.2018.11.039 [doi]\n\
+AB  - In early mammalian embryos, it remains unclear how the first cell fate bias is \n      initially triggered and amplified toward cell fate segregation. Here, we report \n      that a long noncoding RNA, LincGET, is transiently and asymmetrically expressed \n      in the nucleus of two- to four-cell mouse embryos.\n\
+FAU - Wang, Jiaqiang\nAU  - Wang J\nAD  - State Key Laboratory of Stem Cell and Reproductive Biology, Institute of Zoology, \n      Chinese Academy of Sciences, 100101 Beijing, China.\nFAU - Wang, Leyun\nAU  - Wang L\nFAU - Feng, Guihai\nAU  - Feng G\n\
+LA  - eng\nPT  - Journal Article\nPT  - Research Support, Non-U.S. Gov't\nTA  - Cell\nJT  - Cell\nMH  - Animals\nMH  - Blastocyst/cytology/*metabolism\nOTO - NOTNLM\nOT  - CARM1\nOT  - cell fate determination\n\
+AID - S0092-8674(18)31564-2 [pii]\nAID - 10.1016/j.cell.2018.11.039 [doi]\nSO  - Cell. 2018 Dec 13;175(7):1887-1901.e18. doi: 10.1016/j.cell.2018.11.039.\n\n\
+PMID- 2\nTI  - An old record, with initials only.\nAU  - Smith JA\nAU  - van der Berg P\nDP  - 1975\nTA  - Lancet\nPT  - Journal Article\n\nPMID- 3\nTI  - A preprint.\nCN  - The Consortium\nPT  - Preprint\n";
+        let papers = parse_references(text, "").unwrap();
+        assert_eq!(papers.len(), 3);
+        let p = &papers[0];
+        assert_eq!((p.title.as_str(), p.authors.as_str(), p.journal.as_str()), ("Asymmetric Expression of LincGET Biases Cell Fate in Two-Cell Mouse Embryos", "Wang, Jiaqiang; Wang, Leyun; Feng, Guihai", "Cell"));
+        assert_eq!((p.volume.as_str(), p.issue.as_str(), p.pages.as_str(), p.year, p.doi.as_str(), p.pmid.as_str(), p.publication_status.as_str()), ("175", "7", "1887-1901.e18", Some(2018), "10.1016/j.cell.2018.11.039", "30550787", "published"));
+        assert!(p.abstract_text.starts_with("In early mammalian embryos, it remains unclear how the first cell fate bias is initially triggered") && p.abstract_text.ends_with("four-cell mouse embryos."), "{}", p.abstract_text);
+        assert_eq!(p.tags, vec!["CARM1".to_string(), "cell fate determination".to_string()]);
+        assert_eq!((papers[1].authors.as_str(), papers[1].journal.as_str(), papers[1].year), ("Smith, JA; van der Berg, P", "Lancet", Some(1975)));
+        assert_eq!((papers[2].authors.as_str(), papers[2].publication_status.as_str()), ("The Consortium", "preprint"));
+    }
+
+    #[test]
+    fn web_of_science_records() {
+        let text = "FN Clarivate Analytics Web of Science\nVR 1.0\nPT J\nAU Zhang, W\n   Smith, JA\nAF Zhang, Wei\n   Smith, John A.\nTI A single-cell atlas of the root tip reveals how\n   stem cells are kept\nSO JOURNAL OF EXPERIMENTAL BOTANY\nLA English\nDT Article\nDE root; stem cell\nID ARABIDOPSIS; NICHE\nAB Stem cells persist\n   through the life of a plant.\nPY 2020\nVL 71\nIS 12\nBP 123\nEP 130\nDI 10.1093/jxb/eraa001\nPM 33333333\nUT WOS:000600000000001\nER\n\n\
+PT J\nAU Li, N\nTI An article with a number for its pages\nSO PLOS ONE\nPY 2019\nVL 14\nAR e0210000\nER\n\nEF\n";
+        let papers = parse_references(text, "").unwrap();
+        assert_eq!(papers.len(), 2);
+        let p = &papers[0];
+        assert_eq!((p.title.as_str(), p.authors.as_str(), p.journal.as_str()), ("A single-cell atlas of the root tip reveals how stem cells are kept", "Zhang, Wei; Smith, John A.", "JOURNAL OF EXPERIMENTAL BOTANY"));
+        assert_eq!((p.year, p.volume.as_str(), p.issue.as_str(), p.pages.as_str(), p.doi.as_str(), p.pmid.as_str(), p.abstract_text.as_str()), (Some(2020), "71", "12", "123-130", "10.1093/jxb/eraa001", "33333333", "Stem cells persist through the life of a plant."));
+        assert_eq!(p.tags, vec!["root".to_string(), "stem cell".to_string()]);
+        assert_eq!((papers[1].authors.as_str(), papers[1].pages.as_str()), ("Li, N", "e0210000"));
+    }
+
+    #[test]
+    fn refworks_and_noteexpress_records() {
+        let refworks = "RT Journal Article\nSR 1\nA1 张伟\nA1 李娜\nAD 某大学生命科学学院;\nT1 拟南芥根尖干细胞的维持\nJF 植物学报\nYR 2023\nIS 03\nVO 58\nSP 345\nOP 356\nK1 根尖;干细胞\nAB 以拟南芥根尖为材料。\nSN 1674-3466\nDS CNKI\n\nRT Dissertation/Thesis\nA1 赵六\nT1 一篇学位论文\nPB 某大学\nYR 2021\nOP 1-80\n";
+        let papers = parse_references(refworks, "").unwrap();
+        assert_eq!(papers.len(), 2);
+        let p = &papers[0];
+        assert_eq!((p.title.as_str(), p.authors.as_str(), p.journal.as_str(), p.year, p.volume.as_str(), p.issue.as_str(), p.pages.as_str(), p.publication_status.as_str()), ("拟南芥根尖干细胞的维持", "张伟; 李娜", "植物学报", Some(2023), "58", "03", "345-356", "published"));
+        assert_eq!((p.tags.clone(), p.abstract_text.as_str()), (vec!["根尖".to_string(), "干细胞".to_string()], "以拟南芥根尖为材料。"));
+        assert_eq!((papers[1].journal.as_str(), papers[1].pages.as_str(), papers[1].publication_status.as_str()), ("某大学", "1-80", ""));
+
+        let noteexpress = "{Reference Type}: Journal Article\n{Title}: 拟南芥根尖干细胞的维持\n{Author}: 张伟\n{Author}: 李娜\n{Author Address}: 某大学生命科学学院;\n{Journal}: 植物学报\n{Year}: 2023\n{Volume}: 58\n{Issue}: 03\n{Pages}: 345-356\n{Keywords}: 根尖;干细胞\n{Abstract}: 以拟南芥根尖为材料。\n{ISBN/ISSN}: 1674-3466\n{DOI}: 10.11983/CBB22000\n{Database Provider}: CNKI\n";
+        let papers = parse_references(noteexpress, "").unwrap();
+        let p = &papers[0];
+        assert_eq!((papers.len(), p.title.as_str(), p.authors.as_str(), p.journal.as_str(), p.year, p.pages.as_str(), p.doi.as_str()), (1, "拟南芥根尖干细胞的维持", "张伟; 李娜", "植物学报", Some(2023), "345-356", "10.11983/cbb22000"));
+        assert_eq!(p.tags, vec!["根尖".to_string(), "干细胞".to_string()]);
+    }
+
+    #[test]
+    fn endnote_xml_records() {
+        // A record the way EndNote writes it: every value in `<style>` runs, a word in italics a run of its own.
+        let run = |text: &str| format!("<style face=\"normal\" font=\"default\" size=\"100%\">{text}</style>");
+        let text = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" ?><xml><records><record><database name=\"My EndNote Library.enl\" path=\"C:\\My EndNote Library.enl\">My EndNote Library.enl</database><source-app name=\"EndNote\" version=\"20.4\">EndNote</source-app><rec-number>12</rec-number>\
+             <ref-type name=\"Journal Article\">17</ref-type><contributors><authors><author>{}</author><author>{}</author></authors><secondary-authors><author>{}</author></secondary-authors></contributors>\
+             <titles><title>{}<style face=\"italic\" font=\"default\" size=\"100%\">Arabidopsis</style>{}</title><secondary-title>{}</secondary-title></titles><periodical><full-title>{}</full-title></periodical>\
+             <pages>123-30</pages><volume>{}</volume><number>7838</number><keywords><keyword>{}</keyword><keyword>{}</keyword></keywords><dates><year>{}</year><pub-dates><date>Dec 16</date></pub-dates></dates>\
+             <accession-num>33333333</accession-num><abstract>{}</abstract><notes>{}</notes><research-notes>{}</research-notes>\
+             <urls><related-urls><url>{}</url></related-urls><pdf-urls><url>internal-pdf://0123456789/Zhang-2020.pdf</url></pdf-urls></urls><electronic-resource-num>{}</electronic-resource-num></record>\
+             <record><ref-type name=\"Book\">6</ref-type><titles><title/></titles></record></records></xml>",
+            run("Zhang, Wei"), run("Smith, John A."), run("An Editor"), run("A root atlas of "), run(" &amp; rice"), run("Nature"), run("Nature"), run("588"), run("Root"), run("Stem cell"), run("2020"),
+            run("Stem cells persist.&#xD;Here we profile them."), run("read twice"), run("for the review"), run("https://www.nature.com/articles/s41586-020-00000-1"), run("10.1038/s41586-020-00000-1"));
+        let papers = parse_references(&text, "").unwrap();
+        assert_eq!(papers.len(), 1);
+        let p = &papers[0];
+        assert_eq!((p.title.as_str(), p.authors.as_str(), p.journal.as_str()), ("A root atlas of Arabidopsis & rice", "Zhang, Wei; Smith, John A.", "Nature"));
+        assert_eq!((p.volume.as_str(), p.issue.as_str(), p.pages.as_str(), p.year, p.doi.as_str(), p.pmid.as_str(), p.publication_status.as_str()), ("588", "7838", "123-130", Some(2020), "10.1038/s41586-020-00000-1", "33333333", "published"));
+        assert_eq!((p.abstract_text.as_str(), p.notes.as_str(), p.url.as_str()), ("Stem cells persist. Here we profile them.", "read twice\n\nfor the review", "https://www.nature.com/articles/s41586-020-00000-1"));
+        assert_eq!(p.tags, vec!["Root".to_string(), "Stem cell".to_string()]);
+
+        // What this app writes for EndNote comes back as it went.
+        let mine = Paper { title: "单细胞图谱 <root> & shoot".into(), authors: "张伟; Smith, John A.".into(), journal: "Nature Plants".into(), year: Some(2024), volume: "10".into(), issue: "3".into(), pages: "357-362".into(), doi: "10.1000/abc_1".into(), pmid: "12345678".into(), abstract_text: "Line one.".into(), tags: vec!["root".into()], ..Default::default() };
+        let back = parse_references(&crate::export::endnote_xml(&[&mine]), "").unwrap();
+        let b = &back[0];
+        assert_eq!((back.len(), &b.title, &b.authors, &b.journal, b.year, &b.volume, &b.issue, &b.pages, &b.doi, &b.pmid, &b.abstract_text, &b.tags), (1, &mine.title, &mine.authors, &mine.journal, mine.year, &mine.volume, &mine.issue, &mine.pages, &mine.doi, &mine.pmid, &mine.abstract_text, &mine.tags));
+    }
+
+    #[test]
+    fn csl_json_records() {
+        let text = r#"[{"id": "zhang2020", "type": "article-journal", "title": "A root atlas", "container-title": "Nature", "volume": "588", "page": "123-130", "DOI": "10.1038/s41586-020-00000-1",
+            "author": [{"family": "Zhang", "given": "Wei"}, {"family": "Smith", "given": "John A."}], "issued": {"date-parts": [[2020, 12, 16]]}}, {"id": "untitled", "type": "book"}, 7]"#;
+        let papers = parse_references(text, "").unwrap();
+        assert_eq!(papers.len(), 1);
+        assert_eq!((papers[0].title.as_str(), papers[0].authors.as_str(), papers[0].journal.as_str(), papers[0].year, papers[0].doi.as_str()), ("A root atlas", "Zhang, Wei; Smith, John A.", "Nature", Some(2020), "10.1038/s41586-020-00000-1"));
+        // One record alone, and a list under `items`.
+        assert_eq!(parse_references(r#"{"type": "article-journal", "title": "Alone"}"#, "").unwrap()[0].title, "Alone");
+        assert_eq!(parse_references(r#"{"items": [{"title": "Listed"}]}"#, "").unwrap()[0].title, "Listed");
+    }
 
     #[test]
     fn folder_levels_become_tags() {

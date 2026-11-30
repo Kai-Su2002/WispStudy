@@ -209,6 +209,14 @@ pub fn field(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
     field_shell(input.focus_handle(cx).is_focused(window), input.read(cx).multiline).child(input.clone())
 }
 
+/// A multi-line field that grows with its text up to `height` and scrolls in itself from there, so that what stands
+/// under it stays in sight whatever is pasted (a reference file's text is hundreds of lines). The caret is kept in
+/// sight through `TextInput::follow`, which the field's owner sets when it makes it.
+pub fn field_up_to(id: &'static str, height: f32, input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
+    let text = div().id(id).flex().items_start().w_full().min_w_0().max_h(px(height)).overflow_y_scroll().when_some(input.read(cx).follow.clone(), |d, scroll| d.track_scroll(&scroll)).child(input.clone());
+    field_shell(input.focus_handle(cx).is_focused(window), true).child(text)
+}
+
 /// The box a text field is drawn in, for what stands in a field's place: notes folded to their first lines (`folds.rs`).
 pub fn field_shell(focused: bool, multiline: bool) -> Div {
     div()

@@ -11,7 +11,7 @@ use std::path::Path;
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Wisp Study 的本地文献库。先用 list_libraries 看有哪些文献库，再用 library 参数指定其中一个；需要建库时用 create_library，使用返回的 id。\
-import_pdf 导入本机 PDF 或文件夹，import_references 导入 BibTeX / RIS，import_zotero 读取本机 Zotero 数据库（zoteroLibrary 只导入其中一个文献库，zoteroCollections 只导入其中几个分类，list_zotero_libraries 列出有哪些）；这些操作不联网，PDF 和 Zotero 导入后必须检查 failed 及 results 中的 problems。\
+import_pdf 导入本机 PDF 或文件夹，import_references 导入题录文件（BibTeX、RIS、EndNote、PubMed 等），import_zotero 读取本机 Zotero 数据库（zoteroLibrary 只导入其中一个文献库，zoteroCollections 只导入其中几个分类，list_zotero_libraries 列出有哪些）；这些操作不联网，PDF 和 Zotero 导入后必须检查 failed 及 results 中的 problems。\
 查出处时先 search_fulltext，再用 read_fulltext 读命中的页面核对上下文；没有保存全文的文献只有书目信息和摘要。\
 用户提到划线、高亮、方框、便签、标注或阅读重点时用 list_pdf_annotations；quote 是选中原文，note 是用户笔记，不代表论文结论，页码属于 resourceId 指定的附件。\
 收录判断（screening）由用户本人决定，只有三种：included（已纳入，进入文献列表）、irrelevant（不相关，只用来挡住重复导入）、uncertain（不确定，留在「筛选」里等下一轮）；界面上的名称见 library_status 的 labels。\nsearch_online 只是试检索，不写入；save_search、run_search、undo_import 会改动文献库，新导入的文献都是「待判断」。\n筛选文献时，逐篇读记录和全文后用 suggest_screening 提出建议（附理由和逐字引文）；建议不会改变收录判断，用户在窗口里确认。";

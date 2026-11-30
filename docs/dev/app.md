@@ -304,6 +304,12 @@ Taken in under the sidebar's tags (#411): `Library::import_tags` is the tags cho
 
 `Cmd::ExportLibrary(id, attachments)` (a library card's menu, the library's 导出 menu and the palette, each with PDFs and without) asks for a path with `prompt_for_new_path`, adds `.wispstudy` when missing and runs `archive::export` off the main thread; the open library's `info` is preferred to the home page's copy. `Cmd::ImportLibrary` (the home page's 导入文献库 and the palette) and a `.wispstudy` dropped anywhere (`import_paths` takes them out first, also with no library open) go to `Workspace::import_library`, which runs `archive::import` in the background and lists the libraries again; the library is not opened.
 
+## Reference files and a text pasted (`importing.rs`)
+
+A reference file dropped or chosen is read by its content (`import::parse_references`, `docs/dev/core.md`); the file dialog offers the names such files go by (`import::EXTENSIONS`). `Workspace::take_references` takes the records of each set in and says what came of them, for files and for a text pasted alike.
+
+⌘V while no text field has the keyboard is `PasteHere`, a fixed key like ⌘C's `CopyPicked`, heard over the list of papers only (`Workspace::shortcut`, "paste"). `Workspace::paste_to_add` opens 通过 DOI / PMID / 网址添加 with the clipboard's text when that is identifiers, web addresses, or the text of a reference file, and does nothing for any other text: every word has to be an identifier or an address, since a number among other words is no PMID. The dialog reads its field as a reference file while it draws (`Modal::AddById` in `dialogs.rs`): when records are found it says how many and its button reads 「导入 N 条文献」; submitting (`modal.rs`) then takes them in as written, without a lookup. The same holds for a text pasted into the field of the dialog opened any other way.
+
 ## Keyboard, right button and selection (`context.rs`, `select.rs`)
 
 The shortcuts `zoom-in`, `zoom-out` and `zoom-fit` (⌘+ / ⌘- / ⌘0) are the PDF's size while a PDF is on show; anywhere else, the home page and the settings included, they are the interface's text size (#236; `Workspace::shortcut`, `step_text_size`): one step of `Settings::font_size` through `Cmd::SetFontSize`, or back to the default, and a toast with the size it came to.
