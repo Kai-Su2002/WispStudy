@@ -1,6 +1,6 @@
 ---
 name: wisp-study
-description: 使用 Wisp Study 的 wisp CLI 或 MCP 新建文献库、导入本地 PDF / BibTeX / RIS / Zotero、在线检索并导入文献、获取开放全文、阅读和检索 PDF 文本、查找引用与提交筛选建议。用户提到 Wisp Study、文献库、批量收集论文或基于本地论文回答问题时使用。
+description: 使用 Wisp Study 的 wisp CLI 或 MCP 新建文献库、导入本地 PDF / 题录文件（BibTeX、RIS、EndNote、PubMed 等）/ Zotero、在线检索并导入文献、获取开放全文、阅读和检索 PDF 文本、查找引用与提交筛选建议。用户提到 Wisp Study、文献库、批量收集论文或基于本地论文回答问题时使用。
 ---
 
 # Wisp Study
@@ -20,7 +20,7 @@ Wisp Study 是本地优先的文献管理软件。每个文献库是独立文件
 | 搜索网页（文献数据库之外的信息） | 支持；需要 DeepSeek、Jina 或 You.com 的 Key | `web_search` |
 | 按 DOI / PMID 直接添加条目 | 暂无专用命令 | 桌面「添加文献」 |
 | 导入本地 PDF、PDF 文件夹 | 支持 | `import_pdf`；可用 `--paper-id` 将单文件附到已有条目 |
-| 导入 BibTeX / RIS | 支持 | `import_references`，按内容自动识别格式 |
+| 导入题录文件（BibTeX、RIS、EndNote `.enw` / XML、PubMed `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON） | 支持 | `import_references`，按内容自动识别格式 |
 | 从 Zotero 本地数据库迁移 | 支持 | `import_zotero`；`list_zotero_libraries` 列出个人库、群组库和分类，`--zotero-library` 只导入其中一个文献库，`--zotero-collections` 只导入几个分类 |
 | 为已有条目下载开放获取 PDF | 支持 | `find_pdf` |
 | 全文检索、按页阅读、候选引用与句子 | 支持 | `search_fulltext`、`read_fulltext`、`find_citations`、`find_sentences` |
@@ -30,7 +30,7 @@ Wisp Study 是本地优先的文献管理软件。每个文献库是独立文件
 | 查看稿件、为引用找出处 | 支持 | `list_manuscripts`、`read_manuscript`、`find_passages` |
 | 修改题录字段，导出 BibTeX / EndNote / CSV | 暂无对应命令 | 桌面编辑与导出 |
 
-通过工具接口操作，不直接修改 SQLite 或拼装 `library.json`。BibTeX 和 RIS 共用 `import_references`，没有单独的 `import_bibtex`、`import_ris` 或通用 `import` 命令。
+通过工具接口操作，不直接修改 SQLite 或拼装 `library.json`。各种题录文件共用 `import_references`，没有单独的 `import_bibtex`、`import_ris` 或通用 `import` 命令。
 
 ## 找到可执行文件并选择文献库
 
@@ -97,7 +97,7 @@ $Library = $Created.id
 这些是按来源选择执行的示例，每条命令执行后先检查退出码及 JSON 结果，再继续下一步。
 
 - **建库**：`--name` 必填，最多 60 字；`--topic` 最多 2000 字；`--color` 默认为 `blue`，还可选 `green`、`amber`、`rose`、`violet`、`teal`、`slate`。返回 `id`、`name`、`topic`、`color`、`directory`、`papers`。
-- **BibTeX / RIS**：按文件内容识别格式，只导入参考文献记录，不自动带入 PDF。返回 `total`、`added`、`skipped`、`addedPapers`、`skippedPapers`。重复记录保留原内容；`skippedPapers` 带 `existingId` 和 `inTrash`。
+- **题录文件**（BibTeX、RIS、EndNote、PubMed 等）：按文件内容识别格式，只导入参考文献记录，不自动带入 PDF。返回 `total`、`added`、`skipped`、`addedPapers`、`skippedPapers`。重复记录保留原内容；`skippedPapers` 带 `existingId` 和 `inTrash`。
 - **PDF / 文件夹**：离线读取前两页中的 DOI，题目暂用文件名；不自动联网补全元数据。按 DOI、PMID、题目去重；首个 PDF 是全文，后续不同内容的 PDF 是补充附件，同一条目的相同文件内容只存一次。文件夹递归扫描 PDF，各层子文件夹名称转为标签；隐藏项和链接目录跳过，读取失败会报告。
 - **指定附件归属**：对缺 DOI 的 PDF 或扫描件，先确定文献 ID，再运行 `import_pdf -l $Library --path 'D:\Literature\paper.pdf' --paper-id $PaperId`。不能把 `--paper-id` 与文件夹一起使用。已有元数据和笔记保留，回收站中的目标跳过。
 - **Zotero**：建议先退出 Zotero，再导入本机 `zotero.sqlite`；`storage` 目录应在数据库旁边。读取个人库和群组库，迁移支持的书目信息、标签、笔记及可访问的本地 PDF；只读源库、复制附件。相对链接附件和云端未下载 PDF 的限制见 [Zotero 教程](docs/ZOTERO.md)。全文在后续阅读或检索时提取。
