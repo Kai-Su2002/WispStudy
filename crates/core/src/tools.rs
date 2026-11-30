@@ -541,7 +541,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_docx_citations",
             "读 Word 文件的引用",
-            "读一个在别处写好的 Word 文件（.docx）引用了什么，不改文件：正文里的每处引用、参考文献表的每一条，以及每一条是怎样识别出来的。文件带 Zotero / Mendeley 的引用域时，文献信息直接取自域（resolved 为 field，不需要猜）；否则按文字读：「参考文献」「References」标题后的段落是条目，正文里的 [1]、[2, 4–6]、上标编号或（Zhang et al., 2024a; Li & Wang, 2019）、张三等（2020）与条目对上。每条的 resolved：library（是文献库里的文献）、lookup（联网查到）、text（按规则从这条文字里读出，sure 为 guess 时请核对 read 的内容）、given（你给的）、unresolved（没能识别）。citations.keptAsWritten 是重排时会保持原样的引用和原因。只读。",
+            "读一个在别处写好的 Word 文件（.docx）引用了什么，不改文件：正文里的每处引用、参考文献表的每一条，以及每一条是怎样识别出来的。文件带 Zotero / Mendeley / EndNote 的引用域时，文献信息直接取自域（resolved 为 field，不需要猜）；否则按文字读：「参考文献」「References」标题后的段落是条目，正文里的 [1]、[2, 4–6]、上标编号或（Zhang et al., 2024a; Li & Wang, 2019）、张三等（2020）与条目对上。每条的 resolved：library（是文献库里的文献）、lookup（联网查到）、text（按规则从这条文字里读出，sure 为 guess 时请核对 read 的内容）、given（你给的）、unresolved（没能识别）。citations.keptAsWritten 是重排时会保持原样的引用和原因。只读。",
             json!({
                 "path": {"type": "string", "description": "本机 .docx 文件的路径。"},
                 "lookup": {"type": "boolean", "description": "为 true 时，对文献库里没有的条目联网查 Crossref：有 DOI 的按 DOI 查，文字读不全的按文字查（只采用题目与条目相符的记录）。默认 false。"},
@@ -569,7 +569,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "import_docx_references",
             "从 Word 文件收进参考文献",
-            "把一个 Word 文件（.docx）参考文献表里的文献收进文献库，不改文件：识别方式同 read_docx_citations（Zotero / Mendeley 的引用域直接取文献信息，否则按「参考文献」「References」标题后的条目逐条读）。lookup 默认开：有 DOI 的按 DOI 查 Crossref，按文字读出但没有 DOI 的按文字查 Crossref 补上 DOI 和期刊信息（只采用题目和年份相符的记录）。按 DOI、PMID、题目去重，文献库里已有的、回收站里的都跳过，所以可以放心重复调用。没能识别的条目不会收进来，结果的 unresolved 里逐条列出原文；你读懂其中一条后，用 entries 给出它的 CSL-JSON 再调用一次（给了 entries 时只收这几条，不再联网）。checkAgainst 里是按规则读出、没有核对过的条目，请提醒用户核对。",
+            "把一个 Word 文件（.docx）参考文献表里的文献收进文献库，不改文件：识别方式同 read_docx_citations（Zotero / Mendeley / EndNote 的引用域直接取文献信息，否则按「参考文献」「References」标题后的条目逐条读）。lookup 默认开：有 DOI 的按 DOI 查 Crossref，按文字读出但没有 DOI 的按文字查 Crossref 补上 DOI 和期刊信息（只采用题目和年份相符的记录）。按 DOI、PMID、题目去重，文献库里已有的、回收站里的都跳过，所以可以放心重复调用。没能识别的条目不会收进来，结果的 unresolved 里逐条列出原文；你读懂其中一条后，用 entries 给出它的 CSL-JSON 再调用一次（给了 entries 时只收这几条，不再联网）。checkAgainst 里是按规则读出、没有核对过的条目，请提醒用户核对。",
             json!({
                 "path": {"type": "string", "description": "本机 .docx 文件的路径。"},
                 "lookup": {"type": "boolean", "description": "联网查 Crossref 补全和核对条目。默认 true；为 false 时只用文件里的信息。"},

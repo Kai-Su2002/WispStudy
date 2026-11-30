@@ -606,38 +606,42 @@ pub fn parse_noteexpress(text: &str) -> Vec<Paper> {
 /// (`export::endnote_xml`). EndNote wraps a value in `<style>` runs, one for each change of typeface: the text
 /// of them together is the value.
 pub fn parse_endnote_xml(text: &str) -> Vec<Paper> {
-    inside_all(text, "record").into_iter().filter_map(|record| {
-        let one = |name: &str| inside_all(record, name).first().map(|inside| xml_text(inside)).unwrap_or_default();
-        // `<ref-type name="Journal Article">17</ref-type>`: the name says it, the number is EndNote's own.
-        let kind = record.split_once("<ref-type").and_then(|(_, rest)| rest.split_once('>')).and_then(|(tag, _)| tag.split_once("name=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(name, _)| name).unwrap_or_default();
-        // The authors, not the editors beside them (`<secondary-authors>`).
-        let authors: Vec<String> = inside_all(record, "authors").first().map(|authors| inside_all(authors, "author").into_iter().map(xml_text).collect()).unwrap_or_default();
-        let (doi, page) = doi_field(&one("electronic-resource-num"));
-        // The record's pages on the web; the PDFs EndNote keeps for it (`<pdf-urls>`) are addresses inside its own library.
-        let link = inside_all(record, "related-urls").first().and_then(|urls| inside_all(urls, "url").first().map(|url| xml_text(url))).unwrap_or_default();
-        finished(Paper {
-            title: one("title"),
-            authors: names(&authors),
-            journal: [one("secondary-title"), one("full-title"), one("alt-title"), one("publisher")].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
-            volume: one("volume"),
-            issue: one("number"),
-            pages: clean_pages(&one("pages")),
-            year: first_year(&one("year")),
-            doi,
-            pmid: accession(&one("accession-num")),
-            url: [link, page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
-            abstract_text: one("abstract"),
-            tags: clean_strings(inside_all(record, "keyword").into_iter().map(xml_text)),
-            notes: [one("notes"), one("research-notes")].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
-            publication_status: status_of(kind).into(),
-            ..Default::default()
-        })
-    }).collect()
+    inside_all(text, "record").into_iter().filter_map(endnote_record).collect()
+}
+
+/// One `<record>` of EndNote's, by what stands inside it: a record of its XML export, or of a citation field of
+/// a Word file (`restyle`), where the values stand without `<style>` runs.
+pub(crate) fn endnote_record(record: &str) -> Option<Paper> {
+    let one = |name: &str| inside_all(record, name).first().map(|inside| xml_text(inside)).unwrap_or_default();
+    // `<ref-type name="Journal Article">17</ref-type>`: the name says it, the number is EndNote's own.
+    let kind = record.split_once("<ref-type").and_then(|(_, rest)| rest.split_once('>')).and_then(|(tag, _)| tag.split_once("name=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(name, _)| name).unwrap_or_default();
+    // The authors, not the editors beside them (`<secondary-authors>`).
+    let authors: Vec<String> = inside_all(record, "authors").first().map(|authors| inside_all(authors, "author").into_iter().map(xml_text).collect()).unwrap_or_default();
+    let (doi, page) = doi_field(&one("electronic-resource-num"));
+    // The record's pages on the web; the PDFs EndNote keeps for it (`<pdf-urls>`) are addresses inside its own library.
+    let link = inside_all(record, "related-urls").first().and_then(|urls| inside_all(urls, "url").first().map(|url| xml_text(url))).unwrap_or_default();
+    finished(Paper {
+        title: one("title"),
+        authors: names(&authors),
+        journal: [one("secondary-title"), one("full-title"), one("alt-title"), one("publisher")].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+        volume: one("volume"),
+        issue: one("number"),
+        pages: clean_pages(&one("pages")),
+        year: first_year(&one("year")),
+        doi,
+        pmid: accession(&one("accession-num")),
+        url: [link, page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+        abstract_text: one("abstract"),
+        tags: clean_strings(inside_all(record, "keyword").into_iter().map(xml_text)),
+        notes: [one("notes"), one("research-notes")].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        publication_status: status_of(kind).into(),
+        ..Default::default()
+    })
 }
 
 /// What stands inside each `<name …>` … `</name>` of `xml`, in order. One of the same name inside another is
 /// not found apart, which no element read here has.
-fn inside_all<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
+pub(crate) fn inside_all<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     let (open, close) = (format!("<{name}"), format!("</{name}>"));
     let (mut found, mut rest) = (vec![], xml);
     while let Some(at) = rest.find(&open) {
@@ -656,7 +660,7 @@ fn inside_all<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 /// The text of what an element holds: its tags left out, its entities read, its blanks one each.
-fn xml_text(inside: &str) -> String {
+pub(crate) fn xml_text(inside: &str) -> String {
     let (mut text, mut rest) = (String::new(), inside);
     while let Some(at) = rest.find('<') {
         text.push_str(&rest[..at]);
