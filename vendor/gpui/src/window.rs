@@ -1931,6 +1931,22 @@ impl Window {
         self.invalidator.is_dirty()
     }
 
+    /// quiet.md: what a frame of the display does, done now (`on_request_frame`): the callbacks waiting for the next
+    /// frame run (`request_animation_frame`), and the window is drawn if anything asked for it. Whether it was drawn.
+    /// A window off the screen is asked for no frames by its display: a scripted window plays the display so, and
+    /// counts how many frames what it shows asks for.
+    pub fn play_frame(&mut self, cx: &mut App) -> bool {
+        let callbacks = self.next_frame_callbacks.take();
+        for callback in callbacks {
+            callback(self, cx);
+        }
+        if !self.invalidator.is_dirty() {
+            return false;
+        }
+        self.draw(cx).clear();
+        true
+    }
+
     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]

@@ -452,6 +452,25 @@ impl Workspace {
                     });
                     return;
                 }
+                // `display:<seconds>` / `display:<seconds>;<label>`: the window shown on a screen of 60 Hz for that long, which a
+                // scripted window is not (its display asks for no frames): sixty times a second what a frame of the display
+                // does is done (`Window::play_frame`), and how many frames were drawn, because something asked for them, is
+                // printed. What asks for frames while nothing is done, an answer streams or a mark turns is counted so.
+                "display" => {
+                    let (seconds, label) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (ticks, label) = ((seconds.parse::<f64>().unwrap_or(5.) * 60.).round() as usize, label.to_string());
+                    cx.spawn_in(window, async move |_, cx| {
+                        let (mut drawn, from) = (0, std::time::Instant::now());
+                        for tick in 1..=ticks {
+                            let at = from + std::time::Duration::from_secs_f64(tick as f64 / 60.);
+                            cx.background_executor().timer(at.saturating_duration_since(std::time::Instant::now())).await;
+                            if cx.update(|window, cx| window.play_frame(cx)).unwrap_or(false) { drawn += 1 }
+                        }
+                        eprintln!("display: {drawn} frames drawn of {ticks} in {:.1} s{}", ticks as f64 / 60., if label.is_empty() { String::new() } else { format!(" ({label})") });
+                    })
+                    .detach();
+                    return;
+                }
                 // `frames` / `frames:<n>` / `frames:<n>;<label>`: what one frame of the window as it stands costs. The
                 // window is drawn n times (60 when not said), each as a change anywhere draws it (the whole tree built,
                 // laid out and painted; nothing is sent to the screen), and the milliseconds a frame took are printed.
