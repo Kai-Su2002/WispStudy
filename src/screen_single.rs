@@ -269,7 +269,7 @@ impl Workspace {
                 .child(uniform_list("screen-rail", total, cx.processor(|this, range: Range<usize>, _, cx| this.render_rail_rows(range, cx))).track_scroll(lib.screen.rail_scroll.clone()).flex_1())
         });
         let body = match lib.round_paper() {
-            Some(paper) => self.render_round_paper(paper, cx),
+            Some(paper) => self.render_round_paper(paper, width - RAIL_W, cx),
             None => self.render_round_end(&counts, total, cx),
         };
         div().flex().flex_col().size_full().child(top).child(head).child(div().flex().flex_1().min_h_0().border_t_1().border_color(Theme::line()).children(rail).child(body)).into_any_element()
@@ -311,7 +311,10 @@ impl Workspace {
 
     /// The paper on show: what it is, the assistant's suggestion, the
     /// abstract; under them, always in the same place, the decisions.
-    fn render_round_paper(&self, paper: &Paper, cx: &mut Context<Self>) -> AnyElement {
+    /// `width` is the pane's, in pixels: the column of the paper is given its own from it, since wrapping text in a
+    /// column that only has a maximum is measured at the pane's width and drawn at the column's (a quote one line
+    /// longer than it was measured ran over the abstract's heading, and the scroll stopped short of the end).
+    fn render_round_paper(&self, paper: &Paper, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let has_pdf = lib.pdf_file(&paper.id).is_some();
         let beside = lib.selected.as_deref() == Some(paper.id.as_str());
@@ -386,7 +389,7 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap(px(16.))
-                        .max_w(px(820.))
+                        .w(px(width.clamp(320., 820.)))
                         .px(px(28.))
                         .pt(px(18.))
                         .pb(px(28.))
