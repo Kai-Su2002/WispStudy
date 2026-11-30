@@ -177,6 +177,18 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 - **先广泛导入，再筛选**。同一个筛选目标下每篇只读一次，排除的移进回收站，留下的才是以后每次提问的范围。库干净比库小要紧。
 - **批量的活交给便宜的模型**。筛选、翻译、整理全文各用哪个模型，在「设置 › AI」里分别指定，提问再用强的。
 
+### 浏览器里正在看的文献，能直接加进文献库吗？
+
+可以，有两种办法。
+
+**粘贴网址。** 复制地址栏里文章页的网址（或页面上的 DOI），回到 Wisp Study，在文献列表上按 `Ctrl` / `⌘` + `V`，它就进了「通过 DOI / PMID / 网址添加」的对话框。Wisp Study 用本机的网络把这个网址打开一次，按页面上的 DOI 查到题目、作者等信息，再下载页面标出的 PDF：在校园网里、出版商按 IP 开放下载的，PDF 也取得到。它不登录，也不带浏览器的 cookie，所以要靠你在浏览器里登录的机构账号、或者要先通过网站验证才能下载的 PDF，它拿不到。这时记录照样留下，在浏览器里下载 PDF，再拖进窗口，会附到这一条上。
+
+**Wisp Bridge。** [jarxunlai](https://github.com/jarxunlai) 写的 [Wisp Bridge](https://github.com/jarxunlai/wisp-bridge) 补的正是这一块。它是一个 Tampermonkey（油猴）脚本，加一个只在本机 `127.0.0.1:19421` 上接收文件的小程序。在期刊页面点右下角的 `W`，勾选要的文件，它借用浏览器里已经登录的会话下载正文 PDF、补充表格和同行评议文件，写进你选的文献库：库里已有这篇（按 DOI、PMID 或题目认）就附到这一条上，没有就新建一条。
+
+- 安装：Windows 从它的[发布页](https://github.com/jarxunlai/wisp-bridge/releases)下载 zip，解压后运行 `install-autostart.ps1`（开机自动在后台启动）；macOS 和 Linux 从源码 `cargo build --release`。再在浏览器里装上 Tampermonkey（Edge / Chrome 要在扩展详情里打开「允许用户脚本」），打开 `http://127.0.0.1:19421/wisp-study-bridge.user.js` 安装脚本。详细步骤和排错见它的 README。
+- 它直接写文献库的数据库。Wisp Study 正开着那个文献库时，新加的文献和文件不会马上出现：回首页（`⌘` / `Ctrl` + `Shift` + `H`）再打开这个库就有了。
+- 它是用户写的工具，不是 Wisp Study 的一部分，用法和问题请到它的仓库里看、去那里提。
+
 ## 文档
 
 | | |

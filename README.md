@@ -177,6 +177,18 @@ Some advice on setting up libraries:
 - **Import broadly first, then screen.** Under one screening goal each paper is read only once, the excluded ones go to the trash, and what remains is the scope of every later question. A clean library matters more than a small one.
 - **Give the bulk work to a cheap model.** Which model screening, translation and tidying full text each use is set separately in “Settings › AI”; keep the strong one for asking.
 
+### Can I add the paper I am reading in the browser straight to a library?
+
+Yes, in two ways.
+
+**Paste the address.** Copy the article page's address from the address bar (or the DOI on the page), go back to Wisp Study and press `Ctrl` / `⌘` + `V` on the paper list: it goes into the “Add by DOI / PMID / web address” dialog. Wisp Study opens the address once over your own network, looks up the title, authors and the rest by the DOI on the page, then downloads the PDF the page points to: on a campus network where the publisher opens downloads by IP, the PDF comes too. It does not sign in and carries none of the browser's cookies, so a PDF that needs your institution's sign-in in the browser, or a check the site puts up first, is out of its reach. The record is kept all the same: download the PDF in the browser and drag it into the window, and it is attached to that record.
+
+**Wisp Bridge.** [Wisp Bridge](https://github.com/jarxunlai/wisp-bridge), written by [jarxunlai](https://github.com/jarxunlai), fills exactly that gap. It is a Tampermonkey script plus a small program that takes files only on your own computer, at `127.0.0.1:19421`. On a journal page, click the `W` at the bottom right and tick the files you want: it downloads the full-text PDF, supplementary tables and peer-review files through the session already signed in in your browser, and writes them into the library you choose. If the library already has the paper (by DOI, PMID or title) they are attached to it; otherwise a new record is made.
+
+- Installing: on Windows, download the zip from its [releases](https://github.com/jarxunlai/wisp-bridge/releases), unzip it and run `install-autostart.ps1` (it then starts in the background when you log in); on macOS and Linux, build it from source with `cargo build --release`. Then add Tampermonkey to the browser (in Edge / Chrome, turn on “Allow User Scripts” in its extension details) and open `http://127.0.0.1:19421/wisp-study-bridge.user.js` to install the script. The full steps and troubleshooting are in its README.
+- It writes to the library's database directly. While Wisp Study has that library open, the new papers and files do not show at once: go back to the home page (`⌘` / `Ctrl` + `Shift` + `H`) and open the library again.
+- It is a tool written by a user, not part of Wisp Study: look for how to use it, and report problems, in its own repository.
+
 ## Documentation
 
 Apart from the tutorials, the documents below are in Chinese.
