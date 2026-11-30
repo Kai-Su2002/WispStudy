@@ -207,7 +207,7 @@ impl Workspace {
             )
             .child(if rows.is_empty() {
                 // What was not included can go to the trash in one go.
-                let trash = (unincluded > 0).then(|| ui::secondary_button("screen-trash-rest", tf!("把不相关的 {unincluded} 篇移到回收站…", "Move {unincluded} irrelevant papers to trash…")).on_click(self.on(Cmd::AskTrashUnincluded, cx)));
+                let trash = (unincluded > 0).then(|| ui::secondary_button("screen-trash-rest", tf!("把排除的 {unincluded} 篇移到回收站…", "Move {unincluded} excluded papers to trash…")).on_click(self.on(Cmd::AskTrashUnincluded, cx)));
                 // Nothing waits: the papers left as 不确定 are the next round.
                 let next = (uncertain > 0).then(|| ui::primary_button("screen-next-round-empty", tf!("开始下一轮：再看不确定的 {uncertain} 篇", "Next round: {uncertain} uncertain papers")).on_click(self.on(Cmd::ScreenNextRound, cx)));
                 let hint = if uncertain > 0 { t("这一轮看完了。不确定的文献还留在这里，没有进入文献列表：补上全文或把筛选目标写得更清楚之后，再看一轮。") } else { t("新导入的文献会出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。") };

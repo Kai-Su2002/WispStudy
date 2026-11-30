@@ -214,7 +214,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_papers",
             "查询文献",
-            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「不相关」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending（待判断）或 uncertain（不确定，留到下一轮筛选）时才和列表里同一状态的一起返回（inbox 为 true）。",
+            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「排除」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending（待判断）或 uncertain（不确定，留到下一轮筛选）时才和列表里同一状态的一起返回（inbox 为 true）。",
             json!({
                 "query": {"type": "string", "description": "在题目、作者、DOI、期刊、摘要、标签、词条和笔记中搜索；空格分开的每个词都必须出现。"},
                 "screening": {"type": "string", "enum": keys(&SCREENINGS), "description": "收录判断。"},
@@ -370,7 +370,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "check_search",
             "检索式对照已筛结果",
-            "拿一个检索式的命中结果和用户已经做出的收录判断对照，不向文献库写入任何内容：已纳入的文献它检出多少（included）、不相关的带进多少（irrelevant）、还在等判断的命中多少（waiting）、文献库里没有的有多少（new），以及它没检出的已纳入文献（missed）。用来在几条检索式之间比较：好的检索式检出大部分已纳入的文献，带进的不相关文献少。PubMed 按 PMID 对照全部命中；Europe PMC、arXiv 只对照最新的若干条，Crossref 只对照相关度最高的一页，这时 whole 为 false，数字是下限。",
+            "拿一个检索式的命中结果和用户已经做出的收录判断对照，不向文献库写入任何内容：已纳入的文献它检出多少（included）、排除的带进多少（irrelevant）、还在等判断的命中多少（waiting）、文献库里没有的有多少（new），以及它没检出的已纳入文献（missed）。用来在几条检索式之间比较：好的检索式检出大部分已纳入的文献，带进的被排除文献少。PubMed 按 PMID 对照全部命中；Europe PMC、arXiv 只对照最新的若干条，Crossref 只对照相关度最高的一页，这时 whole 为 false，数字是下限。",
             json!({
                 "source": {"type": "string", "enum": sources::KINDS.iter().map(|(key, _)| *key).collect::<Vec<_>>(), "description": "文献数据库。"},
                 "query": {"type": "string", "description": "按该来源的语法写的检索式。"},
@@ -380,7 +380,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "screening_signals",
             "从已筛结果归纳",
-            "从用户已经做出的收录判断里统计出能把待判断文献分开的特征：作者（authors）、总在一起发表的合作者（teams）、题目和摘要里的主题词（terms）、期刊（journals）。每条给出它在已纳入、不相关、待判断文献中各出现在几篇里，以及偏向纳入还是不纳入（leans）。不确定的文献不当作依据。用来重写筛选目标、改进检索式，或者告诉用户剩下的文献里先看哪些；判断仍由用户本人做出。已纳入或不相关的文献各不足 3 篇时没有可归纳的。",
+            "从用户已经做出的收录判断里统计出能把待判断文献分开的特征：作者（authors）、总在一起发表的合作者（teams）、题目和摘要里的主题词（terms）、期刊（journals）。每条给出它在已纳入、排除、待判断文献中各出现在几篇里，以及偏向纳入还是不纳入（leans）。不确定的文献不当作依据。用来重写筛选目标、改进检索式，或者告诉用户剩下的文献里先看哪些；判断仍由用户本人做出。已纳入或排除的文献各不足 3 篇时没有可归纳的。",
             json!({}),
             &[],
         ),
@@ -2239,7 +2239,7 @@ fn check_search(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> 
 fn screening_signals(store: &mut Store) -> Result<Value> {
     let pool = crate::learn::Pool::read(store)?;
     let mut out = crate::learn::learn(&pool).json();
-    if !pool.enough() { out["note"] = json!(format!("已纳入和不相关的文献各要有 {} 篇以上才能归纳；先让用户再判断一些。", crate::learn::LEAST)) }
+    if !pool.enough() { out["note"] = json!(format!("已纳入和排除的文献各要有 {} 篇以上才能归纳；先让用户再判断一些。", crate::learn::LEAST)) }
     Ok(out)
 }
 

@@ -298,10 +298,10 @@ impl Workspace {
         let missed: Vec<String> = checked.missed.iter().filter_map(|id| lib.paper(id)).take(8).map(|paper| format!("· {}", ui::one_line(&paper.title))).collect();
         let included = div().id((id, 1usize)).child(ui::status_chip("included", &tf!("已纳入 {}", "Included {}", share(checked.included)))).when(checked.whole && !missed.is_empty(), |d| d.tooltip(ui::tip(tf!("没有检出的已纳入文献（{} 篇）：\n{}", "Included papers it does not find ({}):\n{}", checked.missed.len(), missed.join("\n")))));
         let mut line = line
-            .child(ui::hint((id, 0usize), t("拿这条检索式的命中结果和你已经做的判断对照。每一格是：命中的篇数 / 文献库里这一类的篇数。好的检索式检出大部分已纳入的文献，带进的不相关文献少；「待判断」是它在还没判断的文献里命中的，可以只看这些。")))
+            .child(ui::hint((id, 0usize), t("拿这条检索式的命中结果和你已经做的判断对照。每一格是：命中的篇数 / 文献库里这一类的篇数。好的检索式检出大部分已纳入的文献，带进的被排除文献少；「待判断」是它在还没判断的文献里命中的，可以只看这些。")))
             .child(div().flex_none().text_color(Theme::text_secondary()).child(if checked.whole { t("对照你的判断").to_string() } else { tf!("对照你的判断（只看了前 {} 条命中）", "Against your decisions (first {} hits only)", checked.looked) }))
             .child(included)
-            .child(ui::status_chip("irrelevant", &tf!("不相关 {}", "Irrelevant {}", share(checked.rejected))))
+            .child(ui::status_chip("irrelevant", &tf!("排除 {}", "Excluded {}", share(checked.rejected))))
             .child(ui::status_chip("pending", &tf!("待判断 {}", "Pending {}", share(checked.waiting))))
             .child(ui::chip(tf!("库里没有 {}", "Not in library {}", checked.fresh), Theme::text_secondary(), Theme::groove()));
         if !checked.waiting_ids.is_empty() {

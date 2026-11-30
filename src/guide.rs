@@ -126,7 +126,7 @@ impl Workspace {
         // Once a part of what the searches brought is decided, the ideas are written from the decisions (`guide_generate`).
         let decided = |status: &str| lib.papers.iter().chain(&lib.inbox).chain(lib.trash.iter().map(|entry| &entry.paper)).filter(|paper| paper.screening == status).count();
         let (yes, no) = (decided("included"), decided("irrelevant"));
-        let informed = (yes >= learn::LEAST && no >= learn::LEAST).then(|| div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("你已经判断过一部分（已纳入 {yes} 篇，不相关 {no} 篇）：助手会参照它们来拟，尽量检出已纳入的那一类、少带进不相关的。", "You have screened a part ({yes} included, {no} irrelevant): the assistant writes queries from these, to find the included kind and bring fewer of the other.")));
+        let informed = (yes >= learn::LEAST && no >= learn::LEAST).then(|| div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("你已经判断过一部分（已纳入 {yes} 篇，排除 {no} 篇）：助手会参照它们来拟，尽量检出已纳入的那一类、少带进被排除的。", "You have screened a part ({yes} included, {no} excluded): the assistant writes queries from these, to find the included kind and bring fewer of the other.")));
         // The way to the saved searches is named by where it goes, with how many there are once there are any.
         let saved = lib.searches.len();
         let to_saved = if saved > 0 { tf!("已保存的检索式（{saved}）", "Saved searches ({saved})") } else { t("已保存的检索式").into() };

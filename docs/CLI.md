@@ -105,8 +105,8 @@ wisp search_fulltext --help             # 一个工具的参数
 | `search_online` | 在 PubMed、Europe PMC、Crossref 或 arXiv 试运行一个检索式，不写入；标出每条结果是否已在库中 |
 | `web_search` | 用网页搜索引擎搜索互联网（DeepSeek、Jina 或 You.com，按桌面「设置 › AI › 任务 › 网页搜索」；`--engine` 指定一个），返回标题、网址、摘要、站点和发布时间；`--content` 附上网页正文，`--count` 默认 8。不需要文献库，不写入。DeepSeek 的 Key 与它的模型共用，Jina、You.com 的 Key 也可以放在环境变量 `JINA_API_KEY`、`YDC_API_KEY` |
 | `find_metadata` | 为缺 DOI 或题目的文献按题目到 Crossref、Europe PMC 和 arXiv 查找可能对应的记录，不写入；返回各来源的情况和候选（相似度、一致与不一致之处、是否已是库里的另一篇）。`--paper-id` 必填，`--title`、`--author`、`--year` 可选。写入由人在窗口里核对后确认 |
-| `check_search` | 拿一个检索式的命中结果和已经做出的收录判断对照，不写入：已纳入的文献检出多少（`included`）、不相关的带进多少（`irrelevant`）、待判断的命中多少（`waiting`）、文献库里没有的有多少（`new`），每项是 `found` / `of`；`missed` 是它没检出的已纳入文献（最多 20 篇，`missedCount` 是总数）。`--source`、`--query` 必填。PubMed 按 PMID 对照全部命中；Europe PMC 只看最新的 1000 条，arXiv 600 条，Crossref 相关度最高的 200 条，这时 `whole` 为 `false`，数字是下限 |
-| `screening_signals` | 从已经做出的收录判断里统计能把待判断文献分开的特征：作者（`authors`）、总在一起发表的合作者（`teams`）、题目和摘要里的主题词（`terms`）、期刊（`journals`），每条有它在已纳入、不相关、待判断文献中各出现在几篇和偏向（`leans`：`include` / `exclude`）。不确定的文献不当作依据；已纳入或不相关不足 3 篇时各项为空，`note` 说明原因 |
+| `check_search` | 拿一个检索式的命中结果和已经做出的收录判断对照，不写入：已纳入的文献检出多少（`included`）、排除的带进多少（`irrelevant`）、待判断的命中多少（`waiting`）、文献库里没有的有多少（`new`），每项是 `found` / `of`；`missed` 是它没检出的已纳入文献（最多 20 篇，`missedCount` 是总数）。`--source`、`--query` 必填。PubMed 按 PMID 对照全部命中；Europe PMC 只看最新的 1000 条，arXiv 600 条，Crossref 相关度最高的 200 条，这时 `whole` 为 `false`，数字是下限 |
+| `screening_signals` | 从已经做出的收录判断里统计能把待判断文献分开的特征：作者（`authors`）、总在一起发表的合作者（`teams`）、题目和摘要里的主题词（`terms`）、期刊（`journals`），每条有它在已纳入、排除、待判断文献中各出现在几篇和偏向（`leans`：`include` / `exclude`）。不确定的文献不当作依据；已纳入或排除不足 3 篇时各项为空，`note` 说明原因 |
 | `list_searches` / `save_search` / `remove_search` | 查看、保存、删除检索式（后两个会改动文献库） |
 | `run_search` | 运行一个保存的检索式并导入，已有的文献跳过，返回批次号（会改动文献库）。新文献先放在「筛选」里等用户判断（结果里的 `inbox` 是篇数），判断之前不在文献列表里：`list_papers` 只在 `--screening pending`（或 `uncertain`：判为不确定、留到下一轮的）时列出它们（带 `inbox: true`），`library_status` 的 `inbox` 是这样的篇数。还没建成文献库的首页对话里，收进来的文献直接是对话的文献 |
 | `list_imports` / `undo_import` | 导入记录；整批撤销一次导入：处理过的文献保留，没动过的移出文献库（不进回收站，以后的检索还能再导入），它们的记录另存为文献库文件夹里的 `removed/undone-import-<批次号>.bib`，路径在结果的 `setAside` 里（撤销会改动文献库） |

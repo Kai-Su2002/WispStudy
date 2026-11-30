@@ -44,10 +44,10 @@ pub struct Paper {
     pub updated_at: String,
 }
 
-/// What screening makes of a paper, by what happens to it next: 已纳入 is in the list of the library, 不相关 is
+/// What screening makes of a paper, by what happens to it next: 已纳入 is in the list of the library, 排除 is
 /// kept out of sight so that a search does not bring it in again, 不确定 could not be told from what there was
 /// to read and waits in 筛选 for the next round (`store::INBOX`).
-pub const SCREENINGS: [(&str, &str); 4] = [("pending", "待判断"), ("included", "已纳入"), ("uncertain", "不确定"), ("irrelevant", "不相关")];
+pub const SCREENINGS: [(&str, &str); 4] = [("pending", "待判断"), ("included", "已纳入"), ("uncertain", "不确定"), ("irrelevant", "排除")];
 
 /// A screening status as any build stored it, read as it is now. Until 0.24 there was a fourth decision,
 /// `excluded` (shown as 「相关」: on the topic without being what the library collects). That was neither a clear

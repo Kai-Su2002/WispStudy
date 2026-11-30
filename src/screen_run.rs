@@ -147,7 +147,7 @@ impl Library {
         self.screenable().filter(|p| (p.screening != "pending") == decided && self.current_suggestion(&p.id).is_none()).collect()
     }
 
-    /// The papers judged irrelevant: what 把不相关的移到回收站 takes. Those left as 不确定 are not among them: they
+    /// The papers judged irrelevant: what 把排除的移到回收站 takes. Those left as 不确定 are not among them: they
     /// are the next round's.
     pub fn unincluded(&self) -> Vec<String> {
         self.papers.iter().filter(|p| p.screening == "irrelevant").map(|p| p.id.clone()).collect()

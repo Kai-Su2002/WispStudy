@@ -378,7 +378,7 @@ fn answer(mut stream: TcpStream, delay: u64) {
             return;
         } else if request.contains("文献筛选方法的顾问") {
             // 归纳: the goal written anew and three groups of words, two of them against.
-            let reply = r#"{"criteria": "只收对植物的根做单细胞或单核转录组测序的原始研究；综述不收，只做整体（bulk）转录组或研究其他器官的也不收。", "why": "（假模型）已纳入的都是根的单细胞图谱，不相关的是综述和其他器官的整体转录组。", "rules": [{"words": ["single-cell", "scRNA-seq", "single cell RNA sequencing"], "keeps": true, "why": "核心方法的几种写法"}, {"words": ["review", "summarises"], "keeps": false, "why": "综述不收"}, {"words": ["bulk transcriptome", "whole organs"], "keeps": false, "why": "不是单细胞"}]}"#;
+            let reply = r#"{"criteria": "只收对植物的根做单细胞或单核转录组测序的原始研究；综述不收，只做整体（bulk）转录组或研究其他器官的也不收。", "why": "（假模型）已纳入的都是根的单细胞图谱，排除的是综述和其他器官的整体转录组。", "rules": [{"words": ["single-cell", "scRNA-seq", "single cell RNA sequencing"], "keeps": true, "why": "核心方法的几种写法"}, {"words": ["review", "summarises"], "keeps": false, "why": "综述不收"}, {"words": ["bulk transcriptome", "whole organs"], "keeps": false, "why": "不是单细胞"}]}"#;
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(reply))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));

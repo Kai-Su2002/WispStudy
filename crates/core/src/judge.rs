@@ -170,14 +170,14 @@ mod tests {
         let sure = json!({"model": "jev-1.13.0", "answers": {"verdict": {"type": "choice", "choice": "include", "confidence": 0.86, "probabilities": {"include": 0.91, "irrelevant": 0.09}}}, "usage": {"input_tokens": 300, "output_tokens": 1}});
         let judged = read_screening(&sure).unwrap();
         assert_eq!((judged.verdict.as_str(), judged.confidence, judged.excerpt.as_str(), judged.page), ("included", Some(0.86), "", None));
-        assert_eq!(judged.reason, "判断模型给出的概率：已纳入 91%，不相关 9%。它只作判断，不写理由。");
+        assert_eq!(judged.reason, "判断模型给出的概率：已纳入 91%，排除 9%。它只作判断，不写理由。");
         // Not sure enough, the paper is left to the person.
         let out = json!({"answers": {"verdict": {"choice": "irrelevant", "confidence": 0.7, "probabilities": {"include": 0.2, "irrelevant": 0.8}}}});
         assert_eq!(read_screening(&out).unwrap().verdict, "irrelevant");
         let torn = json!({"answers": {"verdict": {"choice": "irrelevant", "confidence": 0.31, "probabilities": {"include": 0.48, "irrelevant": 0.52}}}});
         let judged = read_screening(&torn).unwrap();
         assert_eq!((judged.verdict.as_str(), judged.confidence), ("uncertain", Some(0.31)));
-        assert_eq!(judged.reason, "判断模型给出的概率：不相关 52%，已纳入 48%。它倾向于「不相关」，但把握只有 31%，留给你判断。");
+        assert_eq!(judged.reason, "判断模型给出的概率：排除 52%，已纳入 48%。它倾向于「排除」，但把握只有 31%，留给你判断。");
         // Without a confidence, the share of what it chose stands for it; without probabilities, the verdict alone.
         let plain = json!({"answers": {"verdict": {"choice": "include", "probabilities": {"include": 0.55, "irrelevant": 0.45}}}});
         assert_eq!(read_screening(&plain).map(|j| (j.verdict, j.confidence)), Ok(("uncertain".to_string(), Some(0.55))));

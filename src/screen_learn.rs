@@ -159,7 +159,7 @@ impl Workspace {
     /// was found, and the way to the waiting papers it fits.
     fn render_signal(&self, id: (&'static str, usize), signal: &Signal, why: &str, open: Cmd, cx: &mut Context<Self>) -> Div {
         let waiting = signal.waiting.len();
-        let evidence = div().flex().flex_none().items_center().gap(px(6.)).child(ui::status_chip("included", &tf!("已纳入 {}", "Included {}", signal.included))).child(ui::status_chip("irrelevant", &tf!("不相关 {}", "Irrelevant {}", signal.rejected)));
+        let evidence = div().flex().flex_none().items_center().gap(px(6.)).child(ui::status_chip("included", &tf!("已纳入 {}", "Included {}", signal.included))).child(ui::status_chip("irrelevant", &tf!("排除 {}", "Excluded {}", signal.rejected)));
         let label = div().flex().flex_col().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::MEDIUM).child(ui::one_line(&signal.label))).when(!why.is_empty(), |d| d.child(div().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(ui::one_line(why))));
         let go = if waiting == 0 {
             div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("待判断的文献里没有")).into_any_element()
@@ -175,14 +175,14 @@ impl Workspace {
         let top = ui::column_head()
             .gap(px(12.))
             .child(div().flex_none().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("筛选")))
-            .child(ui::hint("learn-hint", t("判断过一批之后，不必把剩下的一篇篇看完。这里把已纳入和不相关的文献放在一起比：谁写的、谁和谁一起写、题目和摘要里说什么、发在哪里。每一行是它们之间的一处差别和它的依据；点右边只看待判断里符合它的文献，一起纳入或标为不相关。不确定的文献不当作依据。")))
+            .child(ui::hint("learn-hint", t("判断过一批之后，不必把剩下的一篇篇看完。这里把已纳入和排除的文献放在一起比：谁写的、谁和谁一起写、题目和摘要里说什么、发在哪里。每一行是它们之间的一处差别和它的依据；点右边只看待判断里符合它的文献，一起纳入或排除。不确定的文献不当作依据。")))
             .child(self.render_screen_modes(cx));
         let page = div().id("learn-page").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px(px(16.)).pt(px(12.)).pb(px(24.)).gap(px(6.));
         let Some(learned) = learning.learned.as_ref() else {
             return div().flex().flex_col().size_full().child(top).child(page.child(div().flex().items_center().gap(px(8.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(ui::spinner("learn-counting", 13., Theme::accent())).child(t("正在统计已判断的文献…")))).into_any_element();
         };
         if learned.included < learn::LEAST || learned.rejected < learn::LEAST {
-            let hint = tf!("已纳入和不相关的文献各有 {} 篇以上，才看得出你是按什么在取舍。现在：已纳入 {} 篇，不相关 {} 篇。", "It takes at least {} included and as many irrelevant papers to see what you go by. Now: {} included, {} irrelevant.", learn::LEAST, learned.included, learned.rejected);
+            let hint = tf!("已纳入和排除的文献各有 {} 篇以上，才看得出你是按什么在取舍。现在：已纳入 {} 篇，排除 {} 篇。", "It takes at least {} included and as many excluded papers to see what you go by. Now: {} included, {} excluded.", learn::LEAST, learned.included, learned.rejected);
             let to_titles = ui::primary_button("learn-to-titles", t("过标题")).on_click(self.on(Cmd::ScreenMode(ScreenMode::Titles), cx));
             return div().flex().flex_col().size_full().child(top).child(div().flex().flex_col().flex_1().items_center().justify_center().gap(px(8.)).child(ui::empty_state("list-todo", t("先判断一些"), &hint).flex_none()).child(to_titles)).into_any_element();
         }
@@ -197,7 +197,7 @@ impl Workspace {
         } else {
             ui::secondary_button("learn-ask", if learning.refined.is_some() { t("让助手重新归纳") } else { t("让助手归纳") }).tooltip(ui::tip(t("把下面的统计和两边的题目交给模型：重写筛选目标，并给出几组筛选词。给出的每组词都先按你的判断量过再显示。"))).on_click(self.on(Cmd::Learn(Do::Ask), cx)).into_any_element()
         };
-        let tally = tf!("依据：已纳入 {} 篇，不相关 {} 篇。还有 {} 篇待判断。", "From {} included and {} irrelevant papers. {} still pending.", learned.included, learned.rejected, learned.waiting);
+        let tally = tf!("依据：已纳入 {} 篇，排除 {} 篇。还有 {} 篇待判断。", "From {} included and {} excluded papers. {} still pending.", learned.included, learned.rejected, learned.waiting);
         let mut page = page.child(div().flex().items_center().flex_wrap().gap(px(8.)).min_h(px(28.)).child(div().flex_1().min_w(px(200.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tally)).child(again).child(ask));
         if !learning.error.is_empty() { page = page.child(ui::error_line(&learning.error)) }
 

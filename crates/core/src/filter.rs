@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 /// The sidebar's views: each narrows the library before the filters apply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
-    /// Everything except the papers marked 不相关.
+    /// Everything except the papers marked 排除.
     #[default]
     All,
     /// Added within the last seven days.

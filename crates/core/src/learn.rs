@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Which way a decision tells: `Some(true)` for a paper taken in (已纳入), `Some(false)` for one that was not
-/// (不相关), `None` for one that says nothing: 待判断, and 不确定, which is the person saying that it cannot be told yet.
+/// (排除), `None` for one that says nothing: 待判断, and 不确定, which is the person saying that it cannot be told yet.
 pub fn side(status: &str) -> Option<bool> {
     match status {
         "included" => Some(true),
@@ -442,15 +442,15 @@ const TITLES: usize = 30;
 /// What was counted, as a model reads it: the tally, the strongest signals of each kind in both directions with
 /// their three counts, and titles of both sides spread over each list (with the reason kept with a decision).
 pub fn digest(learned: &Learned, pool: &Pool) -> String {
-    let mut out = format!("已判断的文献：已纳入 {} 篇，不相关 {} 篇；还有 {} 篇待判断。\n", learned.included, learned.rejected, learned.waiting);
-    for (keeps, head) in [(true, "多见于已纳入文献的特征"), (false, "多见于不相关文献的特征")] {
+    let mut out = format!("已判断的文献：已纳入 {} 篇，排除 {} 篇；还有 {} 篇待判断。\n", learned.included, learned.rejected, learned.waiting);
+    for (keeps, head) in [(true, "多见于已纳入文献的特征"), (false, "多见于被排除文献的特征")] {
         let lines: Vec<String> = KINDS.iter().filter_map(|(key, name)| {
             let told: Vec<String> = learned.kind(key).iter().filter(|signal| signal.keeps() == keeps).take(TOLD).map(|signal| format!("{}（{} / {} / {}）", signal.label, signal.included, signal.rejected, signal.waiting.len())).collect();
             (!told.is_empty()).then(|| format!("- {name}：{}", told.join("；")))
         }).collect();
-        if !lines.is_empty() { out.push_str(&format!("\n{head}（括号里依次是：已纳入、不相关、待判断的文献中各有几篇）：\n{}\n", lines.join("\n"))) }
+        if !lines.is_empty() { out.push_str(&format!("\n{head}（括号里依次是：已纳入、排除、待判断的文献中各有几篇）：\n{}\n", lines.join("\n"))) }
     }
-    for (papers, head) in [(&pool.included, "已纳入的文献"), (&pool.rejected, "不相关的文献")] {
+    for (papers, head) in [(&pool.included, "已纳入的文献"), (&pool.rejected, "排除的文献")] {
         if papers.is_empty() { continue }
         out.push_str(&format!("\n{head}{}：\n", if papers.len() > TITLES { format!("（{} 篇中的 {TITLES} 篇）", papers.len()) } else { String::new() }));
         let step = papers.len().div_ceil(TITLES).max(1);
@@ -518,7 +518,7 @@ pub fn parse_refined(reply: &str) -> Result<Refined, String> {
 /// included papers and bring fewer of the others. `searches` are the saved ones, each with what it brought
 /// (`yield_line`). The reply is read by `ai::parse_queries`.
 pub fn queries_prompt(library_name: &str, topic: &str, keywords: &str, kinds: &[String], digest: &str, searches: &[String]) -> (String, String) {
-    let system = "你是文献检索专家，熟悉各文献数据库的检索语法。用户已经运行过一些检索式，并亲自判断了带回来的一部分文献。你的任务是根据这些判断重新写检索式：尽量把已纳入的那一类文献都检出来，同时少带进不相关的那一类。".to_string();
+    let system = "你是文献检索专家，熟悉各文献数据库的检索语法。用户已经运行过一些检索式，并亲自判断了带回来的一部分文献。你的任务是根据这些判断重新写检索式：尽量把已纳入的那一类文献都检出来，同时少带进被排除的那一类。".to_string();
     let mut prompt = format!("文献库：{library_name}\n");
     if !topic.trim().is_empty() { prompt.push_str(&format!("主题：{}\n", topic.trim())) }
     if !keywords.trim().is_empty() { prompt.push_str(&format!("用户给出的关键词或说明：{}\n", keywords.trim())) }
@@ -530,8 +530,8 @@ pub fn queries_prompt(library_name: &str, topic: &str, keywords: &str, kinds: &[
     prompt.push_str(
         "\n为每个数据库写 2 到 3 条检索式，总数不超过 8 条，几条要有明显不同的取向，让用户能比较：\
 例如一条贴着已纳入文献共有的主题词收紧；一条换一套术语或受控词表，补上现有检索式可能漏掉的；已纳入的文献集中在少数几个课题组时，可以有一条按作者检索。\
-不要把只见于不相关文献的词写进检索条件，必要时用 NOT 排除它们。检索式必须符合该数据库的语法，可以直接粘贴运行。\n\
-每条检索式写好后，程序会拿它的命中结果和用户的判断对照：已纳入的文献检出多少、不相关的带进多少。\n\n\
+不要把只见于被排除文献的词写进检索条件，必要时用 NOT 去掉它们。检索式必须符合该数据库的语法，可以直接粘贴运行。\n\
+每条检索式写好后，程序会拿它的命中结果和用户的判断对照：已纳入的文献检出多少、排除的带进多少。\n\n\
 只输出一个 JSON 数组，不要任何其他文字：\n\
 [{\"source\": \"数据库的键，如 pubmed\", \"query\": \"检索式\", \"why\": \"一句中文，说明这条相对已有的检索式收紧或放宽了什么\"}]",
     );
@@ -543,7 +543,7 @@ pub fn queries_prompt(library_name: &str, topic: &str, keywords: &str, kinds: &[
 pub fn yield_line(kind: &str, query: &str, tally: Option<&[usize; 4]>) -> String {
     let brought = tally.map(|tally| (tally.iter().sum::<usize>(), tally[1], tally[3], tally[0] + tally[2])).filter(|(all, ..)| *all > 0);
     match brought {
-        Some((all, yes, no, waiting)) => format!("{kind}：{query}（新带来 {all} 篇：纳入 {yes} 篇，不相关 {no} 篇，还没定的 {waiting} 篇）"),
+        Some((all, yes, no, waiting)) => format!("{kind}：{query}（新带来 {all} 篇：纳入 {yes} 篇，排除 {no} 篇，还没定的 {waiting} 篇）"),
         None => format!("{kind}：{query}"),
     }
 }
@@ -771,9 +771,9 @@ mod tests {
     fn a_model_is_told_and_read() {
         let pool = pool();
         let told = digest(&learn(&pool), &pool);
-        assert!(told.starts_with("已判断的文献：已纳入 10 篇，不相关 21 篇；还有 5 篇待判断。"), "{told}");
+        assert!(told.starts_with("已判断的文献：已纳入 10 篇，排除 21 篇；还有 5 篇待判断。"), "{told}");
         assert!(told.contains("- 合作：Benfey PN、Shahan R（10 / 0 / 1）") && !told.contains("- 作者："), "{told}");
-        assert!(told.contains("多见于不相关文献的特征") && told.contains("review（0 / 21 / 2）"), "{told}");
+        assert!(told.contains("多见于被排除文献的特征") && told.contains("review（0 / 21 / 2）"), "{told}");
         assert!(told.contains("- Single-cell atlas of the Arabidopsis root, part 0（Benfey）"), "{told}");
         let (_, prompt) = refine_prompt("根", "", &told);
         assert!(prompt.contains("现在的筛选目标：（没有写，按主题判断）") && prompt.contains(&told));
@@ -783,7 +783,7 @@ mod tests {
         assert!(parse_refined("我不知道").is_err());
         assert!(parse_refined("{\"criteria\": \"\", \"rules\": []}").is_err());
         let (_, prompt) = queries_prompt("根", "根的单细胞", "", &["pubmed".into()], &told, &[yield_line("pubmed", "root", Some(&[5, 10, 1, 21])), yield_line("arxiv", "all:root", None)]);
-        assert!(prompt.contains("- pubmed：root（新带来 37 篇：纳入 10 篇，不相关 21 篇，还没定的 6 篇）\n- arxiv：all:root\n"), "{prompt}");
+        assert!(prompt.contains("- pubmed：root（新带来 37 篇：纳入 10 篇，排除 21 篇，还没定的 6 篇）\n- arxiv：all:root\n"), "{prompt}");
         assert!(prompt.contains("- pubmed：PubMed 检索式"));
     }
 
