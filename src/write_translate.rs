@@ -2165,25 +2165,24 @@ impl Workspace {
                     let unread = kept.is_some_and(|k| k.assisted);
                     let reviewed = state == State::Edited;
                     let check_click = self.on(Cmd::Translate(Do::Checked(u)), cx);
+                    // In the page's margin beside the paragraph, under the triangle when there is one: over the paragraph's
+                    // corner it covered the end of the first line (design rule 94). It is outside the paragraph, so it
+                    // is drawn clear, not hidden, and shows by its own hover too: the pointer can go over to it.
                     let review_action = (state == State::Translated || (reviewed && unread)).then(|| {
                         div()
-                            .invisible()
-                            .group_hover(group_id.clone(), |s| s.visible())
                             .absolute()
-                            .top(px(-2.))
-                            .right(px(2.))
-                            .rounded(px(5.))
-                            .bg(Theme::bg_body())
-                            .border_1()
-                            .border_color(Theme::line())
-                            .shadow(theme::shadow_card())
+                            .top(px(if lacks.is_empty() { 2. } else { 20. }))
+                            .right(px(-26.))
+                            .flex()
+                            .justify_end()
+                            .w(px(26.))
+                            .opacity(0.)
+                            .group_hover(group_id.clone(), |s| s.opacity(1.))
+                            .hover(|s| s.opacity(1.))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(
-                                ui::ghost_button(SharedString::from(format!("{key}-mark-ok")), Some("check"), Some(t("标为已审校").into()))
-                                    .h(text_px(20.))
-                                    .px(px(6.))
-                                    .text_size(text_px(11.))
-                                    .tooltip(ui::tip(t("标记这段译文已核对无误：锁定措辞，主稿未改时不会被模型覆盖")))
+                                ui::icon_action(SharedString::from(format!("{key}-mark-ok")), "check", Theme::text_secondary(), t("标为已审校：这段译文已核对无误，锁定措辞，主稿未改时不会被模型覆盖"))
+                                    .size(px(22.))
                                     .on_click(move |ev, window, cx| {
                                         cx.stop_propagation();
                                         check_click(ev, window, cx);
