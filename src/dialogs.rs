@@ -506,7 +506,9 @@ impl Workspace {
                 .child(ui::dialog_title(t("通过 DOI / PMID / 网址添加")))
                 .child(
                     body()
-                        .child(ui::form_row(t("DOI、PMID 或网址"), ui::field(input, window, cx)))
+                        // A reference file's text is long: the field scrolls in itself past a dozen lines, and what the
+                        // dialog says of the text stays under it.
+                        .child(ui::form_row(t("DOI、PMID 或网址"), ui::field_up_to("add-by-id-text", 232., input, window, cx)))
                         // Under tags chosen in the sidebar, what is added holds them (#411): said before anything is asked.
                         .when_some(self.lib.as_ref().map(|lib| lib.import_tags()).filter(|tags| !tags.is_empty()), |d, tags| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tf!("侧栏选中了标签{}：添加的文献会带上它。", "The sidebar has the tag {} chosen: papers added will have it.", crate::tagging::named(&tags)))))
                         .when(records > 0, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tn!("这是题录文件的文字，认出 {n} 条：照原样导入，不联网查询，已有的文献会跳过。", "This is the text of a reference file, with {n}: imported as written, nothing looked up, papers already here skipped.", records, "record"))))

@@ -1204,7 +1204,8 @@ impl Workspace {
             Cmd::AddById => {
                 let input = self.modal_input("DOI、PMID 或它们的链接；多个时一行一个，或用空格分开", "", true, window, cx);
                 // Enter looks them up, as when the field held one line; a pasted list brings its own line breaks.
-                input.update(cx, |input, _| input.submit_on_enter = true);
+                // The field scrolls in itself once the text is long (`ui::field_up_to`), the caret kept in sight.
+                input.update(cx, |input, _| (input.submit_on_enter, input.follow) = (true, Some(ScrollHandle::new())));
                 let submit = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| if *event == InputEvent::Submit { this.run(Cmd::SubmitModal, window, cx) });
                 self.modal_subscriptions.push(submit);
                 input.read(cx).focus(window);
