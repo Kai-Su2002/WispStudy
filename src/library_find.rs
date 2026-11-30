@@ -4,6 +4,10 @@
 //! palette shows the places where the list is, by paper, each with its page and its sentence; a click opens
 //! the PDF there with the sentence or the mark lit, or the notes. Esc, or 返回列表, is the list again.
 //! The search runs on the background executor, a stale one stops, and nothing is written.
+//!
+//! A place found in a paper's reference list is a work the library may not hold: its row ends in a 「+」 that
+//! looks the entry up and takes the paper in with its open copy (`tools::add_reference`), on the person's click
+//! only. What is looked up is the entry the row's tooltip shows, never the words in the search box.
 
 use crate::app::{Cmd, Page, Tab, Workspace};
 use crate::context::Nav;
@@ -11,6 +15,7 @@ use crate::i18n::t;
 use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,6 +30,8 @@ const PER_PAPER: usize = 30;
 const PAUSE: Duration = Duration::from_millis(350);
 /// Characters of a passage shown ahead of the words, so they stay in view on one line.
 const AHEAD: usize = 36;
+/// Characters of a reference's entry its button says on hover: its authors, its title and most of its journal.
+const ENTRY_SHOWN: usize = 260;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
@@ -36,6 +43,15 @@ pub enum Do {
     Close,
     /// The n-th row: a paper is shown, a place gone to.
     Go(usize),
+    /// The n-th row, a place in a reference list: the work its entry cites joins the library, with its PDF when
+    /// an open copy is to be had. Once it has, the same button opens that paper.
+    Add(usize),
+}
+
+/// A reference being taken in from the places, or the paper it became.
+enum Adding {
+    Working,
+    Done(String),
 }
 
 enum Row {
@@ -61,6 +77,8 @@ pub struct Finding {
     /// Counts the searches asked: one whose number is no longer this stops, and its answer is dropped.
     asks: Arc<AtomicU64>,
     scroll: UniformListScrollHandle,
+    /// The references asked for from these places, by the entry's words: several places may stand in one entry.
+    adding: HashMap<String, Adding>,
 }
 
 impl Finding {
@@ -117,8 +135,82 @@ impl Workspace {
                     None => {}
                 }
             }
+            Do::Add(at) => {
+                let entry = match lib.finding.rows.get(at) {
+                    Some(Row::Hit(n)) => lib.finding.found.as_ref().and_then(|found| found.hits.get(*n)).map(|hit| hit.reference.clone()).unwrap_or_default(),
+                    _ => String::new(),
+                };
+                self.add_reference(entry, window, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Take the work an entry of a reference list cites into the library: looked up by the entry's words, added
+    /// unless the library holds it, its PDF fetched when an open copy is to be had. The entry's rows turn while it
+    /// works; what came of it is said in a sentence that opens the paper. Nothing is added when no record says
+    /// the entry's title.
+    fn add_reference(&mut self, entry: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if entry.is_empty() { return }
+        match lib.finding.adding.get(&entry) {
+            Some(Adding::Working) => return,
+            Some(Adding::Done(id)) => {
+                let id = id.clone();
+                return self.run(Cmd::OpenPaper(id, Tab::Info), window, cx);
+            }
+            None => {}
+        }
+        lib.finding.adding.insert(entry.clone(), Adding::Working);
+        let (library, dir, tags) = (lib.info.id.clone(), lib.info.dir.clone(), lib.import_tags());
+        let asked = entry.clone();
+        let work = cx.background_executor().spawn(async move {
+            let mut store = Store::open(&dir).map_err(|e| format!("{e:#}"))?;
+            wisp_core::tools::add_reference(&mut store, &asked, &wisp_net::get_text, &wisp_net::download).map_err(|e| format!("{e:#}"))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                // The library was left meanwhile: what was added is in it when it is opened again.
+                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+                lib.finding.adding.remove(&entry);
+                let row = match result {
+                    Ok(row) => row,
+                    Err(error) => return this.fail(error, cx),
+                };
+                let said = |key: &str| row[key].as_str().unwrap_or("").to_string();
+                let (outcome, pdf, title) = (said("outcome"), said("pdf"), ui::one_line(&said("title")));
+                let Some(id) = row["paperId"].as_str().map(str::to_string).filter(|_| matches!(outcome.as_str(), "added" | "held")) else {
+                    let reason = match outcome.as_str() {
+                        "in_trash" => tf!("「{title}」在回收站里，没有加入。", "“{title}” is in the trash and was not added."),
+                        "not_found" => tf!("Crossref 里没有题目和这条参考文献相符的记录，没有加入。可以复制题目，到期刊或数据库里找到它的 DOI 或网址，再用「通过 DOI / PMID / 网址添加」。", "Crossref has no record whose title matches this reference, so nothing was added. Copy the title, find its DOI or web address at the journal or a database, then use “Add by DOI / PMID / web address”."),
+                        _ => crate::i18n::reasons(&said("reason")),
+                    };
+                    return this.fail(reason, cx);
+                };
+                // The paper, new or held, is put under the tags lit in the sidebar, as every import is.
+                let untagged = if tags.is_empty() { None } else { lib.store.tag_papers(std::slice::from_ref(&id), &tags, &[]).err() };
+                let _ = lib.reload();
+                if pdf == "saved" {
+                    lib.texts_changed();
+                    if lib.selected.as_ref() == Some(&id) { lib.close_pdf() }
+                }
+                lib.finding.adding.insert(entry, Adding::Done(id.clone()));
+                let message = match (outcome.as_str(), pdf.as_str()) {
+                    ("added", "saved") => tf!("已加入文献库，并取到了全文：「{title}」。", "Added with its full text: “{title}”."),
+                    ("added", _) => tf!("已加入文献库：「{title}」。没有找到开放获取的全文。", "Added: “{title}”. No open-access full text was found."),
+                    (_, "saved") => tf!("文献库里已有「{title}」，这次取到了它的全文。", "“{title}” was in this library already; its full text was fetched."),
+                    _ => tf!("文献库里已有「{title}」。", "“{title}” is in this library already."),
+                };
+                let message = format!("{message}{}", crate::importing::under_tags(&tags, usize::from(untagged.is_none())));
+                this.say_with(message, t("打开"), Cmd::OpenPaper(id, if pdf == "none" { Tab::Info } else { Tab::Pdf }), cx);
+                if let Some(error) = untagged { this.fail(format!("{error:#}"), cx) }
+                this.ensure_pdf(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The search box changed while the places are on show: they follow it after a pause; emptied, the list is back.
@@ -357,11 +449,30 @@ impl Workspace {
                         row.pl(px(28.))
                             .child(div().flex_none().w(text_px(label_w)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(self.place_label(hit)))
                             .child(div().flex_1().min_w_0().truncate().text_size(text_px(13.)).text_color(Theme::text_secondary()).child(StyledText::new(text).with_highlights([(words, lit)])))
+                            .when(!hit.reference.is_empty(), |d| d.child(self.render_add(i, &hit.reference, finding.adding.get(&hit.reference), cx)))
                             .into_any_element()
                     }
                 })
             })
             .collect()
+    }
+
+    /// The end of a row whose place stands in a reference list: 「+」 takes the cited work in, and says which entry
+    /// it read; a turning mark while it is looked up; a tick that opens the paper once the library has it.
+    fn render_add(&self, row: usize, entry: &str, state: Option<&Adding>, cx: &mut Context<Self>) -> AnyElement {
+        // The mark turns under an id of the entry, not of the row: the rows are made anew with every answer.
+        let turning = entry.bytes().fold(0usize, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as usize));
+        let shown: String = if entry.chars().count() > ENTRY_SHOWN { format!("{}…", entry.chars().take(ENTRY_SHOWN).collect::<String>()) } else { entry.to_string() };
+        let button = match state {
+            Some(Adding::Working) => return div().flex().flex_none().items_center().justify_center().size(px(24.)).child(ui::spinner(("found-adding", turning), 13., Theme::text_tertiary())).into_any_element(),
+            Some(Adding::Done(_)) => ui::icon_action(("found-added", row), "check", Theme::accent(), t("已在文献库中：点这里打开这篇文献")),
+            None => ui::icon_action(("found-add", row), "plus", Theme::text_tertiary(), tf!("把这条参考文献加入文献库，并查找它的全文：{}", "Add this reference to the library and look for its full text: {}", shown)),
+        };
+        // The row under it goes to the place: the button takes the click for itself.
+        button.occlude().on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.run(Cmd::LibraryFind(Do::Add(row)), window, cx);
+        })).into_any_element()
     }
 
     /// Where in the paper a place is, in a few words: 第 5 页, S1 第 2 页, 高亮 · 第 3 页, 笔记.

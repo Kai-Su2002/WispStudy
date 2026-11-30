@@ -9,6 +9,8 @@
 mod local;
 mod web;
 
+pub use web::add_reference;
+
 use crate::complete;
 use crate::extract::{self, Proposal};
 use crate::filter::{self, Filters, filter_papers};

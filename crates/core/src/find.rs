@@ -61,6 +61,9 @@ pub struct Hit {
     /// Where the words stand in the text they were found in (the page, the abstract, the notes, the mark's text).
     pub at: Range<usize>,
     pub mark: Option<MarkHit>,
+    /// For a page's text: the entry of the paper's reference list the words stand in, on one line
+    /// (`reflist::entry_at`), so the work it cites can be offered; empty anywhere else.
+    pub reference: String,
 }
 
 impl Hit {
@@ -126,6 +129,8 @@ impl Search {
     }
 
     fn look(&mut self, paper: &str, place: Place, file: &str, page: usize, text: &str, mark: Option<&MarkHit>) {
+        // The page's reference list, cut once when a place on it is kept.
+        let mut list: Option<Vec<(Range<usize>, String)>> = None;
         for (n, found) in find_text(text, &self.wanted).into_iter().enumerate() {
             // A mark is one place however often its words come back in it.
             if n > 0 && mark.is_some() { break }
@@ -135,7 +140,8 @@ impl Search {
             if *kept >= self.per_paper { continue }
             *kept += 1;
             let (passage, at, cut) = passage(text, found.clone());
-            self.found.hits.push(Hit { paper_id: paper.to_string(), place, file: file.to_string(), page, passage, found: at, cut, at: found, mark: mark.cloned() });
+            let reference = if place == Place::Text { list.get_or_insert_with(|| crate::reflist::entries(text)).iter().find(|(range, _)| range.contains(&found.start)).map_or(String::new(), |(_, entry)| entry.clone()) } else { String::new() };
+            self.found.hits.push(Hit { paper_id: paper.to_string(), place, file: file.to_string(), page, passage, found: at, cut, at: found, mark: mark.cloned(), reference });
         }
     }
 
@@ -302,6 +308,23 @@ mod tests {
         let (passage, words, cut) = hits(&long, "needle").remove(0);
         assert_eq!((words.as_str(), cut), ("needle", (true, true)));
         assert!(passage.starts_with("word") && passage.ends_with("more") && passage.chars().count() < 420, "{passage}");
+    }
+
+    #[test]
+    fn a_place_in_a_reference_list_carries_its_entry() {
+        let page = "the niche is kept by few cells in the root (Liu et al., 2021).\n\nReferences\n\n12. Liu Q, Liang Z, Feng D, et al. Transcriptional landscape of rice roots at the single-cell\n\nresolution. Mol Plant. 2021;14(3):384–94.\n13. Denyer T, Ma X, Klesen S. Spatiotemporal developmental trajectories in the Arabidopsis root\nrevealed using single-cell RNA sequencing. Dev Cell. 2019;48(6):840-852.\n";
+        let file = PaperFile { id: "f".into(), paper_id: "p".into(), ..Default::default() };
+        let mut search = Search::new("root", 10).unwrap();
+        search.pages(&file, &[page.to_string()]);
+        let found = search.finish(&[]);
+        let said: Vec<&str> = found.hits.iter().map(|hit| hit.reference.split(',').next().unwrap_or("")).collect();
+        // The sentence of the text has none; each place in the list has the entry it stands in, whole.
+        assert_eq!(said, ["", "Liu Q", "Denyer T"]);
+        assert!(found.hits[1].reference.ends_with("2021;14(3):384–94."));
+        // Only a page's text is read so: an abstract that looks like a list is the paper's own.
+        let mut search = Search::new("root", 10).unwrap();
+        search.record(&Paper { id: "p".into(), abstract_text: page.into(), ..Default::default() });
+        assert!(search.finish(&[]).hits.iter().all(|hit| hit.reference.is_empty()));
     }
 
     #[test]
