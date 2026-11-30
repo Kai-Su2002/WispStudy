@@ -623,8 +623,12 @@ pub enum Cmd {
     /// The assistant asked again about the papers already decided, against the goal as it is now;
     /// with `true`, only about the included ones (继续筛: the next, tighter round of the funnel).
     ScreenRecheck(bool),
-    /// Move the decided papers that are not included to the trash, after asking.
+    /// Move the papers judged irrelevant to the trash, after asking.
     AskTrashUnincluded,
+    /// 下一轮: the papers left as 不确定 wait for a decision again.
+    ScreenNextRound,
+    /// 归纳: what the decisions tell about the waiting papers (`screen_learn.rs`).
+    Learn(crate::screen_learn::Do),
     ScreenStop,
     /// The person's decision on a paper, made on the screening page.
     ScreenDecide(String, String),
@@ -1880,6 +1884,7 @@ impl Workspace {
 
             Cmd::Extract(what) => self.run_extract(what, window, cx),
             Cmd::Titles(what) => self.run_titles(what, window, cx),
+            Cmd::Learn(what) => self.run_learn(what, window, cx),
             Cmd::Excerpt(what) => self.run_excerpts(what, window, cx),
             Cmd::ManageFields => self.fields_dialog(None, window, cx),
             Cmd::EditField(id) => self.fields_dialog(Some(id), window, cx),
@@ -2417,14 +2422,19 @@ impl Workspace {
                 let Some(lib) = self.lib.as_mut() else { return };
                 let Some(search) = lib.searches.iter().find(|s| s.id == id) else { return };
                 let args = serde_json::json!({"source": search.kind, "query": search.query, "limit": 20});
-                lib.trial = Some((id.clone(), None));
+                (lib.trial, lib.trial_check) = (Some((id.clone(), None)), None);
+                let (kind, query, again) = (search.kind.clone(), search.query.clone(), id.clone());
                 self.library_tool("search_online", args, cx, move |this, result, _| {
                     // Only when this trial is still the one on show.
                     if let Some(lib) = this.lib.as_mut() && let Some((shown, found)) = lib.trial.as_mut() && *shown == id { *found = Some(result) }
                 });
+                // Beside the newest records, the whole of its hits against what was decided.
+                self.check_search(kind, query, cx, move |this, checked, _| {
+                    if let Some(lib) = this.lib.as_mut().filter(|lib| lib.trial.as_ref().is_some_and(|(shown, _)| *shown == again)) { lib.trial_check = Some(checked) }
+                });
             }
             Cmd::CloseTrial => {
-                if let Some(lib) = self.lib.as_mut() { lib.trial = None }
+                if let Some(lib) = self.lib.as_mut() { (lib.trial, lib.trial_check) = (None, None) }
             }
             Cmd::RunSearch(id) => self.run_saved_search(id, cx),
             Cmd::RunAllSearches => {
@@ -2487,8 +2497,9 @@ impl Workspace {
                 let counts = wisp_core::screening::tally(ids.iter().filter_map(|id| lib.paper(id)).map(|p| p.screening.as_str()));
                 let each: Vec<String> = SCREENINGS.iter().zip(counts).filter(|(_, n)| *n > 0).map(|((key, _), n)| format!("{} {n}", crate::i18n::label(&SCREENINGS, key))).collect();
                 self.modal_error.clear();
-                self.modal = Some(Modal::Confirm { title: tf!("把未纳入的 {} 篇移到回收站？", "Move {} papers not included to trash?", ids.len()), message: tf!("其中{}。它们的笔记、词条和 PDF 都留着，可以在回收站里恢复。", "Of them: {}. Their notes, fields and PDFs are kept, and they can be restored from the trash.", each.join(" · ")), action: t("移到回收站").into(), cmd: Cmd::TrashPapers(ids) });
+                self.modal = Some(Modal::Confirm { title: tf!("把排除的 {} 篇移到回收站？", "Move {} excluded papers to trash?", ids.len()), message: tf!("其中{}。它们的笔记、词条和 PDF 都留着，可以在回收站里恢复。", "Of them: {}. Their notes, fields and PDFs are kept, and they can be restored from the trash.", each.join(" · ")), action: t("移到回收站").into(), cmd: Cmd::TrashPapers(ids) });
             }
+            Cmd::ScreenNextRound => self.screen_next_round(cx),
             Cmd::ScreenStop => {
                 if let Some(lib) = self.lib.as_mut() {
                     // Answers still on their way belong to a run that is over.

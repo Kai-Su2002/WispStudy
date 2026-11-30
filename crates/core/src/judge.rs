@@ -25,7 +25,7 @@ pub fn looks_like(model: &str) -> bool {
 }
 
 /// How sure the model has to be of its verdict for it to stand as the
-/// suggestion; under it the paper is left as 证据不足, for the person.
+/// suggestion; under it the paper is left as 不确定, for the person.
 pub const SURE_ENOUGH: f64 = 0.6;
 
 /// The most of a paper's text a judgement is asked with, in bytes: these
@@ -61,10 +61,9 @@ pub fn read_test(reply: &Value) -> Result<String, String> {
 }
 
 /// The names the verdicts go by in the question, with the key of `model::SCREENINGS` each stands for and what it means.
-const VERDICTS: [(&str, &str, &str); 3] = [
-    ("include", "included", "The paper is about the topic and meets the screening goal: it should be read."),
-    ("related", "excluded", "The paper touches the topic or is useful background, but does not meet the screening goal itself."),
-    ("irrelevant", "irrelevant", "The paper has nothing to do with the topic."),
+const VERDICTS: [(&str, &str, &str); 2] = [
+    ("include", "included", "The paper meets the screening goal: it belongs in the library."),
+    ("irrelevant", "irrelevant", "The paper does not meet the screening goal, whether it has nothing to do with the topic or only touches it: it does not belong in the library."),
 ];
 
 /// The request that asks which verdict a paper gets, and what it was read
@@ -112,7 +111,7 @@ fn label(key: &str) -> &'static str {
 }
 
 /// Read the answer to `screen_request`: the verdict with the highest
-/// probability, or 证据不足 when the model is not sure enough of it. The
+/// probability, or 不确定 when the model is not sure enough of it. The
 /// reason is the probabilities themselves, since the model gives none.
 pub fn read_screening(reply: &Value) -> Result<Judgement, String> {
     let answer = &reply["answers"]["verdict"];
@@ -149,7 +148,7 @@ mod tests {
         // The paper's record and abstract, the topic and the goal; the full text stays out when there is an abstract.
         assert_eq!(asked.body["state"], json!({"paper": {"title": "A single-cell atlas of the root", "authors": "Zhang, Wei", "year": "2021", "abstract": "We profile 100,000 cells."}, "library_topic": "root development", "screening_goal": "只要单细胞测序的研究"}));
         let question = &asked.body["questions"]["verdict"];
-        assert_eq!((question["type"].as_str(), question["criteria"].as_object().map(|options| { let mut names: Vec<_> = options.keys().cloned().collect(); names.sort(); names })), (Some("choice"), Some(vec!["include".to_string(), "irrelevant".into(), "related".into()])));
+        assert_eq!((question["type"].as_str(), question["criteria"].as_object().map(|options| { let mut names: Vec<_> = options.keys().cloned().collect(); names.sort(); names })), (Some("choice"), Some(vec!["include".to_string(), "irrelevant".into()])));
         assert!(question["instructions"].as_str().unwrap().contains("screening goal"));
         // Without an abstract the first pages are read, as far as the budget goes; without either, nothing is.
         let bare = Paper { title: "Untitled scan".into(), ..Default::default() };
@@ -168,19 +167,19 @@ mod tests {
 
     #[test]
     fn what_is_made_of_the_answer() {
-        let sure = json!({"model": "jev-1.13.0", "answers": {"verdict": {"type": "choice", "choice": "include", "confidence": 0.86, "probabilities": {"include": 0.91, "related": 0.07, "irrelevant": 0.02}}}, "usage": {"input_tokens": 300, "output_tokens": 1}});
+        let sure = json!({"model": "jev-1.13.0", "answers": {"verdict": {"type": "choice", "choice": "include", "confidence": 0.86, "probabilities": {"include": 0.91, "irrelevant": 0.09}}}, "usage": {"input_tokens": 300, "output_tokens": 1}});
         let judged = read_screening(&sure).unwrap();
         assert_eq!((judged.verdict.as_str(), judged.confidence, judged.excerpt.as_str(), judged.page), ("included", Some(0.86), "", None));
-        assert_eq!(judged.reason, "判断模型给出的概率：已纳入 91%，相关 7%，不相关 2%。它只作判断，不写理由。");
-        // "related" is the verdict kept as `excluded`; not sure enough, the paper is left to the person.
-        let related = json!({"answers": {"verdict": {"choice": "related", "confidence": 0.7, "probabilities": {"include": 0.2, "related": 0.75, "irrelevant": 0.05}}}});
-        assert_eq!(read_screening(&related).unwrap().verdict, "excluded");
-        let torn = json!({"answers": {"verdict": {"choice": "irrelevant", "confidence": 0.31, "probabilities": {"include": 0.1, "related": 0.42, "irrelevant": 0.48}}}});
+        assert_eq!(judged.reason, "判断模型给出的概率：已纳入 91%，排除 9%。它只作判断，不写理由。");
+        // Not sure enough, the paper is left to the person.
+        let out = json!({"answers": {"verdict": {"choice": "irrelevant", "confidence": 0.7, "probabilities": {"include": 0.2, "irrelevant": 0.8}}}});
+        assert_eq!(read_screening(&out).unwrap().verdict, "irrelevant");
+        let torn = json!({"answers": {"verdict": {"choice": "irrelevant", "confidence": 0.31, "probabilities": {"include": 0.48, "irrelevant": 0.52}}}});
         let judged = read_screening(&torn).unwrap();
         assert_eq!((judged.verdict.as_str(), judged.confidence), ("uncertain", Some(0.31)));
-        assert_eq!(judged.reason, "判断模型给出的概率：不相关 48%，相关 42%，已纳入 10%。它倾向于「不相关」，但把握只有 31%，留给你判断。");
+        assert_eq!(judged.reason, "判断模型给出的概率：排除 52%，已纳入 48%。它倾向于「排除」，但把握只有 31%，留给你判断。");
         // Without a confidence, the share of what it chose stands for it; without probabilities, the verdict alone.
-        let plain = json!({"answers": {"verdict": {"choice": "include", "probabilities": {"include": 0.55, "related": 0.45}}}});
+        let plain = json!({"answers": {"verdict": {"choice": "include", "probabilities": {"include": 0.55, "irrelevant": 0.45}}}});
         assert_eq!(read_screening(&plain).map(|j| (j.verdict, j.confidence)), Ok(("uncertain".to_string(), Some(0.55))));
         let bare = json!({"answers": {"verdict": {"choice": "include"}}});
         assert_eq!(read_screening(&bare).map(|j| (j.verdict, j.reason)), Ok(("included".to_string(), "判断模型的结论：已纳入。它只作判断，不写理由。".to_string())));

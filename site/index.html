@@ -92,19 +92,17 @@
         <li><b>45</b><span>篇重复<small>按 DOI、PMID、题目跳过</small></span></li>
         <li class="sum"><b>355</b><span>篇待判断<small>交给助手先读一遍</small></span></li>
       </ol>
-      <div class="bar" role="img" aria-label="助手对 355 篇的建议：已纳入 257 篇，相关 52 篇，证据不足 4 篇，不相关 42 篇">
+      <div class="bar" role="img" aria-label="助手对 355 篇的建议：已纳入 257 篇，不确定 56 篇，排除 42 篇">
         <span class="seg ok" style="flex-grow:257"><b>257</b><i>已纳入</i></span>
-        <span class="seg info" style="flex-grow:52"><b>52</b><i>相关</i></span>
-        <span class="seg warn" style="flex-grow:4"></span>
-        <span class="seg bad" style="flex-grow:42"><b>42</b><i>不相关</i></span>
+        <span class="seg warn" style="flex-grow:56"><b>56</b><i>不确定</i></span>
+        <span class="seg bad" style="flex-grow:42"><b>42</b><i>排除</i></span>
       </div>
       <ul class="legend">
-        <li><span class="chip ok">已纳入 257</span>符合筛选目标</li>
-        <li><span class="chip info">相关 52</span>和主题有关，但不满足收录条件，留作参考</li>
-        <li><span class="chip warn">证据不足 4</span>摘要里看不出来，其中 2 篇没有摘要可读</li>
-        <li><span class="chip bad">不相关 42</span>不属于这个主题</li>
+        <li><span class="chip ok">已纳入 257</span>确定要收，进入「全部文献」</li>
+        <li><span class="chip warn">不确定 56</span>现在定不了，留在筛选里等下一轮；其中 2 篇没有摘要可读</li>
+        <li><span class="chip bad">排除 42</span>确定不收，只用来挡住以后的重复导入</li>
       </ul>
-      <p class="after">确认时，257 篇已纳入和 42 篇不相关按建议整组采纳，剩下的 56 篇留着自己看：这些正是值得看一眼的。不相关的不再列出，列表里是 <b>313</b> 篇。</p>
+      <p class="after">确认时，257 篇已纳入和 42 篇排除按建议整组采纳，剩下的 56 篇留着自己看：这些正是值得看一眼的。排除的不再列出。那次运行时判断还有四种（这 56 篇是当时的 52 篇「相关」和 4 篇「证据不足」），没判断的也列在文献列表里，所以后面的图里是 <b>313</b> 篇；现在它们留在「筛选」里，纳入之后才进列表。</p>
       <figcaption><b>图 2</b>　355 篇的去向。色条是助手 4 分 40 秒里给出的建议；它们只是建议，收录判断是之后由人确认的。</figcaption>
     </figure>
 
@@ -171,7 +169,7 @@
           <p>助手不会改任何一篇文献的收录判断，改的人只有你。点开一篇，看它的理由和依据，采纳或者另选。一组看过几篇、觉得靠谱之后，可以整组采纳，会先问一遍。</p>
           <figure class="shot">
             <img src="img/13-screen-reason.jpg" width="1372" height="870" loading="lazy" alt="点开的一篇：助手认为单细胞蛋白质组研究不满足收录条件，建议「相关」，下面是引自摘要的原句和四个判断按钮。">
-            <figcaption><b>图 3f</b>　一篇单细胞蛋白质组研究：没有转录组数据，助手建议「相关」而不是「已纳入」。</figcaption>
+            <figcaption><b>图 3f</b>　一篇单细胞蛋白质组研究：没有转录组数据，助手没有建议「已纳入」。图是判断还有四种时截的：图里的「相关」现在是「不确定」，按钮现在是三个。</figcaption>
           </figure>
         </article>
 
@@ -199,7 +197,7 @@
       <div class="try-text">
         <h3>这一篇，你怎么判断？</h3>
         <p>右边是那次运行里的一条真实建议。筛选目标写的是：收录实际产生或分析了单细胞、单核<strong>转录组</strong>数据的植物研究。这篇做的是单细胞<strong>蛋白质组</strong>。</p>
-        <p>助手建议的那个按钮是实心的，点它就是采纳；你也可以另选。</p>
+        <p>助手建议的那个按钮是实心的，点它就是采纳；你也可以另选。它当时给的是「相关」，这一种判断现在并进了「不确定」：留在筛选里，等下一轮再看。</p>
       </div>
       <figure class="demo" id="fig4">
         <div class="card">
@@ -208,20 +206,19 @@
               <strong lang="en">Single-cell proteomics of Arabidopsis leaf mesophyll reveals dynamic protein responses to water-deficit stress</strong>
               <span class="byline" lang="en">Fulcher, James M 等　·　2026　·　Genome biology</span>
             </div>
-            <span class="chip info" id="screen-chip">建议：相关 · 把握 99%</span>
+            <span class="chip warn" id="screen-chip">建议：不确定 · 把握 99%</span>
           </div>
           <p class="reason">研究以拟南芥叶肉细胞为对象，建立单细胞蛋白质组学流程，并分析水分亏缺胁迫下 117 个原生质体的蛋白丰度变化。摘要未报告实际产生或分析 scRNA-seq 或 snRNA-seq 数据，因此不满足收录条件，但其原生质体制备与植物单细胞胁迫响应研究具有参考价值。</p>
           <blockquote lang="en">“Here, we present a single-cell proteomics workflow for plant cells …”<cite>摘要</cite></blockquote>
           <p class="card-meta">只读了摘要</p>
           <div class="choices" role="group" aria-label="你的判断">
             <button type="button" data-value="included" data-label="已纳入" data-tone="ok">已纳入</button>
-            <button type="button" data-value="excluded" data-label="相关" data-tone="info" class="suggested">采纳：相关</button>
-            <button type="button" data-value="uncertain" data-label="证据不足" data-tone="warn">证据不足</button>
-            <button type="button" data-value="irrelevant" data-label="不相关" data-tone="bad">不相关</button>
+            <button type="button" data-value="uncertain" data-label="不确定" data-tone="warn" class="suggested">采纳：不确定</button>
+            <button type="button" data-value="irrelevant" data-label="排除" data-tone="bad">排除</button>
           </div>
           <p class="verdict" aria-live="polite"><span id="screen-verdict">还没有判断。在你点之前，这篇文献一直是「待判断」。</span></p>
         </div>
-        <figcaption><b>图 4</b>　一条建议和四个按钮。理由后面那句原文是逐字引的，引不出原文的理由不会被当作依据。</figcaption>
+        <figcaption><b>图 4</b>　一条建议和三个按钮。理由后面那句原文是逐字引的，引不出原文的理由不会被当作依据。</figcaption>
       </figure>
     </div>
 
@@ -468,7 +465,7 @@
           <ul>
             <li><b>一个库一个目标</b>：一个课题、一篇综述、一个要学的方向。分不分库，看目标和收录标准是不是不同，不看篇数。</li>
             <li><b>写好主题描述</b>。助手拟检索式、筛选和回答时都会读到它。</li>
-            <li><b>先广泛导入，再筛选</b>。同一个筛选目标下每篇只读一次，不相关的移进回收站，留下的才是以后每次提问的范围。库干净比库小要紧。</li>
+            <li><b>先广泛导入，再筛选</b>。同一个筛选目标下每篇只读一次，排除的移进回收站，留下的才是以后每次提问的范围。库干净比库小要紧。</li>
             <li><b>批量的活交给便宜的模型</b>。筛选、翻译、整理全文各用哪个模型，在「设置 › AI」里分别指定，提问再用强的。</li>
           </ul>
         </div>

@@ -836,7 +836,7 @@ impl Workspace {
                 match lib.store.save_search(&mut search) {
                     Ok(()) => {
                         // What the old query found says nothing about the new one.
-                        lib.trial = None;
+                        (lib.trial, lib.trial_check) = (None, None);
                         self.change(cx, |_| Ok(()));
                         self.run(Cmd::CloseModal, window, cx);
                     }

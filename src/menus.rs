@@ -582,7 +582,7 @@ impl Workspace {
             }
             MenuKind::Screening(id) => {
                 let Some(current) = self.lib.as_ref().and_then(|l| l.paper(&id)).map(|p| p.screening.clone()) else { return };
-                let hints = [("pending", t("还没有判断")), ("included", t("符合主题，重点阅读")), ("excluded", t("可能有用，保留备查")), ("uncertain", t("暂时判断不了")), ("irrelevant", t("与主题无关，默认隐藏"))];
+                let hints = [("pending", t("还没有判断")), ("included", t("确定要收，进入文献列表")), ("uncertain", t("现在定不了，留到下一轮")), ("irrelevant", t("确定不收，只用来挡住重复导入"))];
                 for (value, label) in SCREENINGS {
                     let hint = hints.iter().find(|(v, _)| *v == value).map(|(_, h)| SharedString::from(*h));
                     items.push(MenuItem { label: t(label).into(), checked: current == value, note: hint, cmd: Cmd::SetScreening(id.clone(), value.into()) });

@@ -216,7 +216,7 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_papers",
             "查询文献",
-            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「不相关」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending 时才和列表里待判断的一起返回（inbox 为 true）。",
+            "查询文献库中的文献，返回简要记录和匹配总数。规则与界面上的列表相同：不指定 screening 时不包含判为「排除」的文献，回收站中的文献不返回；检索或共享新带来、还在「筛选」里等用户判断的文献也不在列表里，screening 为 pending（待判断）或 uncertain（不确定，留到下一轮筛选）时才和列表里同一状态的一起返回（inbox 为 true）。",
             json!({
                 "query": {"type": "string", "description": "在题目、作者、DOI、期刊、摘要、标签、词条和笔记中搜索；空格分开的每个词都必须出现。"},
                 "screening": {"type": "string", "enum": keys(&SCREENINGS), "description": "收录判断。"},
@@ -369,6 +369,23 @@ pub fn catalog() -> Vec<ToolDef> {
             }),
             &["source", "query"],
         ),
+        scoped(
+            "check_search",
+            "检索式对照已筛结果",
+            "拿一个检索式的命中结果和用户已经做出的收录判断对照，不向文献库写入任何内容：已纳入的文献它检出多少（included）、排除的带进多少（irrelevant）、还在等判断的命中多少（waiting）、文献库里没有的有多少（new），以及它没检出的已纳入文献（missed）。用来在几条检索式之间比较：好的检索式检出大部分已纳入的文献，带进的被排除文献少。PubMed 按 PMID 对照全部命中；Europe PMC、arXiv 只对照最新的若干条，Crossref 只对照相关度最高的一页，这时 whole 为 false，数字是下限。",
+            json!({
+                "source": {"type": "string", "enum": sources::KINDS.iter().map(|(key, _)| *key).collect::<Vec<_>>(), "description": "文献数据库。"},
+                "query": {"type": "string", "description": "按该来源的语法写的检索式。"},
+            }),
+            &["source", "query"],
+        ),
+        scoped(
+            "screening_signals",
+            "从已筛结果归纳",
+            "从用户已经做出的收录判断里统计出能把待判断文献分开的特征：作者（authors）、总在一起发表的合作者（teams）、题目和摘要里的主题词（terms）、期刊（journals）。每条给出它在已纳入、排除、待判断文献中各出现在几篇里，以及偏向纳入还是不纳入（leans）。不确定的文献不当作依据。用来重写筛选目标、改进检索式，或者告诉用户剩下的文献里先看哪些；判断仍由用户本人做出。已纳入或排除的文献各不足 3 篇时没有可归纳的。",
+            json!({}),
+            &[],
+        ),
         scoped("list_searches", "已保存的检索式", "列出文献库保存的检索式：来源、检索式、每次取回的篇数，以及最近一次运行的结果。", json!({}), &[]),
         scoped(
             "save_search",
@@ -446,7 +463,7 @@ pub fn catalog() -> Vec<ToolDef> {
             "为一篇文献提出收录判断的建议，供用户在筛选页确认。这不会改变文献的收录判断：判断只由用户本人做出。同一篇文献的新建议会替换旧的。按文献库的筛选目标判断（library_status 的 screeningGoal；为空时按主题 topic）。建议前先读这篇文献的记录（get_paper），有全文时读全文（read_fulltext）。",
             json!({
                 "id": {"type": "string", "description": "文献 ID。"},
-                "verdict": {"type": "string", "enum": ["included", "excluded", "irrelevant", "uncertain"], "description": "included：符合文献库的主题，应当收录；excluded：不完全符合但相关、值得留着备查（界面上显示为「相关」）；irrelevant：与主题无关；uncertain：信息不足，无法判断。"},
+                "verdict": {"type": "string", "enum": ["included", "irrelevant", "uncertain"], "description": "included：可以确定符合筛选目标，应当纳入；irrelevant：可以确定不符合，不该纳入（与主题沾边但不是这个文献库要收的也算）；uncertain：凭现有信息定不了，留给用户下一轮再看。"},
                 "reason": {"type": "string", "description": "1 到 3 句理由，说出文中的具体依据。"},
                 "excerpt": {"type": "string", "description": "支持判断的一段原文，逐字摘自摘要或全文。不在原文中的引文不会被保存。"},
                 "confidence": {"type": "number", "description": "对这个判断的把握，0 到 1。"},
@@ -815,7 +832,8 @@ pub fn library_catalog() -> Vec<ToolDef> {
 /// The tools for `wisp` and MCP whose work the window does in a dialog or a menu of its own (署名与贡献, 稿件往返包:
 /// what is sent to a co-author leaves the machine, which is the person's to do): its assistant is not given them,
 /// so its tool table stays as it was.
-pub const WINDOW_HAS: [&str; 5] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"];
+/// So are the two of 归纳 (`learn.rs`), which the window shows on 筛选 and beside each search it tries.
+pub const WINDOW_HAS: [&str; 7] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder", "check_search", "screening_signals"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
@@ -1209,6 +1227,8 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "find_sentences" => find_sentences(store, args),
         "find_metadata" => find_metadata(store, args, fetch),
         "search_online" => search_online(store, args, fetch),
+        "check_search" => check_search(store, args, fetch),
+        "screening_signals" => screening_signals(store),
         // With how each database wants its queries written, for whoever composes the next one.
         "list_searches" => Ok(json!({"searches": store.list_searches()?, "syntax": sources::KINDS.iter().map(|(key, _)| (key.to_string(), json!(sources::syntax(key)))).collect::<Map<String, Value>>()})),
         "save_search" => save_search(store, args),
@@ -1393,7 +1413,6 @@ fn library_status(store: &mut Store, info: &LibraryInfo) -> Result<Value> {
         "fields": fields,
         // The tags in use with how many papers carry each, so an agent that tags takes one that is there.
         "tags": crate::filter::tag_counts(&papers).into_iter().map(|(tag, count)| json!({"tag": tag, "papers": count})).collect::<Vec<_>>(),
-        // The stored keys are not what the window shows: `excluded` reads 「相关」.
         "labels": {"screening": labels(&SCREENINGS), "reading": labels(&READINGS), "fulltext": labels(&FULLTEXTS)},
     }))
 }
@@ -1432,7 +1451,7 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
     let (limit, offset) = (number(args, "limit", 50, 500)?, number(args, "offset", 0, usize::MAX)?);
     let mut papers = store.list_papers()?;
     // The inbox waits for a decision: asked for by it, its papers are listed with the library's.
-    let inbox: std::collections::HashSet<String> = if filters.screening == "pending" {
+    let inbox: std::collections::HashSet<String> = if matches!(filters.screening.as_str(), "pending" | "uncertain") {
         let waiting = store.inbox()?;
         let ids = waiting.iter().map(|p| p.id.clone()).collect();
         papers.extend(waiting);
@@ -2208,6 +2227,24 @@ fn search_online(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value>
     Ok(json!({"source": kind, "query": query, "total": found.total, "fetched": results.len(), "new": results.len() - known, "inLibrary": known, "results": results}))
 }
 
+/// A query's hits set beside what the person decided (`learn::check`); nothing is written.
+fn check_search(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> {
+    let (kind, query) = (text(args, "source")?, text(args, "query")?);
+    let probe = sources::probe(kind, query, fetch).map_err(|e| anyhow!(e))?;
+    let pool = crate::learn::Pool::read(store)?;
+    let mut out = crate::learn::check(&pool, &probe).json(&pool);
+    (out["source"], out["query"]) = (json!(kind), json!(query));
+    Ok(out)
+}
+
+/// What the decisions made so far tell about the papers still waiting (`learn::learn`).
+fn screening_signals(store: &mut Store) -> Result<Value> {
+    let pool = crate::learn::Pool::read(store)?;
+    let mut out = crate::learn::learn(&pool).json();
+    if !pool.enough() { out["note"] = json!(format!("已纳入和排除的文献各要有 {} 篇以上才能归纳；先让用户再判断一些。", crate::learn::LEAST)) }
+    Ok(out)
+}
+
 fn save_search(store: &mut Store, args: &Value) -> Result<Value> {
     let id = text(args, "id")?;
     let mut search = if id.is_empty() {
@@ -2925,7 +2962,7 @@ pub(crate) mod tests {
         let status = call(&root, "library_status", &json!({})).unwrap();
         assert_eq!(call(&root, "library_status", &json!({"library": "根"})).unwrap(), status);
         assert_eq!((status["papers"].as_u64(), status["screening"]["irrelevant"].as_u64(), status["fulltext"]["stored"].as_u64()), (Some(2), Some(1), Some(1)));
-        assert_eq!((status["labels"]["screening"]["excluded"].as_str(), status["fields"][0]["name"].as_str()), (Some("相关"), Some("物种")));
+        assert_eq!((status["labels"]["screening"]["uncertain"].as_str(), status["labels"]["screening"]["excluded"].as_str(), status["fields"][0]["name"].as_str()), (Some("不确定"), None, Some("物种")));
 
         assert!(call(&root, "library_status", &json!({"library": "叶"})).unwrap_err().contains("「根」"));
         libraries::create(&root, "叶", "", "blue").unwrap();
@@ -3456,6 +3493,16 @@ pub(crate) mod tests {
         assert_eq!((trial["results"][1]["inLibrary"].clone(), trial["results"][1]["abstract"].as_str()), (Value::Null, Some("Cells of the root.")));
         assert_eq!(call(&root, "list_papers", &json!({})).unwrap()["total"], 1);
         assert!(call(&root, "search_online", &json!({"source": "pubmed", "query": "x"})).unwrap_err().contains("不应联网"));
+        // Set beside the decisions. PubMed names its hits by PMID alone, and the library's paper has none, so neither
+        // id is told as held; the database holds more than were named, so the numbers are a floor.
+        let checked = online("check_search", json!({"source": "pubmed", "query": "root[Title]"})).unwrap();
+        assert_eq!((checked["total"].as_u64(), checked["looked"].as_u64(), checked["whole"].as_bool(), checked["new"].as_u64()), (Some(88), Some(2), Some(false), Some(2)));
+        assert_eq!((checked["waiting"].clone(), checked["included"].clone(), checked["missedCount"].as_u64()), (json!({"found": 0, "of": 0}), json!({"found": 0, "of": 0}), Some(0)));
+        assert!(checked["note"].as_str().unwrap().contains("前 2 条"));
+        // Too few decisions tell nothing yet.
+        let signals = call(&root, "screening_signals", &json!({})).unwrap();
+        assert_eq!((signals["waiting"].as_u64(), signals["terms"].as_array().map(Vec::len)), (Some(1), Some(0)));
+        assert!(signals["note"].as_str().unwrap().contains("3 篇以上"));
 
         assert!(online("save_search", json!({"query": "x"})).unwrap_err().contains("source 和 query"));
         let saved = online("save_search", json!({"source": "pubmed", "query": "root[Title]", "maxResults": 10})).unwrap();
@@ -3477,6 +3524,8 @@ pub(crate) mod tests {
         assert!(call(&root, "list_papers", &json!({"query": "atlas", "screening": "included"})).unwrap()["inbox"].is_null());
         let added = call(&root, "list_papers", &json!({"query": "atlas", "screening": "pending"})).unwrap();
         assert_eq!((added["papers"][0]["screening"].as_str(), added["papers"][0]["pmid"].as_str(), added["papers"][0]["inbox"].as_bool()), (Some("pending"), Some("2"), Some(true)));
+        // The paper the run brought has a PMID: the same query now finds it among those waiting.
+        assert_eq!(online("check_search", json!({"source": "pubmed", "query": "root[Title]"})).unwrap()["waiting"]["found"], 1);
         let status = call(&root, "library_status", &json!({})).unwrap();
         // The sample's two papers, the one judged irrelevant among them, and the new one apart.
         assert_eq!((status["papers"].as_u64(), status["inbox"].as_u64()), (Some(2), Some(1)));

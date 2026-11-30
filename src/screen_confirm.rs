@@ -32,8 +32,8 @@ fn basis(suggestion: &Suggestion) -> String {
     }
 }
 
-/// How many papers get each status, as words: 「已纳入 3 · 不相关 12」.
-pub(crate) fn breakdown(counts: &[usize; 5]) -> String {
+/// How many papers get each status, as words: 「已纳入 3 · 排除 12」.
+pub(crate) fn breakdown(counts: &[usize; 4]) -> String {
     SCREENINGS.iter().enumerate().filter(|(n, _)| counts[*n] > 0).map(|(n, (_, name))| format!("{} {}", t(name), counts[n])).collect::<Vec<_>>().join(" · ")
 }
 
@@ -281,7 +281,7 @@ impl Workspace {
                     .child(div().flex_1().min_w(px(160.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(summary))
                     .child(ui::primary_button("confirm-apply", if plan.is_empty() { t("确认").to_string() } else { tf!("确认这 {} 篇", "Confirm {} papers", plan.len()) }).when(plan.is_empty(), |d| d.opacity(0.5)).on_click(self.on(Cmd::ConfirmApply, cx))),
             )
-            .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).text_size(text_px(11.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(hint("↑↓", t("移动"))).child(hint("Space", t("勾选 / 不勾选"))).child(hint("Y", t("已纳入"))).child(hint("R", t("相关"))).child(hint("U", t("证据不足"))).child(hint("N", t("不相关"))).child(hint("A", t("按建议"))).child(hint("Enter", t("对照 PDF"))).child(hint("Esc", t("回到队列"))));
+            .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).text_size(text_px(11.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(hint("↑↓", t("移动"))).child(hint("Space", t("勾选 / 不勾选"))).child(hint("Y", t("已纳入"))).child(hint("U", t("不确定"))).child(hint("N", t("排除"))).child(hint("A", t("按建议"))).child(hint("Enter", t("对照 PDF"))).child(hint("Esc", t("回到队列"))));
 
         div().flex().flex_col().size_full().child(top).child(div().id("confirm-page").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().child(head).children(done).child(tools).child(div().flex().flex_col().flex_1().min_h(px(240.)).border_t_1().border_color(Theme::line()).child(list)).children(cursor).child(foot)).into_any_element()
     }

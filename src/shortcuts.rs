@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideRelated, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, AskAssistant, TickSuggestion, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, AskAssistant, TickSuggestion, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -25,7 +25,7 @@ const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Z / ⌘Z" } else { "Z / 
 
 /// The keys of 筛选, fixed like the arrow keys: what each does is in `Workspace::screen_key`. Bare letters
 /// and digits, so they are heard only while no text field has the keyboard.
-pub const SCREEN_KEYS: [(&str, &str); 11] = [("Y / 1", "已纳入"), ("R / 2", "相关"), ("U / 3", "证据不足"), ("N / 4", "不相关"), ("P / 0", "留待判断"), ("A", "采纳助手的建议"), (UNDO_KEYS, "撤销上一个判断或确认"), ("G", "让助手判断这一篇"), ("S", "加星标 / 取消星标"), ("T", "显示译文 / 显示原文"), ("Space / X", "确认建议、过标题：勾选 / 不勾选")];
+pub const SCREEN_KEYS: [(&str, &str); 10] = [("Y / 1", "已纳入"), ("U / 2", "不确定"), ("N / 3", "排除"), ("P / 0", "留待判断"), ("A", "采纳助手的建议"), (UNDO_KEYS, "撤销上一个判断或确认"), ("G", "让助手判断这一篇"), ("S", "加星标 / 取消星标"), ("T", "显示译文 / 显示原文"), ("Space / X", "确认建议、过标题：勾选 / 不勾选")];
 
 pub struct Shortcut {
     pub id: &'static str,
@@ -164,9 +164,8 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
     // Screening: a decision is one key. Not while typing: a letter there is a letter.
     let screening = Some("Workspace && !TextInput");
     for key in ["y", "1"] { bindings.push(KeyBinding::new(key, DecideIncluded, screening)) }
-    for key in ["r", "2"] { bindings.push(KeyBinding::new(key, DecideRelated, screening)) }
-    for key in ["u", "3"] { bindings.push(KeyBinding::new(key, DecideUncertain, screening)) }
-    for key in ["n", "4"] { bindings.push(KeyBinding::new(key, DecideIrrelevant, screening)) }
+    for key in ["u", "2"] { bindings.push(KeyBinding::new(key, DecideUncertain, screening)) }
+    for key in ["n", "3"] { bindings.push(KeyBinding::new(key, DecideIrrelevant, screening)) }
     for key in ["p", "0"] { bindings.push(KeyBinding::new(key, DecidePending, screening)) }
     for key in ["space", "x"] { bindings.push(KeyBinding::new(key, TickSuggestion, screening)) }
     bindings.extend([KeyBinding::new("a", TakeSuggestion, screening), KeyBinding::new("s", StarScreened, screening), KeyBinding::new("t", TranslateScreened, screening), KeyBinding::new("z", UndoDecision, screening), KeyBinding::new("g", AskAssistant, screening)]);

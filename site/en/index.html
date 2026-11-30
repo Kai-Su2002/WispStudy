@@ -92,19 +92,17 @@
         <li><b>45</b><span>duplicates<small>skipped by DOI, PMID and title</small></span></li>
         <li class="sum"><b>355</b><span>papers to judge<small>for the assistant to read first</small></span></li>
       </ol>
-      <div class="bar" role="img" aria-label="The assistant's suggestions for 355 papers: 257 Included, 52 Related, 4 Insufficient evidence, 42 Irrelevant">
+      <div class="bar" role="img" aria-label="The assistant's suggestions for 355 papers: 257 Included, 56 Uncertain, 42 Excluded">
         <span class="seg ok" style="flex-grow:257"><b>257</b><i>Included</i></span>
-        <span class="seg info" style="flex-grow:52"><b>52</b><i>Related</i></span>
-        <span class="seg warn" style="flex-grow:4"></span>
-        <span class="seg bad" style="flex-grow:42"><b>42</b><i>Irrelevant</i></span>
+        <span class="seg warn" style="flex-grow:56"><b>56</b><i>Uncertain</i></span>
+        <span class="seg bad" style="flex-grow:42"><b>42</b><i>Excluded</i></span>
       </div>
       <ul class="legend">
-        <li><span class="chip ok">Included 257</span>Meets the screening goal</li>
-        <li><span class="chip info">Related 52</span>On topic, but does not meet the inclusion criteria; kept for reference</li>
-        <li><span class="chip warn">Insufficient evidence 4</span>Cannot be told from the abstract; 2 of them have no abstract to read</li>
-        <li><span class="chip bad">Irrelevant 42</span>Not about this topic</li>
+        <li><span class="chip ok">Included 257</span>Clearly to be kept; joins “All papers”</li>
+        <li><span class="chip warn">Uncertain 56</span>Cannot be told yet; waits in Screening for the next round. 2 of them have no abstract to read</li>
+        <li><span class="chip bad">Excluded 42</span>Clearly not to be kept; held only so that a search does not bring it in again</li>
       </ul>
-      <p class="after">At confirmation, the 257 Included and the 42 Irrelevant were accepted as groups, as suggested. The remaining 56 were left to read by hand: those are the ones worth a look. Irrelevant papers are no longer listed, so the list holds <b>313</b> papers.</p>
+      <p class="after">At confirmation, the 257 Included and the 42 Excluded were accepted as groups, as suggested. The remaining 56 were left to read by hand: those are the ones worth a look. Excluded papers are no longer listed. That run had four decisions (the 56 were 52 “Related” and 4 “Insufficient evidence”) and listed undecided papers too, so the later figures show <b>313</b> papers; now they wait in “Screening” and join the list once included.</p>
       <figcaption><b>Figure 2.</b> Where the 355 papers went. The colored bar is what the assistant suggested over 4 minutes 40 seconds. These are suggestions only; a person confirmed the inclusion decisions afterwards.</figcaption>
     </figure>
 
@@ -171,7 +169,7 @@
           <p>The assistant never changes a paper's inclusion decision. Only you do. Open a paper, look at its reason and evidence, then accept the suggestion or choose another. Once you have looked at a few papers in a group and trust it, you can accept the whole group; it asks first.</p>
           <figure class="shot">
             <img src="../img/en/13-screen-reason.jpg" width="1372" height="870" loading="lazy" alt="An opened paper: the assistant finds that a proteomics study of guard cells does not meet the inclusion criteria and suggests “Related”, with the sentence quoted from the abstract and four decision buttons below.">
-            <figcaption><b>Figure 3f.</b> A proteomics study of one cell type. It has no transcriptome data, so the assistant suggests “Related” rather than “Included”.</figcaption>
+            <figcaption><b>Figure 3f.</b> A proteomics study of one cell type. It has no transcriptome data, so the assistant does not suggest “Included”. The picture is from when there were four decisions: its “Related” is now “Uncertain”, and there are three buttons.</figcaption>
           </figure>
         </article>
 
@@ -199,7 +197,7 @@
       <div class="try-text">
         <h3>How would you judge this one?</h3>
         <p>On the right is a real suggestion from that run. The screening goal was: include plant studies that actually produced or analyzed single-cell or single-nucleus <strong>transcriptome</strong> data. This paper does single-cell <strong>proteomics</strong>.</p>
-        <p>The button the assistant suggests is filled in. Click it to accept; or choose another.</p>
+        <p>The button the assistant suggests is filled in. Click it to accept; or choose another. What it gave then was “Related”, a decision that is now part of “Uncertain”: the paper stays in Screening for another look in the next round.</p>
       </div>
       <figure class="demo" id="fig4">
         <div class="card">
@@ -208,20 +206,19 @@
               <strong lang="en">Single-cell proteomics of Arabidopsis leaf mesophyll reveals dynamic protein responses to water-deficit stress</strong>
               <span class="byline" lang="en">Fulcher, James M et al. · 2026 · Genome biology</span>
             </div>
-            <span class="chip info" id="screen-chip">Suggestion: Related · confidence 99%</span>
+            <span class="chip warn" id="screen-chip">Suggestion: Uncertain · confidence 99%</span>
           </div>
           <p class="reason">The study takes Arabidopsis leaf mesophyll cells as its subject, builds a single-cell proteomics workflow, and analyzes changes in protein abundance in 117 protoplasts under water-deficit stress. The abstract does not report producing or analyzing scRNA-seq or snRNA-seq data, so it does not meet the inclusion criteria, but its protoplast preparation is a useful reference for plant single-cell stress-response studies.</p>
           <blockquote lang="en">“Here, we present a single-cell proteomics workflow for plant cells …”<cite>Abstract</cite></blockquote>
           <p class="card-meta">Abstract only</p>
           <div class="choices" role="group" aria-label="Your judgment">
             <button type="button" data-value="included" data-label="Included" data-tone="ok">Included</button>
-            <button type="button" data-value="excluded" data-label="Related" data-tone="info" class="suggested">Accept: Related</button>
-            <button type="button" data-value="uncertain" data-label="Insufficient evidence" data-tone="warn">Insufficient evidence</button>
-            <button type="button" data-value="irrelevant" data-label="Irrelevant" data-tone="bad">Irrelevant</button>
+            <button type="button" data-value="uncertain" data-label="Uncertain" data-tone="warn" class="suggested">Accept: Uncertain</button>
+            <button type="button" data-value="irrelevant" data-label="Excluded" data-tone="bad">Excluded</button>
           </div>
           <p class="verdict" aria-live="polite"><span id="screen-verdict">No judgment yet. Until you click, this paper stays “Pending”.</span></p>
         </div>
-        <figcaption><b>Figure 4.</b> One suggestion and four buttons. The sentence after the reason is quoted word for word; a reason with no quotable sentence is not treated as evidence.</figcaption>
+        <figcaption><b>Figure 4.</b> One suggestion and three buttons. The sentence after the reason is quoted word for word; a reason with no quotable sentence is not treated as evidence.</figcaption>
       </figure>
     </div>
 
@@ -468,7 +465,7 @@
           <ul>
             <li><b>One library, one goal</b>: a project, a review, a field you want to learn. Whether to split depends on whether the goals and inclusion criteria differ, not on the number of papers.</li>
             <li><b>Write the topic well.</b> The assistant reads it when it drafts queries, screens and answers.</li>
-            <li><b>Import broadly first, then screen.</b> Under one screening goal each paper is read only once, the irrelevant ones go to the trash, and what remains is the scope of every later question. A clean library matters more than a small one.</li>
+            <li><b>Import broadly first, then screen.</b> Under one screening goal each paper is read only once, the excluded ones go to the trash, and what remains is the scope of every later question. A clean library matters more than a small one.</li>
             <li><b>Give the bulk work to a cheap model.</b> Which model screening, translation and tidying full text each use is set separately in “Settings › AI”; keep the strong one for asking.</li>
           </ul>
         </div>

@@ -26,8 +26,16 @@ pub struct Titles {
     pub cursor: Option<String>,
     /// Only the papers this run of a search brought in (its import batch), as 检索 asked.
     pub batch: Option<String>,
+    /// Only these papers: those a difference of 归纳 fits, or those a search set beside the decisions found.
+    pub only: Option<Only>,
     /// The row in full under the list was put away (×), until a row is clicked.
     pub put_away: bool,
+}
+
+/// A choice of papers 过标题 is kept to, and what it is called on the chip that says so.
+pub struct Only {
+    pub label: String,
+    pub ids: HashSet<String>,
 }
 
 /// Everything 过标题 does, as one command (`Cmd::Titles`).
@@ -35,7 +43,9 @@ pub struct Titles {
 pub enum Do {
     /// 过标题 opened from 检索: on the papers of this run of a search.
     Open(String),
-    /// Every paper waiting again, not only one run's.
+    /// 过标题 opened on a choice of papers, under this name (归纳, a search set beside the decisions).
+    Only(String, Vec<String>),
+    /// Every paper waiting again, not only one run's or one choice.
     AllRuns,
     /// A row's box: ticked or not; with Shift, the stretch from the last one ticked.
     Tick(String, bool),
@@ -60,12 +70,14 @@ impl Library {
     /// of one run of a search when 检索 asked for it, whose titles hold every word of `words`.
     pub fn title_rows(&self, words: &str) -> Vec<&Paper> {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
-        let batch = self.screen.titles.batch.as_ref();
-        self.screen_queue().into_iter().filter(|p| p.screening == "pending" && batch.is_none_or(|batch| self.inbox_from.get(&p.id) == Some(batch)) && has_words(&p.title, &words)).collect()
+        let (batch, only) = (self.screen.titles.batch.as_ref(), self.screen.titles.only.as_ref());
+        self.screen_queue().into_iter().filter(|p| p.screening == "pending" && batch.is_none_or(|batch| self.inbox_from.get(&p.id) == Some(batch)) && only.is_none_or(|only| only.ids.contains(&p.id)) && has_words(&p.title, &words)).collect()
     }
 
-    /// The run of a search 过标题 is kept to, as its card names it: 「PubMed：root[Title]」 and when it ran.
+    /// What 过标题 is kept to: a choice of papers by its name, or the run of a search as its card names it
+    /// (「PubMed：root[Title]」 and when it ran).
     fn titles_run(&self) -> Option<String> {
+        if let Some(only) = self.screen.titles.only.as_ref() { return Some(only.label.clone()) }
         let batch = self.screen.titles.batch.as_ref()?;
         Some(self.batches.iter().find(|run| run.id == *batch).map_or(t("一次检索").to_string(), |run| format!("{} · {}", crate::i18n::import_label(&run.label), wisp_core::time::short_time(&run.started_at))))
     }
@@ -89,8 +101,12 @@ impl Workspace {
                 self.run(Cmd::ScreenMode(ScreenMode::Titles), window, cx);
                 if let Some(lib) = self.lib.as_mut() { lib.screen.titles.batch = Some(batch) }
             }
+            Do::Only(label, ids) => {
+                self.run(Cmd::ScreenMode(ScreenMode::Titles), window, cx);
+                if let Some(lib) = self.lib.as_mut() { lib.screen.titles.only = Some(Only { label, ids: ids.into_iter().collect() }) }
+            }
             Do::AllRuns => {
-                if let Some(lib) = self.lib.as_mut() { lib.screen.titles.batch = None }
+                if let Some(lib) = self.lib.as_mut() { (lib.screen.titles.batch, lib.screen.titles.only) = (None, None) }
             }
             Do::Tick(id, stretch) => {
                 let ids = self.title_ids(cx);
@@ -238,7 +254,7 @@ impl Workspace {
         let top = ui::column_head()
             .gap(px(12.))
             .child(div().flex_none().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("筛选")))
-            .child(ui::hint("titles-hint", t("只看题目，一次过很多篇：勾选几篇一起纳入或标为不相关，也可以用按键一篇篇判断。判断过的文献离开这张表；检索或共享带来的文献判断之后才进入文献列表。每一步都记在筛选记录里，按 Z 撤销。")))
+            .child(ui::hint("titles-hint", t("只看题目，一次过很多篇：勾选几篇一起纳入或排除，也可以用按键一篇篇判断。判断过的文献离开这张表；检索或共享带来的文献判断之后才进入文献列表。每一步都记在筛选记录里，按 Z 撤销。")))
             .child(self.render_screen_modes(cx));
 
         // Where the rows come from, and the words they are narrowed to.
@@ -259,7 +275,8 @@ impl Workspace {
                 .child(ui::icon_action("titles-all-runs", "x", Theme::accent(), t("看全部待判断的文献")).on_click(self.on(Cmd::Titles(Do::AllRuns), cx)))
         });
         let small = |id: &'static str, text: &'static str| ui::ghost_button(id, None, Some(text.into())).h(text_px(26.)).text_size(text_px(12.));
-        let count = if words.trim().is_empty() && titles.batch.is_none() { tf!("待判断 {waiting} 篇", "{waiting} pending") } else { tf!("{} 篇，共 {waiting} 篇待判断", "{} of {waiting} pending", rows.len()) };
+        let narrowed = titles.batch.is_some() || titles.only.is_some();
+        let count = if words.trim().is_empty() && !narrowed { tf!("待判断 {waiting} 篇", "{waiting} pending") } else { tf!("{} 篇，共 {waiting} 篇待判断", "{} of {waiting} pending", rows.len()) };
         let tools = div()
             .flex()
             .flex_none()
@@ -275,12 +292,13 @@ impl Workspace {
             .when(!rows.is_empty(), |d| d.child(small("titles-all", t("全选")).on_click(self.on(Cmd::Titles(Do::TickAll(true)), cx))).child(small("titles-none", t("全不选")).on_click(self.on(Cmd::Titles(Do::TickAll(false)), cx))));
 
         if rows.is_empty() {
-            let (title, hint) = match (words.trim().is_empty(), titles.batch.is_some()) {
+            let (title, hint) = match (words.trim().is_empty(), narrowed) {
                 (false, _) => (t("没有题目里有这些词的文献"), t("换几个词，或清空上面的输入框。")),
-                (true, true) => (t("这次检索带来的都判断过了"), t("判断过的文献已经离开这张表；判为不相关以外的，都在文献列表里。")),
+                (true, true) if titles.only.is_some() => (t("这一条里的都判断过了"), t("判断过的文献已经离开这张表。回到「归纳」看下一条，或者看全部待判断的文献。")),
+                (true, true) => (t("这次检索带来的都判断过了"), t("判断过的文献已经离开这张表；已纳入的在文献列表里，不确定的留到下一轮。")),
                 (true, false) => (t("没有待判断的文献"), t("检索或共享带来的新文献会先出现在这里，判断之后才进入文献列表。")),
             };
-            let all = titles.batch.is_some().then(|| ui::secondary_button("titles-empty-all", t("看全部待判断的文献")).on_click(self.on(Cmd::Titles(Do::AllRuns), cx)));
+            let all = narrowed.then(|| ui::secondary_button("titles-empty-all", t("看全部待判断的文献")).on_click(self.on(Cmd::Titles(Do::AllRuns), cx)));
             return div().flex().flex_col().size_full().child(top).child(tools).child(div().flex().flex_col().flex_1().items_center().justify_center().gap(px(4.)).border_t_1().border_color(Theme::line()).child(ui::empty_state("check", title, hint).flex_none()).children(all)).into_any_element();
         }
 
@@ -330,11 +348,11 @@ impl Workspace {
                     .gap(px(10.))
                     .child(div().flex_1().min_w(px(160.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(summary))
                     .when(ticked > 0, |d| {
-                        d.child(ui::secondary_button("titles-irrelevant", tf!("所选 {ticked} 篇标为不相关", "Mark {ticked} irrelevant")).on_click(self.on(Cmd::Titles(Do::Decide("irrelevant".into())), cx)))
+                        d.child(ui::secondary_button("titles-irrelevant", tf!("排除所选 {ticked} 篇", "Exclude {ticked}")).on_click(self.on(Cmd::Titles(Do::Decide("irrelevant".into())), cx)))
                             .child(ui::primary_button("titles-include", tf!("纳入所选 {ticked} 篇", "Include {ticked}")).on_click(self.on(Cmd::Titles(Do::Decide("included".into())), cx)))
                     }),
             )
-            .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).text_size(text_px(11.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(hint("↑↓", t("移动"))).child(hint("Space", t("勾选 / 不勾选"))).child(hint("Shift ↑↓", t("连续勾选"))).child(hint("Y", t("已纳入"))).child(hint("R", t("相关"))).child(hint("U", t("证据不足"))).child(hint("N", t("不相关"))).child(hint("Enter", t("完整记录"))).child(hint("Z", t("撤销"))).child(hint("Esc", t("回到队列"))));
+            .child(div().flex().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).text_size(text_px(11.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(hint("↑↓", t("移动"))).child(hint("Space", t("勾选 / 不勾选"))).child(hint("Shift ↑↓", t("连续勾选"))).child(hint("Y", t("已纳入"))).child(hint("U", t("不确定"))).child(hint("N", t("排除"))).child(hint("Enter", t("完整记录"))).child(hint("Z", t("撤销"))).child(hint("Esc", t("回到队列"))));
 
         div().flex().flex_col().size_full().child(top).child(tools).child(div().flex().flex_col().flex_1().min_h(px(200.)).border_t_1().border_color(Theme::line()).child(list)).children(cursor).child(foot).into_any_element()
     }

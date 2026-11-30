@@ -266,7 +266,7 @@ impl Workspace {
     /// The tags the papers of 去掉标签 hold, each with how many of them hold it; the ones chosen to go are struck out.
     pub(crate) fn untag_choices(&self, ids: &[String], chosen: &[String], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
-        // Counted over every one of them, the ones judged 不相关 too: they are in the list that was marked.
+        // Counted over every one of them, the ones judged 排除 too: they are in the list that was marked.
         let mut held: Vec<(String, usize)> = vec![];
         for tag in ids.iter().filter_map(|id| lib.paper(id)).flat_map(|paper| paper.tags.iter()) {
             match held.iter_mut().find(|(kept, _)| kept == tag) {

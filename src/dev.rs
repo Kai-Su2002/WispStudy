@@ -655,6 +655,14 @@ impl Workspace {
                     "include" => Cmd::Titles(crate::screen_titles::Do::Decide("included".into())),
                     "confirm" => Cmd::ScreenMode(ScreenMode::Confirm),
                     "batch" => Cmd::ScreenMode(ScreenMode::Batch),
+                    "learn" => Cmd::ScreenMode(ScreenMode::Learn),
+                    "ask" => Cmd::Learn(crate::screen_learn::Do::Ask),
+                    "criteria" => Cmd::Learn(crate::screen_learn::Do::UseCriteria),
+                    "next" => Cmd::ScreenNextRound,
+                    only if only.starts_with("only;") => {
+                        let mut parts = only[5..].splitn(2, ';');
+                        Cmd::Learn(crate::screen_learn::Do::Open(parts.next().unwrap_or("authors").to_string(), parts.next().and_then(|n| n.parse().ok()).unwrap_or(0)))
+                    }
                     "apply" => Cmd::ConfirmApply,
                     "unconfirm" => Cmd::ConfirmUndo,
                     "close" => Cmd::ConfirmClose,

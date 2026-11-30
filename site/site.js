@@ -10,7 +10,7 @@
   const SAY = document.documentElement.lang === 'en' ? {
     chip: label => 'Screening: ' + label,
     taken: label => `Recorded: ${label}. You took the assistant's suggestion. The reason stays the paragraph it wrote, and you can change it at any time in the paper's details.`,
-    other: label => `Recorded: ${label}. The assistant suggested “Related”. You chose another, and yours is the one that counts.`,
+    other: label => `Recorded: ${label}. The assistant suggested “Uncertain”. You chose another, and yours is the one that counts.`,
     hero: tag => 'Download ' + tag,
     day: date => date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
     latest: (tag, day) => `Latest version ${tag}${day ? ', released ' + day : ''}. `,
@@ -21,7 +21,7 @@
   } : {
     chip: label => '收录：' + label,
     taken: label => '记下了：' + label + '。你采纳了助手的建议，判断理由沿用它写的那一段，之后在文献详情里随时可以改。',
-    other: label => '记下了：' + label + '。助手建议的是「相关」，你另选了一个，以你的为准。',
+    other: label => '记下了：' + label + '。助手建议的是「不确定」，你另选了一个，以你的为准。',
     hero: tag => '下载 ' + tag,
     day: date => date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }),
     latest: (tag, day) => `最新版本 ${tag}${day ? '，' + day + '发布' : ''}。`,

@@ -194,7 +194,7 @@ $PaperId = 'P-从查询结果取得的实际ID'
 
 先读 `library_status` 的 `screeningGoal`（为空则用 `topic`），再读 `get_paper` 和可用全文。`suggest_screening` 的 `--id`、`--verdict`、`--reason` 必填；可补 `--excerpt`、`--confidence`、`--author`。理由用文中实际信息，摘录必须逐字来自摘要或全文。
 
-`verdict` 可取 `included`（收录）、`excluded`（界面显示“相关”，值得备查）、`irrelevant`（不相关）、`uncertain`（信息不足）。调用后核对 `excerptKept`；提供的引文未保存时，不把它报告为已验证证据。同一文献的新建议会覆盖旧建议，最终收录判断仍由用户在桌面筛选页确认。
+`verdict` 只有三种：`included`（确定该纳入，界面显示“已纳入”）、`irrelevant`（确定不该纳入，界面显示“排除”）、`uncertain`（凭现在能读到的定不了，界面显示“不确定”，留给用户下一轮）。拿不准时用 `uncertain`，不要勉强归入前两种。调用后核对 `excerptKept`；提供的引文未保存时，不把它报告为已验证证据。同一文献的新建议会覆盖旧建议，最终收录判断仍由用户在桌面筛选页确认。
 
 ## 通过 MCP 使用
 

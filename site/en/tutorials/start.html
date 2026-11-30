@@ -148,6 +148,8 @@
 
         <p>That makes 1184 papers, all “Pending”: import a little wide first, then judge. They wait in “Screening”, whose number in the sidebar is 1184. Until you judge them they do not appear in “All papers” or any other list, and the assistant's questions, writing and citations do not use them, so a large batch of search results does not swamp the library. Open “All papers” now and the list is empty: it says the papers are all in Screening, with a “Title pass” button below.</p>
 
+        <aside class="note"><b>Tip</b>Figures 7 to 13 were taken when there were four screening decisions. What they show as “Related” and “Insufficient evidence” is now one decision, “Uncertain”; “Irrelevant” is now called “Excluded”; and there are three decision buttons. The numbers below are still those of that run, with “Uncertain” the sum of the two earlier groups.</aside>
+
         <figure class="shot">
           <img src="../../img/en/t/start-10-inbox.jpg" width="1372" height="870" loading="lazy" alt="The All papers page: the list is empty, with “The papers are all in Screening” and “Waiting in Screening: 1184 new papers. Those you include, mark related or uncertain appear here.” in the middle and a green “Title pass” button below it; the footer says 0 papers.">
           <figcaption><b>Figure 7.</b> Until you judge them, the papers a search brings in are not in the paper list.</figcaption>
@@ -166,7 +168,7 @@
           <figcaption><b>Figure 8.</b> Narrowed by two words of the titles to 9 rows; 8 are checked, and the one that does single-cell work is left out. The bottom line lists the keys of this page.</figcaption>
         </figure>
 
-        <p>Click “Mark 8 irrelevant”. The page says “Saved 8 papers: Irrelevant 8. Press Z to undo.”, the 8 leave the list, and the number next to “Screening” becomes 1176. Instead of checking you can also move to a paper with the arrow keys and press <kbd>Y</kbd> for Included, <kbd>R</kbd> for Related, <kbd>U</kbd> for Insufficient evidence or <kbd>N</kbd> for Irrelevant; Enter opens the full record. If you got one wrong, <kbd>Z</kbd> (or <kbd>⌘</kbd> + <kbd>Z</kbd>) takes back the last step, and a write of checked rows is taken back as a whole.</p>
+        <p>Click “Exclude 8”. The page says “Saved 8 papers: Excluded 8. Press Z to undo.”, the 8 leave the list, and the number next to “Screening” becomes 1176. Instead of checking you can also move to a paper with the arrow keys and press <kbd>Y</kbd> for Included, <kbd>U</kbd> for Uncertain or <kbd>N</kbd> for Excluded; Enter opens the full record. If you got one wrong, <kbd>Z</kbd> (or <kbd>⌘</kbd> + <kbd>Z</kbd>) takes back the last step, and a write of checked rows is taken back as a whole.</p>
         <p>That is as far as the titles go this time. Which of the other 1176 papers produce or analyze single-cell or single-nucleus transcriptome data takes reading the abstracts.</p>
       </section>
 
@@ -182,16 +184,15 @@
           <figcaption><b>Figure 9.</b> Captured at 74 of 1176. The box holds the 8 papers being read; those that are done join the queue below with their suggestion. This picture is from a second run of the screening over the same papers.</figcaption>
         </figure>
 
-        <p>This round of 1176 papers took about 17 minutes, and the suggestions fell into four groups:</p>
+        <p>This round of 1176 papers took about 17 minutes, and the suggestions fell into three groups:</p>
         <div class="scroll">
           <table>
             <caption><b>Table 2.</b> The assistant's suggestions for the 1176 papers.</caption>
             <thead><tr><th>Suggestion</th><th>Papers</th><th>Meaning</th></tr></thead>
             <tbody>
               <tr><th scope="row">Included</th><td>556</td><td>Meets the screening criteria</td></tr>
-              <tr><th scope="row">Related</th><td>412</td><td>Related to the topic but does not meet the inclusion criteria; kept for reference</td></tr>
-              <tr><th scope="row">Insufficient evidence</th><td>20</td><td>Cannot tell from the abstract (6 of them have no abstract)</td></tr>
-              <tr><th scope="row">Irrelevant</th><td>188</td><td>Not on this topic</td></tr>
+              <tr><th scope="row">Uncertain</th><td>432</td><td>Cannot be told from what there is to read (6 of them have no abstract); waits in Screening for the next round</td></tr>
+              <tr><th scope="row">Excluded</th><td>188</td><td>Clearly not to be included; kept only so that a search does not bring it in again</td></tr>
             </tbody>
           </table>
         </div>
@@ -201,23 +202,23 @@
       <section id="s7">
         <h2><i>7</i>Confirm the screening decisions</h2>
         <p><b>The assistant's suggestions are only suggestions.</b> It changes no paper's screening decision; only you do. When a round is finished, “The assistant has finished. Review its suggestions” appears under the progress bar, and the button at the top right becomes “Confirm 1176 suggestions”. Click it to enter “Confirm suggestions”.</p>
-        <p>Each row is one paper, the assistant's reason and the decision it will get, all checked by default; the 6 with no readable content (no abstract and no saved full text) are unchecked and stay pending. If you disagree, click another decision on the right; if you are unsure, uncheck it. Click a row and the full suggestion with the sentence it quotes is shown under the list. “Lowest confidence first” at the top right puts the ones that most need a look at the top, and “Suggest Included 556”, “Suggest Related 412”, “Suggest Insufficient evidence 20” and “Suggest Irrelevant 188” above the list show one group at a time. In this run the assistant wrote its reasons in Chinese; the sentences it quotes are from the English abstracts.</p>
-        <p>This time the groups are looked at one by one. In “Suggest Irrelevant” with the lowest confidence first, the top rows are reviews and studies of plants that report no single-cell transcriptome data, a resource on model animals, a review of an insect pest of rice and a psoriasis study that only uses a plant compound; their reasons hold, so the group is written as suggested:</p>
+        <p>Each row is one paper, the assistant's reason and the decision it will get, all checked by default; the 6 with no readable content (no abstract and no saved full text) are unchecked and stay pending. If you disagree, click another decision on the right; if you are unsure, uncheck it. Click a row and the full suggestion with the sentence it quotes is shown under the list. “Lowest confidence first” at the top right puts the ones that most need a look at the top, and “Suggest Included 556”, “Suggest Uncertain 432” and “Suggest Excluded 188” above the list show one group at a time. In this run the assistant wrote its reasons in Chinese; the sentences it quotes are from the English abstracts.</p>
+        <p>This time the groups are looked at one by one. In “Suggest Excluded” with the lowest confidence first, the top rows are reviews and studies of plants that report no single-cell transcriptome data, a resource on model animals, a review of an insect pest of rice and a psoriasis study that only uses a plant compound; their reasons hold, so the group is written as suggested:</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="The Confirm suggestions page with “Suggest Irrelevant 188” chosen and “Lowest confidence first” on. One paper per row, a checkbox on the left, under the title the authors, the confidence, what was read and the start of the reason, and on the right four decisions with “Irrelevant” selected. The first row, a review of light and circadian signaling in plant gene regulatory networks, is opened under the list: Irrelevant, confidence 60%, abstract only, a reason in Chinese and a sentence quoted from the abstract. At the bottom it says it will save 188 papers as Irrelevant, and “Confirm 188 papers” is at the bottom right.">
-          <figcaption><b>Figure 10.</b> The “Suggest Irrelevant” group with the lowest confidence first. The opened review mentions single-cell omics only as one of several tools, which the criteria exclude.</figcaption>
+          <figcaption><b>Figure 10.</b> The “Suggest Excluded” group (still “Irrelevant” in the picture) with the lowest confidence first. The opened review mentions single-cell omics only as one of several tools, which the criteria exclude.</figcaption>
         </figure>
 
-        <p>Click “Confirm 188 papers”, and the checked ones are written in one step as screening decisions, with the assistant's reasons recorded as the reasons for the decisions. Nothing changes before you write, and afterward the page says “Confirmed 188 papers: Irrelevant 188.” with “Undo” on its right. Then click “Suggest Included 556” and “Confirm 556 papers”.</p>
-        <p>The “Suggest Related” group was not written this time. Some of its reasons do not hold up: a study of honey bee pupae, for example, is suggested as Related although bees are not plants. To look closely paper by paper, go back to “Batch”, click “Related 412” above the queue, then switch to “One by one” in the page head: one paper at a time, with the assistant's suggestion, reason and the sentence it relied on at the top (the sentence is quoted word for word from the abstract or full text, and a reason that cannot quote the original is not taken as evidence), the abstract in the middle and the four decisions at the bottom. Press <kbd>Y</kbd> for Included, <kbd>R</kbd> for Related, <kbd>U</kbd> for Insufficient evidence, <kbd>N</kbd> for Irrelevant and <kbd>A</kbd> to accept the suggestion, and it moves on to the next paper by itself.</p>
+        <p>Click “Confirm 188 papers”, and the checked ones are written in one step as screening decisions, with the assistant's reasons recorded as the reasons for the decisions. Nothing changes before you write, and afterward the page says “Confirmed 188 papers: Excluded 188.” with “Undo” on its right. Then click “Suggest Included 556” and “Confirm 556 papers”.</p>
+        <p>The “Suggest Uncertain” group was not written this time. Some of its reasons do not hold up: a study of honey bee pupae, for example, is not suggested as Excluded although bees are not plants. To look closely paper by paper, go back to “Batch”, click “Uncertain 432” above the queue, then switch to “One by one” in the page head: one paper at a time, with the assistant's suggestion, reason and the sentence it relied on at the top (the sentence is quoted word for word from the abstract or full text, and a reason that cannot quote the original is not taken as evidence), the abstract in the middle and the three decisions at the bottom. Press <kbd>Y</kbd> for Included, <kbd>U</kbd> for Uncertain, <kbd>N</kbd> for Excluded and <kbd>A</kbd> to accept the suggestion, and it moves on to the next paper by itself. A paper you decide is Uncertain stays in Screening and does not join the list; once the queue is done, “Next round: N uncertain papers” puts them back for another look.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-07-single.jpg" width="1372" height="870" loading="lazy" alt="Screening “One by one”: “Paper 1 / 412 · 0 screened” at the top right, on the left the numbered list of the 412 papers suggested as Related, on the right the first one, “Single-cell proteomics differentiates Arabidopsis root cell types” (The New phytologist, 2024). The assistant suggests “Related” with 90% confidence, having read only the abstract, with its reason and a sentence quoted from the abstract under it; below is the abstract and at the bottom four decision buttons, with “Suggestion” marked on “Related”.">
-          <figcaption><b>Figure 11.</b> A well-judged one: a single-cell proteomics study, not a transcriptome, so the suggestion is “Related” rather than “Included”.</figcaption>
+          <figcaption><b>Figure 11.</b> A well-judged one: a single-cell proteomics study, not a transcriptome, so the suggestion is not “Included”. The picture shows it as “Related”, which is now “Uncertain”.</figcaption>
         </figure>
 
-        <p>Back in “All papers” after writing, the list shows 556 papers, all Included. The 196 Irrelevant ones (8 from the title pass, 188 now) are hidden by default; the 432 Related and Insufficient evidence ones are not decided yet and still wait in “Screening”, not in the list.</p>
+        <p>Back in “All papers” after writing, the list shows 556 papers, all Included. The 196 Excluded ones (8 from the title pass, 188 now) are hidden by default; the 432 suggested as Uncertain are not decided yet and still wait in “Screening”, not in the list.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/start-12-papers.jpg" width="1372" height="870" loading="lazy" alt="The All papers list: 556 papers in all, many of them preprints from bioRxiv and Research Square; at this width the Screening column is folded into “+1 columns”; in the sidebar All papers 556 and Screening 432.">
@@ -240,7 +241,7 @@
           <li>In “Settings › AI” you connected your own model provider and raised the screening concurrency to 8.</li>
           <li>You wrote a specific topic when creating the library, and from it the assistant drafted 6 queries for two databases. You chose 2 by the titles the trial search matched and imported 1184 papers; a Europe PMC run that broke off was completed by running it again. The papers waited in “Screening”, outside the paper list, until judged.</li>
           <li>In “Title pass” you ruled out 8 papers at once by two words of their titles.</li>
-          <li>You wrote the screening criteria, and the assistant read 1176 abstracts in about 17 minutes. You went over the groups in “Confirm”, wrote 556 Included and 188 Irrelevant, and kept the 432 Related and Insufficient evidence ones in Screening to look at yourself.</li>
+          <li>You wrote the screening criteria, and the assistant read 1176 abstracts in about 17 minutes. You went over the groups in “Confirm”, wrote 556 Included and 188 Excluded, and kept the 432 suggested as Uncertain in Screening to look at yourself.</li>
           <li>A wrong decision is taken back with <kbd>Z</kbd> on the Screening page, or later from “Screening history”.</li>
           <li>Next: read one of them closely, see <a href="read.html">Tutorial 05</a>; ask questions of the whole library and check the sources, see <a href="ask.html">Tutorial 10</a>; write a review in stages with <code>/review</code>, see <a href="review.html">Tutorial 13</a>.</li>
         </ul>
@@ -265,7 +266,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> From section 2 on, the screenshots and numbers are from a run on November 29, 2026 on macOS with v0.24.0 and the English interface, against the real PubMed and Europe PMC, with Claude Sonnet drafting the queries and Claude Haiku screening. Figure 9 is from a second run of the screening over the same papers. Figures 1 and 2 are older: figure 1 was taken on November 27, 2026 with v0.21.0, against a stand-in model that answers by fixed rules. A real model answers differently each time and the databases are updated every day, so the wording and numbers you see will differ. The steps are the same.</p>
+      <p><b>About this tutorial.</b> From section 2 on, the screenshots and numbers are from a run on November 29, 2026 on macOS with v0.24.0 and the English interface, against the real PubMed and Europe PMC, with Claude Sonnet drafting the queries and Claude Haiku screening. Figure 9 is from a second run of the screening over the same papers. The four screening decisions have since become three (Included, Uncertain, Excluded): the text of sections 4 to 7 was brought in line with them, and figures 7 to 13 are still those of that run. Figures 1 and 2 are older: figure 1 was taken on November 27, 2026 with v0.21.0, against a stand-in model that answers by fixed rules. A real model answers differently each time and the databases are updated every day, so the wording and numbers you see will differ. The steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
     </div>
   </div>
