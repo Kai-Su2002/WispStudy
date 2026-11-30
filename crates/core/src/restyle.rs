@@ -194,6 +194,14 @@ fn spelled(given: &str) -> String {
     given.chars().map(|c| format!("{c}.")).collect::<Vec<_>>().join(" ")
 }
 
+/// A given name that is initials written together, each said by itself: `J.C.` and `JC` are `J. C.`, which a style
+/// then sets as it sets initials (written together they are taken for one name, and the second is lost). A name with
+/// a hyphen (`J.-P.`) and anything that is no initials stay as they are.
+fn initials_apart(given: &str) -> String {
+    if !initials(given) || given.contains('-') { return given.to_string() }
+    given.chars().filter(|c| c.is_alphabetic()).map(|c| format!("{c}.")).collect::<Vec<_>>().join(" ")
+}
+
 const COMPOUND: [&str; 12] = ["欧阳", "司马", "诸葛", "上官", "司徒", "夏侯", "皇甫", "尉迟", "公孙", "慕容", "令狐", "东方"];
 
 /// One author as written, family name and given name.
@@ -610,10 +618,119 @@ fn text_of(value: &Value) -> String {
     }
 }
 
-/// The citations of a file that Zotero or Mendeley keeps: every field with its works, and the works once each.
+/// The XML a citation field of EndNote's carries: in its code when short, else in the data of its opening mark, in
+/// base 64. The field `EN.CITE.DATA` inside such a one holds the same once more and is not read.
+fn endnote_citation(field: &docx::Field) -> Option<String> {
+    let rest = field.code.trim_start().strip_prefix("ADDIN EN.CITE")?;
+    if rest.starts_with('.') { return None }
+    if let Some(at) = rest.find("<EndNote>") { return Some(rest[at..].to_string()) }
+    let xml = String::from_utf8(crate::imagegen::unbase64(&field.data)?).ok()?;
+    xml.contains("<EndNote>").then_some(xml)
+}
+
+/// A record of EndNote's as CSL says a work: the paper its fields make (`import::endnote_record`), and what a paper
+/// has no place for but a reference list prints: the kind of work, who published it and where, and its editors.
+fn endnote_record(record: &str) -> Option<Record> {
+    use crate::import::{inside_all, xml_text};
+    let paper = crate::import::endnote_record(record)?;
+    let one = |name: &str| inside_all(record, name).first().map(|inside| xml_text(inside)).unwrap_or_default();
+    let named = record.split_once("<ref-type").and_then(|(_, rest)| rest.split_once('>')).and_then(|(tag, _)| tag.split_once("name=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(name, _)| name.to_lowercase()).unwrap_or_default();
+    let kind = match named.as_str() {
+        "book" | "edited book" | "electronic book" => "book",
+        "book section" | "electronic book section" => "chapter",
+        "conference proceedings" | "conference paper" => "paper-conference",
+        "thesis" => "thesis",
+        "report" | "government document" => "report",
+        "web page" => "webpage",
+        _ => "article-journal",
+    };
+    let mut out = csl::record_of(&paper);
+    out.insert("type".into(), kind.into());
+    // `McColl, J.C.` is how names are often typed into EndNote.
+    let named_apart = |names: &mut Value| for name in names.as_array_mut().into_iter().flatten() {
+        if let Some(given) = name.get("given").and_then(Value::as_str).map(initials_apart) { name["given"] = given.into() }
+    };
+    if let Some(authors) = out.get_mut("author") { named_apart(authors) }
+    let publisher = one("publisher");
+    if !publisher.is_empty() {
+        // A work that is in no journal has its publisher where a paper keeps the journal.
+        if out.get("container-title").and_then(Value::as_str) == Some(publisher.as_str()) { out.remove("container-title"); }
+        out.insert("publisher".into(), publisher.into());
+    }
+    for (name, value) in [("publisher-place", one("pub-location")), ("edition", one("edition")), ("URL", paper.url.clone())] {
+        if !value.is_empty() { out.insert(name.into(), value.into()); }
+    }
+    // Whose names stand second depends on the kind: the editors of the book a chapter is in or of a conference's
+    // papers, but of a book the editors of its series, who are not printed. An edited book has its editors first.
+    if named == "edited book" {
+        if let Some(editors) = out.remove("author") { out.insert("editor".into(), editors); }
+    } else if matches!(kind, "chapter" | "paper-conference") {
+        let second = inside_all(record, "secondary-authors").first().map(|editors| inside_all(editors, "author").into_iter().map(xml_text).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+        let mut editors: Value = crate::model::author_names(&second).into_iter().map(|(family, given)| if given.is_empty() { serde_json::json!({"family": family}) } else { serde_json::json!({"family": family, "given": given}) }).collect::<Vec<_>>().into();
+        named_apart(&mut editors);
+        if editors.as_array().is_some_and(|editors| !editors.is_empty()) { out.insert("editor".into(), editors); }
+    }
+    Some(out)
+}
+
+/// What a citation field of EndNote's cites: a `<Cite>` for each work, with the record EndNote keeps for it in the
+/// file. A citation that is more than its works (a prefix, words changed by hand since EndNote wrote them) stays
+/// as written, as one of Zotero's does.
+fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entries: &mut Vec<Entry>) {
+    use crate::import::{inside_all, xml_text};
+    let one = |inside: &str, name: &str| inside_all(inside, name).first().map(|value| xml_text(value)).unwrap_or_default();
+    let bare = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let (mut rest, mut first, mut apart) = (xml, true, false);
+    while let Some((attrs, inside, after)) = rest.split_once("<Cite").and_then(|(_, cite)| {
+        let (attrs, body) = cite.split_once('>')?;
+        let (inside, after) = body.split_once("</Cite>")?;
+        Some((attrs, inside, after))
+    }) {
+        rest = after;
+        let set = |name: &str| attrs.contains(&format!("{name}=\"1\""));
+        // The words EndNote wrote for the whole field stand with its first work.
+        let meant = one(inside, "DisplayText");
+        if std::mem::take(&mut first) && !meant.is_empty() && !found.text.is_empty() && bare(&meant) != bare(&found.text) { problems.push("显示的文字和 EndNote 写下的不一样，多半手工改过".into()) }
+        let Some(record) = inside_all(inside, "record").first().and_then(|record| endnote_record(record)) else {
+            problems.push("域里没有随文件保存这篇文献的信息".into());
+            continue;
+        };
+        // A work is known by its number in the EndNote library it came from.
+        let (library, number) = (inside.split_once("db-id=\"").and_then(|(_, rest)| rest.split_once('"')).map_or("", |(id, _)| id), one(inside, "RecNum"));
+        let key = if number.is_empty() { String::new() } else { format!("{library}#{number}") };
+        let id = match entries.iter().find(|entry| !key.is_empty() && entry.key == key) {
+            Some(entry) => entry.id.clone(),
+            None => {
+                let id = format!("r{}", entries.len() + 1);
+                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), key, ..Default::default() });
+                id
+            }
+        };
+        if [one(inside, "Prefix"), one(inside, "Suffix")].iter().any(|affix| !affix.trim().is_empty()) { problems.push("带有前缀或后缀".into()) }
+        apart |= set("AuthorYear");
+        if set("ExcludeYear") { problems.push("只写作者的引用".into()) }
+        if set("Hidden") { problems.push("不显示的引用".into()) }
+        found.cites.push(Cite { id, locator: one(inside, "Pages"), narrative: set("ExcludeAuth") });
+    }
+    // Shown as Author (Year), the author's name is words of the sentence and the citation the brackets after it, as
+    // in a file read by its text. Shown any other way, or with something else about it, it stays as written.
+    if apart {
+        match found.text.rfind(['(', '（']).filter(|_| problems.is_empty() && found.text.ends_with([')', '）'])) {
+            Some(open) => {
+                found.range.start += open;
+                found.text = found.text[open..].to_string();
+                for cite in &mut found.cites { cite.narrative = true }
+            }
+            None => problems.push("作者写在括号外的引用".into()),
+        }
+    }
+}
+
+/// The citations of a file that Zotero, Mendeley or EndNote keeps: every field with its works, and the works once each.
 fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], entries: &mut Vec<Entry>, citations: &mut Vec<Found>) {
     for (n, field) in marks.fields.iter().enumerate() {
-        let Some(citation) = csl_citation(&field.code) else { continue };
+        let (endnote, citation) = (endnote_citation(field), csl_citation(&field.code));
+        if endnote.is_none() && citation.is_none() { continue }
         let mut found = Found { paragraph: field.from, range: field.start..field.end, kind: "field", fields: vec![n], ..Default::default() };
         let mut problems: Vec<String> = vec![];
         if !field.whole || field.from != field.to || field.from >= paragraphs.len() || field.end <= field.start {
@@ -622,6 +739,8 @@ fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], entries: &mut
             found.text = paragraphs[field.from].text.get(field.range()).unwrap_or("").to_string();
             found.raised = marks.raised[field.from].iter().any(|raised| raised.start < field.end && field.start < raised.end);
         }
+        if let Some(xml) = &endnote { endnote_cites(xml, &mut found, &mut problems, entries) }
+        let citation = citation.unwrap_or_default();
         if citation["properties"]["dontUpdate"] == true { problems.push("在 Zotero 里手工改过文字".into()) }
         for item in citation["citationItems"].as_array().into_iter().flatten() {
             let key = [&item["uris"][0], &item["uri"][0], &item["itemData"]["id"], &item["id"]].into_iter().map(text_of).find(|key| !key.is_empty()).unwrap_or_default();
@@ -925,14 +1044,20 @@ pub fn inspect(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch:
     // A list field's paragraphs, when it stands whole in the body.
     let list_of = |fields: &[usize]| fields.iter().map(|n| &marks.fields[*n]).find(|field| field.whole && field.from <= field.to && field.to < paragraphs.len()).map(|field| field.from..field.to + 1);
 
+    // The citations nothing here reads are said: a number left in a table no longer agrees with a list written anew.
+    let aside = (marks.tabled + marks.noted > 0).then(|| format!("表格里有 {} 处、脚注和尾注里有 {} 处引用域，这里读不到：它们留着原来的写法，重排之后编号和格式可能与正文、参考文献表对不上，请在 Word 里自己核对。", marks.tabled, marks.noted));
     from_fields(&marks, &paragraphs, &mut out.entries, &mut out.citations);
+    let by_endnote = marks.fields.iter().any(|field| field.code.trim_start().starts_with("ADDIN EN.CITE"));
+    // EndNote's fields without one record among them (an old file, or one whose records were taken out) are read by the text, as below.
+    if by_endnote && out.entries.is_empty() { out.citations.clear() }
     if !out.citations.is_empty() {
         let mendeley = marks.fields.iter().any(|field| field.code.contains("Mendeley"));
-        out.source = if mendeley { "mendeley" } else { "zotero" };
-        out.list_fields = marks.fields.iter().enumerate().filter(|(_, field)| field.code.contains("ZOTERO_BIBL") || field.code.contains("CSL_BIBLIOGRAPHY")).map(|(n, _)| n).collect();
+        out.source = if by_endnote { "endnote" } else if mendeley { "mendeley" } else { "zotero" };
+        out.list_fields = marks.fields.iter().enumerate().filter(|(_, field)| field.code.contains("ZOTERO_BIBL") || field.code.contains("CSL_BIBLIOGRAPHY") || field.code.contains("EN.REFLIST")).map(|(n, _)| n).collect();
         out.list = list_of(&out.list_fields).or_else(|| list_by_heading(&paragraphs));
         if out.list.is_none() { out.notes.push("文件里没有参考文献表；新的参考文献表会加在文末。".into()) }
-        out.notes.push(format!("引用是 {} 写的域，文献信息随文件保存，不需要猜。重排之后这些引用是普通的跳转域，不再由 {0} 管理：之后要增删引用，请在原文件里改好再重排一次。", if mendeley { "Mendeley" } else { "Zotero" }));
+        out.notes.push(format!("引用是 {} 写的域，文献信息随文件保存，不需要猜。重排之后这些引用是普通的跳转域，不再由 {0} 管理：之后要增删引用，请在原文件里改好再重排一次。", if by_endnote { "EndNote" } else if mendeley { "Mendeley" } else { "Zotero" }));
+        out.notes.extend(aside);
         out.paragraphs = paragraphs;
         return Ok(out);
     }
@@ -941,7 +1066,7 @@ pub fn inspect(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch:
     let (word, word_list) = (coded("CITATION "), coded("BIBLIOGRAPHY"));
     if !endnote.is_empty() || !endnote_list.is_empty() {
         out.source = "endnote";
-        out.notes.push("引用是 EndNote 的域。域里的文献信息这里读不了，按正文和参考文献表的文字来识别；被重排的引用会变成普通的跳转域，不再由 EndNote 管理。".into());
+        out.notes.push("引用是 EndNote 的域，但域里没有随文件保存文献信息，按正文和参考文献表的文字来识别；被重排的引用会变成普通的跳转域，不再由 EndNote 管理。".into());
     } else if !word.is_empty() || !word_list.is_empty() {
         out.source = "word";
         out.notes.push("引用是 Word 自带的「引文与书目」域。它的文献信息这里读不了，按正文和参考文献表的文字来识别。".into());
@@ -992,6 +1117,7 @@ pub fn inspect(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch:
     for cite in &mut out.citations { cite.fields = field_of(cite.paragraph, &cite.range) }
     out.citations.sort_by_key(|cite| (cite.paragraph, cite.range.start));
     if out.citations.is_empty() { out.notes.push("正文里没有找到能和参考文献表对上的引用（方括号编号、上标编号或「作者, 年份」）。".into()) }
+    out.notes.extend(aside);
     out.paragraphs = paragraphs;
     Ok(out)
 }
@@ -1276,6 +1402,109 @@ mod tests {
             p("Thanks to all."),
         );
         file(&body, "")
+    }
+
+    /// A record as EndNote 20 writes one into a citation field (the three of `EndNote_citations.docx`, jgm/pandoc#7875, with fewer of their fields).
+    fn endnote_work(number: usize, kind: (&str, usize), author: &str, title: &str, year: usize, rest: &str) -> String {
+        format!("<Author>{0}</Author><Year>{year}</Year><RecNum>{number}</RecNum>__<record><rec-number>{number}</rec-number><foreign-keys><key app=\"EN\" db-id=\"v52s5axvrte9t2edsv5vwfxixve0v2e9szrr\" timestamp=\"1643592602\">{number}</key></foreign-keys><ref-type name=\"{1}\">{2}</ref-type><contributors><authors><author>{author}</author></authors></contributors><titles><title>{title}</title>{rest}<dates><year>{year}</year></dates><urls></urls></record>", author.split(',').next().unwrap(), kind.0, kind.1)
+    }
+
+    /// A citation field of EndNote's whose records stand in its code, as the file has them: XML, escaped.
+    fn endnote_field(cites: &[(&str, String, &str)], display: &str, shown: &str) -> String {
+        let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+        let mut xml = String::from("<EndNote>");
+        for (n, (attrs, work, more)) in cites.iter().enumerate() {
+            let said = if n == 0 { format!("{more}<DisplayText>{display}</DisplayText>") } else { more.to_string() };
+            xml.push_str(&format!("<Cite{attrs}>{}</Cite>", work.replace("__", &said)));
+        }
+        xml.push_str("</EndNote>");
+        // Word cuts a long code into runs wherever it likes; each run's text is escaped by itself.
+        let code = format!(" ADDIN EN.CITE {xml}");
+        let (a, b) = code.split_at(code.floor_char_boundary(code.len() / 2));
+        let escaped = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r><w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", escaped(a), escaped(b), run(shown))
+    }
+
+    #[test]
+    fn a_file_of_endnotes_is_cited_anew_from_what_its_fields_carry() {
+        let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+        let book = || endnote_work(3, ("Book", 6), "MacFarlane, John", "Assessment sensitivity: Relative truth and its applications", 2014, "</titles><publisher>OUP Oxford</publisher><isbn>0191021245</isbn>");
+        let quarterly = || endnote_work(4, ("Journal Article", 17), "MacFarlane, John", "Future contingents and relative truth", 2003, "<secondary-title>The philosophical quarterly</secondary-title></titles><periodical><full-title>The philosophical quarterly</full-title></periodical><pages>321-336</pages><volume>53</volume><number>212</number>");
+        let synthese = || endnote_work(5, ("Journal Article", 17), "MacFarlane, J.G.", "Nonindexical contextualism", 2009, "<secondary-title>Synthese</secondary-title></titles><periodical><full-title>Synthese</full-title></periodical><pages>231-250</pages><volume>166</volume>");
+        // Three records are too long for the code: they stand in the data of the opening mark, in base 64 with a stray
+        // `=` at its end, and once more in a field inside (`combined.docx`, jgm/pandoc#8433). One of them gives its DOI as a link.
+        let journal = endnote_work(1534, ("Journal Article", 17), "Khalifi, Mohammad", "Diffusion of ethane in toluene", 2020, "<secondary-title>AIChE J.</secondary-title></titles><pages>e16966</pages><volume>66</volume><number>6</number><electronic-resource-num>https://doi.org/10.1002/aic.16966</electronic-resource-num>").replace("__", "<DisplayText>(Khalifi, 2020)</DisplayText>");
+        let data = format!("{}=", crate::ai::base64(format!("<EndNote><Cite>{journal}</Cite></EndNote>").as_bytes()));
+        let long = format!("<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">{data}</w:fldData></w:fldChar></w:r><w:r><w:instrText xml:space=\"preserve\"> ADDIN EN.CITE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">{data}</w:fldData></w:fldChar></w:r><w:r><w:instrText xml:space=\"preserve\"> ADDIN EN.CITE.DATA </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", run("(Khalifi, 2020)"));
+        let body = format!(
+            "{}<w:p>{}{}{}</w:p><w:p>{}{}</w:p><w:p>{}{}{}{}{}</w:p><w:p>{}{}{}{}{}</w:p>{}<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> ADDIN EN.REFLIST </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{}</w:p><w:p>{}</w:p><w:p><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>{}",
+            p("Test"),
+            run("Test citations "),
+            endnote_field(&[("", book(), ""), ("", quarterly(), ""), ("", synthese(), "")], "(MacFarlane, 2003, 2009, 2014)", "(MacFarlane, 2003, 2009, 2014)"),
+            run("."),
+            // "Display as: Author (Year)", the author's name inside the field.
+            endnote_field(&[(" AuthorYear=\"1\"", book(), "")], "MacFarlane (2014)", "MacFarlane (2014)"),
+            run(" test."),
+            run("Paged "),
+            endnote_field(&[("", quarterly(), "<Pages>120-140 </Pages>")], "(MacFarlane, 2003, pp. 120-140)", "(MacFarlane, 2003, pp. 120-140)"),
+            run(" and "),
+            endnote_field(&[("", synthese(), "<Prefix>see </Prefix><Suffix>ch. 5</Suffix><Pages>37 </Pages>")], "(see MacFarlane, 2009, p. 37 ch. 5)", "(see MacFarlane, 2009, p. 37 ch. 5)"),
+            run("."),
+            run("Long "),
+            long,
+            run(" and changed "),
+            // The words were changed in Word after EndNote wrote them.
+            endnote_field(&[("", synthese(), "")], "(MacFarlane, 2009)", "(MacFarlane 2009, my emphasis)"),
+            run("."),
+            p("References"),
+            run("MacFarlane, J. (2003). Future contingents and relative truth."),
+            run("MacFarlane, J. (2014). Assessment sensitivity."),
+            p("Thanks."),
+        );
+        // A citation in the cell of a table is not read: it is said, and stays the field it was.
+        let body = format!("{body}<w:tbl><w:tr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>", endnote_field(&[("", quarterly(), "")], "(MacFarlane, 2003)", "(MacFarlane, 2003)"));
+        let source = file(&body, "");
+        let found = inspect(&source, &[], &[], None).unwrap();
+        assert_eq!((found.source, found.list.clone(), found.entries.len(), found.citations.len()), ("endnote", Some(6..8), 4, 6));
+        assert!(found.notes.iter().any(|note| note.starts_with("表格里有 1 处、脚注和尾注里有 0 处引用域")), "{:?}", found.notes);
+        assert!(found.entries.iter().all(|entry| entry.origin == FIELD && entry.sure == SURE) && found.notes.iter().any(|note| note.starts_with("引用是 EndNote 写的域，文献信息随文件保存")));
+        assert_eq!(found.citations.iter().map(|cite| (cite.text.as_str(), cite.cites.len(), cite.problem.as_str())).collect::<Vec<_>>(), [
+            ("(MacFarlane, 2003, 2009, 2014)", 3, ""),
+            ("(2014)", 1, ""),
+            ("(MacFarlane, 2003, pp. 120-140)", 1, ""),
+            ("(see MacFarlane, 2009, p. 37 ch. 5)", 1, "带有前缀或后缀"),
+            ("(Khalifi, 2020)", 1, ""),
+            ("(MacFarlane 2009, my emphasis)", 1, "显示的文字和 EndNote 写下的不一样，多半手工改过"),
+        ]);
+        // A work cited twice is one entry; shown as Author (Year), the citation is the brackets and the name stays; a page is the citation's own.
+        assert_eq!((found.citations[1].cites[0].id.as_str(), found.citations[1].cites[0].narrative, found.citations[2].cites[0].id.as_str(), found.citations[2].cites[0].locator.as_str()), ("r1", true, "r2", "120-140"));
+        // A book is a book of its publisher, a DOI written as a link is a DOI, and initials typed together are said apart.
+        let record = |n: usize| found.entries[n].record.clone().unwrap();
+        assert_eq!((record(0)["type"].as_str(), record(0)["publisher"].as_str(), record(0).get("container-title")), (Some("book"), Some("OUP Oxford"), None));
+        assert_eq!((record(2)["author"][0]["given"].as_str(), record(3)["DOI"].as_str(), record(3)["container-title"].as_str()), (Some("J. G."), Some("10.1002/aic.16966"), Some("AIChE J.")));
+
+        let done = restyle(&source, &found, &style("nature"), &Options::default()).unwrap();
+        assert_eq!((done.rewritten, done.kept, done.entries, done.unresolved), (4, 2, 4, 0));
+        let said = texts(&done.bytes);
+        assert_eq!(said[1], "Test citations1–3.");
+        // The name stays in the sentence; in a numbered style its number stands against it.
+        assert_eq!(said[2], "MacFarlane1 test.");
+        // Nature writes no page; the one with a prefix and the one changed by hand are as they were.
+        assert_eq!(said[3], "Paged2 and (see MacFarlane, 2009, p. 37 ch. 5).");
+        assert_eq!(said[4], "Long4 and changed (MacFarlane 2009, my emphasis).");
+        assert_eq!(said[5], "References");
+        assert!(said[6].starts_with("1. MacFarlane, J. Assessment Sensitivity: Relative Truth and Its Applications. (OUP Oxford, 2014)"), "{}", said[6]);
+        assert!(said[8].starts_with("3. MacFarlane, J. G. Nonindexical contextualism. Synthese 166, 231–250 (2009)"), "{}", said[8]);
+        assert_eq!(said[10], "Thanks.");
+        // The fields written anew are EndNote's no more, the data of the long one and the field inside it gone with it; those left are whole.
+        let body = body_of(&done.bytes);
+        assert_eq!((body.matches("ADDIN EN.CITE &lt;").count(), body.matches("EN.CITE.DATA").count(), body.matches("<w:fldData").count(), body.matches("EN.REFLIST").count()), (3, 0, 0, 0));
+
+        // Fields of EndNote's with no record in them are read by the text, as before they could be read at all.
+        let bare = format!("{}<w:p>{}{}</w:p>{}{}", p("Test"), run("Roots grow "), field(" ADDIN EN.CITE ", &run("[1]")), p("References"), p("[1] Zhang, W., Li, Q., &amp; Wang, F. (2024). Single-cell atlas of roots. Nature Plants, 10(3), 45–67."));
+        let found = inspect(&file(&bare, ""), &[], &[], None).unwrap();
+        assert_eq!((found.source, found.entries.len(), found.citations.len(), found.entries[0].origin), ("endnote", 1, 1, TEXT));
+        assert!(found.notes.iter().any(|note| note.contains("域里没有随文件保存文献信息")));
     }
 
     #[test]

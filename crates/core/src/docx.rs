@@ -1441,6 +1441,9 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
 pub struct Field {
     /// As the file says it: ` ADDIN ZOTERO_ITEM CSL_CITATION {…}`, ` HYPERLINK \l "x"`.
     pub code: String,
+    /// What its opening mark carries beside the code (`w:fldData`), as written there: EndNote keeps a citation's
+    /// records in it, in base 64, when they are too long for the code.
+    pub data: String,
     /// The paragraphs, by their place in `Read::paragraphs`, its shown words begin and end in.
     pub from: usize,
     pub to: usize,
@@ -1458,6 +1461,14 @@ pub struct Marks {
     pub fields: Vec<Field>,
     /// The raised words of each of `Read::paragraphs`, in bytes of its text.
     pub raised: Vec<Vec<Range<usize>>>,
+    /// The citation fields that stand where none of this reads: in the cells of tables, and in footnotes and endnotes.
+    pub tabled: usize,
+    pub noted: usize,
+}
+
+/// The citation fields of Zotero's, Mendeley's and EndNote's in a piece of a file's XML, counted by their codes.
+fn citation_fields(xml: &str) -> usize {
+    xml.matches("ADDIN EN.CITE").count() - xml.matches("ADDIN EN.CITE.DATA").count() + xml.matches("ADDIN ZOTERO_ITEM").count() + xml.matches("ADDIN CSL_CITATION").count()
 }
 
 fn field_mark(xml: &str) -> Option<String> {
@@ -1490,6 +1501,7 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
     };
     struct Open {
         code: String,
+        data: String,
         shown: Option<(usize, usize)>,
     }
     fn walk<'a>(items: &'a [Item], f: &mut dyn FnMut(&'a str, bool, bool)) {
@@ -1511,7 +1523,9 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
             }
         }
     }
-    let mut marks = Marks { fields: vec![], raised: vec![vec![]; readable.len()] };
+    let tabled = doc.blocks.iter().map(|block| match block { Block::Other(xml) if xml.starts_with("<w:tbl") => citation_fields(xml), _ => 0 }).sum();
+    let noted = ["word/footnotes.xml", "word/endnotes.xml"].iter().map(|part| zip.text(part).map_or(0, |xml| citation_fields(&xml))).sum();
+    let mut marks = Marks { fields: vec![], raised: vec![vec![]; readable.len()], tabled, noted };
     // The fields not ended yet: each with its place in `fields`.
     let mut open: Vec<(usize, Open)> = vec![];
     for (n, block) in doc.blocks.iter().enumerate() {
@@ -1537,7 +1551,8 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
             }
             match field_mark(piece).as_deref() {
                 Some("begin") => {
-                    open.push((marks.fields.len(), Open { code: String::new(), shown: None }));
+                    let data = piece.split_once("<w:fldData").and_then(|(_, rest)| rest.split_once('>')).and_then(|(_, rest)| rest.split_once("</w:fldData>")).map(|(data, _)| data.to_string()).unwrap_or_default();
+                    open.push((marks.fields.len(), Open { code: String::new(), data, shown: None }));
                     marks.fields.push(Field::default());
                 }
                 Some("separate") => {
@@ -1547,7 +1562,7 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
                     let Some((index, field)) = open.pop() else { return };
                     let (from, start) = field.shown.map_or_else(|| begins(n, at), |(block, at)| begins(block, at));
                     let (to, end) = ends(n, at);
-                    marks.fields[index] = Field { code: field.code, from, to: to.max(from.min(readable.len().saturating_sub(1))), start, end: if to < from { start } else { end }, whole: true };
+                    marks.fields[index] = Field { code: field.code, data: field.data, from, to: to.max(from.min(readable.len().saturating_sub(1))), start, end: if to < from { start } else { end }, whole: true };
                 }
                 _ => {}
             }
@@ -1556,7 +1571,7 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
     // One that never ends in a paragraph of the body (its end is in a table) is known by its code alone.
     for (index, field) in open {
         let (from, start) = field.shown.map_or((readable.len(), 0), |(block, at)| begins(block, at));
-        marks.fields[index] = Field { code: field.code, from, to: readable.len().saturating_sub(1), start, end: leads.last().map_or(0, |last| last.1), whole: false };
+        marks.fields[index] = Field { code: field.code, data: field.data, from, to: readable.len().saturating_sub(1), start, end: leads.last().map_or(0, |last| last.1), whole: false };
     }
     Ok(marks)
 }
