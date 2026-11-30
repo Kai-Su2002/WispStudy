@@ -859,6 +859,8 @@ pub enum Cmd {
     CompleteChoose(Option<usize>),
     /// Take or leave one field of the record looked at.
     CompleteField(&'static str),
+    /// 批量补全: the run over the papers chosen, and its table (`complete_many.rs`).
+    CompleteMany(crate::complete_many::Do),
     PickColor(String),
     PickKind(FieldKind),
     PickOption(String, String),
@@ -2570,7 +2572,9 @@ impl Workspace {
                 if matches!(self.modal, Some(Modal::Headings(_))) { return cx.notify() }
                 // A figure looked at from 资料库 gives the place back to it.
                 let back = matches!(&self.modal, Some(Modal::Figure(form)) if form.back) && self.lib.as_ref().is_some_and(|lib| lib.page == Page::Write);
-                self.modal = back.then_some(Modal::WriteFigures);
+                // A paper looked at from 批量补全's table gives the place back to the table.
+                let table = matches!(&self.modal, Some(Modal::Complete(form)) if form.back) && self.lib.as_ref().is_some_and(|lib| lib.completing.is_some());
+                self.modal = if back { Some(Modal::WriteFigures) } else { table.then_some(Modal::CompleteMany) };
                 self.modal_subscriptions.clear();
                 self.figure_drag = None;
                 // The piece a figure dialog was for is no longer shown on its page.
@@ -2580,6 +2584,7 @@ impl Workspace {
             Cmd::SubmitModal => self.submit_modal(window, cx),
             Cmd::CompletePaper(id) => self.complete_dialog(id, window, cx),
             Cmd::CompleteById(id) => self.complete_by_id_dialog(id, window, cx),
+            Cmd::CompleteMany(action) => self.run_complete_many(action, window, cx),
             Cmd::CompleteChoose(at) => {
                 self.modal_error.clear();
                 let Some(Modal::Complete(form)) = self.modal.as_mut().filter(|modal| !matches!(modal, Modal::Complete(form) if form.by_id && at.is_none())) else { return };

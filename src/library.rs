@@ -791,6 +791,7 @@ impl Workspace {
                     .on_click(self.on(Cmd::ShowZotero, cx))
             ))
             .children(self.render_fetching(cx))
+            .children(self.render_completing(cx))
             .children(self.render_extract_progress(cx))
             // What the libraries left at work go on with, after this library's own.
             .children(self.render_elsewhere(cx))

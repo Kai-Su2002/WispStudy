@@ -13,6 +13,7 @@ mod chat_run;
 mod chat_state;
 mod commands;
 mod exporting;
+mod complete_many;
 mod fetch;
 mod importing;
 mod listening;

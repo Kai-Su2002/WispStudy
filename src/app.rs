@@ -474,6 +474,8 @@ pub struct Library {
     pub zotero: Option<ZoteroRun>,
     /// The round of looking for open full texts, likewise.
     pub fetching: Option<FetchRun>,
+    /// 批量补全: the papers' records being looked up, and the table of what came of them until it is put away.
+    pub completing: Option<crate::complete_many::Run>,
     /// Where the fetched files came from, by file: (address, who listed it, version).
     pub origins: BTreeMap<String, (String, String, String)>,
     pub writing: Writing,
@@ -1346,6 +1348,7 @@ impl Workspace {
             import: None,
             zotero: None,
             fetching: None,
+            completing: None,
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
             writing,

@@ -39,6 +39,8 @@ pub struct CompleteForm {
     pub held: Vec<Option<(String, String)>>,
     pub chosen: Option<usize>,
     pub fields: Vec<&'static str>,
+    /// Opened from 批量补全's table (细看): closing it goes back to the table.
+    pub back: bool,
 }
 
 pub struct PaperForm {
@@ -95,6 +97,8 @@ pub enum Modal {
     AddById { input: Entity<TextInput>, run: Option<IdRun> },
     Paper(Box<PaperForm>),
     Complete(Box<CompleteForm>),
+    /// 批量补全's table; what it shows is the library's (`Library::completing`).
+    CompleteMany,
     Fields { editing: Option<String>, name: Entity<TextInput>, options: Entity<TextInput>, hint: Entity<TextInput>, kind: FieldKind, in_table: bool },
     /// `all`: the search takes every hit (its database's `sources::ceiling`), and `max` is put aside meanwhile.
     Search { editing: Option<String>, kind: String, name: Entity<TextInput>, query: Entity<TextInput>, max: Entity<TextInput>, all: bool },
@@ -186,11 +190,12 @@ impl Workspace {
         let library = lib.info.id.clone();
         let title = self.modal_input("文献的题目", if placeholder { "" } else { &paper.title }, true, window, cx);
         title.update(cx, |input, _| input.min_lines = 2);
-        let first_author = paper.authors.split(';').next().unwrap_or("").trim().to_string();
+        // The family name alone, as a batch asks (`complete::query`): Europe PMC finds nothing for 「Love, Michael I」.
+        let first_author = complete::query(&paper).author;
         let author = self.modal_input("一位作者的姓名，可不填", &first_author, false, window, cx);
         let year = self.modal_input("例如 2019，可不填", &paper.year.map(|y| y.to_string()).unwrap_or_default(), false, window, cx);
         title.read(cx).focus(window);
-        self.modal = Some(Modal::Complete(Box::new(CompleteForm { paper_id: id.clone(), seen: paper.updated_at.clone(), title, author, year, placeholder, by_id: false, guessed: false, busy: false, found: None, held: vec![], chosen: None, fields: vec![] })));
+        self.modal = Some(Modal::Complete(Box::new(CompleteForm { paper_id: id.clone(), seen: paper.updated_at.clone(), title, author, year, placeholder, by_id: false, guessed: false, busy: false, found: None, held: vec![], chosen: None, fields: vec![], back: false })));
         cx.notify();
         if !placeholder || pdfs.is_empty() { return }
         cx.spawn(async move |this, cx| {
@@ -211,18 +216,50 @@ impl Workspace {
 
     /// Open 按 DOI / PMID 补全 for a paper and ask at once: there is nothing to type.
     pub(crate) fn complete_by_id_dialog(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.complete_by_id_form(id, window, cx) { self.complete_lookup(cx) }
+    }
+
+    /// The dialog of 按 DOI / PMID 补全, not yet asking; false for a paper without a number.
+    fn complete_by_id_form(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.modal_subscriptions.clear();
         self.modal_error.clear();
-        let Some(lib) = &self.lib else { return };
-        let Some(paper) = lib.paper(&id).cloned() else { return };
-        if complete::identifier(&paper).is_none() { return }
+        let Some(lib) = &self.lib else { return false };
+        let Some(paper) = lib.paper(&id).cloned() else { return false };
+        if complete::identifier(&paper).is_none() { return false }
         let files: Vec<PaperFile> = lib.paper_files(&id).into_iter().cloned().collect();
         let placeholder = complete::placeholder_title(&paper, &files);
         // The title search's boxes stay unused; the form is shared with it.
         let (title, author, year) = (self.modal_input("", "", false, window, cx), self.modal_input("", "", false, window, cx), self.modal_input("", "", false, window, cx));
-        self.modal = Some(Modal::Complete(Box::new(CompleteForm { paper_id: id, by_id: true, seen: paper.updated_at.clone(), title, author, year, placeholder, guessed: false, busy: false, found: None, held: vec![], chosen: None, fields: vec![] })));
+        self.modal = Some(Modal::Complete(Box::new(CompleteForm { paper_id: id, by_id: true, seen: paper.updated_at.clone(), title, author, year, placeholder, guessed: false, busy: false, found: None, held: vec![], chosen: None, fields: vec![], back: false })));
         window.focus(&self.focus);
-        self.complete_lookup(cx);
+        true
+    }
+
+    /// 细看 in 批量补全's table: the paper's own dialog with what the table found (`found`, the records and the papers
+    /// they are already), so nothing is asked again unless the person asks; it goes back to the table when closed.
+    /// A paper asked about by its number opens on the record, one asked about by its title on the list of records.
+    pub(crate) fn complete_looked(&mut self, id: String, found: Option<(complete::Found, Vec<Option<(String, String)>>)>, window: &mut Window, cx: &mut Context<Self>) {
+        let by_id = self.lib.as_ref().and_then(|lib| lib.paper(&id)).is_some_and(|paper| complete::identifier(paper).is_some());
+        let found = found.filter(|(found, _)| !found.candidates.is_empty());
+        match found {
+            Some((found, held)) if by_id => {
+                if !self.complete_by_id_form(id.clone(), window, cx) { return }
+                let paper = self.lib.as_ref().and_then(|lib| lib.paper(&id)).cloned();
+                let Some(Modal::Complete(form)) = self.modal.as_mut() else { return };
+                form.fields = match (paper, found.candidates.first()) {
+                    (Some(paper), Some(candidate)) if candidate.similarity >= complete::ALIKE_ENOUGH => complete::suggested(&paper, &candidate.paper, form.placeholder),
+                    _ => vec![],
+                };
+                (form.found, form.held, form.chosen) = (Some(found), held, Some(0));
+            }
+            None if by_id => self.complete_by_id_dialog(id, window, cx),
+            found => {
+                self.complete_dialog(id, window, cx);
+                if let (Some(Modal::Complete(form)), Some((found, held))) = (self.modal.as_mut(), found) { (form.found, form.held) = (Some(found), held) }
+            }
+        }
+        if let Some(Modal::Complete(form)) = self.modal.as_mut() { form.back = true }
+        cx.notify();
     }
 
     /// 按 DOI / PMID 补全: ask for the record the paper's number names, and open it field by field.
@@ -243,7 +280,7 @@ impl Workspace {
                 form.busy = false;
                 match found {
                     Ok(candidate) => {
-                        let held = lib.store.existing_paper(&candidate.paper).ok().flatten().filter(|id| *id != paper_id).map(|id| (id.clone(), lib.paper(&id).or_else(|| lib.trash.iter().map(|entry| &entry.paper).find(|paper| paper.id == id)).map(|paper| paper.title.clone()).unwrap_or_default()));
+                        let held = lib.held_as(&candidate.paper, &paper_id);
                         form.fields = match lib.paper(&paper_id) {
                             Some(paper) if candidate.similarity >= complete::ALIKE_ENOUGH => complete::suggested(paper, &candidate.paper, placeholder),
                             _ => vec![],
@@ -292,7 +329,7 @@ impl Workspace {
                 let Some(Modal::Complete(form)) = this.modal.as_mut().filter(|modal| matches!(modal, Modal::Complete(form) if form.paper_id == paper_id)) else { return };
                 form.busy = false;
                 // A record the library holds as another paper cannot be written into this one.
-                form.held = found.candidates.iter().map(|candidate| lib.store.existing_paper(&candidate.paper).ok().flatten().filter(|id| *id != paper_id).map(|id| (id.clone(), lib.paper(&id).or_else(|| lib.trash.iter().map(|entry| &entry.paper).find(|paper| paper.id == id)).map(|paper| paper.title.clone()).unwrap_or_default()))).collect();
+                form.held = found.candidates.iter().map(|candidate| lib.held_as(&candidate.paper, &paper_id)).collect();
                 if found.asked.iter().all(|asked| !asked.error.is_empty()) { this.modal_error = t("几个来源都没有查成，见下面的原因。检查网络或「设置 › 网络」里的代理后再试。").into() }
                 form.chosen = None;
                 form.found = Some(found);
@@ -323,6 +360,7 @@ impl Workspace {
             return;
         }
         if !self.edit_paper(&id, cx, |paper| complete::apply(paper, &candidate, &fields)) { return }
+        if form_back(&self.modal) { self.complete_many_looked(&id, &fields) }
         self.run(Cmd::CloseModal, window, cx);
         self.say(tf!("已补全：{}", "Completed: {}", self.lib.as_ref().and_then(|lib| lib.paper(&id)).map(|paper| paper.title.clone()).unwrap_or_default()), cx);
     }
@@ -529,6 +567,8 @@ impl Workspace {
             }
             Modal::ZoteroReport => self.run(Cmd::CloseModal, window, cx),
             Modal::FetchReport => self.run(Cmd::CloseModal, window, cx),
+            // What is written is the button's alone: Enter does not write rows the person has not looked over.
+            Modal::CompleteMany => {}
             Modal::Library { editing, name, topic, color, .. } => {
                 let (name, topic, color) = (text(name, cx), text(topic, cx), color.clone());
                 let mut created = None;
@@ -806,4 +846,9 @@ impl Workspace {
         }
         cx.notify();
     }
+}
+
+/// The dialog on show is 按题目补全 opened from 批量补全's table.
+fn form_back(modal: &Option<Modal>) -> bool {
+    matches!(modal, Some(Modal::Complete(form)) if form.back)
 }
