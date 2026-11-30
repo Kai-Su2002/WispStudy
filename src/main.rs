@@ -59,6 +59,7 @@ mod manuscripts;
 mod write_figures;
 mod markdown;
 mod mascot;
+mod memo;
 mod mention;
 mod mindmap;
 mod notes;

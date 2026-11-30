@@ -466,6 +466,25 @@ fn signature(units: &[Unit]) -> u64 {
     hasher.finish()
 }
 
+/// The words of two texts that differ (`ai::word_diff`), kept for the next frame (`memo.rs`): a note under a unit
+/// is drawn with every frame, and the diff is a table of every word of one against every word of the other.
+pub(crate) fn word_diff(before: &str, after: &str) -> Rc<Option<(Vec<(ai::Change, String)>, Vec<(ai::Change, String)>)>> {
+    crate::memo!(DIFFS: Rc<Option<(Vec<(ai::Change, String)>, Vec<(ai::Change, String)>)>>, 256);
+    DIFFS.with(|memo| memo.get(crate::memo::key((before, after)), || Rc::new(ai::word_diff(before, after))))
+}
+
+/// Where the words an assistant wrote into a unit are drawn (`revise::added` of what the unit said before, found
+/// in the Markdown drawn), kept for the next frame: the tint under them stands for as long as the note does.
+fn assisted_drawn(before: &str, written: &str, labels: &[(Range<usize>, String)], shown: &str) -> Rc<Vec<(Place, Place)>> {
+    crate::memo!(ADDED: Rc<Vec<(Place, Place)>>, 256);
+    ADDED.with(|memo| {
+        memo.get(crate::memo::key((before, written, labels, shown)), || {
+            let reading = Reading::new(written, labels, 0..written.len(), shown);
+            Rc::new(wisp_core::revise::added(before, written).into_iter().filter_map(|range| reading.drawn(range)).collect())
+        })
+    })
+}
+
 /// A block's Markdown drawn as the preview draws it.
 fn page(id: String, text: &str) -> AnyElement {
     crate::markdown::render_page(&id, &manuscript::section_markdown(text, 1), READ_SIZE).into_any_element()
@@ -2314,8 +2333,7 @@ impl Workspace {
                                 // What an assistant wrote here: the words that came have the tint of a change made, under the others' marks.
                                 if let Some((_, change)) = change {
                                     let before = change.before.as_ref().map(|before| written_with_labels(&before.text, &before.cites, &[]).0).unwrap_or_default();
-                                    let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
-                                    marks.extend(wisp_core::revise::added(&before, &written).into_iter().filter_map(|range| reading.drawn(range)).map(|(from, to)| (from, to, Theme::accent_soft())));
+                                    marks.extend(assisted_drawn(&before, &written, &tr_labels, &shown_md).iter().map(|&(from, to)| (from, to, Theme::accent_soft())));
                                 }
                                 if let Some(tr_range) = hovered.clone() && let Some((from, to)) = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md).drawn(tr_range) {
                                     marks.push((from, to, Theme::accent().opacity(0.11)));
@@ -2510,7 +2528,7 @@ impl Workspace {
         let small = |id: String, name: &'static str, what: Do, cx: &mut Context<Self>| ui::ghost_button(SharedString::from(id), None, Some(t(name).into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).on_click(self.on(Cmd::Translate(what), cx));
         let note = |text: &'static str| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t(text));
         let (before, after) = (plainly(&kept.source), plainly(&unit.sent));
-        let changed: AnyElement = match ai::word_diff(&before, &after) {
+        let changed: AnyElement = match &*word_diff(&before, &after) {
             Some((_, now)) => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(&now)).into_any_element(),
             None => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(after.clone()).into_any_element(),
         };
@@ -2519,13 +2537,13 @@ impl Workspace {
             Some(Carry::Ready(proposed)) => {
                 let (now, then) = (plainly(&kept.text), plainly(proposed));
                 let said = if now.trim() == then.trim() { "只带改动：译文不用改，已经合乎改后的原文" } else { "只带改动：只改了下面标出的地方" };
-                let compared: AnyElement = match ai::word_diff(&now, &then) {
+                let compared: AnyElement = match &*word_diff(&now, &then) {
                     Some((old, new)) => div()
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(&old)))
-                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(crate::write_assist::marked(&new)))
+                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(old)))
+                        .child(div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(crate::write_assist::marked(new)))
                         .into_any_element(),
                     None => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(then).into_any_element(),
                 };
@@ -2559,8 +2577,8 @@ impl Workspace {
         let old = |text: StyledText| div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(text);
         let card = div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::note()).border_l_2().border_color(Theme::note_line());
         let card = match change.before.as_ref().map(|before| plainly(&before.text)).filter(|before| !before.trim().is_empty()) {
-            Some(before) => match ai::word_diff(&before, &plainly(&kept.text)) {
-                Some((went, _)) => card.child(note("助手改了这一段，原来是：")).child(old(crate::write_assist::marked(&went))),
+            Some(before) => match &*word_diff(&before, &plainly(&kept.text)) {
+                Some((went, _)) => card.child(note("助手改了这一段，原来是：")).child(old(crate::write_assist::marked(went))),
                 // Too unlike to mark word by word: written anew.
                 None => card.child(note("助手重写了这一段，原来是：")).child(old(StyledText::new(before))),
             },
