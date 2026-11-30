@@ -512,7 +512,7 @@ fn lacks(sent: &str, text: &str, terms: &[(String, String)]) -> Rc<Vec<glossary:
 
 /// A block's Markdown drawn as the preview draws it.
 fn page(id: String, text: &str) -> AnyElement {
-    crate::markdown::render_page(&id, &manuscript::section_markdown(text, 1), READ_SIZE).into_any_element()
+    crate::markdown::render_page(&id, &crate::memo::section_markdown(text, 1), READ_SIZE).into_any_element()
 }
 
 /// A text with its citation placeholders as the person reads them while deciding: `[1]`.
@@ -1004,12 +1004,12 @@ impl Workspace {
             && let Some(manuscript) = lib.writing.current()
             && let Some((n, section)) = manuscript.sections.iter().enumerate().find(|(_, s)| s.id == unit.section)
         {
-            let blocks = bilingual::blocks(&section.body);
+            let blocks = crate::memo::blocks(&section.body);
             if let Some(block) = blocks.get(unit.block) {
                 let sec_labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
                 let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| sec_labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
                 let (written, tr_labels) = written_with_labels(&k.text, &unit.cites, &cite_labels);
-                let shown_md = manuscript::section_markdown(&bilingual::restored(&k.text, &section.body, block, sec_labels), 1);
+                let shown_md = crate::memo::section_markdown(&bilingual::restored(&k.text, &section.body, block, sec_labels), 1);
                 let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
                 if let Some((from, to)) = char_span_at(&shown_md, place) && let Some(range) = reading.written(from, to) {
                     let source_text = &section.body[block.range.clone()];
@@ -1042,12 +1042,12 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let manuscript = lib.writing.current()?;
         let (n, section) = manuscript.sections.iter().enumerate().find(|(_, s)| s.id == unit.section)?;
-        let blocks = bilingual::blocks(&section.body);
+        let blocks = crate::memo::blocks(&section.body);
         let block = blocks.get(unit.block)?;
         let sec_labels = lib.citing.read.whole.get(n).map(Vec::as_slice).unwrap_or(&[]);
         let cite_labels: Vec<Option<String>> = block.cites.iter().map(|r| sec_labels.iter().find(|(lr, _)| lr == r).map(|(_, l)| l.clone())).collect();
         let (written, tr_labels) = written_with_labels(&kept.text, &unit.cites, &cite_labels);
-        let shown_md = manuscript::section_markdown(&bilingual::restored(&kept.text, &section.body, block, sec_labels), 1);
+        let shown_md = crate::memo::section_markdown(&bilingual::restored(&kept.text, &section.body, block, sec_labels), 1);
         let reading = Reading::new(&written, &tr_labels, 0..written.len(), &shown_md);
         let range = pick(&written, &reading, &shown_md)?;
         let link = follow::sentence_pair(&section.body[block.range.clone()], &written, range)?;
@@ -2322,11 +2322,11 @@ impl Workspace {
                 }
                 None => rows.push(pair(Some(heading.into_any_element()), div().into_any_element(), false, false)),
             }
-            let blocks = bilingual::blocks(&section.body);
+            let blocks = crate::memo::blocks(&section.body);
             if blocks.is_empty() {
                 rows.push(pair(Some(div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("这一节还没有写。")).into_any_element()), div().into_any_element(), false, false))
             }
-            let pictures = manuscript::picture_lines(&section.body);
+            let pictures = crate::memo::picture_lines(&section.body);
             for (b, block) in blocks.iter().enumerate() {
                 let id = format!("write-translate-{n}-{b}");
                 let unit = at.get(&(section.id.as_str(), Part::Text, b)).copied();
@@ -2343,7 +2343,7 @@ impl Workspace {
                     }
                     Kind::Kept => {
                         let same = page(format!("{id}-t"), &section.body[block.range.clone()]);
-                        let original = self.render_read_piece(section, n, b, block.range.clone(), &manuscript::section_markdown(&read(block.range.clone()), 1), true, window, cx);
+                        let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
                         let row = if alone { pair(None, same, false, false) } else if side { pair(Some(original), same, false, false) } else { pair(Some(original), div().into_any_element(), false, false) };
                         rows.push(self.facing_revealed(&section.id, b, row));
                     }
@@ -2351,7 +2351,7 @@ impl Workspace {
                         let drawn = |text: &str| -> AnyElement {
                             let Some(u) = unit else { return page(format!("{id}-t"), &restored(text)) };
                             let u_ref = &version.units[u];
-                            let shown_md = manuscript::section_markdown(&restored(text), 1);
+                            let shown_md = crate::memo::section_markdown(&restored(text), 1);
                             let mut marks = Vec::new();
                             let hovered = translate.hovered.as_ref().filter(|(hu, _)| *hu == u).map(|(_, range)| range.clone());
                             let mut hovered_at = None;
@@ -2395,7 +2395,7 @@ impl Workspace {
                             }
                         };
                         let beside = match unit { Some(u) => right(u, None, &drawn, cx), None => div().into_any_element() };
-                        let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &manuscript::section_markdown(&read(block.range.clone()), 1), true, window, cx));
+                        let original = (!alone).then(|| self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx));
                         rows.push(self.facing_revealed(&section.id, b, pair(original, beside, false, unit.is_some() && editing == unit)));
                     }
                 }

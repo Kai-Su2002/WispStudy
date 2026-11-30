@@ -129,7 +129,7 @@ fn checked(id: String, translation: AnyElement, lacks: &[glossary::Lack]) -> Any
 
 /// A block's Markdown drawn as the preview draws it.
 fn page(id: String, text: &str) -> AnyElement {
-    crate::markdown::render_page(&id, &manuscript::section_markdown(text, 1), READ_SIZE).into_any_element()
+    crate::markdown::render_page(&id, &crate::memo::section_markdown(text, 1), READ_SIZE).into_any_element()
 }
 
 impl Workspace {
@@ -407,9 +407,9 @@ impl Workspace {
                 other => standing(format!("write-face-name-{n}"), other),
             };
             let mut rows = vec![pair(side, half, false, heading.into_any_element(), translated)];
-            let blocks = bilingual::blocks(&section.body);
+            let blocks = crate::memo::blocks(&section.body);
             if blocks.is_empty() { rows.push(pair(side, half, false, div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("这一节还没有写。")).into_any_element(), None)) }
-            let pictures = manuscript::picture_lines(&section.body);
+            let pictures = crate::memo::picture_lines(&section.body);
             for (b, block) in blocks.iter().enumerate() {
                 let id = format!("write-face-{n}-{b}");
                 let beside = look(&block.sent);
@@ -435,7 +435,7 @@ impl Workspace {
                             (_, other) => standing(format!("{id}-w"), other),
                         };
                         // The original is the preview's: selected, copied and commented on as it is (write_read.rs).
-                        let original = self.render_read_piece(section, n, b, block.range.clone(), &manuscript::section_markdown(&read(block.range.clone()), 1), true, window, cx);
+                        let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
                         rows.push(self.facing_revealed(&section.id, b, pair(side, half, false, original, right)));
                     }
                 }

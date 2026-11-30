@@ -19,26 +19,38 @@ pub fn key(value: impl Hash) -> u64 {
 }
 
 /// What was made, by the key of what it was made of. `get` takes an entry from the older generation into the newer
-/// one; once the newer one holds `cap` entries it becomes the older, and the older one is dropped: what is asked for
-/// in every frame stays, what was last asked for two fillings ago goes.
+/// one; once the newer one holds `cap` (entries, or what `get_weighed` says they weigh) it becomes the older, and the
+/// older one is dropped: what is asked for in every frame stays, what was last asked for two fillings ago goes.
 pub struct Memo<V> {
     cap: usize,
     now: RefCell<HashMap<u64, V>>,
+    /// What the entries of `now` weigh together.
+    weight: std::cell::Cell<usize>,
     last: RefCell<HashMap<u64, V>>,
 }
 
 impl<V: Clone> Memo<V> {
     pub fn new(cap: usize) -> Memo<V> {
-        Memo { cap: cap.max(1), now: RefCell::default(), last: RefCell::default() }
+        Memo { cap: cap.max(1), now: RefCell::default(), weight: Default::default(), last: RefCell::default() }
     }
 
     /// What was made for `key`, or `make` run now and kept. `make` may ask this memo for something else.
     pub fn get(&self, key: u64, make: impl FnOnce() -> V) -> V {
+        self.get_weighed(key, 1, make)
+    }
+
+    /// `get` for an entry that weighs `weight` of the memo's `cap` (a text's length): a memo of what is made of long
+    /// texts is bounded by how much text, not by how many.
+    pub fn get_weighed(&self, key: u64, weight: usize, make: impl FnOnce() -> V) -> V {
         if let Some(value) = self.now.borrow().get(&key) { return value.clone() }
         let older = self.last.borrow_mut().remove(&key);
         let value = match older { Some(value) => value, None => make() };
         let mut now = self.now.borrow_mut();
-        if now.len() >= self.cap { *self.last.borrow_mut() = std::mem::take(&mut *now) }
+        if self.weight.get() >= self.cap {
+            *self.last.borrow_mut() = std::mem::take(&mut *now);
+            self.weight.set(0);
+        }
+        self.weight.set(self.weight.get() + weight.max(1));
         now.insert(key, value.clone());
         value
     }
@@ -48,6 +60,24 @@ impl<V: Clone> Memo<V> {
     pub fn len(&self) -> usize {
         self.now.borrow().len() + self.last.borrow().len()
     }
+}
+
+/// A section's Markdown as the preview reads it (`manuscript::section_markdown`), kept for the next frame.
+pub fn section_markdown(text: &str, depth: u8) -> String {
+    crate::memo!(SECTION_MARKDOWN: std::rc::Rc<String>, 1 << 21);
+    SECTION_MARKDOWN.with(|memo| memo.get_weighed(key((text, depth)), text.len(), || std::rc::Rc::new(wisp_core::manuscript::section_markdown(text, depth)))).to_string()
+}
+
+/// A section's blocks as its translation pairs them (`bilingual::blocks`), kept for the next frame.
+pub fn blocks(body: &str) -> std::rc::Rc<Vec<wisp_core::bilingual::Block>> {
+    crate::memo!(BLOCKS: std::rc::Rc<Vec<wisp_core::bilingual::Block>>, 1 << 21);
+    BLOCKS.with(|memo| memo.get_weighed(key(body), body.len(), || std::rc::Rc::new(wisp_core::bilingual::blocks(body))))
+}
+
+/// The lines of a section that put a picture in (`manuscript::picture_lines`), kept for the next frame.
+pub fn picture_lines(body: &str) -> std::rc::Rc<Vec<wisp_core::manuscript::PictureLine>> {
+    crate::memo!(PICTURE_LINES: std::rc::Rc<Vec<wisp_core::manuscript::PictureLine>>, 1 << 21);
+    PICTURE_LINES.with(|memo| memo.get_weighed(key(body), body.len(), || std::rc::Rc::new(wisp_core::manuscript::picture_lines(body))))
 }
 
 /// `memo!(NAME: Type, cap)` declares a memo of the thread that draws the window, for a function of its inputs.
@@ -95,6 +125,23 @@ mod tests {
         let before = made.get();
         get(5);
         assert_eq!(made.get(), before);
+    }
+
+    #[test]
+    fn a_memo_of_long_texts_is_bounded_by_how_much_text() {
+        // An answer streamed piece by piece: each piece a longer text, a new entry. What the frame keeps asking for
+        // (a manuscript's paragraph) stays, and the pieces before go as the memo fills by their length.
+        let memo: Memo<usize> = Memo::new(1000);
+        let made = Cell::new(0);
+        let get = |text: &str| memo.get_weighed(key(text), text.len(), || { made.set(made.get() + 1); text.len() });
+        let mut answer = String::new();
+        for _ in 0..400 {
+            answer.push_str("a word ");
+            get("a paragraph of the manuscript");
+            get(&answer);
+        }
+        assert_eq!(made.get(), 401);
+        assert!(memo.len() < 60, "{}", memo.len());
     }
 
     #[test]
