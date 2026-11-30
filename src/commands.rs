@@ -1632,6 +1632,10 @@ impl Workspace {
             Cmd::SetTab(tab) => {
                 // Without a model the question box is not drawn: the keyboard stays with the window, so Esc is still heard.
                 let asking = !self.settings.profile_for_or_default(Task::Chat).key().is_empty();
+                // 提问 asked for shows the conversation: one folded into its button over the PDF opens, also when
+                // the tab is 提问 already. The fold is kept from paper to paper, so without this the tab showed
+                // the PDF alone and a second click on it did nothing (#446).
+                if tab == Tab::Ask { self.unfold_chat(cx) }
                 if let Some(lib) = self.lib.as_mut() {
                     if tab == Tab::Ask && lib.tab != Tab::Ask { lib.ask_from = lib.tab }
                     lib.tab = tab;

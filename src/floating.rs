@@ -58,7 +58,7 @@ impl Workspace {
     /// The button in the header of the conversation beside the PDF that lets it float instead.
     pub fn render_float_switch(&self, talk: Talk, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if talk != Talk::Paper || self.settings.floating.on || !self.paper_beside(window) { return None }
-        Some(ui::ghost_button("chat-float", Some("square"), Some(t("悬浮").into())).on_click(self.on(Cmd::FloatChat(true), cx)).into_any_element())
+        Some(ui::ghost_button("chat-float", Some("picture-in-picture-2"), Some(t("悬浮").into())).on_click(self.on(Cmd::FloatChat(true), cx)).into_any_element())
     }
 
     /// The panel asking about a paper, with the conversation floating over the PDF.
@@ -120,7 +120,7 @@ impl Workspace {
                     .cursor_default()
                     .on_mouse_down(MouseButton::Left, keep_press)
                     .child(ui::ghost_button("float-chat-dock", Some("panel-left"), Some(t("分栏").into())).h(text_px(26.)).text_size(text_px(12.)).on_click(self.on(Cmd::FloatChat(false), cx)))
-                    .child(ui::ghost_button("float-chat-fold", Some("minus"), None).h(text_px(26.)).min_w(px(26.)).on_click(self.on(Cmd::FoldChat(true), cx))),
+                    .child(ui::ghost_button("float-chat-fold", Some("minus"), None).h(text_px(26.)).min_w(px(26.)).tooltip(ui::tip(t("收起成一个按钮，点它再展开"))).on_click(self.on(Cmd::FoldChat(true), cx))),
             );
         // The corner: two short strokes, as on any window that can be sized.
         let corner = div()
@@ -174,6 +174,8 @@ impl Workspace {
             .bg(Theme::accent())
             .cursor(if held { CursorStyle::ClosedHand } else { CursorStyle::PointingHand })
             .occlude()
+            // The sparkle alone says an assistant, not that the conversation folded away is behind it (#446).
+            .when(!held, |d| d.tooltip(ui::tip(t("展开提问"))))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.float_press(Hold::Button, event.position, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.float_release(window, cx)))
             .child(if busy { ui::spinner("float-chat-busy", 20., Theme::on_accent()).into_any_element() } else { ui::icon("sparkle", 20., Theme::on_accent()).into_any_element() })
@@ -269,12 +271,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The paper's conversation floats over the PDF, or stands beside it again.
+    /// The paper's conversation floats over the PDF, or stands beside it again. Either way it is
+    /// there to be seen: a fold left from an earlier time does not turn 悬浮 into a button (#446).
     pub fn float_chat(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.floating.on = on;
+        (self.settings.floating.on, self.settings.floating.folded) = (on, false);
         if let Some(lib) = self.lib.as_mut() { lib.float_drag = None }
         self.save_settings(cx);
-        if let Some(lib) = self.lib.as_ref() && !(on && self.settings.floating.folded) { lib.paper_chat.input.read(cx).focus(window) }
+        if let Some(lib) = self.lib.as_ref() { lib.paper_chat.input.read(cx).focus(window) }
         cx.notify();
     }
 
