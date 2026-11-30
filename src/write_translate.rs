@@ -156,6 +156,9 @@ pub struct Version {
     pub pairs: Vec<Option<usize>>,
     /// What the units were when it was last settled.
     signature: u64,
+    /// What the manuscript's words were when it was last settled (`words_print`): before every frame the version is
+    /// found against them again only when they changed.
+    print: u64,
 }
 
 impl Version {
@@ -485,6 +488,28 @@ fn assisted_drawn(before: &str, written: &str, labels: &[(Range<usize>, String)]
     })
 }
 
+/// What a manuscript's units are made of, as one number (`follow::units` reads its title and each section's id,
+/// name and text): cheap to tell before every frame, where reading the units is not.
+fn words_print(manuscript: &Manuscript) -> u64 {
+    crate::memo::key((&manuscript.title, manuscript.sections.iter().map(|s| (&s.id, &s.name, s.bare, &s.body)).collect::<Vec<_>>()))
+}
+
+/// The units of a version whose translation leaves out a term of the glossary (`follow::lacking`), kept for the
+/// next frame: it is asked before every frame, and checks every unit's words against every term.
+fn lacking(version: &Version, terms: &[(String, String)]) -> Rc<Vec<usize>> {
+    crate::memo!(LACKING: Rc<Vec<usize>>, 8);
+    if terms.is_empty() { return Rc::default() }
+    let made: Vec<(&str, &str, &str, bool, Option<usize>)> = version.pairs.iter().zip(&version.units).map(|(k, unit)| { let kept = k.map(|k| &version.kept[k]); (unit.sent.as_str(), kept.map_or("", |k| k.text.as_str()), kept.map_or("", |k| k.source.as_str()), kept.is_some_and(|k| k.edited), *k) }).collect();
+    let anchors: Vec<&str> = version.kept.iter().map(|k| k.anchor.as_str()).collect();
+    LACKING.with(|memo| memo.get(crate::memo::key((&made, &anchors, terms)), || Rc::new(follow::lacking(&version.units, &version.kept, &version.pairs, terms))))
+}
+
+/// What a unit's translation lacks of its source (`glossary::check`: a term, a number), kept for the next frame.
+fn lacks(sent: &str, text: &str, terms: &[(String, String)]) -> Rc<Vec<glossary::Lack>> {
+    crate::memo!(LACKS: Rc<Vec<glossary::Lack>>, 512);
+    LACKS.with(|memo| memo.get(crate::memo::key((sent, text, terms)), || Rc::new(glossary::check(sent, text, &glossary::occurring(sent, terms)))))
+}
+
 /// A block's Markdown drawn as the preview draws it.
 fn page(id: String, text: &str) -> AnyElement {
     crate::markdown::render_page(&id, &manuscript::section_markdown(text, 1), READ_SIZE).into_any_element()
@@ -657,8 +682,10 @@ impl Workspace {
     }
 
     /// The key a block's translation is kept under in the library's translations.
+    /// Kept for the next frame (`memo.rs`): every unit on show is looked up by it with every frame.
     fn translate_key(code: &str, sent: &str, rules: &(Vec<(String, String)>, String)) -> String {
-        translation_key(sent.trim(), ai::translation_prompt(&Self::translate_prompt(code, sent, rules)))
+        crate::memo!(KEYS: String, 512);
+        KEYS.with(|memo| memo.get(crate::memo::key((code, sent, rules)), || translation_key(sent.trim(), ai::translation_prompt(&Self::translate_prompt(code, sent, rules)))))
     }
 
     /// The versions read from the library once it is open, and again after a change to them.
@@ -674,10 +701,12 @@ impl Workspace {
     fn translate_settled(&mut self, id: &str, language: &str, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(manuscript) = lib.writing.manuscripts.iter().find(|m| m.id == id) else { return };
+        let key = (id.to_string(), language.to_string());
+        let print = words_print(manuscript);
+        if lib.writing.translate.kept.get(&key).is_some_and(|version| version.print == print) { return }
         let units = follow::units(manuscript);
         let sign = signature(&units);
-        let key = (id.to_string(), language.to_string());
-        if lib.writing.translate.kept.get(&key).is_some_and(|version| version.signature == sign) { return }
+        if let Some(version) = lib.writing.translate.kept.get_mut(&key).filter(|version| version.signature == sign) { return version.print = print }
         let kept = match lib.writing.translate.kept.remove(&key) {
             Some(version) => version.kept,
             None => match lib.store.version_blocks(id, language) {
@@ -688,7 +717,7 @@ impl Workspace {
         let pairs = follow::align(&kept, &units);
         let mut settled = follow::settle(kept, &units, &pairs, &wisp_core::time::now_iso());
         let saved = if settled.changed { lib.store.save_version(id, language, &mut settled.kept, &settled.dropped) } else { Ok(()) };
-        lib.writing.translate.kept.insert(key, Version { kept: settled.kept, units, pairs: settled.pairs, signature: sign });
+        lib.writing.translate.kept.insert(key, Version { kept: settled.kept, units, pairs: settled.pairs, signature: sign, print });
         if let Err(err) = saved { return self.fail(tf!("译稿没有保存：{err:#}", "Translation not saved: {err:#}"), cx) }
         if settled.set_aside > 0 {
             self.say(tn!("原文删去或合并了段落：{n} 段改过的译文已搁置，在 ⋯ › 搁置的译文 里", "Paragraphs were removed or merged in the primary: {n} edited translations set aside, under ⋯ › Set aside", settled.set_aside, "translation"), cx)
@@ -736,7 +765,7 @@ impl Workspace {
         let Some(version) = translate.kept.get(&(id.to_string(), language.to_string())) else { return };
         let asked = |sent: &str| lib.translations.get(&Self::translate_key(language, sent, &rules));
         let mut texts: Vec<String> = follow::wanted(&version.kept, &version.pairs).into_iter().map(|u| version.units[u].sent.clone()).filter(|sent| !matches!(asked(sent), Some(Translated::Failed(_)))).collect();
-        for u in follow::lacking(&version.units, &version.kept, &version.pairs, &rules.0) {
+        for &u in lacking(version, &rules.0).iter() {
             let (sent, kept) = (&version.units[u].sent, version.pairs[u].map(|k| version.kept[k].text.trim()));
             // Not asked yet under these instructions, or answered with what the unit does not hold yet.
             let again = match asked(sent) {
@@ -2179,7 +2208,7 @@ impl Workspace {
                 }
                 (None, _, _) => column.child(body.child(div().text_size(text_px(13.)).line_height(theme::body_line(24.)).text_color(Theme::text_tertiary()).child(t("未译 · 点这里自己写")))),
                 (Some(shown), _, _) => {
-                    let lacks = kept.map(|k| glossary::check(&unit.sent, &k.text, &glossary::occurring(&unit.sent, &rules.0))).unwrap_or_default();
+                    let lacks = kept.map(|k| lacks(&unit.sent, &k.text, &rules.0)).unwrap_or_default();
                     let mark = (!lacks.is_empty()).then(|| div().id(SharedString::from(format!("{key}-lacks"))).absolute().top(px(5.)).right(px(-20.)).child(ui::icon("triangle-alert", 12., Theme::warning())).tooltip(ui::tip(crate::write_assist::lacks_said(&lacks))));
                     let unread = kept.is_some_and(|k| k.assisted);
                     let reviewed = state == State::Edited;

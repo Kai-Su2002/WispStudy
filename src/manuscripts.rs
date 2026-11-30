@@ -1081,7 +1081,7 @@ impl Workspace {
                     .border_color(Theme::line())
                     // What the manuscript draws on besides papers: pictures to bring in and to put into it (write_figures.rs).
                     .child({
-                        let pictures = manuscript::pictures_used(manuscript).len();
+                        let pictures = crate::write::pictures_used(manuscript).len();
                         small_row("outline-materials", "image", t("资料库").into(), matches!(self.modal, Some(Modal::WriteFigures)))
                             .on_click(self.on(Cmd::WriteFigures(crate::write_figures::Do::Open), cx))
                             .when(pictures > 0, |d| d.child(div().flex_none().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(pictures.to_string())))

@@ -39,8 +39,18 @@ const PLACEHOLDER_OVER: &str = "这里写小节之前的概述，也可以空着
 /// letter is one, and so is every word of a language that spaces them.
 /// The second is whether letters were counted, which is what to call the number.
 /// The engine counts it (`manuscript::text_length`), so the card that asks before a section is written anew says the outline's number.
+/// Kept for the next frame (`memo.rs`): the outline counts every section with every frame.
 pub(crate) fn text_length(text: &str) -> (usize, bool) {
-    wisp_core::manuscript::text_length(text)
+    crate::memo!(LENGTHS: (usize, bool), 512);
+    LENGTHS.with(|memo| memo.get(crate::memo::key(text), || wisp_core::manuscript::text_length(text)))
+}
+
+/// The pictures a manuscript shows (`manuscript::pictures_used`), kept for the next frame: the outline counts
+/// them and the editor is told them with every frame.
+pub(crate) fn pictures_used(manuscript: &wisp_core::manuscript::Manuscript) -> Vec<String> {
+    crate::memo!(PICTURES: std::rc::Rc<Vec<String>>, 16);
+    let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
+    PICTURES.with(|memo| memo.get(crate::memo::key(&bodies), || std::rc::Rc::new(wisp_core::manuscript::pictures_used(manuscript)))).to_vec()
 }
 
 /// That length in words: 「1200 字」 for a text with Chinese in it, 「300 词」 for one without.
@@ -118,7 +128,7 @@ impl Workspace {
         let found = self.seek_marks(&text, cx);
         // The pictures the text shows (write_figures.rs): those of the section being written, or of every section read through.
         let shown: Vec<String> = match self.lib.as_ref().filter(|lib| lib.writing.reading).and_then(|lib| lib.writing.current()) {
-            Some(manuscript) => wisp_core::manuscript::pictures_used(manuscript),
+            Some(manuscript) => pictures_used(manuscript),
             None => wisp_core::manuscript::picture_lines(&text).into_iter().map(|picture| picture.address).collect(),
         };
         let pictures = self.manuscript_shots(&shown, cx);
