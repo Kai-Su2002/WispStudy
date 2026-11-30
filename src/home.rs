@@ -5,7 +5,7 @@ use crate::i18n::t;
 use crate::app::{Cmd, Edge, MenuKind, Workspace};
 use crate::context::Nav;
 use crate::settings::{SettingsPage, UpdateState};
-use crate::shortcuts::{AskAssistant, DecideIncluded, DecideIrrelevant, DecidePending, DecideRelated, DecideUncertain, StarScreened, TakeSuggestion, TickSuggestion, TranslateScreened, UndoDecision, UndoScreening, MarkAll, MarkDown, MarkUp, MoveDown, MoveFirst, MoveLast, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OpenSelected, TrashSelected, AddPaper, AskLibrary, FocusSearch, ImportPdf, NewLibrary, ShowHome, ShowPalette, ShowSettings, CopyPicked, FindCandidates, ToggleDetail, ToggleReading, ToggleSidebar, ZoomFit, ZoomIn, ZoomOut, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode};
+use crate::shortcuts::{AskAssistant, DecideIncluded, DecideIrrelevant, DecidePending, DecideUncertain, StarScreened, TakeSuggestion, TickSuggestion, TranslateScreened, UndoDecision, UndoScreening, MarkAll, MarkDown, MarkUp, MoveDown, MoveFirst, MoveLast, MoveLeft, MovePageDown, MovePageUp, MoveRight, MoveUp, OpenSelected, TrashSelected, AddPaper, AskLibrary, FocusSearch, ImportPdf, NewLibrary, ShowHome, ShowPalette, ShowSettings, CopyPicked, FindCandidates, ToggleDetail, ToggleReading, ToggleSidebar, ZoomFit, ZoomIn, ZoomOut, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
@@ -94,7 +94,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &TrashSelected, window, cx| this.nav(Nav::Trash, window, cx)))
             // The keys of 筛选 (screen_single.rs).
             .on_action(cx.listener(|this, _: &DecideIncluded, window, cx| this.screen_key("y", window, cx)))
-            .on_action(cx.listener(|this, _: &DecideRelated, window, cx| this.screen_key("r", window, cx)))
             .on_action(cx.listener(|this, _: &DecideUncertain, window, cx| this.screen_key("u", window, cx)))
             .on_action(cx.listener(|this, _: &DecideIrrelevant, window, cx| this.screen_key("n", window, cx)))
             .on_action(cx.listener(|this, _: &DecidePending, window, cx| this.screen_key("p", window, cx)))

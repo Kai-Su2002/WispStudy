@@ -8,8 +8,8 @@ use crate::model::{Paper, SCREENINGS};
 use crate::store::{ScreeningRound, Suggestion};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The four decisions in the order their buttons stand: the status, its letter, its digit.
-pub const DECISIONS: [(&str, &str, &str); 4] = [("included", "y", "1"), ("excluded", "r", "2"), ("uncertain", "u", "3"), ("irrelevant", "n", "4")];
+/// The three decisions in the order their buttons stand: the status, its letter, its digit.
+pub const DECISIONS: [(&str, &str, &str); 3] = [("included", "y", "1"), ("uncertain", "u", "2"), ("irrelevant", "n", "3")];
 
 /// The status a key stands for: a letter or digit of `DECISIONS`, and `p` or `0` for taking a decision back.
 pub fn status_of(key: &str) -> Option<&'static str> {
@@ -21,7 +21,6 @@ pub fn status_of(key: &str) -> Option<&'static str> {
 pub fn key_of(status: &str) -> &'static str {
     match status {
         "included" => "Y",
-        "excluded" => "R",
         "uncertain" => "U",
         "irrelevant" => "N",
         _ => "P",
@@ -38,8 +37,8 @@ pub fn reason_for(paper: &Paper, suggestion: Option<&Suggestion>, status: &str) 
 }
 
 /// How many papers have each status, in the order of `SCREENINGS` (待判断 first).
-pub fn tally<'a>(statuses: impl Iterator<Item = &'a str>) -> [usize; 5] {
-    let mut counts = [0; 5];
+pub fn tally<'a>(statuses: impl Iterator<Item = &'a str>) -> [usize; 4] {
+    let mut counts = [0; 4];
     for status in statuses {
         if let Some(at) = SCREENINGS.iter().position(|(key, _)| *key == status) { counts[at] += 1 }
     }
@@ -238,7 +237,7 @@ pub struct Stage {
 // ponytail: papers imported after a round began are not in its `entered`, and
 // a round screened wholly by hand (no run of the assistant) is not recorded;
 // count imports into the open round, or record a goal change itself, if that matters.
-pub fn funnel(rounds: &[ScreeningRound], now: [usize; 5]) -> Vec<Stage> {
+pub fn funnel(rounds: &[ScreeningRound], now: [usize; 4]) -> Vec<Stage> {
     rounds.iter().enumerate().map(|(n, round)| {
         let c = round.counts;
         let entered = match round.scope.as_str() {
@@ -265,22 +264,22 @@ mod tests {
 
     #[test]
     fn keys() {
-        assert_eq!((status_of("y"), status_of("2"), status_of("u"), status_of("4"), status_of("p"), status_of("0"), status_of("x")), (Some("included"), Some("excluded"), Some("uncertain"), Some("irrelevant"), Some("pending"), Some("pending"), None));
+        assert_eq!((status_of("y"), status_of("2"), status_of("u"), status_of("3"), status_of("p"), status_of("0"), status_of("x"), status_of("r"), status_of("4")), (Some("included"), Some("uncertain"), Some("uncertain"), Some("irrelevant"), Some("pending"), Some("pending"), None, None, None));
         // Every decision has a key that leads back to it, and is a status the library knows.
         for (status, letter, digit) in DECISIONS {
             assert_eq!((status_of(letter), status_of(digit), status_of(&key_of(status).to_lowercase())), (Some(status), Some(status), Some(status)));
             assert!(SCREENINGS.iter().any(|(key, _)| *key == status));
         }
-        assert_eq!(tally(["pending", "included", "included", "irrelevant", "unknown"].into_iter()), [1, 2, 0, 0, 1]);
+        assert_eq!(tally(["pending", "included", "included", "irrelevant", "unknown"].into_iter()), [1, 2, 0, 1]);
     }
 
     #[test]
     fn reasons() {
-        let mut mine = paper("a", "excluded");
+        let mut mine = paper("a", "irrelevant");
         mine.screening_reason = "my own".into();
         let s = suggestion("a", "included", 0.9);
         // Agreeing takes the assistant's reason, keeping one's decision keeps one's own, anything else leaves it open.
-        assert_eq!((reason_for(&mine, Some(&s), "included"), reason_for(&mine, Some(&s), "excluded"), reason_for(&mine, Some(&s), "uncertain"), reason_for(&mine, None, "included")), ("because a".to_string(), "my own".to_string(), String::new(), String::new()));
+        assert_eq!((reason_for(&mine, Some(&s), "included"), reason_for(&mine, Some(&s), "irrelevant"), reason_for(&mine, Some(&s), "uncertain"), reason_for(&mine, None, "included")), ("because a".to_string(), "my own".to_string(), String::new(), String::new()));
     }
 
     #[test]
@@ -347,19 +346,19 @@ mod tests {
 
     #[test]
     fn funnel_of_three_rounds() {
-        let round = |scope: &str, counts: [usize; 5]| ScreeningRound { criteria: scope.into(), scope: scope.into(), counts, ..Default::default() };
-        let rounds = [round("pending", [540, 0, 0, 0, 0]), round("included", [0, 100, 200, 40, 200]), round("included", [0, 23, 250, 50, 217])];
-        let stages = funnel(&rounds, [0, 2, 260, 60, 218]);
+        let round = |scope: &str, counts: [usize; 4]| ScreeningRound { criteria: scope.into(), scope: scope.into(), counts, ..Default::default() };
+        let rounds = [round("pending", [540, 0, 0, 0]), round("included", [0, 100, 40, 400]), round("included", [0, 23, 50, 467])];
+        let stages = funnel(&rounds, [0, 2, 60, 478]);
         assert_eq!(stages.iter().map(|s| (s.entered, s.included)).collect::<Vec<_>>(), [(540, 100), (100, 23), (23, 2)]);
         // A recheck of everything decided enters all of them.
-        assert_eq!(funnel(&[round("decided", [5, 1, 2, 3, 4])], [0; 5])[0].entered, 10);
-        assert!(funnel(&[], [1; 5]).is_empty());
+        assert_eq!(funnel(&[round("decided", [5, 1, 2, 7])], [0; 4])[0].entered, 10);
+        assert!(funnel(&[], [1; 4]).is_empty());
     }
 
     #[test]
     fn a_paper_with_nothing_to_read_is_not_ticked_until_the_person_ticks_it() {
         let papers = [paper("a", "pending"), paper("b", "pending")];
-        // The assistant read an abstract of the one and nothing of the other: 证据不足 for both.
+        // The assistant read an abstract of the one and nothing of the other: 不确定 for both.
         let suggestions = [Suggestion { basis: "abstract".into(), ..suggestion("a", "uncertain", 0.5) }, Suggestion { basis: "none".into(), ..suggestion("b", "uncertain", 0.2) }];
         let rows: Vec<(&Paper, &Suggestion)> = papers.iter().zip(&suggestions).collect();
         let mut confirm = Confirming::default();

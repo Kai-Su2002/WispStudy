@@ -72,6 +72,7 @@ mod revise;
 mod tracking;
 mod screen;
 mod screen_confirm;
+mod screen_learn;
 mod screen_record;
 mod screen_single;
 mod screen_titles;

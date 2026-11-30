@@ -2153,17 +2153,16 @@ pub fn parse_queries(reply: &str) -> Result<Vec<QueryIdea>, String> {
 const SCREEN_BUDGET: usize = 240_000;
 
 const SCREEN_SYSTEM: &str = "你是文献筛选助手。用户正在为一个文献库逐篇筛选文献，会给出筛选标准和一篇文献的信息（题目、书目信息、摘要，可能还有全文）。\n\
-判断这篇文献属于哪一类：\n\
-- include：符合筛选标准，是这个文献库要收的文献。\n\
-- related：不完全符合，但与主题相关，可能有参考价值，值得留着备查。\n\
-- irrelevant：与主题无关。\n\
-- uncertain：给出的信息不足以判断。\n\
+按筛选标准判断这篇文献该不该纳入，结论只有三种：\n\
+- include：可以确定符合筛选标准，应当纳入。\n\
+- irrelevant：可以确定不符合筛选标准，不该纳入；与主题沾边但不是这个文献库要收的，也属于这一类。\n\
+- uncertain：凭给出的内容定不了：信息不够，或者正好落在标准的边界上。拿不准时选这一类，留给用户下一轮再看，不要勉强归入前两类。\n\
 要求：\n\
 - 只依据给出的内容判断，不要补充文中没有的信息。\n\
 - reason 用中文写 1 到 3 句，说出文中的具体依据。\n\
 - excerpt 是支持判断的一段原文，必须逐字摘自给出的摘要或全文，不超过 300 字，不翻译、不改写、不把几处拼在一起；没有合适的就留空字符串。\n\
 - confidence 是你对这个判断的把握，0 到 1 之间的小数。\n\
-只输出一个 JSON 对象，不要其他文字：{\"verdict\": \"include\" | \"related\" | \"irrelevant\" | \"uncertain\", \"reason\": \"…\", \"excerpt\": \"…\", \"confidence\": 0.8}";
+只输出一个 JSON 对象，不要其他文字：{\"verdict\": \"include\" | \"irrelevant\" | \"uncertain\", \"reason\": \"…\", \"excerpt\": \"…\", \"confidence\": 0.8}";
 
 /// The instructions and the question that ask whether one paper belongs in
 /// the library, and what the model gets to read: "fulltext", "abstract", or
@@ -2218,7 +2217,7 @@ pub fn locate_quote(quote: &str, paper: &Paper, pages: Option<&[String]>) -> Opt
 /// What the model said about one paper, with its quotation checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Judgement {
-    /// A key of `SCREENINGS`: included, excluded (shown as 「相关」), irrelevant or uncertain.
+    /// A key of `SCREENINGS`: included, irrelevant or uncertain.
     pub verdict: String,
     pub reason: String,
     /// The quotation, when it really is in the abstract or the full text; empty otherwise.
@@ -2233,7 +2232,8 @@ pub fn parse_judgement(reply: &str, paper: &Paper, pages: Option<&[String]>) -> 
     let value: Value = reply.find('{').zip(reply.rfind('}')).filter(|(start, end)| start < end).and_then(|(start, end)| serde_json::from_str(&reply[start..=end]).ok()).ok_or("模型的回答不是要求的格式。")?;
     let verdict = match value["verdict"].as_str().unwrap_or("").trim().to_lowercase().as_str() {
         "include" | "included" => "included",
-        "related" => "excluded",
+        // What an earlier prompt called `related` (on the topic, not what the library collects) is for the person to settle.
+        "related" => "uncertain",
         "irrelevant" => "irrelevant",
         "uncertain" => "uncertain",
         other => return Err(format!("模型给出了不认识的结论：{other}")),
@@ -3037,7 +3037,7 @@ mod tests {
         let p = paper("a", "Root stem cell niche", "WOX5 maintains the quiescent centre of the Arabidopsis root.");
         let pages = vec!["Introduction.".to_string(), "Libraries were prepared with\n10x Genomics Chromium.".to_string()];
         let (system, prompt, basis) = screen_prompt("根尖发育", "只收拟南芥根的单细胞研究", &p, Some(&pages));
-        assert!(system.contains("related") && system.contains("逐字"));
+        assert!(system.contains("uncertain") && !system.contains("related") && system.contains("逐字"));
         assert!(prompt.starts_with("筛选标准：只收拟南芥根的单细胞研究\n文献库的主题：根尖发育\n") && prompt.contains("题目：Root stem cell niche") && prompt.contains("[p.2]\nLibraries were prepared"));
         assert_eq!(basis, "fulltext");
         assert_eq!(screen_prompt("t", "", &p, None).2, "abstract");
@@ -3047,9 +3047,9 @@ mod tests {
         // The quotation is found across the line break and case of the page, and its page kept.
         let judged = parse_judgement("```json\n{\"verdict\": \"Include\", \"reason\": \" 用了 10x 平台 \", \"excerpt\": \"prepared with 10X genomics chromium\", \"confidence\": 1.4}\n```", &p, Some(&pages)).unwrap();
         assert_eq!(judged, Judgement { verdict: "included".into(), reason: "用了 10x 平台".into(), excerpt: "prepared with 10X genomics chromium".into(), page: Some(2), confidence: Some(1.) });
-        // `related` is stored under the key the window shows as 「相关」.
+        // `related`, a verdict of earlier prompts, is left to the person.
         let related = parse_judgement(r#"{"verdict": "related", "excerpt": "WOX5 maintains the quiescent centre"}"#, &p, None).unwrap();
-        assert_eq!((related.verdict.as_str(), related.excerpt.as_str(), related.page, related.confidence), ("excluded", "WOX5 maintains the quiescent centre", None, None));
+        assert_eq!((related.verdict.as_str(), related.excerpt.as_str(), related.page, related.confidence), ("uncertain", "WOX5 maintains the quiescent centre", None, None));
         // A quotation that is not in the text is not evidence.
         let invented = parse_judgement(r#"{"verdict": "irrelevant", "reason": "r", "excerpt": "This paper studies leaves only."}"#, &p, Some(&pages)).unwrap();
         assert_eq!((invented.verdict.as_str(), invented.excerpt.as_str()), ("irrelevant", ""));

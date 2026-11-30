@@ -93,6 +93,7 @@ pub mod imagegen;
 pub mod import;
 pub mod journals;
 pub mod judge;
+pub mod learn;
 pub mod libraries;
 pub mod lookup;
 pub mod manuscript;

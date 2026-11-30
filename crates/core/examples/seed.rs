@@ -1,12 +1,13 @@
 //! Fill a data folder with two sample libraries, for trying the app out:
 //!
-//!     cargo run -p wisp_core --example seed -- <data folder> [a.pdf] [more.pdf …] [--supplement s1.pdf …]
+//!     cargo run -p wisp_core --example seed -- <data folder> [--screening] [a.pdf] [more.pdf …] [--supplement s1.pdf …]
 //!
 //! The first PDF is attached to the first paper of the first library; any
 //! further ones become papers of the second library, each with its PDF as
 //! full text, so 写作 has sentences to show. PDFs after `--supplement` are
 //! the first paper's attachments S1, S2, … The first paper of the second
 //! library gets a figure, methods (one linked to it) and introductions.
+//! `--screening` adds a third library halfway through its screening.
 
 use wisp_core::annotation::{Kind, TextStyle};
 use wisp_core::figure::Figure;
@@ -21,6 +22,8 @@ fn main() -> anyhow::Result<()> {
         Some(at) => args.split_off(at).into_iter().skip(1).map(std::path::PathBuf::from).collect(),
         None => vec![],
     };
+    let screening = args.iter().any(|a| a == "--screening");
+    args.retain(|a| a != "--screening");
     let mut args = args.into_iter();
     let root = std::path::PathBuf::from(args.next().expect("usage: seed <data folder> [a.pdf]"));
     let pdf = args.next().map(std::path::PathBuf::from);
@@ -115,7 +118,62 @@ fn main() -> anyhow::Result<()> {
         let mut own = Excerpt { name: "qPCR 引物验证".into(), text: "每对引物做 5 个梯度的标准曲线，扩增效率在 90%–110% 之间才用。".into(), tags: vec!["qPCR".into()], ..Default::default() };
         store.add_excerpt(&mut own)?;
     }
+    if screening { seed_screening(&root)? }
     println!("seeded {}", root.display());
+    Ok(())
+}
+
+/// A third library halfway through its screening (`--screening`), for 筛选's 归纳 and a search set beside the
+/// decisions: a saved search whose run brought seventy records into the inbox, of which ten were taken in (one
+/// group's single-cell work on the root), sixteen judged irrelevant (reviews and work on other organs), four left
+/// as 不确定, and forty still wait, some of each sort among them.
+fn seed_screening(root: &std::path::Path) -> anyhow::Result<()> {
+    let info = libraries::create(root, "根的单细胞图谱", "拟南芥等植物根的单细胞转录组研究。", "green")?;
+    let mut store = Store::open(&info.dir)?;
+    let mut search = wisp_core::store::SavedSearch { kind: "pubmed".into(), name: "根 单细胞（宽）".into(), query: "root AND (\"single cell\" OR atlas OR development)".into(), max_results: 2000, enabled: true, ..Default::default() };
+    store.save_search(&mut search)?;
+    let groups = ["Benfey PN; Shahan R; Hsu CW", "Benfey PN; Shahan R; Nolan TM", "Ohler U; Benfey PN; Shahan R", "Wang JW; Zhang TQ; Xu ZG"];
+    let others = ["Smith J; Müller K", "Tanaka H; Sato Y", "García M; López A", "Brown T; Jones L", "Li N; Chen Y", "Kumar S; Patel R"];
+    let subjects = ["the Arabidopsis root", "lateral root primordia", "the root stem cell niche", "root hair cells", "the maize root tip", "rice root meristems", "the root endodermis", "phloem development in the root"];
+    let mut records = vec![];
+    for n in 0..70usize {
+        // Of every seven: three single-cell studies of the root, two reviews, two of other organs or methods.
+        let (title, authors, journal, text) = match n % 7 {
+            0 | 3 | 5 => (
+                format!("A single-cell RNA-seq atlas of {}, sample {}", subjects[n % subjects.len()], n + 1),
+                groups[n % groups.len()].to_string(),
+                if n % 2 == 0 { "Developmental Cell" } else { "The Plant Cell" },
+                format!("We profiled {} cells from {} by single-cell RNA sequencing and reconstructed developmental trajectories of each cell type. scRNA-seq resolves cell identities along the root.", 5000 + n * 137, subjects[n % subjects.len()]),
+            ),
+            1 | 4 => (
+                format!("Root development and hormone signalling: a review, part {}", n + 1),
+                others[n % others.len()].to_string(),
+                "Trends in Plant Science",
+                "This review summarises recent advances in auxin and cytokinin signalling during root development and outlines open questions for the field.".to_string(),
+            ),
+            _ => (
+                format!("Bulk transcriptome analysis of {} under drought, line {}", ["leaf", "stem", "flower", "seed"][n % 4], n + 1),
+                others[(n + 3) % others.len()].to_string(),
+                "Plant Physiology",
+                "RNA-seq of whole organs under drought stress identified differentially expressed genes and enriched pathways.".to_string(),
+            ),
+        };
+        records.push(Paper { title, authors, journal: journal.into(), year: Some(2016 + (n % 9) as i32), pmid: format!("{}", 30_000_000 + n), abstract_text: text, ..Default::default() });
+    }
+    let found = wisp_core::sources::Found { total: Some(70), papers: records, ..Default::default() };
+    let (_, result) = store.import_batch(&search.id, "PubMed：root AND (\"single cell\" OR atlas OR development)", found, 2000, true)?;
+    // The first thirty were looked at: what they are decided the way a person going by the titles would.
+    for (n, paper) in result.added.iter().take(30).enumerate() {
+        let mut paper = store.get_paper(&paper.id)?;
+        match n % 7 {
+            0 | 3 | 5 if n == 21 || n == 28 => paper.decide("uncertain", "只有摘要，看不出取样的组织"),
+            0 | 3 | 5 => paper.decide("included", ""),
+            1 if n == 8 || n == 15 => paper.decide("uncertain", "综述，但可能有用"),
+            1 | 4 => paper.decide("irrelevant", "综述"),
+            _ => paper.decide("irrelevant", "不是根，也不是单细胞"),
+        }
+        store.save_paper(&mut paper)?;
+    }
     Ok(())
 }
 

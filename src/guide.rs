@@ -11,6 +11,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use serde_json::Value;
 use wisp_core::ai;
+use wisp_core::learn;
 use wisp_core::settings::Task;
 use wisp_core::sources;
 
@@ -20,6 +21,8 @@ pub struct GuideIdea {
     /// Whether the person wants it saved and run.
     pub chosen: bool,
     pub trial: Option<Result<Value, String>>,
+    /// Its hits set beside the decisions made so far (`learn::check`), once that is back.
+    pub checked: Option<Result<wisp_core::learn::Checked, String>>,
 }
 
 /// The guide page of a library: a choice of where to start, then searches
@@ -43,6 +46,9 @@ impl Guide {
         Guide { choosing: false, keywords, kinds: vec!["pubmed".into()], busy: false, error: String::new(), ideas: vec![], round: 0 }
     }
 }
+
+/// The ideas' lines of comparison, each under an id of its own (a model gives eight at most).
+const GUIDE_CHECKS: [&str; 8] = ["idea-check-0", "idea-check-1", "idea-check-2", "idea-check-3", "idea-check-4", "idea-check-5", "idea-check-6", "idea-check-7"];
 
 /// One way to start, as a card to click.
 fn choice(id: &'static str, icon: &'static str, title: &'static str, about: &'static str, recommended: bool) -> Stateful<Div> {
@@ -117,6 +123,10 @@ impl Workspace {
                 .on_click(self.on(Cmd::GuideToggleSource(key.to_string()), cx))
         }));
 
+        // Once a part of what the searches brought is decided, the ideas are written from the decisions (`guide_generate`).
+        let decided = |status: &str| lib.papers.iter().chain(&lib.inbox).chain(lib.trash.iter().map(|entry| &entry.paper)).filter(|paper| paper.screening == status).count();
+        let (yes, no) = (decided("included"), decided("irrelevant"));
+        let informed = (yes >= learn::LEAST && no >= learn::LEAST).then(|| div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("你已经判断过一部分（已纳入 {yes} 篇，不相关 {no} 篇）：助手会参照它们来拟，尽量检出已纳入的那一类、少带进不相关的。", "You have screened a part ({yes} included, {no} irrelevant): the assistant writes queries from these, to find the included kind and bring fewer of the other.")));
         // The way to the saved searches is named by where it goes, with how many there are once there are any.
         let saved = lib.searches.len();
         let to_saved = if saved > 0 { tf!("已保存的检索式（{saved}）", "Saved searches ({saved})") } else { t("已保存的检索式").into() };
@@ -154,6 +164,7 @@ impl Workspace {
                             .child(ui::secondary_button("guide-manual", t("自己写检索式")).on_click(self.on(Cmd::NewSearch, cx)))
                             .child(ui::primary_button("guide-generate", if guide.busy { t("正在拟检索式…") } else if guide.ideas.is_empty() { t("拟检索式") } else { t("重新拟") }).when(guide.busy, |d| d.opacity(0.5)).on_click(self.on(Cmd::GuideGenerate, cx))),
                     )
+                    .children(informed)
                     .children(self.contact_hint(cx))
                     .when(!guide.error.is_empty(), |d| d.child(ui::error_line(&guide.error))),
             )
@@ -214,6 +225,7 @@ impl Workspace {
                     .child(if entry.chosen { ui::primary_button(("idea", index), t("已选用")) } else { ui::secondary_button(("idea", index), t("选用")) }.on_click(self.on(Cmd::GuideToggleIdea(index), cx))),
             )
             .child(div().px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::bg_sunken()).text_size(text_px(13.)).line_height(text_px(20.)).child(entry.idea.query.clone()))
+            .children(self.render_checked(GUIDE_CHECKS[index.min(GUIDE_CHECKS.len() - 1)], &entry.idea.query, entry.checked.as_ref(), cx))
             .child(found)
             .into_any_element()
     }
@@ -228,23 +240,27 @@ impl Workspace {
         if lib.guide.busy { return }
         let keywords = lib.guide.keywords.read(cx).text().trim().to_string();
         lib.guide.error.clear();
-        if keywords.is_empty() && lib.info.topic.trim().is_empty() {
+        // Once a part of what the searches brought is decided, the decisions say what to look for.
+        let pool = lib.pool();
+        if keywords.is_empty() && lib.info.topic.trim().is_empty() && !pool.enough() {
             lib.guide.error = t("先写下研究主题或几个关键词。").into();
             return cx.notify();
         }
-        let (system, prompt) = ai::query_prompt(&lib.info.name, &lib.info.topic, &keywords, &lib.guide.kinds);
-        let request = match ai::plain_request(&profile, &system, &prompt) {
-            Ok(request) => request,
-            Err(err) => {
-                lib.guide.error = err;
-                return cx.notify();
-            }
-        };
+        // The key and the address are checked before anything is counted for the question.
+        if let Err(err) = ai::plain_request(&profile, "s", "p") {
+            lib.guide.error = err;
+            return cx.notify();
+        }
+        let (name, topic, kinds) = (lib.info.name.clone(), lib.info.topic.clone(), lib.guide.kinds.clone());
+        let searches: Vec<String> = lib.searches.iter().map(|search| learn::yield_line(&search.kind, &search.query, lib.search_yields.get(&search.id))).collect();
         lib.guide.busy = true;
         lib.guide.round += 1;
-        let (round, library, protocol) = (lib.guide.round, lib.info.id.clone(), profile.protocol);
+        let (round, library) = (lib.guide.round, lib.info.id.clone());
         cx.notify();
-        let work = cx.background_executor().spawn(async move { wisp_net::complete(request, protocol).and_then(|reply| ai::parse_queries(&reply)) });
+        let work = cx.background_executor().spawn(async move {
+            let (system, prompt) = if pool.enough() { learn::queries_prompt(&name, &topic, &keywords, &kinds, &learn::digest(&learn::learn(&pool), &pool), &searches) } else { ai::query_prompt(&name, &topic, &keywords, &kinds) };
+            wisp_net::complete(ai::plain_request(&profile, &system, &prompt)?, profile.protocol).and_then(|reply| ai::parse_queries(&reply))
+        });
         cx.spawn(async move |this, cx| {
             let ideas = work.await;
             this.update(cx, |this, cx| {
@@ -253,12 +269,20 @@ impl Workspace {
                 match ideas {
                     Err(err) => lib.guide.error = err,
                     Ok(ideas) => {
-                        lib.guide.ideas = ideas.into_iter().map(|idea| GuideIdea { idea, chosen: false, trial: None }).collect();
+                        lib.guide.ideas = ideas.into_iter().map(|idea| GuideIdea { idea, chosen: false, trial: None, checked: None }).collect();
+                        let comparing = !lib.papers.is_empty() || !lib.inbox.is_empty();
+                        let checks: Vec<(usize, String, String)> = lib.guide.ideas.iter().enumerate().filter(|_| comparing).map(|(i, entry)| (i, entry.idea.source.clone(), entry.idea.query.clone())).collect();
                         let trials: Vec<(usize, Value)> = lib.guide.ideas.iter().enumerate().map(|(i, entry)| (i, serde_json::json!({"source": entry.idea.source, "query": entry.idea.query, "limit": 8}))).collect();
                         for (index, args) in trials {
                             this.library_tool("search_online", args, cx, move |this, result, _| {
                                 // Only for the ideas this trial was started for.
                                 if let Some(lib) = this.lib.as_mut().filter(|l| l.guide.round == round) && let Some(entry) = lib.guide.ideas.get_mut(index) { entry.trial = Some(result) }
+                            });
+                        }
+                        // And each against what the person decided so far: which one finds the included papers.
+                        for (index, kind, query) in checks {
+                            this.check_search(kind, query, cx, move |this, checked, _| {
+                                if let Some(lib) = this.lib.as_mut().filter(|l| l.guide.round == round) && let Some(entry) = lib.guide.ideas.get_mut(index) { entry.checked = Some(checked) }
                             });
                         }
                     }

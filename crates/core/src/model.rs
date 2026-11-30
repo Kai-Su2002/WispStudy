@@ -29,7 +29,7 @@ pub struct Paper {
     pub abstract_text: String,
     pub notes: String,
     pub tags: Vec<String>,
-    /// pending, included, excluded, uncertain or irrelevant.
+    /// pending, included, uncertain or irrelevant (`SCREENINGS`).
     pub screening: String,
     pub screening_reason: String,
     /// When the screening decision was made; empty while pending.
@@ -44,7 +44,17 @@ pub struct Paper {
     pub updated_at: String,
 }
 
-pub const SCREENINGS: [(&str, &str); 5] = [("pending", "待判断"), ("included", "已纳入"), ("excluded", "相关"), ("uncertain", "证据不足"), ("irrelevant", "不相关")];
+/// What screening makes of a paper, by what happens to it next: 已纳入 is in the list of the library, 不相关 is
+/// kept out of sight so that a search does not bring it in again, 不确定 could not be told from what there was
+/// to read and waits in 筛选 for the next round (`store::INBOX`).
+pub const SCREENINGS: [(&str, &str); 4] = [("pending", "待判断"), ("included", "已纳入"), ("uncertain", "不确定"), ("irrelevant", "不相关")];
+
+/// A screening status as any build stored it, read as it is now. Until 0.24 there was a fourth decision,
+/// `excluded` (shown as 「相关」: on the topic without being what the library collects). That was neither a clear
+/// yes nor a clear no, so such a paper is one the person could not tell: 不确定, for the next round.
+pub fn screening_now(stored: &str) -> &str {
+    if stored == "excluded" { "uncertain" } else { stored }
+}
 pub const READINGS: [(&str, &str); 3] = [("unread", "未读"), ("skimmed", "已浏览"), ("read", "已精读")];
 /// `textless`: a full text is stored, and no text could be had from it.
 pub const FULLTEXTS: [(&str, &str); 4] = [("missing", "无全文"), ("linked", "有链接"), ("stored", "已存 PDF"), ("textless", "PDF 无文字")];
@@ -340,6 +350,7 @@ impl Paper {
         self.id = self.id.trim().to_string();
         self.title = strip_markup(&self.title);
         self.doi = normalize_doi(&self.doi);
+        if self.screening == "excluded" { self.screening = screening_now("excluded").into() }
         self.pmid = normalize_pmid(&self.pmid);
         self.authors = clean_authors(&self.authors);
         self.journal = self.journal.trim().to_string();

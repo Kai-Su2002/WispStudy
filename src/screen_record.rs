@@ -116,7 +116,7 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { lib.screen.titles.cursor = Some(id.clone()) }
                 if self.lib.as_ref().is_some_and(|lib| lib.selected.is_some()) { self.select(Some(id), window, cx) }
             }
-            ScreenMode::Confirm => {}
+            ScreenMode::Confirm | ScreenMode::Learn => {}
         }
     }
 

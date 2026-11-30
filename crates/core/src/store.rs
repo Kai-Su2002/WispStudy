@@ -331,7 +331,7 @@ const HOLDING: &str = "(sha256 = ?1 OR id IN (SELECT resource_id FROM former_fil
 
 /// A paper in the inbox of the search that brought it in: still waiting for a decision. Any decision lets it into
 /// the list (one judged irrelevant is hidden there as any is); a decision taken back to waiting puts it back.
-pub(crate) const INBOX: &str = "(screening_status = 'pending' AND id IN (SELECT paper_id FROM inbox_papers))";
+pub(crate) const INBOX: &str = "(screening_status IN ('pending', 'uncertain') AND id IN (SELECT paper_id FROM inbox_papers))";
 
 const PAPER_COLUMNS: &str = "id, title, abstract, authors_json, journal, year, publication_state, url, source, \
     screening_status, screening_reason, reviewed_at, reading_status, starred, tags_json, notes, first_seen_at, updated_at, volume, issue, pages";
@@ -443,7 +443,7 @@ pub struct ConversationInfo {
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
     pub paper_id: String,
-    /// included, excluded, uncertain or irrelevant: the keys of `SCREENINGS` without pending.
+    /// included, uncertain or irrelevant: the keys of `SCREENINGS` without pending.
     pub verdict: String,
     pub reason: String,
     /// Quoted word for word from the abstract or the full text; empty when there is none.
@@ -647,7 +647,7 @@ pub struct ScreeningRound {
     pub criteria: String,
     pub scope: String,
     /// The papers outside the trash by status when it began, in the order of `SCREENINGS`.
-    pub counts: [usize; 5],
+    pub counts: [usize; 4],
 }
 
 impl Store {
@@ -688,6 +688,11 @@ impl Store {
         db.execute_batch(crate::serve::SCHEMA)?;
         db.execute_batch(crate::citekeys::SCHEMA)?;
         add_columns(&db)?;
+        // 「相关」 (`excluded`) is no decision any more: neither a clear yes nor a clear no, it is 不确定 now, a paper's
+        // status and a suggestion alike. Looked for first, so opening writes nothing as a rule.
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM papers WHERE screening_status = 'excluded') OR EXISTS(SELECT 1 FROM screening_suggestions WHERE verdict = 'excluded')", [], |r| r.get::<_, bool>(0))? {
+            db.execute_batch("UPDATE papers SET screening_status = 'uncertain' WHERE screening_status = 'excluded'; UPDATE screening_suggestions SET verdict = 'uncertain' WHERE verdict = 'excluded';")?;
+        }
         crate::manuscript::migrate_drafts(&mut db)?;
         db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         let mut me = crate::changes::me();
@@ -1039,20 +1044,20 @@ impl Store {
     pub fn begin_round(&mut self, criteria: &str, scope: &str) -> Result<bool> {
         let last: Option<String> = self.db.query_row("SELECT criteria FROM screening_rounds ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).optional()?;
         if last.as_deref() == Some(criteria) { return Ok(false) }
-        let mut counts = [0usize; 5];
+        let mut counts = [0usize; 4];
         let mut stmt = self.db.prepare("SELECT screening_status, count(*) FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers) GROUP BY screening_status")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
             let (status, n) = row?;
             if let Some(at) = SCREENINGS.iter().position(|(key, _)| *key == status) { counts[at] = n as usize }
         }
-        self.db.execute("INSERT INTO screening_rounds(started_at, criteria, scope, counts) VALUES (?1, ?2, ?3, ?4)", params![now_iso(), criteria, scope, serde_json::to_string(&counts)?])?;
+        self.db.execute("INSERT INTO screening_rounds(started_at, criteria, scope, counts) VALUES (?1, ?2, ?3, ?4)", params![now_iso(), criteria, scope, serde_json::to_string(&[counts[0], counts[1], 0, counts[2], counts[3]])?])?;
         Ok(true)
     }
 
     /// The rounds of screening, oldest first.
     pub fn screening_rounds(&self) -> Result<Vec<ScreeningRound>> {
         let mut stmt = self.db.prepare("SELECT started_at, criteria, scope, counts FROM screening_rounds ORDER BY id")?;
-        let rounds = stmt.query_map([], |r| Ok(ScreeningRound { started_at: r.get(0)?, criteria: r.get(1)?, scope: r.get(2)?, counts: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default() }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let rounds = stmt.query_map([], |r| Ok(ScreeningRound { started_at: r.get(0)?, criteria: r.get(1)?, scope: r.get(2)?, counts: round_counts(&r.get::<_, String>(3)?) }))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rounds)
     }
 
@@ -1402,6 +1407,19 @@ impl Store {
     }
 
     /// The latest runs, newest first.
+    /// What the runs of each saved search brought in and what became of it: how many of the papers its batches
+    /// added have each status, in the order of `SCREENINGS`, those since moved to the trash too. A paper a run
+    /// found and the library held already is not counted for that search: it was another's.
+    pub fn search_yields(&self) -> Result<HashMap<String, [usize; 4]>> {
+        let mut stmt = self.db.prepare("SELECT b.search_id, p.screening_status, count(DISTINCT p.id) FROM batch_papers bp JOIN import_batches b ON b.id = bp.batch_id JOIN papers p ON p.id = bp.paper_id WHERE b.search_id != '' GROUP BY b.search_id, p.screening_status")?;
+        let mut yields: HashMap<String, [usize; 4]> = HashMap::new();
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? {
+            let (search, status, count) = row?;
+            if let Some(at) = SCREENINGS.iter().position(|(key, _)| *key == status) { yields.entry(search).or_default()[at] = count as usize }
+        }
+        Ok(yields)
+    }
+
     pub fn list_batches(&self, limit: usize) -> Result<Vec<ImportBatch>> {
         let mut stmt = self.db.prepare(&format!("SELECT {BATCH_COLUMNS} FROM import_batches ORDER BY rowid DESC LIMIT ?1"))?;
         Ok(stmt.query_map([limit as i64], row_to_batch)?.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -1462,7 +1480,7 @@ impl Store {
     /// Record a suggestion, replacing the paper's earlier one. The paper's
     /// own screening decision is not touched.
     pub fn save_suggestion(&mut self, suggestion: &mut Suggestion) -> Result<()> {
-        if suggestion.verdict == "pending" || !one_of(&SCREENINGS, &suggestion.verdict) { bail!("建议应为 included、excluded、uncertain 或 irrelevant：{}", suggestion.verdict) }
+        if suggestion.verdict == "pending" || !one_of(&SCREENINGS, &suggestion.verdict) { bail!("建议应为 included、uncertain 或 irrelevant：{}", suggestion.verdict) }
         if let Some(confidence) = suggestion.confidence && !(0.0..=1.0).contains(&confidence) { bail!("把握应在 0 到 1 之间。") }
         self.db.query_row("SELECT 1 FROM papers WHERE id = ?1", [&suggestion.paper_id], |_| Ok(())).optional()?.ok_or_else(|| anyhow!("文献不存在：{}", suggestion.paper_id))?;
         suggestion.reason = suggestion.reason.trim().to_string();
@@ -1885,6 +1903,15 @@ impl Store {
     }
 }
 
+/// The tally kept with a round of screening. It is stored as it was first: five numbers, the third for a status
+/// that is gone (`excluded`, now counted with the uncertain), so a build from before reads a round written now.
+fn round_counts(stored: &str) -> [usize; 4] {
+    match serde_json::from_str::<Vec<usize>>(stored).unwrap_or_default()[..] {
+        [pending, included, kept, uncertain, irrelevant] => [pending, included, kept + uncertain, irrelevant],
+        _ => [0; 4],
+    }
+}
+
 fn row_to_paper(r: &rusqlite::Row) -> rusqlite::Result<Paper> {
     Ok(Paper {
         id: r.get(0)?,
@@ -1896,7 +1923,7 @@ fn row_to_paper(r: &rusqlite::Row) -> rusqlite::Result<Paper> {
         publication_status: r.get(6)?,
         url: r.get(7)?,
         source: r.get(8)?,
-        screening: r.get(9)?,
+        screening: screening_now(&r.get::<_, String>(9)?).to_string(),
         screening_reason: r.get(10)?,
         reviewed_at: r.get(11)?,
         reading: r.get(12)?,
@@ -2231,10 +2258,17 @@ mod tests {
         two.decide("pending", "");
         store.save_paper(&mut two).unwrap();
         assert!(store.in_inbox(&two.id).unwrap() && !ids(store.list_papers().unwrap()).contains(&"Two".to_string()));
+        // One the person could not tell stays in 筛选, outside the list, for the next round.
+        two.decide("uncertain", "");
+        store.save_paper(&mut two).unwrap();
+        assert!(store.in_inbox(&two.id).unwrap() && !ids(store.list_papers().unwrap()).contains(&"Two".to_string()));
+        assert!(store.inbox().unwrap().iter().any(|p| p.id == two.id && p.screening == "uncertain"));
         // One judged irrelevant is out of the inbox: the list hides it as it hides any.
         two.decide("irrelevant", "");
         store.save_paper(&mut two).unwrap();
         assert!(!store.in_inbox(&two.id).unwrap() && store.list_papers().unwrap().iter().any(|p| p.id == two.id));
+        // What the search's runs brought, by what became of it: two still wait, one is irrelevant.
+        assert_eq!(store.search_yields().unwrap().get(&search.id), Some(&[2, 0, 0, 1]));
         // Asked for by an import of the person's, or given a file, a paper of the inbox is the library's, still undecided.
         store.import_papers(vec![paper("One", "10.1000/1")]).unwrap();
         assert!(!store.in_inbox(&one.id).unwrap() && store.get_paper(&one.id).unwrap().screening == "pending");
@@ -2250,6 +2284,29 @@ mod tests {
         assert_eq!(store.inbox().unwrap().len(), 1);
         assert_eq!(store.undo_batch(&last.id).unwrap().removed, 1);
         assert!(store.inbox().unwrap().is_empty() && !store.in_inbox(&taken.added[0].id).unwrap());
+    }
+
+    #[test]
+    fn a_library_of_four_decisions_is_read_as_one_of_three() {
+        let dir = temp_dir("three-decisions");
+        let (kept, judged) = {
+            let mut store = Store::open(&dir).unwrap();
+            let (kept, judged) = (store.add_paper(paper("Kept for reference", "10.1000/kept")).unwrap(), store.add_paper(paper("Judged related", "10.1000/judged")).unwrap());
+            // As a build with 「相关」 left them: a paper decided so, and a suggestion of it.
+            store.db.execute("UPDATE papers SET screening_status = 'excluded', screening_reason = 'background' WHERE id = ?1", [&kept.id]).unwrap();
+            store.db.execute("INSERT INTO screening_suggestions(paper_id, verdict, reason, created_at) VALUES (?1, 'excluded', 'touches it', '2026-01-01T00:00:00.000Z')", [&judged.id]).unwrap();
+            // Read before the library is opened again, the paper is an uncertain one already.
+            assert_eq!(store.get_paper(&kept.id).unwrap().screening, "uncertain");
+            (kept.id, judged.id)
+        };
+        let store = Store::open(&dir).unwrap();
+        let status: String = store.db.query_row("SELECT screening_status FROM papers WHERE id = ?1", [&kept], |r| r.get(0)).unwrap();
+        assert_eq!((status.as_str(), store.get_paper(&kept).unwrap().screening_reason.as_str()), ("uncertain", "background"));
+        assert_eq!(store.suggestion(&judged).unwrap().map(|s| s.verdict), Some("uncertain".to_string()));
+        // An import that still says so is read the same way.
+        let mut old = Paper { title: "From an export".into(), screening: "excluded".into(), ..Default::default() };
+        old.normalize();
+        assert_eq!(old.screening, "uncertain");
     }
 
     #[test]
@@ -2821,6 +2878,7 @@ mod tests {
         let rounds = store.screening_rounds().unwrap();
         assert_eq!(rounds.iter().map(|r| (r.criteria.as_str(), r.scope.as_str())).collect::<Vec<_>>(), [("", "pending"), ("RCTs only", "included")]);
         // The trashed paper is not counted.
-        assert_eq!(rounds[0].counts, [1, 1, 0, 0, 0]);
+        assert_eq!(rounds[0].counts, [1, 1, 0, 0]);
+        assert_eq!((round_counts("[5,1,2,3,4]"), round_counts("[1,2]"), round_counts("x")), ([5, 1, 5, 4], [0; 4], [0; 4]));
     }
 }

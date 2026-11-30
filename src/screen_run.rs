@@ -43,6 +43,8 @@ pub struct Screen {
     pub titles: crate::screen_titles::Titles,
     pub titles_find: Entity<TextInput>,
     pub titles_scroll: UniformListScrollHandle,
+    /// 归纳: what the decisions tell about the waiting papers (`screen_learn.rs`).
+    pub learn: crate::screen_learn::Learning,
     /// What the last confirmation wrote, until the page is left: shown in place of the list, and how it is taken back.
     pub confirmed: Option<Confirmed>,
     /// The write of 筛选记录 that decisions go into: this round's of 逐篇, or this visit's to the queue (`screen_record.rs`).
@@ -66,6 +68,8 @@ pub enum ScreenMode {
     Titles,
     /// The assistant's suggestions looked over and written together.
     Confirm,
+    /// What the decisions made so far tell about the papers still waiting.
+    Learn,
 }
 
 /// What a confirmation wrote.
@@ -74,14 +78,14 @@ pub struct Confirmed {
     pub write: i64,
     pub papers: usize,
     /// How many papers got each status, in the order of `SCREENINGS`.
-    pub counts: [usize; 5],
+    pub counts: [usize; 4],
 }
 
 impl Screen {
     pub(crate) fn new(criteria: &str, cx: &mut App) -> Screen {
         let criteria = cx.new(|cx| TextInput::new("例如：只收以人类样本做单细胞测序的原始研究；综述、方法学文章不收。留空则按文献库的主题判断。", cx).multiline(3).with_text(criteria));
         let titles_find = cx.new(|cx| TextInput::new("题目里有这些词", cx));
-        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), confirmed: None, open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
+        Screen { criteria, todo: vec![], reading: vec![], total: 0, done: 0, failed: 0, streak: 0, model: String::new(), filter: String::new(), error: String::new(), run: 0, mode: ScreenMode::Batch, round: Round::default(), confirm: Confirming::default(), titles: Default::default(), titles_find, titles_scroll: UniformListScrollHandle::new(), learn: Default::default(), confirmed: None, open: None, steps: vec![], rail_scroll: UniformListScrollHandle::new(), confirm_scroll: UniformListScrollHandle::new(), paper_scroll: ScrollHandle::new() }
     }
 
     /// Whether the assistant is working through the papers right now.
@@ -143,10 +147,15 @@ impl Library {
         self.screenable().filter(|p| (p.screening != "pending") == decided && self.current_suggestion(&p.id).is_none()).collect()
     }
 
-    /// The decided papers that are not included (相关, 证据不足, 不相关):
-    /// what 把未纳入的移到回收站 takes.
+    /// The papers judged irrelevant: what 把不相关的移到回收站 takes. Those left as 不确定 are not among them: they
+    /// are the next round's.
     pub fn unincluded(&self) -> Vec<String> {
-        self.papers.iter().filter(|p| !matches!(p.screening.as_str(), "pending" | "included")).map(|p| p.id.clone()).collect()
+        self.papers.iter().filter(|p| p.screening == "irrelevant").map(|p| p.id.clone()).collect()
+    }
+
+    /// The papers left as 不确定, in the list or still outside it: what the next round looks at again.
+    pub fn uncertain(&self) -> Vec<&Paper> {
+        self.screenable().filter(|p| p.screening == "uncertain").collect()
     }
 
     /// The part of the queue on show, and its filter. A part that has
@@ -203,6 +212,23 @@ impl Workspace {
             self.screen_next(run, cx);
         }
         cx.notify();
+    }
+
+    /// 下一轮: every paper left as 不确定 waits for a decision again, as one write of 筛选记录 that Z takes back whole.
+    /// What was said of each stays with it (the reason, the assistant's suggestion), for the second look.
+    pub(crate) fn screen_next_round(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let decisions: Vec<_> = lib.uncertain().into_iter().map(|paper| crate::screen_record::decision(paper, "pending", &paper.screening_reason)).collect();
+        if decisions.is_empty() { return }
+        let criteria = lib.info.criteria.clone();
+        let mut written = None;
+        if !self.change(cx, |lib| {
+            written = Some(lib.store.record_screenings(None, "next", &criteria, &decisions)?);
+            Ok(())
+        }) { return }
+        let Some(lib) = self.lib.as_mut() else { return };
+        if let Some(id) = written { lib.screen.steps.push(Step::Confirmation(id)) }
+        self.say(tn!("不确定的 {n} 篇回到了待判断。按 Z 撤销。", "{n} back in the queue. Press Z to undo.", decisions.len(), "uncertain paper"), cx);
     }
 
     /// Ask about the next paper of the run, and about the one after it once

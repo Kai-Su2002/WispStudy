@@ -48,11 +48,11 @@ CREATE TABLE IF NOT EXISTS screening_write_papers (
 "#;
 
 /// The kinds of write, with the name of the face of 筛选 each is made on.
-pub const KINDS: [(&str, &str); 4] = [("confirm", "确认建议"), ("round", "逐篇"), ("queue", "批量"), ("titles", "过标题")];
+pub const KINDS: [(&str, &str); 5] = [("confirm", "确认建议"), ("round", "逐篇"), ("queue", "批量"), ("titles", "过标题"), ("next", "下一轮")];
 
 /// The kinds the first table's CHECK does not take: each is stored as the kind it is a face of, with its own name
 /// in the column `face` (added later). An older build lists such a write as that kind.
-const FACES: [(&str, &str); 1] = [("titles", "queue")];
+const FACES: [(&str, &str); 2] = [("titles", "queue"), ("next", "queue")];
 
 /// One decision: the paper as it was, and what it becomes.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,7 +80,7 @@ pub struct ScreeningWrite {
     /// When it was taken back; empty while it stands.
     pub undone_at: String,
     /// Its papers, each once, by what it made of them last, in the order of `SCREENINGS`.
-    pub counts: [usize; 5],
+    pub counts: [usize; 4],
     /// How many of them are still as it left them: those taking it back would change.
     pub standing: usize,
 }
@@ -267,7 +267,7 @@ mod tests {
         let writes = store.screening_writes().unwrap();
         assert!(store.has_screening_record().unwrap());
         assert_eq!(writes.len(), 1);
-        assert_eq!((writes[0].id, writes[0].kind.as_str(), writes[0].criteria.as_str(), writes[0].counts, writes[0].standing, writes[0].undone()), (id, "confirm", "roots", [0, 1, 0, 0, 1], 2, false));
+        assert_eq!((writes[0].id, writes[0].kind.as_str(), writes[0].criteria.as_str(), writes[0].counts, writes[0].standing, writes[0].undone()), (id, "confirm", "roots", [0, 1, 0, 1], 2, false));
         // One line that cannot be written leaves the others unwritten, and the record without them.
         assert!(store.record_screenings(None, "queue", "", &[decide(&store, &a.id, "pending", ""), Decision { before: Before { paper_id: "nobody".into(), screening: "pending".into(), reason: String::new(), reviewed_at: String::new() }, ..decide(&store, &b.id, "included", "") }]).is_err());
         assert!(store.record_screenings(None, "queue", "", &[decide(&store, &a.id, "pending", ""), decide(&store, &b.id, "maybe", "")]).is_err());
@@ -315,11 +315,11 @@ mod tests {
         let mut store = store();
         let (a, b) = (add(&mut store, "One"), add(&mut store, "Two"));
         let round = store.record_screenings(None, "round", "", &[decide(&store, &a.id, "included", "t1")]).unwrap();
-        assert_eq!(store.record_screenings(Some(round), "round", "", &[decide(&store, &b.id, "excluded", "t2")]).unwrap(), round);
+        assert_eq!(store.record_screenings(Some(round), "round", "", &[decide(&store, &b.id, "included", "t2")]).unwrap(), round);
         // The same paper decided again in the round: a line more, still one paper.
         assert_eq!(store.record_screenings(Some(round), "round", "", &[decide(&store, &a.id, "irrelevant", "t3")]).unwrap(), round);
         let writes = store.screening_writes().unwrap();
-        assert_eq!((writes.len(), writes[0].counts, writes[0].standing), (1, [0, 0, 1, 0, 1], 2));
+        assert_eq!((writes.len(), writes[0].counts, writes[0].standing), (1, [0, 1, 0, 1], 2));
         // The last decision first, the paper back to what it was before it.
         let (decision, back) = store.take_back_screening(round).unwrap().unwrap();
         assert!(back && decision.paper_id() == a.id && decision.status == "irrelevant");

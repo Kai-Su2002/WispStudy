@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use wisp_core::learn::{self, Checked};
 use wisp_core::model::{SCREENINGS};
 use wisp_core::sources;
 use wisp_core::store::{ImportBatch, Store};
@@ -120,7 +121,12 @@ impl Workspace {
                 (false, false) => Some(ui::ghost_button(("take-all", i), None, Some(tf!("取回全部 {n} 篇", "Retrieve all {n}").into())).on_click(self.on(Cmd::TakeAllHits(search.id.clone()), cx)).into_any_element()),
                 (false, true) => None,
             });
-            let trial = lib.trial.as_ref().filter(|(id, _)| *id == search.id).map(|(_, found)| self.render_trial(found.as_ref(), cx));
+            let trial = lib.trial.as_ref().filter(|(id, _)| *id == search.id).map(|(_, found)| self.render_trial(found.as_ref(), &search.query, lib.trial_check.as_ref(), cx));
+            // What its runs brought in so far, and what became of it: how well the query has done.
+            let brought = lib.search_yields.get(&search.id).filter(|tally| tally.iter().sum::<usize>() > 0).map(|tally| {
+                let each: Vec<String> = [1, 3, 2, 0].into_iter().filter(|at| tally[*at] > 0).map(|at| format!("{} {}", t(SCREENINGS[at].1), tally[at])).collect();
+                div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("新带来的 {} 篇：{}", "Of the {} it brought: {}", tally.iter().sum::<usize>(), each.join(" · ")))
+            });
             cards.push(
                 div()
                     .flex()
@@ -148,6 +154,7 @@ impl Workspace {
                     )
                     .child(div().px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::bg_sunken()).text_size(text_px(13.)).line_height(text_px(20.)).child(search.query.clone()))
                     .child(div().flex().items_center().flex_wrap().gap(px(12.)).child(last).child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(takes)).children(more))
+                    .children(brought)
                     .children(trial)
                     .into_any_element(),
             );
@@ -244,7 +251,7 @@ impl Workspace {
 
     /// What a trial run found: the count in the database, and the newest
     /// records with what the library already knows about each.
-    fn render_trial(&self, found: Option<&Result<Value, String>>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_trial(&self, found: Option<&Result<Value, String>>, query: &str, checked: Option<&Result<Checked, String>>, cx: &mut Context<Self>) -> AnyElement {
         let close = ui::ghost_button("close-trial", Some("x"), None).on_click(self.on(Cmd::CloseTrial, cx));
         let panel = div().flex().flex_col().gap(px(6.)).p(px(10.)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_body());
         let found = match found {
@@ -270,7 +277,57 @@ impl Workspace {
                 .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().text_size(text_px(13.)).text_color(if known.is_some() { Theme::text_tertiary() } else { Theme::text() }).child(text("title"))).child(div().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(about.join(" · "))))
                 .children(known.map(|known| ui::chip(known, Theme::text_secondary(), Theme::bg_sunken())))
         });
-        panel.child(div().flex().items_center().child(div().flex_1().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(head)).child(close)).children(rows).into_any_element()
+        panel.child(div().flex().items_center().child(div().flex_1().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(head)).child(close)).children(self.render_checked("trial-check", query, checked, cx)).children(rows).into_any_element()
+    }
+
+    /// A query's hits set beside the decisions (`learn::check`): how many of the included papers it finds, how
+    /// many of the irrelevant ones it brings along, how many of those waiting it hits, with the way to these by
+    /// their titles, and how many records the library does not hold. Nothing while the library has no paper to
+    /// compare with; a quiet line while the answer is on its way.
+    pub(crate) fn render_checked(&self, id: &'static str, query: &str, checked: Option<&Result<Checked, String>>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let lib = self.lib.as_ref()?;
+        if lib.papers.is_empty() && lib.inbox.is_empty() { return None }
+        let line = div().flex().items_center().flex_wrap().gap(px(6.)).text_size(text_px(12.));
+        let checked = match checked {
+            None => return Some(line.text_color(Theme::text_tertiary()).child(t("正在对照你的判断…")).into_any_element()),
+            Some(Err(error)) => return Some(line.child(ui::error_line(&tf!("没有对照成：{}", "Could not compare: {}", crate::i18n::reasons(error)))).into_any_element()),
+            Some(Ok(checked)) => checked,
+        };
+        let share = |share: learn::Share| format!("{} / {}", share.hit, share.of);
+        // The included papers it does not find, named on hover: what the query would have to say to find them.
+        let missed: Vec<String> = checked.missed.iter().filter_map(|id| lib.paper(id)).take(8).map(|paper| format!("· {}", ui::one_line(&paper.title))).collect();
+        let included = div().id((id, 1usize)).child(ui::status_chip("included", &tf!("已纳入 {}", "Included {}", share(checked.included)))).when(checked.whole && !missed.is_empty(), |d| d.tooltip(ui::tip(tf!("没有检出的已纳入文献（{} 篇）：\n{}", "Included papers it does not find ({}):\n{}", checked.missed.len(), missed.join("\n")))));
+        let mut line = line
+            .child(ui::hint((id, 0usize), t("拿这条检索式的命中结果和你已经做的判断对照。每一格是：命中的篇数 / 文献库里这一类的篇数。好的检索式检出大部分已纳入的文献，带进的不相关文献少；「待判断」是它在还没判断的文献里命中的，可以只看这些。")))
+            .child(div().flex_none().text_color(Theme::text_secondary()).child(if checked.whole { t("对照你的判断").to_string() } else { tf!("对照你的判断（只看了前 {} 条命中）", "Against your decisions (first {} hits only)", checked.looked) }))
+            .child(included)
+            .child(ui::status_chip("irrelevant", &tf!("不相关 {}", "Irrelevant {}", share(checked.rejected))))
+            .child(ui::status_chip("pending", &tf!("待判断 {}", "Pending {}", share(checked.waiting))))
+            .child(ui::chip(tf!("库里没有 {}", "Not in library {}", checked.fresh), Theme::text_secondary(), Theme::groove()));
+        if !checked.waiting_ids.is_empty() {
+            let name: String = query.chars().take(40).collect();
+            let only = crate::screen_titles::Do::Only(format!("{} {name}", t("检索式")), checked.waiting_ids.clone());
+            line = line.child(ui::ghost_button((id, 2usize), Some("list-todo"), Some(tf!("过标题看这 {} 篇", "Screen these {} by title", checked.waiting_ids.len()).into())).h(text_px(24.)).text_size(text_px(12.)).on_click(self.on(Cmd::Titles(only), cx)));
+        }
+        if checked.blind > 0 { line = line.child(div().text_color(Theme::text_tertiary()).child(tf!("已纳入的文献里有 {} 篇没有 PMID，对照不了", "{} included papers have no PMID and could not be compared", checked.blind))) }
+        Some(line.into_any_element())
+    }
+
+    /// Set a query's hits beside the decisions of the library on show, off the main thread; nothing is written.
+    pub(crate) fn check_search(&mut self, kind: String, query: String, cx: &mut Context<Self>, done: impl FnOnce(&mut Self, Result<Checked, String>, &mut Context<Self>) + 'static) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let (pool, library) = (lib.pool(), lib.info.id.clone());
+        let work = cx.background_executor().spawn(async move { Ok(learn::check(&pool, &sources::probe(&kind, &query, &wisp_net::get_text)?)) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                if this.lib.as_ref().is_none_or(|lib| lib.info.id != library) { return }
+                done(this, result, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 

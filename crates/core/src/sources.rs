@@ -311,6 +311,48 @@ pub fn search_new(kind: &str, query: &str, limit: usize, fetch: Fetch, known: Op
     Ok(found)
 }
 
+/// What a query's hits are known by, for setting them beside a library's decisions (`learn::check`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hits {
+    /// PubMed names its hits before it sends a record: the ids are all it takes.
+    Pmids(Vec<String>),
+    Records(Vec<Paper>),
+}
+
+/// A query looked into without bringing anything in: its count, and its hits as far as `probe_depth` goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Probe {
+    pub total: Option<u64>,
+    pub hits: Hits,
+    /// Why not every hit that was to come did, when so.
+    pub stopped: Option<String>,
+}
+
+/// How many of a query's hits `probe` looks at. PubMed gives ids alone, a request for some ten thousand of
+/// them; the others send whole records a page at a time (arXiv a page every three seconds), and Crossref ranks
+/// loose matches, of which the first page is what the query means.
+pub fn probe_depth(kind: &str) -> usize {
+    match kind {
+        "pubmed" => MAX_RESULTS,
+        "europepmc" => 1000,
+        "arxiv" => 600,
+        _ => PAGE,
+    }
+}
+
+/// The hits of `query`, to compare with what a library holds and what was decided of it. Nothing is written.
+pub fn probe(kind: &str, query: &str, fetch: Fetch) -> Result<Probe, String> {
+    let query = query.trim();
+    if query.is_empty() { return Err("请填写检索式。".into()) }
+    if kind == "pubmed" {
+        let mut walk = Walk::default();
+        let ids = pubmed_ids(query, MAX_RESULTS, &mut walk, fetch)?;
+        return Ok(Probe { total: walk.total, hits: Hits::Pmids(ids), stopped: walk.short });
+    }
+    let found = search(kind, query, probe_depth(kind), fetch)?;
+    Ok(Probe { total: found.total, stopped: found.stopped, hits: Hits::Records(found.papers) })
+}
+
 /// The next page of a search: what could be read of it, with `walk` moved past it.
 fn next_page(kind: &str, query: &str, limit: usize, walk: &mut Walk, fetch: Fetch, known: Option<&Known>) -> Result<Vec<Paper>, String> {
     let json = |url: &str| -> Result<Value, String> { serde_json::from_str(&fetch(url)?).map_err(|e| format!("无法解析返回内容：{e}")) };

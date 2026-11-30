@@ -221,13 +221,13 @@ fn judgement(request: &str) -> Option<String> {
         let options: Vec<String> = question["criteria"].as_object().map(|options| options.keys().cloned().collect()).unwrap_or_default();
         let answer = match question["type"].as_str().unwrap_or("") {
             "choice" => {
-                // The shares for include, related and irrelevant; any other set of options gets its first.
-                let shares = if state.contains("rabidopsis") { [0.92, 0.06, 0.02] } else if state.to_lowercase().contains("root") { [0.34, 0.45, 0.21] } else { [0.03, 0.07, 0.90] };
-                let share = |option: &str, at: usize| match option { "include" => shares[0], "related" => shares[1], "irrelevant" => shares[2], _ => if at == 0 { 0.9 } else { 0.1 / (options.len().max(2) - 1) as f64 } };
+                // The shares for include and irrelevant; any other set of options gets its first.
+                let shares = if state.contains("rabidopsis") { [0.94, 0.06] } else if state.to_lowercase().contains("root") { [0.45, 0.55] } else { [0.05, 0.95] };
+                let share = |option: &str, at: usize| match option { "include" => shares[0], "irrelevant" => shares[1], _ => if at == 0 { 0.9 } else { 0.1 / (options.len().max(2) - 1) as f64 } };
                 let probabilities: serde_json::Map<String, serde_json::Value> = options.iter().enumerate().map(|(at, option)| (option.clone(), serde_json::json!(share(option, at)))).collect();
                 let (choice, top) = options.iter().enumerate().map(|(at, option)| (option.clone(), share(option, at))).fold((String::new(), -1.), |best, next| if next.1 > best.1 { next } else { best });
                 // Sure when one answer has nearly all of it, as the real one's confidence is.
-                serde_json::json!({"type": "choice", "choice": choice, "confidence": ((top - 0.34) / 0.66f64).max(0.05), "probabilities": probabilities})
+                serde_json::json!({"type": "choice", "choice": choice, "confidence": ((top - 0.5) / 0.5f64).max(0.05), "probabilities": probabilities})
             }
             "noul" => serde_json::json!({"type": "noul", "noul": if state.contains("rabidopsis") { 0.95 } else { 0.1 }}),
             _ => serde_json::json!({"type": "score", "score": 1.0, "confidence": 0.5, "legend": {}, "probabilities": {}}),
@@ -376,6 +376,12 @@ fn answer(mut stream: TcpStream, delay: u64) {
             }
             let _ = stream.write_all(event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#).as_bytes());
             return;
+        } else if request.contains("文献筛选方法的顾问") {
+            // 归纳: the goal written anew and three groups of words, two of them against.
+            let reply = r#"{"criteria": "只收对植物的根做单细胞或单核转录组测序的原始研究；综述不收，只做整体（bulk）转录组或研究其他器官的也不收。", "why": "（假模型）已纳入的都是根的单细胞图谱，不相关的是综述和其他器官的整体转录组。", "rules": [{"words": ["single-cell", "scRNA-seq", "single cell RNA sequencing"], "keeps": true, "why": "核心方法的几种写法"}, {"words": ["review", "summarises"], "keeps": false, "why": "综述不收"}, {"words": ["bulk transcriptome", "whole organs"], "keeps": false, "why": "不是单细胞"}]}"#;
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(reply))));
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if request.contains("文献筛选助手") {
             // A screening request: the verdict turns on one word, and the excerpt is the start of the abstract.
             let quote: String = request.split("摘要：").nth(1).map(|rest| rest.chars().take_while(|c| *c != '\\' && *c != '"').take(90).collect()).unwrap_or_default();

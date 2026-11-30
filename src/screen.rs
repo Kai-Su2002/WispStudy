@@ -1,8 +1,10 @@
 //! 筛选: the papers waiting for a decision. The assistant reads them, several
-//! at a time, and suggests; the person decides. The page has three faces
+//! at a time, and suggests; the person decides. The page has its faces
 //! (`ScreenMode`): 批量, the queue as a list with the assistant's run over
-//! it (this file); 逐篇, one paper at a time (`screen_single.rs`); and 确认,
-//! the suggestions looked over and written together (`screen_confirm.rs`).
+//! it (this file); 逐篇, one paper at a time (`screen_single.rs`); 过标题, the
+//! waiting papers by their titles (`screen_titles.rs`); 归纳, what the decisions
+//! so far tell about the rest (`screen_learn.rs`); and 确认, the suggestions
+//! looked over and written together (`screen_confirm.rs`).
 //! The decisions have keys in all three (`Workspace::screen_key`).
 
 use crate::i18n::{label, t};
@@ -32,9 +34,10 @@ impl Workspace {
         let on = match self.lib.as_ref().map(|lib| lib.screen.mode) {
             Some(ScreenMode::Single) => 1,
             Some(ScreenMode::Titles) => 2,
+            Some(ScreenMode::Learn) => 3,
             _ => 0,
         };
-        crate::settings::segmented("screen-mode", vec![(t("批量"), Cmd::ScreenMode(ScreenMode::Batch)), (t("逐篇"), Cmd::ScreenMode(ScreenMode::Single)), (t("过标题"), Cmd::ScreenMode(ScreenMode::Titles))], on, self, cx)
+        crate::settings::segmented("screen-mode", vec![(t("批量"), Cmd::ScreenMode(ScreenMode::Batch)), (t("逐篇"), Cmd::ScreenMode(ScreenMode::Single)), (t("过标题"), Cmd::ScreenMode(ScreenMode::Titles)), (t("归纳"), Cmd::ScreenMode(ScreenMode::Learn))], on, self, cx)
     }
 
     /// What the assistant made of a paper, in full: its verdict, how sure
@@ -86,6 +89,7 @@ impl Workspace {
             ScreenMode::Single => return self.render_screen_single(width, cx),
             ScreenMode::Titles => return self.render_screen_titles(width, window, cx),
             ScreenMode::Confirm => return self.render_screen_confirm(width, cx),
+            ScreenMode::Learn => return self.render_screen_learn(cx),
             ScreenMode::Batch => {}
         }
         let lib = self.lib.as_ref().unwrap();
@@ -100,6 +104,8 @@ impl Workspace {
         // 继续筛: the included papers not yet asked about under the goal as it is now.
         let narrowing = lib.screen_unasked(true).iter().filter(|p| p.screening == "included").count();
         let unincluded = lib.unincluded().len();
+        // 不确定: decided for now, and the next round's. Those the assistant sees otherwise are in the queue already.
+        let uncertain = lib.uncertain().len();
         let confirmable = lib.confirmable();
         let (queue, filter) = lib.screen_view();
         // The parts of the queue: one per suggested verdict, the decided papers seen otherwise, the suggestions made for an earlier goal, and the papers without a suggestion.
@@ -127,9 +133,10 @@ impl Workspace {
         let configured = self.screen_configured();
         let mut status = if pending == 0 { t("没有待判断的文献。").to_string() } else { tf!("待判断 {pending} 篇，其中 {suggested} 篇已有按当前目标的建议。", "{pending} pending papers, {suggested} with suggestions under the current criteria.") };
         // What a search brought in waits here, outside the list, until it is decided.
-        let inbox = lib.inbox.len();
-        if inbox > 0 { status.push_str(&tn!("新来的 {n} 篇（检索或共享带来的）在这里等你判断，判断之后才进入文献列表。", " {n} from searches or sharing, not on the list until decided.", inbox, "new paper")) }
+        let inbox = lib.inbox.iter().filter(|p| p.screening == "pending").count();
+        if inbox > 0 { status.push_str(&tn!("新来的 {n} 篇（检索或共享带来的）在这里等你判断，纳入的才进入文献列表。", " {n} from searches or sharing; those you include join the list.", inbox, "new paper")) }
         if stale > 0 { status.push_str(&tf!("{stale} 篇的建议是按旧目标给出的。", "{stale} suggestions were made under previous criteria.")) }
+        if uncertain > 0 { status.push_str(&tn!("不确定的 {n} 篇留到下一轮。", " {n} left for the next round.", uncertain, "uncertain paper")) }
         if differs > 0 { status.push_str(&tf!("已判断的文献里，{differs} 篇按当前目标看与你的判断不同，可以和建议一起确认。", "The assistant disagrees with your decisions on {differs} papers under the current criteria; they can be confirmed with the suggestions.")) }
         let start = match (waiting, stale) {
             (0, _) => t("让助手判断").to_string(),
@@ -178,6 +185,8 @@ impl Workspace {
                             .gap(px(10.))
                             .child(div().flex_1().min_w(px(200.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(status))
                             .when(!configured, |d| d.child(self.screen_setup_button(cx)))
+                            // With papers still waiting, the next round is one quiet step away; with none, it is what comes next (below).
+                            .when(!screen.running() && uncertain > 0 && pending > 0, |d| d.child(ui::ghost_button("screen-next-round", None, Some(tf!("现在就看不确定的 {uncertain} 篇", "Bring the {uncertain} uncertain back now").into())).on_click(self.on(Cmd::ScreenNextRound, cx))))
                             // The decided papers looked at again against the goal as it is now; only those seen otherwise come back.
                             .when(!screen.running() && unchecked > 0, |d| d.child(ui::secondary_button("screen-recheck", tf!("复核已判断的 {unchecked} 篇", "Review {unchecked} screened papers")).on_click(self.on(Cmd::ScreenRecheck(false), cx))))
                             // The next round of the funnel: only the included papers, against the goal as it is now.
@@ -194,12 +203,15 @@ impl Workspace {
                     )
                     .when(screen.total > 0, |d| d.child(self.render_screen_run(screen, &titles, next)))
                     .when(!screen.error.is_empty(), |d| d.child(ui::error_line(&screen.error)))
-                    .when(parts.len() > 1 || parts.first().is_some_and(|(key, _, _)| *key != "none"), |d| d.child(div().flex().items_center().flex_wrap().gap(px(6.)).pt(px(2.)).children(bar).child(div().flex_1()).when(!queue.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("点开一篇，按 Y / R / U / N 判断，A 采纳建议")))))),
+                    .when(parts.len() > 1 || parts.first().is_some_and(|(key, _, _)| *key != "none"), |d| d.child(div().flex().items_center().flex_wrap().gap(px(6.)).pt(px(2.)).children(bar).child(div().flex_1()).when(!queue.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("点开一篇，按 Y / U / N 判断，A 采纳建议")))))),
             )
             .child(if rows.is_empty() {
                 // What was not included can go to the trash in one go.
-                let trash = (unincluded > 0).then(|| ui::secondary_button("screen-trash-rest", tf!("把未纳入的 {unincluded} 篇移到回收站…", "Move {unincluded} papers not included to trash…")).on_click(self.on(Cmd::AskTrashUnincluded, cx)));
-                div().flex().flex_col().flex_1().items_center().justify_center().gap(px(4.)).child(ui::empty_state("check", t("都判断过了"), t("新导入的文献会出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。")).flex_none()).children(trash).into_any_element()
+                let trash = (unincluded > 0).then(|| ui::secondary_button("screen-trash-rest", tf!("把不相关的 {unincluded} 篇移到回收站…", "Move {unincluded} irrelevant papers to trash…")).on_click(self.on(Cmd::AskTrashUnincluded, cx)));
+                // Nothing waits: the papers left as 不确定 are the next round.
+                let next = (uncertain > 0).then(|| ui::primary_button("screen-next-round-empty", tf!("开始下一轮：再看不确定的 {uncertain} 篇", "Next round: {uncertain} uncertain papers")).on_click(self.on(Cmd::ScreenNextRound, cx)));
+                let hint = if uncertain > 0 { t("这一轮看完了。不确定的文献还留在这里，没有进入文献列表：补上全文或把筛选目标写得更清楚之后，再看一轮。") } else { t("新导入的文献会出现在这里。要收得更紧：先改上面的筛选目标，再在已纳入的文献里继续筛。") };
+                div().flex().flex_col().flex_1().items_center().justify_center().gap(px(8.)).child(ui::empty_state("check", t("都判断过了"), hint).flex_none()).children(next).children(trash).into_any_element()
             } else {
                 div()
                     .id("screen-queue")
@@ -287,7 +299,7 @@ impl Workspace {
     }
 
     /// One paper of the queue. The selected one opens up: what the
-    /// assistant found, and the four decisions.
+    /// assistant found, and the three decisions.
     fn render_screen_row(&self, paper: &Paper, suggestion: Option<&Suggestion>, group: &str, selected: bool, reading: bool, cx: &mut Context<Self>) -> AnyElement {
         // Rows are known by their paper, not their place: the queue is sorted anew with every suggestion.
         let id = |part: &str| SharedString::from(format!("screen-{part}-{}", paper.id));

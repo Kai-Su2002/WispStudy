@@ -280,7 +280,7 @@ pub fn provider_tile(preset: &str) -> (Hsla, Hsla) {
 pub fn status_colors(value: &str) -> (Hsla, Hsla) {
     let (light, fill, bright) = match value {
         "included" | "read" | "stored" | "published" => (0x23764A, 0xE4F4EA, 0x63C48F),
-        "excluded" | "skimmed" | "linked" => (0x2A5FC4, 0xE8F0FE, 0x7CA8F5),
+        "skimmed" | "linked" => (0x2A5FC4, 0xE8F0FE, 0x7CA8F5),
         "uncertain" | "preprint" | "textless" => (0x9A6410, 0xFBF1DC, 0xE0B25A),
         "irrelevant" => (0xB23B30, 0xFDECEA, 0xEE877C),
         _ => (0x5C636E, 0xEFEFEC, 0xABAFB7),

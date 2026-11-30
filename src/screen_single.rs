@@ -1,6 +1,6 @@
 //! 逐篇筛选: the queue looked at one paper at a time. The paper has the
 //! page: what it is, what the assistant made of it, its abstract, and the
-//! four decisions under it, each on a key. The round's papers are fixed
+//! three decisions under it, each on a key. The round's papers are fixed
 //! when it starts (`wisp_core::screening::Round`), listed in a rail at the
 //! left with what became of each, so the person can go back and decide
 //! otherwise. A decision brings the next paper up; past the last one the
@@ -78,7 +78,7 @@ impl Workspace {
                         lib.screen.titles = crate::screen_titles::Titles { cursor: lib.selected.clone(), ..Default::default() };
                         lib.screen.titles_scroll = UniformListScrollHandle::new();
                     }
-                    ScreenMode::Batch => {}
+                    ScreenMode::Batch | ScreenMode::Learn => {}
                 }
                 lib.screen.mode = mode;
                 match mode {
@@ -93,6 +93,11 @@ impl Workspace {
                         window.focus(&self.focus);
                     }
                     ScreenMode::Titles => window.focus(&self.focus),
+                    // The differences are counted anew each time the face is come to: decisions were made since.
+                    ScreenMode::Learn => {
+                        self.select(None, window, cx);
+                        self.learn_count(cx);
+                    }
                     ScreenMode::Batch => {}
                 }
             }
@@ -132,6 +137,7 @@ impl Workspace {
                     ScreenMode::Confirm => lib.screen.confirm.cursor.clone(),
                     ScreenMode::Titles => lib.screen.titles.cursor.clone(),
                     ScreenMode::Batch => lib.selected.clone(),
+                    ScreenMode::Learn => None,
                 };
                 let Some(id) = id else { return };
                 // Asked for a second time, it is put away again.
@@ -182,6 +188,8 @@ impl Workspace {
         if key == "z" { return self.run(Cmd::ScreenUndo, window, cx) }
         if lib.screen.mode == ScreenMode::Confirm { return self.confirm_key(key, window, cx) }
         if lib.screen.mode == ScreenMode::Titles { return self.titles_key(key, window, cx) }
+        // 归纳 has no paper a key could decide.
+        if lib.screen.mode == ScreenMode::Learn { return }
         let single = lib.screen.mode == ScreenMode::Single;
         let paper = if single { lib.round_paper() } else { lib.selected_paper().filter(|paper| lib.screen_view().0.iter().any(|queued| queued.id == paper.id)) };
         let Some(id) = paper.map(|paper| paper.id.clone()) else { return };
@@ -207,6 +215,7 @@ impl Workspace {
         if nav == Nav::Open { return self.run(Cmd::ScreenBeside, window, cx) }
         if lib.screen.mode == ScreenMode::Confirm { return self.confirm_nav(nav, window, cx) }
         if lib.screen.mode == ScreenMode::Titles { return self.titles_nav(nav, window, cx) }
+        if lib.screen.mode == ScreenMode::Learn { return }
         let (at, count) = (lib.screen.round.at, lib.screen.round.ids.len());
         let to = match nav {
             Nav::Up | Nav::Left | Nav::PageUp => at.saturating_sub(1),
@@ -392,7 +401,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The four decisions, each with its key; the one the assistant
+    /// The three decisions, each with its key; the one the assistant
     /// suggests and the one the paper has are marked. Under them, the other keys.
     fn render_decisions(&self, paper: &Paper, cx: &mut Context<Self>) -> Div {
         let lib = self.lib.as_ref().unwrap();
@@ -457,7 +466,7 @@ impl Workspace {
     }
 
     /// Past the last paper: what the round came to, and where to go from here.
-    fn render_round_end(&self, counts: &[usize; 5], total: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_round_end(&self, counts: &[usize; 4], total: usize, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let round = &lib.screen.round;
         let waiting = lib.screen_queue().len();

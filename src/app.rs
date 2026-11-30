@@ -463,6 +463,10 @@ pub struct Library {
     pub batches: Vec<ImportBatch>,
     /// The trial run on show: which search, and what it found once it is back.
     pub trial: Option<(String, Option<Result<Value, String>>)>,
+    /// The trial's query set beside the decisions (`learn::check`), once that is back.
+    pub trial_check: Option<Result<wisp_core::learn::Checked, String>>,
+    /// What each saved search's runs brought in, by what became of it (`Store::search_yields`).
+    pub search_yields: HashMap<String, [usize; 4]>,
     /// Searches being run right now, and how the last of them ended (`searches.rs`).
     pub searching: SearchRuns,
     /// The PDFs being read in, or what came of the last lot until it is put away.
@@ -836,6 +840,7 @@ impl Library {
         self.rounds = self.store.screening_rounds()?;
         self.screen_record = self.store.has_screening_record()?;
         self.searches = self.store.list_searches()?;
+        self.search_yields = self.store.search_yields()?;
         self.suggestions = self.store.list_suggestions()?.into_iter().map(|s| (s.paper_id.clone(), s)).collect();
         self.batches = self.store.list_batches(30)?;
         self.writing.structures = self.store.structures()?;
@@ -1335,6 +1340,8 @@ impl Workspace {
             searches: vec![],
             batches: vec![],
             trial: None,
+            trial_check: None,
+            search_yields: HashMap::new(),
             searching: SearchRuns::default(),
             import: None,
             zotero: None,

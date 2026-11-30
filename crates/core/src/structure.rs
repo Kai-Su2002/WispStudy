@@ -756,7 +756,7 @@ pub(crate) const OTHER_STOP_WORDS: [&str; 52] = [
 
 /// A word reduced to what its forms share: `regulates`, `regulated` and
 /// `regulating` are one word to a search.
-fn stem(word: &str) -> String {
+pub(crate) fn stem(word: &str) -> String {
     let count = word.chars().count();
     if !word.is_ascii() { return word.to_string() }
     for (suffix, least, put) in [("ies", 5, "y"), ("sses", 6, "ss"), ("ions", 7, ""), ("ion", 6, ""), ("ing", 6, ""), ("ed", 5, ""), ("es", 5, ""), ("s", 4, "")] {
