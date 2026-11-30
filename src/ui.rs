@@ -102,9 +102,16 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
 }
 
 /// A turning mark: something is being waited for.
+///
+/// It turns in steps (`SPIN_STEPS` a turn, a turn in 900 ms) and is drawn anew when it steps, not with every frame
+/// of the screen: something that stands for seconds while a call or a translation runs had the whole window drawn
+/// sixty times a second and more (`mascot::Beats`; `docs/dev/app.md`, 工作动画). Every turning mark steps at once.
 pub fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
-    icon("loader", size, color).with_animation(id, Animation::new(Duration::from_millis(900)).repeat(), |mark, turn| mark.with_transformation(Transformation::rotate(percentage(turn))))
+    crate::mascot::Beats::turning(id.into(), SPIN_STEPS, 900 / SPIN_STEPS as u64, move |step| icon("loader", size, color).with_transformation(Transformation::rotate(percentage(step as f32 / SPIN_STEPS as f32))).into_any_element())
 }
+
+/// The steps of a turn of the turning mark: twenty a second, which reads as turning.
+const SPIN_STEPS: usize = 18;
 
 /// The element appears over a moment instead of at once. It plays once,
 /// when the element with this id is first drawn.

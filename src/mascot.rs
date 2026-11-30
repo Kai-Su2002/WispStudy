@@ -218,13 +218,21 @@ fn held(beat: usize, count: usize, once: bool, same: impl Fn(usize, usize) -> bo
 
 /// A drawing of `count` beats: `draw` is asked for the beat on show, and the view it stands in is drawn again when
 /// the picture changes, by a timer. Nothing is asked of the frames in between.
-struct Beats {
+pub(crate) struct Beats {
     id: ElementId,
     count: usize,
     once: bool,
     same: Option<Box<dyn Fn(usize, usize) -> bool>>,
     draw: Box<dyn Fn(usize) -> AnyElement>,
+    /// How long a beat lasts, in milliseconds.
+    every: u64,
+    /// Counted from when the window began, not from when it was first drawn: every drawing of the kind is in the
+    /// same beat, so several turning at once ask for one frame a beat, not one each.
+    together: bool,
 }
+
+/// When the beats of drawings counted `together` began.
+static TOGETHER: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
 
 /// When a drawing began, and whether a timer is on its way to draw it again.
 struct BeatClock {
@@ -234,7 +242,13 @@ struct BeatClock {
 
 impl Beats {
     fn new(id: String, count: usize, draw: impl Fn(usize) -> AnyElement + 'static) -> Self {
-        Self { id: SharedString::from(id).into(), count: count.max(1), once: false, same: None, draw: Box::new(draw) }
+        Self { id: SharedString::from(id).into(), count: count.max(1), once: false, same: None, draw: Box::new(draw), every: BEAT_MS, together: false }
+    }
+
+    /// A drawing that turns: `count` beats of `every` milliseconds, in step with every other one (`together`). The
+    /// turning mark (`ui::spinner`) is one.
+    pub(crate) fn turning(id: ElementId, count: usize, every: u64, draw: impl Fn(usize) -> AnyElement + 'static) -> Self {
+        Self { id, count: count.max(1), once: false, same: None, draw: Box::new(draw), every: every.max(1), together: true }
     }
 
     /// Played once: it stays in its last beat.
@@ -272,8 +286,8 @@ impl Element for Beats {
 
     fn request_layout(&mut self, global_id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
         window.with_element_state(global_id.unwrap(), |clock: Option<BeatClock>, window| {
-            let clock = clock.unwrap_or_else(|| BeatClock { start: Instant::now(), waking: Rc::default() });
-            let passed = (clock.start.elapsed().as_millis() / BEAT_MS as u128) as usize;
+            let clock = clock.unwrap_or_else(|| BeatClock { start: if self.together { *TOGETHER } else { Instant::now() }, waking: Rc::default() });
+            let passed = (clock.start.elapsed().as_millis() / self.every as u128) as usize;
             let beat = if self.once { passed.min(self.count - 1) } else { passed % self.count };
             let ahead = match &self.same {
                 Some(same) => held(beat, self.count, self.once, same),
@@ -284,7 +298,7 @@ impl Element for Beats {
                 clock.waking.set(true);
                 let (view, waking) = (window.current_view(), clock.waking.clone());
                 // The beat the picture changes in is always ahead: `passed` is rounded down.
-                let wait = (clock.start + Duration::from_millis((passed + ahead) as u64 * BEAT_MS)).saturating_duration_since(Instant::now());
+                let wait = (clock.start + Duration::from_millis((passed + ahead) as u64 * self.every)).saturating_duration_since(Instant::now());
                 let timer = cx.background_executor().timer(wait);
                 cx.spawn(async move |cx| {
                     timer.await;
