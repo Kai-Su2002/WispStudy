@@ -2670,5 +2670,11 @@
   "没有勾选的不会写入": "Rows not ticked are not saved",
   "有 DOI 或 PMID 的按编号查，没有的按题目、第一作者和年份到 Crossref、Europe PMC 和 arXiv 查；不上传 PDF，不经过模型。": "Papers with a DOI or PMID are looked up by it, the others by title, first author and year in Crossref, Europe PMC and arXiv. No PDF is uploaded and no model is asked.",
   "预先勾选的：题目一致，年份或作者也对得上，没有别的说法。只写空着的字段；发出去的只有题目、第一作者和年份，或编号。": "Ticked beforehand: the title matches, the year or an author agrees too, nothing differs. Only empty fields are saved; only the title, first author and year, or the ID, are sent.",
-  "补全题录等你核对": "Records to review"
+  "补全题录等你核对": "Records to review",
+  "说明与文献": "Instructions & papers",
+  "对话": "Conversation",
+  "回答": "Answer",
+  "按模型服务返回的计数；各部分按估算的比例分。": "As counted by the model service; the parts are split by the estimate's proportions.",
+  "估算；模型服务返回计数后校正。": "Estimated; corrected once the model service returns its count.",
+  "发出下一个问题后，这里显示它占用了多少。": "Once the next question is sent, this shows how much of it is taken."
 }

@@ -882,6 +882,7 @@ impl Workspace {
         // Written again from the text with the next question, as after the cut.
         chat.wire.clear();
         chat.protocol = None;
+        chat.held = None;
         chat.error.clear();
         chat.note.clear();
         chat.input.update(cx, |input, cx| input.set_text(&retracted.draft, cx));
@@ -1010,6 +1011,9 @@ impl Workspace {
             }
         }
         chat.sent_estimate = compact::tokens(&request.body);
+        // What it holds by part, as the next request will be measured: corrected by the service's count when that comes (`ChatEvent::Used`).
+        let scaled = |tokens: usize| (tokens as f32 * chat.calibration) as usize;
+        chat.held = Some(usage::Held::estimated(scaled(chat.sent_estimate), scaled(compact::tokens(&request.body["tools"])), scaled(compact::wire_tokens(&chat.wire))));
         chat.messages.push(ChatItem::Answer(String::new()));
         chat.busy = true;
         chat.steps += 1;
@@ -1046,6 +1050,9 @@ impl Workspace {
                         ChatEvent::Used(used) => {
                             // The service's own count corrects the estimate the next step is measured with.
                             if chat.sent_estimate > 0 && used.input > 0 { chat.calibration = (used.input as f32 / chat.sent_estimate as f32).clamp(0.5, 3.) }
+                            if let Some(held) = chat.held.as_mut() { held.counted_as(&used) }
+                            chat.used.add(&used);
+                            chat.requests += 1;
                             if let Some(model) = &deepseek {
                                 let spent = chat.spent.get_or_insert_with(Spent::default);
                                 spent.usage.add(&used);
@@ -1073,7 +1080,10 @@ impl Workspace {
                         }
                         ChatEvent::Done(turn) => {
                             chat.note.clear();
-                            chat.wire.extend(turn.wire());
+                            let said = turn.wire();
+                            // A service that did not count the answer: the ring goes by the estimate of it, as the next request will carry it.
+                            if let Some(held) = chat.held.as_mut().filter(|held| held.answer == 0) { held.answer = (compact::wire_tokens(&said) as f32 * chat.calibration) as usize }
+                            chat.wire.extend(said);
                             if turn.calls.is_empty() {
                                 chat.note = ai::stop_note(&turn.stop).unwrap_or_default().to_string();
                                 chat.end_run();
@@ -1464,6 +1474,8 @@ impl Workspace {
                     // Written again from the summary with the next question, as after a cut.
                     chat.wire.clear();
                     chat.protocol = None;
+                    // The next request carries the summary in place of what was said: the ring says so before it is sent.
+                    if let Some(held) = chat.held.as_mut() { (held.conversation, held.answer, held.counted) = ((after as f32 * chat.calibration) as usize, 0, false) }
                 } else {
                     let current = compact::turn_starts(&chat.wire).last().copied().unwrap_or(0);
                     chat.wire.splice(..current, pair);

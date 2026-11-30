@@ -37,6 +37,51 @@ impl Usage {
     }
 }
 
+/// What a conversation's last request held, by part, and the answer it got: about what the next question starts
+/// from, set against the model's window. An estimate when the request is sent (`compact::tokens`), the service's own
+/// count once it says what it read (`counted_as`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The instructions, the papers and documents handed over: all of the request that is neither tools nor conversation.
+    pub given: usize,
+    /// The definitions of the tools on offer.
+    pub tools: usize,
+    /// What was said, the question being answered and the tool results among it.
+    pub conversation: usize,
+    /// The answer to that request, which the next one carries.
+    pub answer: usize,
+    /// The parts add up to the service's count, not to the estimate.
+    pub counted: bool,
+}
+
+impl Held {
+    /// The parts of a request as estimated: the whole of it, and of that its tools and its conversation.
+    pub fn estimated(whole: usize, tools: usize, conversation: usize) -> Held {
+        let tools = tools.min(whole);
+        let conversation = conversation.min(whole - tools);
+        Held { given: whole - tools - conversation, tools, conversation, answer: 0, counted: false }
+    }
+
+    /// The service counted the request as `used`: the parts are scaled to its count, the answer is what it wrote.
+    pub fn counted_as(&mut self, used: &Usage) {
+        let estimate = self.given + self.tools + self.conversation;
+        if used.input > 0 && estimate > 0 {
+            let scale = |part: usize| (part as f64 * used.input as f64 / estimate as f64).round() as usize;
+            (self.tools, self.conversation) = (scale(self.tools), scale(self.conversation));
+            self.given = used.input.saturating_sub(self.tools + self.conversation);
+            self.counted = true;
+        } else if used.input > 0 {
+            (self.given, self.counted) = (used.input, true);
+        }
+        self.answer = used.output;
+    }
+
+    /// The request and its answer.
+    pub fn total(&self) -> usize {
+        self.given + self.tools + self.conversation + self.answer
+    }
+}
+
 /// Whether a profile's service is DeepSeek's: its own address, or a provider set up from its preset (which
 /// keeps the preset's key variable when its address is changed to a mirror). Where the cache counts, the
 /// prices and the balance below hold.
@@ -133,6 +178,22 @@ mod tests {
         assert_eq!(all.missed(), 1600);
         assert_eq!([count(856), count(12_345), count(1_234_567)], ["856", "12.3K", "1.23M"]);
         assert_eq!([money(0.), money(0.00004), money(0.01234)], ["$0.0000", "<$0.0001", "$0.0123"]);
+    }
+
+    #[test]
+    fn held_follows_the_service_count() {
+        let mut held = Held::estimated(10_000, 2_000, 5_000);
+        assert_eq!((held.given, held.tools, held.conversation, held.total()), (3_000, 2_000, 5_000, 10_000));
+        // The service read 12 000 where 10 000 were estimated: each part grows by the same share, and the parts add up to its count.
+        held.counted_as(&Usage { input: 12_000, cached: Some(9_000), output: 400, reasoning: 0 });
+        assert_eq!(held, Held { given: 3_600, tools: 2_400, conversation: 6_000, answer: 400, counted: true });
+        assert_eq!(held.total(), 12_400);
+        // An estimate that claims more than the whole is held to it.
+        assert_eq!(Held::estimated(100, 80, 50), Held { given: 0, tools: 80, conversation: 20, answer: 0, counted: false });
+        // A service that says nothing of the input leaves the estimate standing.
+        let mut quiet = Held::estimated(500, 0, 500);
+        quiet.counted_as(&Usage { output: 7, ..Default::default() });
+        assert_eq!((quiet.total(), quiet.counted), (507, false));
     }
 
     #[test]
