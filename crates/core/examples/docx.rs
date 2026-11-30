@@ -63,7 +63,7 @@ fn main() -> anyhow::Result<()> {
             let cut = text.char_indices().nth(text.chars().count() / 2).map_or(0, |(at, _)| at);
             after[n].text = format!("{}（修订模式里加的一句）{}", &text[..cut], &text[cut..]);
         }
-        let done = docx::revised(&bytes, &before, &after, &Options { track: true, author: "审阅者".into(), date: "2026-11-29T08:00:00Z".into() })?;
+        let done = docx::revised(&bytes, &before, &after, &Options { track: true, author: "审阅者".into(), date: "2026-11-29T08:00:00Z".into(), ..Default::default() })?;
         std::fs::write(out, &done.bytes)?;
         println!("{out}: kept {}, changed {}, added {}, removed {}", done.kept, done.changed, done.added, done.removed);
         let said = |bytes: &[u8]| -> anyhow::Result<Vec<String>> { Ok(docx::read(bytes)?.paragraphs.into_iter().map(|para| para.text).collect()) };
@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
         wanted.insert(at, Wanted { text: "这是新加的一段。A paragraph that was not in the file.".into(), notes: vec![note(0..0, "新增的一段")], ..Default::default() });
         wanted.push(Wanted { text: "新的一节".into(), role: Role::Heading, ..Default::default() });
     }
-    let done = docx::rewrite(&bytes, &wanted, &Options { track: mode == "track", author: "审阅者".into(), date: "2026-11-12T08:00:00Z".into() })?;
+    let done = docx::rewrite(&bytes, &wanted, &Options { track: mode == "track", author: "审阅者".into(), date: "2026-11-12T08:00:00Z".into(), ..Default::default() })?;
     std::fs::write(out, &done.bytes)?;
     println!("{out}: kept {}, changed {}, added {}, removed {}, comments {}", done.kept, done.changed, done.added, done.removed, done.comments);
     // Read as if every change was accepted, the file says what was wanted.

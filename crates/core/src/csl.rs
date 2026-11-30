@@ -124,6 +124,11 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// The `<id>` the style's file gives itself: what another program knows the style by.
+    pub fn id(&self) -> &str {
+        &self.style.info.id
+    }
+
     /// Whether it numbers the works it cites, as its file says of itself (`citation-format`).
     pub fn numbered(&self) -> bool {
         matches!(self.style.info.category.iter().find_map(|category| match category {
@@ -580,7 +585,7 @@ fn squeezed(rich: Rich) -> Rich {
     let shift = |n: usize| if n > at { n - 1 } else { n };
     let mut text = rich.text;
     text.remove(at);
-    Rich { text, looks: rich.looks.into_iter().map(|(range, look)| (shift(range.start)..shift(range.end), look)).collect(), links: rich.links.into_iter().map(|(range, to)| (shift(range.start)..shift(range.end), to)).collect() }
+    Rich { text, looks: rich.looks.into_iter().map(|(range, look)| (shift(range.start)..shift(range.end), look)).collect(), links: rich.links.into_iter().map(|(range, to)| (shift(range.start)..shift(range.end), to)).collect(), cites: vec![] }
 }
 
 /// The citations of a manuscript in a style: each group of papers as it is
@@ -835,7 +840,7 @@ fn cut(rich: Rich, gone: std::ops::Range<usize>) -> Rich {
     let fit = |n: usize| if n >= gone.end { n - gone.len() } else { n.min(gone.start) };
     let mut text = rich.text;
     text.replace_range(gone.clone(), "");
-    Rich { text, looks: rich.looks.into_iter().map(|(range, look)| (fit(range.start)..fit(range.end), look)).filter(|(range, _)| !range.is_empty()).collect(), links: rich.links.into_iter().map(|(range, to)| (fit(range.start)..fit(range.end), to)).filter(|(range, _)| !range.is_empty()).collect() }
+    Rich { text, looks: rich.looks.into_iter().map(|(range, look)| (fit(range.start)..fit(range.end), look)).filter(|(range, _)| !range.is_empty()).collect(), links: rich.links.into_iter().map(|(range, to)| (fit(range.start)..fit(range.end), to)).filter(|(range, _)| !range.is_empty()).collect(), cites: vec![] }
 }
 
 #[cfg(test)]

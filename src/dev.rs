@@ -5,6 +5,7 @@ use crate::app::{Cmd, ExportKind, FilterKey, Page, ReviewDo, ReviewText, ScopeDo
 use crate::chat_state::{ChatItem, Consent, Picture};
 use crate::fetch::{FETCH_WORKERS, FetchRow, FetchRun};
 use crate::importing::{IMPORT_WORKERS, ImportRow, ImportRun, Imported, ZoteroRun};
+use crate::manuscripts::ManuscriptExport;
 use crate::menus::MenuKind;
 use crate::modal::Modal;
 use crate::screen_run::ScreenMode;
@@ -347,8 +348,12 @@ impl Workspace {
                     None
                 }
                 "exportdoc" => {
-                    let (track, path) = arg.strip_prefix("track;").map_or((false, arg), |path| (true, path));
-                    self.write_word_to(PathBuf::from(path), track, cx);
+                    let (kind, path) = match (arg.strip_prefix("track;"), arg.strip_prefix("zotero;")) {
+                        (Some(path), _) => (ManuscriptExport::DocxTracked, path),
+                        (_, Some(path)) => (ManuscriptExport::DocxZotero, path),
+                        _ => (ManuscriptExport::Docx, arg),
+                    };
+                    self.write_word_to(PathBuf::from(path), kind, cx);
                     None
                 }
                 "comment" => {

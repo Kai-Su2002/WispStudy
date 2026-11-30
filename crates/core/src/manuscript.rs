@@ -16,6 +16,7 @@
 //! comments made here.
 
 use crate::cite;
+use crate::citefields;
 use crate::comment::{self, Comment};
 use crate::docx;
 use crate::headings;
@@ -703,8 +704,14 @@ fn line_rich(body: &str, line: &markdown::Line, cites: Option<&Cites>) -> cite::
     out.trimmed()
 }
 
-/// A text as a Word file sets it, as one of the paragraphs `docx::rewrite` is asked for.
-fn set(rich: cite::Rich) -> docx::Wanted {
+/// A text as a Word file sets it, as one of the paragraphs `docx::rewrite` is asked for. Each paper's words in a
+/// citation lead to its entry in the list; for Zotero (`Cites::zotero`) each citation whole is a field of Zotero's
+/// instead, which carries the works it cites.
+fn set(rich: cite::Rich, cites: Option<&Cites>) -> docx::Wanted {
+    if let Some(cites) = cites.filter(|cites| cites.zotero) {
+        let fields = rich.cites.into_iter().map(|(range, papers)| docx::Coded { range, code: citefields::citation(&papers.iter().filter_map(|id| cites.index.paper(id)).collect::<Vec<_>>()) }).collect();
+        return docx::Wanted { text: rich.text, looks: rich.looks, fields, ..Default::default() };
+    }
     docx::Wanted { text: rich.text, looks: rich.looks, links: rich.links.into_iter().map(|(range, to)| docx::Link { range, to }).collect(), ..Default::default() }
 }
 
@@ -729,7 +736,7 @@ fn word_table(written: &[&str], cites: Option<&Cites>) -> Option<docx::Table> {
                 if look != docx::Look::default() && para.text.len() > start { para.looks.push((start..para.text.len(), look)) }
             }
         }
-        paras.into_iter().map(|para| set(para.trimmed())).filter(|para| !para.text.is_empty()).collect()
+        paras.into_iter().map(|para| set(para.trimmed(), cites)).filter(|para| !para.text.is_empty()).collect()
     };
     Some(docx::Table { aligns, rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect() })
 }
@@ -1315,6 +1322,8 @@ fn word_date(stamp: &str) -> String {
 pub struct Cites<'a> {
     pub format: &'a cite::Formatter,
     pub index: &'a cite::Index<'a>,
+    /// The citations and the list are Zotero's fields (`citefields`), for whoever goes on in Word with Zotero.
+    pub zotero: bool,
 }
 
 /// The manuscript's paragraphs as a Word file is to say them, each with the
@@ -1387,8 +1396,8 @@ pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comm
             // The file taken in has its own looks: what the manuscript sets apart (bold, a colour) is put on its words.
             // A file made here has them already (`word_paragraph`).
             let mut made = match (source, cites) {
-                (Some(_), _) => set(line_rich(body, line, cites)),
-                (None, Some(cites)) => set(cites.format.rich(said, cites.index)),
+                (Some(_), _) => set(line_rich(body, line, cites), cites),
+                (None, Some(found)) => set(found.format.rich(said, found.index), cites),
                 (None, None) => paragraph(said, docx::Role::Body),
             };
             made.above.append(&mut waiting);
@@ -1426,7 +1435,13 @@ pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comm
     }
     if let Some(cites) = cites.filter(|cites| !cites.format.references().is_empty()) {
         out.push(paragraph(cites.format.heading(), docx::Role::Heading));
-        out.extend(cites.format.references().iter().map(|(paper, entry)| docx::Wanted { anchor: Some(paper.clone()), ..set(entry.clone()) }));
+        let first = out.len();
+        out.extend(cites.format.references().iter().map(|(paper, entry)| docx::Wanted { anchor: (!cites.zotero).then(|| paper.clone()), ..set(entry.clone(), None) }));
+        // Zotero's list is one field around all its entries, which it writes anew; nothing leads to an entry of it.
+        if cites.zotero {
+            out[first].opens = Some(citefields::LIST.to_string());
+            if let Some(last) = out.last_mut() { last.closes = true }
+        }
     }
     out
 }
@@ -1558,6 +1573,18 @@ impl Store {
     /// file; one whose file is gone, or is a WebP (which Word does not read),
     /// is named in `Rewritten::left_out` and leaves its caption alone.
     pub fn manuscript_word(&self, manuscript: &Manuscript, comments: &[Comment], track: bool, author: &str, style: cite::Style) -> Result<(docx::Rewritten, bool)> {
+        self.word_file(manuscript, comments, track, author, style, false)
+    }
+
+    /// `manuscript_word` for whoever goes on in Word with Zotero: each citation is a field of Zotero's that
+    /// carries its works, the reference list is Zotero's field, and the document names the style where Zotero
+    /// can know it (`citefields`), so its plug-in takes the file over without the library the works came from.
+    /// Never with revisions. `Rewritten::fields` counts the citations written so.
+    pub fn manuscript_word_for_zotero(&self, manuscript: &Manuscript, comments: &[Comment], author: &str, style: cite::Style) -> Result<(docx::Rewritten, bool)> {
+        self.word_file(manuscript, comments, false, author, style, true)
+    }
+
+    fn word_file(&self, manuscript: &Manuscript, comments: &[Comment], track: bool, author: &str, style: cite::Style, zotero: bool) -> Result<(docx::Rewritten, bool)> {
         let held: std::collections::HashMap<String, Option<docx::Picture>> = pictures_used(manuscript).into_iter().map(|address| {
             let read = std::fs::read(self.root().join(address.replace('/', std::path::MAIN_SEPARATOR_STR))).ok().and_then(|bytes| docx::Picture::read(bytes).ok());
             (address, read)
@@ -1568,7 +1595,7 @@ impl Store {
         let index = cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &kept);
         let bodies: Vec<&str> = manuscript.sections.iter().map(|section| section.body.as_str()).collect();
         let format = cite::Formatter::new(&bodies, &index, &style, &manuscript.language);
-        let cites = Cites { format: &format, index: &index };
+        let cites = Cites { format: &format, index: &index, zotero };
         let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
         // In 修订模式 the revisions are what changed since the baseline, whatever the file it came from (`docx::revised`).
         if track && self.tracking(&manuscript.id)? {
@@ -1578,8 +1605,8 @@ impl Store {
             // The baseline's citations as it read them: a number or a letter it gave a citation that went is its own.
             let base_bodies: Vec<&str> = base.sections.iter().map(|section| section.body.as_str()).collect();
             let base_format = cite::Formatter::new(&base_bodies, &index, &style, &manuscript.language);
-            let base_cites = Cites { format: &base_format, index: &index };
-            let options = docx::Options { track: true, author: author.to_string(), date: word_date(&now_iso()) };
+            let base_cites = Cites { format: &base_format, index: &index, zotero: false };
+            let options = docx::Options { track: true, author: author.to_string(), date: word_date(&now_iso()), ..Default::default() };
             if let Some(source) = &source && let Ok(bytes) = std::fs::read(self.source_file(source)) {
                 let before = wanted(&base, Some(source), &[], Some(&base_cites), &|_| None);
                 let after = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
@@ -1593,9 +1620,13 @@ impl Store {
             }
             return Ok((docx::Rewritten { left_out, ..docx::rewrite(&document(&base, false), &wanted(manuscript, None, comments, Some(&cites), &pictures), &options)? }, false));
         }
+        // For Zotero the document says which style it is in, where Zotero can know the style.
+        let property = if zotero { citefields::preferences(&style, &manuscript.language).map(|value| (citefields::PREFERENCES.to_string(), value)) } else { None };
+        let fielded = |wanted: &[docx::Wanted]| wanted.iter().map(|one| one.fields.len() + one.table.as_ref().map_or(0, |table| table.rows.iter().flatten().flatten().map(|cell| cell.fields.len()).sum())).sum::<usize>();
         if let Some(source) = &source && let Ok(bytes) = std::fs::read(self.source_file(source)) {
-            let options = docx::Options { track, author: author.to_string(), date: word_date(&now_iso()) };
-            return Ok((docx::Rewritten { left_out, ..docx::rewrite(&bytes, &wanted(manuscript, Some(source), comments, Some(&cites), &pictures), &options)? }, true));
+            let options = docx::Options { track, author: author.to_string(), date: word_date(&now_iso()), property };
+            let wanted = wanted(manuscript, Some(source), comments, Some(&cites), &pictures);
+            return Ok((docx::Rewritten { left_out, fields: fielded(&wanted), ..docx::rewrite(&bytes, &wanted, &options)? }, true));
         }
         // The document made here says what `wanted` says, the list included: what is written into it is the fields and the looks.
         let mut said = manuscript.clone();
@@ -1605,7 +1636,8 @@ impl Store {
             said.sections.push(Section { name: format.heading().to_string(), kind: "other".into(), body, ..Default::default() });
         }
         // Its tables are put in as it is written again: there they get their citations and comments as the paragraphs do.
-        Ok((docx::Rewritten { left_out, ..docx::rewrite(&document(&said, false), &wanted(manuscript, None, comments, Some(&cites), &pictures), &docx::Options::default())? }, false))
+        let wanted = wanted(manuscript, None, comments, Some(&cites), &pictures);
+        Ok((docx::Rewritten { left_out, fields: fielded(&wanted), ..docx::rewrite(&document(&said, false), &wanted, &docx::Options { property, ..Default::default() })? }, false))
     }
 }
 
@@ -2900,6 +2932,56 @@ mod tests {
         assert!(set.contains(r#"<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">Nature Plants</w:t></w:r>"#), "{set}");
         // The manuscript itself keeps its keys.
         assert!(store.manuscript(&made.id).unwrap().unwrap().sections[1].body.contains("[@Zhang2024 p.2"));
+    }
+
+    #[test]
+    fn a_word_file_for_zotero_has_its_citations_and_its_list_as_zoteros_fields() {
+        let mut store = Store::in_memory(Path::new(".")).unwrap();
+        let atlas = store.add_paper(crate::model::Paper { title: "Single-cell atlas of roots".into(), authors: "Zhang, Wei; Li, Qiang; Wang, Fang".into(), year: Some(2024), journal: "Nature Plants".into(), doi: "10.1038/s41477-024-00001-1".into(), ..Default::default() }).unwrap();
+        let hairs = store.add_paper(crate::model::Paper { title: "根毛的吸水".into(), authors: "李强; 王芳".into(), year: Some(2023), journal: "植物学报".into(), ..Default::default() }).unwrap();
+        let made = store.create_manuscript("Roots", "en").unwrap();
+        let body = "Roots differ [@Zhang2024; @Li2023]. Again [@Zhang2024] and [@Nobody2001].\n| Tissue | Seen |\n|---|---|\n| Root | deep [@Li2023] |";
+        store.save_section_body(&made.sections[1].id, body).unwrap();
+        store.keep_cite_key(&atlas.id, "Zhang2024").unwrap();
+        store.keep_cite_key(&hairs.id, "Li2023").unwrap();
+        let now = store.manuscript(&made.id).unwrap().unwrap();
+        let nature = cite::Style::Csl(std::sync::Arc::new(crate::csl::load("csl:nature", std::path::Path::new("/nowhere")).unwrap()));
+        let (out, from_file) = store.manuscript_word_for_zotero(&now, &[], "Xu", nature.clone()).unwrap();
+        assert_eq!((out.fields, from_file), (3, false));
+        // It reads as the file without them does, word for word.
+        let plain = store.manuscript_word(&now, &[], false, "Xu", nature).unwrap().0;
+        let said = |bytes: &[u8]| docx::read(bytes).unwrap().paragraphs.into_iter().map(|p| p.text).collect::<Vec<_>>();
+        assert_eq!(said(&out.bytes), said(&plain.bytes));
+        assert_eq!(plain.fields, 0);
+        // Three citations and the list are Zotero's fields, each whole; nothing jumps to an entry, since Zotero writes the list anew.
+        let zip = docx::Zip::read(&out.bytes).unwrap();
+        let xml = zip.text("word/document.xml").unwrap();
+        let count = |what: &str| xml.matches(what).count();
+        assert_eq!((count("ADDIN ZOTERO_ITEM CSL_CITATION {"), count("ADDIN ZOTERO_BIBL {"), count("HYPERLINK"), count("_WPREF_")), (3, 1, 0, 0), "{xml}");
+        assert_eq!((count("w:fldCharType=\"begin\""), count("w:fldCharType=\"separate\""), count("w:fldCharType=\"end\"")), (4, 4, 4));
+        // The list's field opens before its first entry and closes after its last, the heading outside it.
+        let (heading, opened, closed) = (xml.find(">References<").unwrap(), xml.find("ADDIN ZOTERO_BIBL").unwrap(), xml.rfind("w:fldCharType=\"end\"").unwrap());
+        assert!(heading < opened && opened < xml.find("Single-cell atlas of roots. ").unwrap() && xml.rfind("植物学报").unwrap() < closed, "{xml}");
+        // Read back as a file of Zotero's (`restyle`): two works, each once though one is cited twice, with what the library knows of them.
+        let read = crate::restyle::inspect(&out.bytes, &[], &[], None).unwrap();
+        assert_eq!((read.source, read.entries.len(), read.citations.len()), ("zotero", 2, 2), "{:?}", read.notes);
+        assert!(read.citations.iter().all(|found| found.kind == "field" && found.problem.is_empty()), "{:?}", read.citations);
+        assert_eq!(read.citations.iter().map(|found| (found.text.as_str(), found.cites.len())).collect::<Vec<_>>(), [("1,2", 2), ("1", 1)]);
+        let record = |n: usize| read.entries[n].record.clone().unwrap();
+        assert_eq!((record(0)["DOI"].as_str(), record(0)["author"][2]["family"].as_str(), record(1)["title"].as_str(), record(1)["issued"]["date-parts"][0][0].as_i64()), (Some("10.1038/s41477-024-00001-1"), Some("Wang"), Some("根毛的吸水"), Some(2023)));
+        assert_eq!(read.list.clone().map(|list| list.len()), Some(2));
+        // The cell's citation is a field too: `restyle` counts what it does not read.
+        assert!(read.notes.iter().any(|note| note.contains("表格里有 1 处")), "{:?}", read.notes);
+        // The document names the style, which is one of Zotero's own: as custom properties, with their relationship and their type.
+        let custom = zip.text("docProps/custom.xml").unwrap();
+        assert!(custom.contains("pid=\"2\" name=\"ZOTERO_PREF_1\"><vt:lpwstr>&lt;data data-version=&quot;3&quot;") && custom.contains("http://www.zotero.org/styles/nature"), "{custom}");
+        assert!(zip.text("_rels/.rels").unwrap().contains("relationships/custom-properties\" Target=\"docProps/custom.xml\"") && zip.text("[Content_Types].xml").unwrap().contains("PartName=\"/docProps/custom.xml\""));
+        // A style Zotero does not know by an id: the fields all the same, and no preferences, so Zotero asks for a style.
+        let (simple, _) = store.manuscript_word_for_zotero(&now, &[], "Xu", cite::Style::Numeric).unwrap();
+        let zip = docx::Zip::read(&simple.bytes).unwrap();
+        assert!(simple.fields == 3 && !zip.has("docProps/custom.xml") && zip.text("word/document.xml").unwrap().contains("ADDIN ZOTERO_BIBL"));
+        // The manuscript itself keeps its keys.
+        assert!(store.manuscript(&made.id).unwrap().unwrap().sections[1].body.contains("[@Zhang2024; @Li2023]"));
     }
 
     #[test]
