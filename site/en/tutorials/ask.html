@@ -60,6 +60,7 @@
         <li><a href="#s8">Have the assistant draw a diagram</a></li>
         <li><a href="#s9">Find the words first: search the whole library</a></li>
         <li><a href="#s10">Call your own skill with /</a></li>
+        <li><a href="#s11">Paste a long piece of text</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -326,6 +327,34 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
         <aside class="note"><b>Tip</b>A skill is words only: its instructions go to the model with the question, scripts in its folder are never run, and it gives the assistant no extra tools and skips no confirmation. A skill whose name has a space in it, or is the name of a command, is not in the / list; the assistant still reads it when a request fits its description. After changing a SKILL.md, open the “SKILL” tab again to read it anew.</aside>
       </section>
 
+      <section id="s11">
+        <h2><i>11</i>Paste a long piece of text</h2>
+        <p>Sometimes a question comes with a long piece of text: a reviewer's report, a protocol, the notes of a lab meeting. From v0.24.0, anything pasted into the question box that is longer than 4,000 characters or 120 lines does not become a wall of text in the box. It becomes a text file instead: a tag “Pasted text · 6075 chars · 47 lines” appears in the box, and the top of the window says “Long paste (6075 chars, 47 lines) turned into a local file to save context”. What was pasted here is a reviewer's report on a manuscript, fifteen comments on a single-nucleus atlas of the rice lamina joint.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/ask-21-paste.jpg" width="1372" height="870" loading="lazy" alt="The Assistant page before a conversation. At the top of the window: Long paste (6075 chars, 47 lines) turned into a local file to save context, with Restore as text in green. Over the question box a tag: Pasted text · 6075 chars · 47 lines, then Restore as text and a cross.">
+          <figcaption><b>Figure 21.</b> Six thousand characters pasted have become one tag over the question box.</figcaption>
+        </figure>
+
+        <p>Click the tag to look at what it holds first; “Restore as text” pastes it the ordinary way after all, the whole text back in the box; × leaves it out of this question. Then write the question as usual: “These are a reviewer's comments on our manuscript. Go through them one by one: which of them can be answered with papers in the library? For each one give the comment number and what it asks for; then the paper here that would serve.”</p>
+        <p>Once it is sent, the file is kept in the library's folder, under <code>pasted/</code>. What goes to the model with the question is not the text itself but where the file is, how long it is and its first lines. When the model wants to read it, it uses two tools: “Read text file” reads lines, and “Search text file” looks for words and takes only the places it finds. However long the paste, it does not fill the conversation. This one has only 47 lines, and the model read all of them: open the grey “Read text file” line over the answer and it says “Read 47 of 47 rows”.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/ask-22-paste-read.jpg" width="1372" height="870" loading="lazy" alt="The conversation: the question in a grey bubble at the top right, with the tag Pasted text · 6075 chars · 47 lines over it. Below, the line Read text file is open: Read text file: paste-….txt · 100 rows at most, Read 47 of 47 rows. The answer begins: Nine of the 15 comments have a library paper that fits, and I'd call four of those strong matches; I worked from the abstracts and the full-text pages already loaded, and did not open the PDFs again. Then a table with the columns #, What the reviewer asks for, Paper that would serve.">
+          <figcaption><b>Figure 22.</b> “Read text file” opened: the model read all 47 lines of the file, then went through the library comment by comment.</figcaption>
+        </figure>
+
+        <p>The answer starts with its conclusion: nine of the fifteen comments have a paper in the library that fits, four of them strongly. Then a row per comment, with what the reviewer asks for and which paper would serve. Comment 2 asks for a direct comparison with the maize ligular-region atlas, and the answer says P28 is that study; comment 1 asks for conserved marker groups across species, and it gives P18, which proposes them. Where little or nothing fits it says so: for comment 7, replicate-level (pseudobulk) testing, there is only a weak precedent; comments 11 to 15 are edits to the manuscript itself. It ends by warning that for comments 3 and 4 the papers show the problem exists, not that the authors' data are free of it. It also says it worked from the abstracts and the pages already loaded: before writing the reply, open the sources and read them, as in step 4.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/ask-23-paste-open.jpg" width="1372" height="870" loading="lazy" alt="After clicking the tag over the question: a card titled paste-….txt · 6075 chars · 47 lines, with three small icons at its top right; in it the reviewer's report from Manuscript ID down to Major comments. Under the card, the question's bubble and the Read text file line.">
+          <figcaption><b>Figure 23.</b> Click the tag over the question, and what was pasted opens in the conversation.</figcaption>
+        </figure>
+
+        <p>A click on the tag in the conversation opens the whole text; the three icons at the card's top right are “Copy full text”, “Show in Finder” (“Show in Explorer” on Windows) and “Collapse”. If you take the question back, the file returns to the question box, where it can still be restored as text.</p>
+        <aside class="note"><b>Tip</b>Something less long (more than 300 characters or 6 lines, but under the lengths above) still goes to the model as text; in the conversation it is folded to its first lines, and a click on it, or on “Show full text (… chars · … lines)” under it, shows all of it. Copying copies the whole text. <code>pasted/</code> lies in the library's folder, so it goes along when the library is copied elsewhere or exported as an archive.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -338,6 +367,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
           <li>Ask the assistant to draw a diagram and it writes Mermaid, which the window draws; over the diagram are “Actual size”, “Copy image” and “Show source”.</li>
           <li>To find where some words occur in the library, type them in the list's search box and press Enter (or click “Full text &amp; marks”): full texts, attachments, marks and notes are searched word for word, the places are grouped by paper with page and sentence, and clicking one goes back to that page of the PDF. Text that was never read cannot be searched; the footer says how many full texts were.</li>
           <li>A method you use again and again can be a skill (a folder with a SKILL.md, under “Settings › Custom › SKILL”); call it with <code>/name</code> and what to do. It is words only, and its sources are checked as usual.</li>
+          <li>Paste a long text (over 4,000 characters or 120 lines) straight into the question box: it becomes a text file that the model reads or searches as it needs, without filling the conversation. Click its tag in the conversation to see all of it.</li>
           <li>To read the whole library into one table, paper by paper, continue with <a href="extract.html">Read a batch of papers into one table</a>; for a deep read of one paper, go back to <a href="read.html">Read one paper closely</a>.</li>
         </ul>
       </section>
@@ -362,7 +392,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so your wording and numbers will differ; the steps are the same. Steps 7 and 8 (Figures 8 to 13) come from another run with v0.18.0 on a library of 40 papers, with a real model, Claude Sonnet 5.5 (claude/claude-sonnet-5-5) called through a local gateway, and web search through DeepSeek; their questions were asked in English. Steps 9 and 10 (Figures 14 to 20) come from a run with v0.19.0 in November 2026 on the same 40 papers, of which only the maize ligule atlas has its PDF and its 19 pages of supplementary information (attachment S1); the model of step 10 was again Claude Sonnet 5.5 (claude/claude-sonnet-5-5) through a local gateway, and the skill journal-club was written for this tutorial. Figure 8 shows “Settings › AI › Tasks” of v0.20.0, where web search has been since that version. Figure 5 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, with 29 papers in the list, most of them with their PDF; its model was again Claude Sonnet 5.5 through a local gateway, and the question was asked in English.</p>
+      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so your wording and numbers will differ; the steps are the same. Steps 7 and 8 (Figures 8 to 13) come from another run with v0.18.0 on a library of 40 papers, with a real model, Claude Sonnet 5.5 (claude/claude-sonnet-5-5) called through a local gateway, and web search through DeepSeek; their questions were asked in English. Steps 9 and 10 (Figures 14 to 20) come from a run with v0.19.0 in November 2026 on the same 40 papers, of which only the maize ligule atlas has its PDF and its 19 pages of supplementary information (attachment S1); the model of step 10 was again Claude Sonnet 5.5 (claude/claude-sonnet-5-5) through a local gateway, and the skill journal-club was written for this tutorial. Figure 8 shows “Settings › AI › Tasks” of v0.20.0, where web search has been since that version. Figure 5 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, with 29 papers in the list, most of them with their PDF; its model was again Claude Sonnet 5.5 through a local gateway, and the question was asked in English. Figures 21 to 23 come from another run that day on the same library with the same model; the reviewer's report pasted there was written for this tutorial, and the manuscript it reviews does not exist.</p>
       <p><b>The assistant can be wrong.</b> Confirm its suggestions and answers yourself; check key numbers and conclusions against the original.</p>
     </div>
   </div>
