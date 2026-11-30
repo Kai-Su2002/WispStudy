@@ -295,6 +295,12 @@ pub struct Chat {
     pub(crate) squeezed: bool,
     /// What the question last asked used, where the service says what it read from its cache (DeepSeek): the line under the answer.
     pub spent: Option<Spent>,
+    /// What the last request held and the answer it got, for the ring beside the model (`chat::render_held`); `None` until
+    /// a question is sent, and again once what the next request carries is written anew (a cut, 撤回).
+    pub held: Option<usage::Held>,
+    /// What all the requests of this conversation used since it was opened, and how many there were. Not kept with the conversation.
+    pub used: usage::Usage,
+    pub requests: usize,
     /// Per-conversation thinking effort override (`None` follows the default in Settings › AI).
     pub effort: Option<String>,
     /// What it is kept under (`Library::talk_about`) while it is set aside (`Library::aside`): by then the papers on show may be others.
@@ -428,6 +434,9 @@ impl Chat {
             overflow: None,
             squeezed: false,
             spent: None,
+            held: None,
+            used: Default::default(),
+            requests: 0,
             effort: None,
             about: None,
         }
@@ -488,6 +497,7 @@ impl Chat {
         self.history = None;
         self.wire.clear();
         self.protocol = None;
+        self.held = None;
         // A summary that stood for more than is left stands for nothing: what is left is sent as it was said.
         if self.compacted.as_ref().is_some_and(|compacted| compacted.at > at) {
             self.compacted = None;
@@ -574,6 +584,7 @@ impl Chat {
         self.overflow = None;
         self.squeezed = false;
         self.spent = None;
+        (self.held, self.used, self.requests) = (None, Default::default(), 0);
         self.effort = None;
         self.about = None;
         self.input.update(cx, |input, cx| {
