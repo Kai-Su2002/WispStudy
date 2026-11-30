@@ -871,17 +871,21 @@ impl WindowsWindowInner {
         }
 
         let mut lock = self.state.borrow_mut();
+        // quiet.md: a strip the app marks as the place to drag the window by reaches the window's
+        // top edge, and answering HTCAPTION for it at once left no top edge to size the window by:
+        // the frame's own check further down was never reached. The buttons still answer at once;
+        // the drag area waits until the top edge has had its say.
+        let mut drag_area = None;
         if let Some(mut callback) = lock.callbacks.hit_test_window_control.take() {
             drop(lock);
             let area = callback();
             self.state.borrow_mut().callbacks.hit_test_window_control = Some(callback);
-            if let Some(area) = area {
-                return match area {
-                    WindowControlArea::Drag => Some(HTCAPTION as _),
-                    WindowControlArea::Close => Some(HTCLOSE as _),
-                    WindowControlArea::Max => Some(HTMAXBUTTON as _),
-                    WindowControlArea::Min => Some(HTMINBUTTON as _),
-                };
+            match area {
+                Some(WindowControlArea::Drag) => drag_area = Some(HTCAPTION as isize),
+                Some(WindowControlArea::Close) => return Some(HTCLOSE as _),
+                Some(WindowControlArea::Max) => return Some(HTMAXBUTTON as _),
+                Some(WindowControlArea::Min) => return Some(HTMINBUTTON as _),
+                None => {}
             }
         } else {
             drop(lock);
@@ -889,7 +893,7 @@ impl WindowsWindowInner {
 
         if !self.hide_title_bar {
             // If the OS draws the title bar, we don't need to handle hit test messages.
-            return None;
+            return drag_area;
         }
 
         // default handler for resize areas
@@ -910,7 +914,7 @@ impl WindowsWindowInner {
         }
 
         if self.state.borrow().is_fullscreen() {
-            return Some(HTCLIENT as _);
+            return drag_area.or(Some(HTCLIENT as _));
         }
 
         let dpi = unsafe { GetDpiForWindow(handle) };
@@ -925,7 +929,7 @@ impl WindowsWindowInner {
             return Some(HTTOP as _);
         }
 
-        Some(HTCLIENT as _)
+        drag_area.or(Some(HTCLIENT as _))
     }
 
     fn handle_nc_mouse_move_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {

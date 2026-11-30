@@ -48,6 +48,7 @@ diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 | 27 | `interactive.rs`、`elements/div.rs` | `MouseClickEvent` 增加 `bounds`（被点元素的矩形，键盘点击原来就有），`ClickEvent::bounds()` 两种点击都能取 | 按钮点开的菜单开在按钮下面（`Workspace::on_menu`、`app::menu_place`），不压在按钮和指针上 |
 | 28 | `elements/text.rs`、`text_system/line_wrapper.rs` | 单行截断的文字排完版后如果仍比给的宽度宽，就在省略号前再去掉一个字重排，直到放得下（最多 24 次）；`update_runs_after_truncation` 改为 crate 内可见 | `truncate_line` 按逐字宽度相加来估算截断位置，中英混排的长行估得偏短（一行 600 px 少算约 30 px），文字连同省略号伸出列外，被外层裁掉半个字 |
 | 29 | `text_system/line.rs` | `paint_line`：下划线或删除线正好在换行处结束时（下一行的第一个字已不带它），不再在新一行行首左边补画半个字宽的一小截 | 划线的字在行尾结束时，下一行行首左边多出一小截线，伸到文字块外面（润色、只带改动和「助手改了这一段」便签里划掉的原文） |
+| 30 | `platform/windows/events.rs` | `handle_hit_test_msg`：应用标成拖动区（`WindowControlArea::Drag`）的地方不再立刻回 `HTCAPTION`，先让边框的判断过一遍（顶边 `SM_CYFRAME` 以内回 `HTTOP`），都不是才回 `HTCAPTION`；最小化、最大化、关闭三个按钮仍然立刻回 | Windows 上自绘标题栏的窗口顶边可以拖着改大小。原来标题条一直铺到窗口顶边，顶边那几像素也被当成标题栏，左、右、下三边能拉，唯独上边不行（#446） |
 
 
 ## taffy 0.9.0

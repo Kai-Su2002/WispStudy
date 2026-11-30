@@ -324,6 +324,8 @@ impl Workspace {
             lib.split = true;
             lib.reading = mode == Mode::Study;
             self.settings.pdf_first = mode == Mode::Study;
+            // Both layouts say where the conversation stands: one floating over the PDF is beside it again (#446).
+            (self.settings.floating.on, self.settings.floating.folded, lib.float_drag) = (false, false, None);
             // With papers kept beside, the widths follow from the papers each time the window is drawn (`pane_frame`),
             // anew from here on; the reader's widths beside one paper stay what they are.
             if lib.pins.is_empty() {
