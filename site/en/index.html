@@ -66,7 +66,7 @@
     </div>
 
     <aside class="abstract" aria-label="Abstract">
-      <p><b>Abstract.</b> We started from an empty Wisp Study and built a library around “<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics). The assistant drafted 6 search queries <a class="cite" href="#step-c" data-step="c">Fig. 3c</a>; we used 2 of them and imported 355 papers from PubMed and Europe PMC <a class="cite" href="#step-d" data-step="d">Fig. 3d</a>. The assistant read all the abstracts in 4 minutes 40 seconds and gave its suggestions <a class="cite" href="#fig2">Fig. 2</a>. After we confirmed them, 313 papers remained, and we asked one question about them <a class="cite" href="#step-h" data-step="h">Fig. 3h</a>. The whole run took about 15 minutes. This page records that run, and why the tool is designed the way it is.</p>
+      <p><b>Abstract.</b> We started from an empty Wisp Study and built a library around “<span lang="zh-CN">植物单细胞转录组</span>” (plant single-cell transcriptomics). The assistant drafted 6 search queries <a class="cite" href="#step-c" data-step="c">Fig. 3c</a>; we used 2 of them and imported 257 papers from PubMed and Europe PMC <a class="cite" href="#step-d" data-step="d">Fig. 3d</a>. The assistant read all the abstracts and gave its suggestions <a class="cite" href="#fig2">Fig. 2</a>. After we confirmed them, the list held 180 included papers, and we asked the library a question <a class="cite" href="#step-h" data-step="h">Fig. 3h</a>. This page records that run, and why the tool is designed the way it is.</p>
       <p class="keywords"><b>Keywords.</b> local-first · broad intake · answers with sources · Rust + GPUI</p>
     </aside>
   </div>
@@ -81,29 +81,29 @@
 <section class="sec wrap" id="case">
   <div class="rail" aria-hidden="true"><span class="no">§1</span><span class="v">Case</span></div>
   <div class="sec-main">
-    <h2><span class="nb">A real run:</span> <span class="nb">fifteen minutes,</span> <span class="nb">from empty to 313 papers</span></h2>
-    <p class="sec-lead">The numbers and screenshots below come from a run on macOS on November 10, 2026. The topic was single-cell and single-nucleus transcriptome sequencing in plants. The databases change every day and the model answers differently each time, so your numbers will differ when you follow along. The steps are the same. The screenshots of Figure 3 were taken later, on November 24, 2026, with the English interface and a stand-in model that answers by fixed rules, so the counts in them are those of that later run.</p>
+    <h2><span class="nb">A real run:</span> <span class="nb">from empty to 180 papers</span></h2>
+    <p class="sec-lead">The topic was single-cell and single-nucleus transcriptome sequencing in plants, and every run was on macOS. Figure 2, Figures 3d–3f and Figure 4 record a run on November 30, 2026, on a development build after v0.24.0, with the English interface: the two queries ran for real on PubMed and Europe PMC, and screening went to a stand-in model that answers by fixed rules. The other screenshots of Figure 3 were taken on November 24, 2026, also with a stand-in model, so the counts in them are those of that run; the text of step h tells the first run, on November 10, 2026, with a real model, after which the list held 313 papers. The databases change every day and the model answers differently each time, so your numbers will differ when you follow along. The steps are the same.</p>
 
     <figure class="flow" id="fig2">
       <ol class="ledger">
         <li><b>6</b><span>search queries<small>drafted by the assistant, each tried out</small></span></li>
         <li><b>2</b><span>queries used<small>one each for PubMed and Europe PMC</small></span></li>
         <li><b>400</b><span>papers fetched<small>the latest 200 per query</small></span></li>
-        <li><b>45</b><span>duplicates<small>skipped by DOI, PMID and title</small></span></li>
-        <li class="sum"><b>355</b><span>papers to judge<small>for the assistant to read first</small></span></li>
+        <li><b>143</b><span>duplicates<small>skipped by DOI, PMID and title</small></span></li>
+        <li class="sum"><b>257</b><span>papers to judge<small>for the assistant to read first</small></span></li>
       </ol>
-      <div class="bar" role="img" aria-label="The assistant's suggestions for 355 papers: 257 Included, 56 Uncertain, 42 Excluded">
-        <span class="seg ok" style="flex-grow:257"><b>257</b><i>Included</i></span>
-        <span class="seg warn" style="flex-grow:56"><b>56</b><i>Uncertain</i></span>
-        <span class="seg bad" style="flex-grow:42"><b>42</b><i>Excluded</i></span>
+      <div class="bar" role="img" aria-label="The assistant's suggestions for 257 papers: 180 Included, 49 Uncertain, 28 Excluded">
+        <span class="seg ok" style="flex-grow:180"><b>180</b><i>Included</i></span>
+        <span class="seg warn" style="flex-grow:49"><b>49</b><i>Uncertain</i></span>
+        <span class="seg bad" style="flex-grow:28"><b>28</b><i>Excluded</i></span>
       </div>
       <ul class="legend">
-        <li><span class="chip ok">Included 257</span>Clearly to be kept; joins “All papers”</li>
-        <li><span class="chip warn">Uncertain 56</span>Cannot be told yet; waits in Screening for the next round. 2 of them have no abstract to read</li>
-        <li><span class="chip bad">Excluded 42</span>Clearly not to be kept; held only so that a search does not bring it in again</li>
+        <li><span class="chip ok">Included 180</span>Clearly to be kept; joins “All papers”</li>
+        <li><span class="chip warn">Uncertain 49</span>Cannot be told yet; waits in Screening for the next round</li>
+        <li><span class="chip bad">Excluded 28</span>Clearly not to be kept; held only so that a search does not bring it in again</li>
       </ul>
-      <p class="after">At confirmation, the 257 Included and the 42 Excluded were accepted as groups, as suggested. The remaining 56 were left to read by hand: those are the ones worth a look. Excluded papers are no longer listed. That run had four decisions (the 56 were 52 “Related” and 4 “Insufficient evidence”) and listed undecided papers too, so the later figures show <b>313</b> papers; now they wait in “Screening” and join the list once included.</p>
-      <figcaption><b>Figure 2.</b> Where the 355 papers went. The colored bar is what the assistant suggested over 4 minutes 40 seconds. These are suggestions only; a person confirmed the inclusion decisions afterwards.</figcaption>
+      <p class="after">At confirmation, the 28 Excluded and the 180 Included were accepted as groups, as suggested. The remaining 49 were left to read by hand: those are the ones worth a look. Excluded papers do not join the list and undecided ones wait in “Screening”, so after confirming the list holds <b>180</b> papers.</p>
+      <figcaption><b>Figure 2.</b> Where the 257 papers went. The colored bar is what the assistant suggested (here a stand-in model). These are suggestions only; a person confirmed the inclusion decisions afterwards.</figcaption>
     </figure>
 
     <div class="steps" id="fig3">
@@ -112,7 +112,7 @@
         <button role="tab" id="tab-b" aria-controls="step-b"><i>b</i><span>Create a library</span><time>1 min</time></button>
         <button role="tab" id="tab-c" aria-controls="step-c"><i>c</i><span>Have the assistant draft queries</span><time>about 1 min</time></button>
         <button role="tab" id="tab-d" aria-controls="step-d"><i>d</i><span>Save and import</span><time>about 40 s</time></button>
-        <button role="tab" id="tab-e" aria-controls="step-e"><i>e</i><span>Have the assistant screen</span><time>4 min 40 s</time></button>
+        <button role="tab" id="tab-e" aria-controls="step-e"><i>e</i><span>Have the assistant screen</span><time>as fast as the model</time></button>
         <button role="tab" id="tab-f" aria-controls="step-f"><i>f</i><span>Confirm the inclusion decisions</span><time>as closely as you read</time></button>
         <button role="tab" id="tab-g" aria-controls="step-g"><i>g</i><span>Read translated abstracts</span><time>seconds per paper</time></button>
         <button role="tab" id="tab-h" aria-controls="step-h"><i>h</i><span>Ask the library</span><time>about 1.5 min</time></button>
@@ -148,10 +148,10 @@
 
         <article role="tabpanel" id="step-d" aria-labelledby="tab-d">
           <h3><i>d</i>Save and import</h3>
-          <p>Two queries were used, each fetching the latest 200 papers. The two databases overlapped by 45 papers; after deduplicating by DOI, PMID and title, 355 papers remained, all “Pending”. This is deliberate: import broadly first, then judge paper by paper. If an import was a mistake, every batch can be undone as a whole.</p>
+          <p>Two queries were used, each fetching the latest 200 papers. The two databases overlapped by 143 papers; after deduplicating by DOI, PMID and title, 257 papers remained, all “Pending”, waiting in “Screening”: only those included join the list. This is deliberate: import broadly first, then judge paper by paper. If an import was a mistake, every batch can be undone as a whole.</p>
           <figure class="shot">
-            <img src="../img/en/09-searches-imported.jpg" width="1372" height="870" loading="lazy" alt="The Search and import page: two saved queries, the result of each one's last run, and the import records below.">
-            <figcaption><b>Figure 3d.</b> In this later run PubMed added 550 papers. Europe PMC added 418 and skipped the 496 already there.</figcaption>
+            <img src="../img/en/09-searches-imported.jpg" width="1372" height="870" loading="lazy" alt="The Search page: two saved queries, the result of each one's last run and how many papers wait in Screening, and the run history below.">
+            <figcaption><b>Figure 3d.</b> PubMed returned 550 results and added 200 papers. Europe PMC returned 914, added 57 and skipped the 143 already there.</figcaption>
           </figure>
         </article>
 
@@ -159,17 +159,17 @@
           <h3><i>e</i>Have the assistant screen</h3>
           <p>Write the screening goal: what kind of papers belong in this library and what kind do not. The assistant reads 8 papers at a time. It reads the full text when there is a PDF; here there were only abstracts. Each paper gets a suggestion, a reason, and one sentence quoted word for word from the text as evidence. You can stop partway, and the papers not yet read wait for the next round.</p>
           <figure class="shot">
-            <img src="../img/en/11-screen-running.jpg" width="1372" height="870" loading="lazy" alt="Screening at 117 / 968: a progress bar, the 8 papers being read, and below them the papers that already have suggestions.">
-            <figcaption><b>Figure 3e.</b> At 117 / 968. Below the progress bar are the 8 papers being read; those that are done join the queue with their suggestions.</figcaption>
+            <img src="../img/en/11-screen-running.jpg" width="1372" height="870" loading="lazy" alt="Screening at 120 / 257: a progress bar, the 8 papers being read, counts by suggestion, and below them the papers that already have suggestions.">
+            <figcaption><b>Figure 3e.</b> At 120 / 257. Below the progress bar are the 8 papers being read; those that are done join the queue with their suggestions. The top right names the model, here the stand-in.</figcaption>
           </figure>
         </article>
 
         <article role="tabpanel" id="step-f" aria-labelledby="tab-f">
           <h3><i>f</i>Confirm the inclusion decisions</h3>
-          <p>The assistant never changes a paper's inclusion decision. Only you do. Open a paper, look at its reason and evidence, then accept the suggestion or choose another. Once you have looked at a few papers in a group and trust it, you can accept the whole group; it asks first.</p>
+          <p>The assistant never changes a paper's inclusion decision. Only you do. Open a paper, look at its reason and evidence, then accept the suggestion or choose another. Once you have looked at a few papers in a group and trust it, you can accept the whole group: show only that group, click “Confirm N “…” suggestions”, look the rows over, and save them in one step, which can be undone.</p>
           <figure class="shot">
-            <img src="../img/en/13-screen-reason.jpg" width="1372" height="870" loading="lazy" alt="An opened paper: the assistant finds that a proteomics study of guard cells does not meet the inclusion criteria and suggests “Related”, with the sentence quoted from the abstract and four decision buttons below.">
-            <figcaption><b>Figure 3f.</b> A proteomics study of one cell type. It has no transcriptome data, so the assistant does not suggest “Included”. The picture is from when there were four decisions: its “Related” is now “Uncertain”, and there are three buttons.</figcaption>
+            <img src="../img/en/13-screen-reason.jpg" width="1372" height="870" loading="lazy" alt="An opened paper: the assistant finds that a single-cell chromatin atlas of rice sits at the edge of the criteria and suggests “Uncertain”, with the sentence quoted from the abstract and three decision buttons below.">
+            <figcaption><b>Figure 3f.</b> A single-cell chromatin atlas of rice. It has no transcriptome data, so the assistant suggests “Uncertain”, not “Included”.</figcaption>
           </figure>
         </article>
 
@@ -184,7 +184,7 @@
 
         <article role="tabpanel" id="step-h" aria-labelledby="tab-h">
           <h3><i>h</i>Ask the library</h3>
-          <p>Ask in “Assistant” on the left. The scope is the 313 papers in the current list: 181 were given as full records, and the 132 that did not fit were given as titles only. The assistant first used its tools to read 5 papers that compare the two technical routes directly, then answered. It also wrote that these papers have no PDF saved, so this time it cites no page numbers: it read only the abstracts.</p>
+          <p>Ask in “Assistant” on the left. In the first run, on November 10, the scope was the 313 papers then in the list: 181 were given as full records, and the 132 that did not fit were given as titles only. The assistant first used its tools to read 5 papers that compare the two technical routes directly, then answered. It also wrote that these papers have no PDF saved, so this time it cites no page numbers: it read only the abstracts.</p>
           <figure class="shot">
             <img src="../img/en/17-ask.jpg" width="1372" height="870" loading="lazy" alt="The assistant's answer: two paragraphs, then a table of species with the organs their titles name, each followed by sources starting with P; the source list is below the answer.">
             <figcaption><b>Figure 3h.</b> The answer is laid out in Markdown, with a source after each conclusion. The first 8 sources are listed below it and the rest are folded.</figcaption>
@@ -196,20 +196,20 @@
     <div class="try">
       <div class="try-text">
         <h3>How would you judge this one?</h3>
-        <p>On the right is a real suggestion from that run. The screening goal was: include plant studies that actually produced or analyzed single-cell or single-nucleus <strong>transcriptome</strong> data. This paper does single-cell <strong>proteomics</strong>.</p>
-        <p>The button the assistant suggests is filled in. Click it to accept; or choose another. What it gave then was “Related”, a decision that is now part of “Uncertain”: the paper stays in Screening for another look in the next round.</p>
+        <p>On the right is a real suggestion from this run. The screening goal was: include plant studies that actually produced or analyzed single-cell or single-nucleus <strong>transcriptome</strong> data. This paper maps single-cell <strong>chromatin accessibility</strong>.</p>
+        <p>The button the assistant suggests is filled in. Click it to accept; or choose another. It gave “Uncertain”: accepted, the paper stays in Screening, outside the list, for another look in the next round.</p>
       </div>
       <figure class="demo" id="fig4">
         <div class="card">
           <div class="card-head">
             <div>
-              <strong lang="en">Single-cell proteomics of Arabidopsis leaf mesophyll reveals dynamic protein responses to water-deficit stress</strong>
-              <span class="byline" lang="en">Fulcher, James M et al. · 2026 · Genome biology</span>
+              <strong lang="en">A single-cell rice atlas integrates multi-species data to reveal cis-regulatory evolution</strong>
+              <span class="byline" lang="en">Yan, Haidong et al. · 2025 · Nature plants</span>
             </div>
-            <span class="chip warn" id="screen-chip">Suggestion: Uncertain · confidence 99%</span>
+            <span class="chip warn" id="screen-chip">Suggestion: Uncertain · confidence 74%</span>
           </div>
-          <p class="reason">The study takes Arabidopsis leaf mesophyll cells as its subject, builds a single-cell proteomics workflow, and analyzes changes in protein abundance in 117 protoplasts under water-deficit stress. The abstract does not report producing or analyzing scRNA-seq or snRNA-seq data, so it does not meet the inclusion criteria, but its protoplast preparation is a useful reference for plant single-cell stress-response studies.</p>
-          <blockquote lang="en">“Here, we present a single-cell proteomics workflow for plant cells …”<cite>Abstract</cite></blockquote>
+          <p class="reason">Single-cell work on leaves of rice, maize and sorghum, but through single-cell chromatin and epigenomics, not a transcriptome; it sits at the edge of the goal.</p>
+          <blockquote lang="en">“Here we constructed a single-cell chromatin accessibility atlas for Oryza sativa from 103,911 nuclei representing 126 cell states across nine organs.”<cite>Abstract</cite></blockquote>
           <p class="card-meta">Abstract only</p>
           <div class="choices" role="group" aria-label="Your judgment">
             <button type="button" data-value="included" data-label="Included" data-tone="ok">Included</button>
@@ -275,7 +275,7 @@
         <span class="num">02</span>
         <div>
           <h3>The assistant proposes, a person decides</h3>
-          <p>The assistant reads fast, but whether a paper is included is your judgment. It gives a suggestion, a reason and a confidence, and never changes any paper's inclusion status. It also asks first before a whole group is accepted.</p>
+          <p>The assistant reads fast, but whether a paper is included is your judgment. It gives a suggestion, a reason and a confidence, and never changes any paper's inclusion status. A whole group is accepted only after you have looked it over on the “Confirm suggestions” page, and the write can be undone.</p>
         </div>
         <p class="proof"><b>In the product</b>An external agent connected through the command line or MCP can only make suggestions (<code>suggest_screening</code>). No tool can overwrite an inclusion decision.</p>
       </li>
@@ -453,7 +453,7 @@
       <details id="faq-size">
         <summary><span class="q">Q4</span><h3>Will a large library burn tokens and give worse answers? How should I set up my libraries?</h3></summary>
         <div class="a">
-          <p>What one question costs depends on the current list, not on the whole library, and it has a ceiling. When you ask the library, the scope is the papers shown in the list (as set by the view, tags, search and filters): the ones most relevant to the question are given as full records (title, abstract, notes), those that do not fit are given as titles only, and of the full texts only the few dozen pages most relevant to the question are sent. In the run above, 181 of the 313 papers were given as full records and 132 as titles only <a class="cite" href="#step-h" data-step="h">Fig. 3h</a>. So the cost does not grow without limit as the library grows, though a long list does cost more than a short one. When the material is not enough, the assistant goes on to search the full texts and read pages itself.</p>
+          <p>What one question costs depends on the current list, not on the whole library, and it has a ceiling. When you ask the library, the scope is the papers shown in the list (as set by the view, tags, search and filters): the ones most relevant to the question are given as full records (title, abstract, notes), those that do not fit are given as titles only, and of the full texts only the few dozen pages most relevant to the question are sent. In the first run, on November 10, 181 of the 313 papers were given as full records and 132 as titles only <a class="cite" href="#step-h" data-step="h">Fig. 3h</a>. So the cost does not grow without limit as the library grows, though a long list does cost more than a short one. When the material is not enough, the assistant goes on to search the full texts and read pages itself.</p>
           <p>Saving tokens and getting better answers are the same thing: narrow the scope first, then ask.</p>
           <ul>
             <li>Click a tag, switch to a view or search for a word, then ask: the model is given only that part of the library.</li>
@@ -550,7 +550,7 @@
     <div class="colophon">
       <p><b>Acknowledgments.</b> The literature part was ported from <a href="https://github.com/xuzhougeng/BiblioCell">BiblioCell</a>; the app structure and the way answers read Markdown follow <a href="https://github.com/s1dashu/quiet-md">quiet-md</a>. The interface is drawn by <a href="https://www.gpui.rs/">GPUI</a> and PDFs are rendered by <a href="https://github.com/LaurenzV/hayro">hayro</a>.</p>
       <p><b>License.</b> The code is released under the <a href="https://github.com/xuzhougeng/WispStudy/blob/main/LICENSE">MIT</a> license.</p>
-      <p><b>About this page.</b> A few static files, no analytics script, and no third-party resources loaded.</p>
+      <p><b>About this page.</b> A few static files, no analytics script, and no third-party resources loaded. Figure 2, Figures 3d–3f and Figure 4 of §1 come from a run on November 30, 2026, on a development build after v0.24.0, against a stand-in model that answers by fixed rules; the other screenshots of §1 are from a run on November 24, 2026, also against a stand-in model.</p>
     </div>
   </div>
 </footer>

@@ -40,7 +40,7 @@
     <h1>Keep up with new papers, and hand the library to other tools</h1>
     <p class="lead">The library is built and has been screened once. Now it has to move with the field without costing you half a day every week. This tutorial first sets up search queries that run on a schedule and lets the assistant read new papers first, in the window; then it uses the <code>wisp</code> command line and MCP to hand the same library to the terminal and to outside AI clients, and exports it for EndNote.</p>
     <dl class="facts">
-      <div><dt>Scenario</dt><dd>“Plant single-cell transcriptomics” already holds 29 screened papers. You want to keep up with single-nucleus transcriptome (snRNA-seq) work too, to query the library from a terminal and from Claude Code, and to give it to a colleague who uses EndNote.</dd></div>
+      <div><dt>Scenario</dt><dd>“Plant single-cell transcriptomics” already holds 31 screened papers (30 included, 1 excluded). You want to keep up with single-nucleus transcriptome (snRNA-seq) work too, to query the library from a terminal and from Claude Code, and to give it to a colleague who uses EndNote.</dd></div>
       <div><dt>Needs</dt><dd>A library with saved search queries and a model provider (for screening); you should be comfortable with a terminal.</dd></div>
       <div><dt>Time</dt><dd>About 15 minutes.</dd></div>
     </dl>
@@ -69,28 +69,29 @@
         <figure class="code">
           <figcaption>Command line</figcaption>
 <pre><code><span class="p">$</span> wisp save_search --source europepmc --name "Europe PMC: single-nucleus" --max-results 20 \
-    --query '(TITLE:"single-nucleus" OR TITLE:"single-nuclei" OR TITLE:snRNA-seq) AND (TITLE:plant OR TITLE:Arabidopsis OR TITLE:rice OR TITLE:maize OR TITLE:tomato OR TITLE:wheat) AND OPEN_ACCESS:y'
+    --query '(TITLE:"single-nucleus" OR TITLE:"single-nuclei" OR TITLE:snRNA-seq) AND (TITLE:plant OR TITLE:Arabidopsis OR TITLE:rice OR TITLE:maize OR TITLE:tomato OR TITLE:wheat)'
 {
-  "id": "S-1795963379277-bf5f96481245c2c6",
+  "id": "S-1796019467589-793edc2507adf83d",
   "kind": "europepmc",
   "name": "Europe PMC: single-nucleus",
   …
   "maxResults": 20,
   "enabled": true,
+  "createdAt": "2026-11-30T06:17:47.589Z",
   "lastRun": null
 }</code></pre>
         </figure>
         <p>The new query appears at the bottom of the page, marked “Never run”. First click its “Preview search”: this step only asks the database for results and writes nothing to the library.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-01-searches.jpg" width="1372" height="870" loading="lazy" alt="The Search page: at the top the four options for automatic updates, with “Off” selected; below them three search cards, the first two showing the result of their last run and the third, “Europe PMC: single-nucleus”, marked “Never run” and expanded to show the results of a preview search.">
-          <figcaption><b>Figure 1.</b> The preview search of the third query: 16 results in the database; of the latest 16 retrieved, 12 are new and 4 are already in the library.</figcaption>
+          <img src="../../img/en/t/follow-01-searches.jpg" width="1372" height="870" loading="lazy" alt="The Search page: at the top a note about a contact email and the four options for automatic updates, with “Off” selected; below them three search cards, the first two showing the result of their last run and what the papers they brought were decided as, and the third, “Europe PMC: single-nucleus”, marked “Never run” and expanded to show the results of a preview search: “53 results in the database. Retrieved the latest 20 papers: 15 new, 5 already in this library.” and a line “Against your decisions”: Included 5 / 30, Excluded 0 / 1, Pending 0 / 0, Not in library 48.">
+          <figcaption><b>Figure 1.</b> The preview search of the third query: 53 results in the database; of the latest 20 retrieved, 15 are new and 5 are already in the library.</figcaption>
         </figure>
 
-        <p>Look down the list. The papers already in the library are grayed out, with “In library · Included” on the right, which shows that this query and the library point the same way; the new ones are all single-nucleus studies of plants, so it can run.</p>
+        <p>Above the results is the line “Against your decisions”: of the 30 papers included in the library, this query finds 5; it does not bring in the 1 excluded paper; and 48 of its results are not in the library. Look down the list. The papers already in the library are grayed out, with “In library · Included” on the right, which shows that this query and the library point the same way; the new ones are all single-nucleus studies of plants, so it can run.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-02-trial.jpg" width="1372" height="870" loading="lazy" alt="The list of preview results: each row shows a paper's title, authors, year and journal; three rows are in a lighter color and marked “In library · Included” on the right.">
+          <img src="../../img/en/t/follow-02-trial.jpg" width="1372" height="870" loading="lazy" alt="The list of preview results: each row shows a paper's title, authors, year and journal; three rows are in a lighter color and marked “In library · Included” on the right; the line “Against your decisions” is still in view above the list.">
           <figcaption><b>Figure 2.</b> The preview results run from newest to oldest. The gray rows are already in the library, and the tag shows the screening decision you made then.</figcaption>
         </figure>
         <aside class="note"><b>Tip</b>The query is sent to the database you chose (Europe PMC here). A broad query that matches thousands of papers brings back only the newest few each time, so split it into several focused ones.</aside>
@@ -98,50 +99,48 @@
 
       <section id="s2">
         <h2><i>2</i>Run, run history and automatic updates</h2>
-        <p>Click “Run”. This time it retrieves 16 papers, adds 12 and skips the 4 already there: Wisp Study recognizes papers already in the library by DOI, PMID and title, and those in the trash count too. Run it once more right away and the result is “retrieved 16, added 0, skipped 16 existing”. The first run fetches as many papers as “Retrieve” says; later runs go only for papers the library does not have yet, and usually end after one or two requests.</p>
-        <p>The 12 new papers did not go into “All papers”, which still shows 28 in the sidebar: they wait in “Screening”, whose number is now 12. Only once they are judged Included do they enter the paper list; until then the assistant's questions, writing and citations do not use them, so the search results that come in every week do not swamp the library.</p>
-        <p>Every run leaves a row in “Run history” at the bottom of the page. The row whose papers are still waiting says “12 waiting in Screening”, with “Title pass” (section 3) and “Undo” beside it. Undo works on the whole batch: papers you have screened, read, starred, written notes on, or given tags or attachments are kept; those nobody touched leave the library without going to the trash, so a later search can bring them in again, and their records are saved as <code>removed/undone-import-BATCH.bib</code> in the library folder. You are asked once more before it is undone.</p>
-        <p>“Automatic updates” at the top of the page is “Off” by default, and then the database is contacted only when you click “Run”. This example chose “Weekly”, and the note beside it changed to say: enabled searches run at this interval while the app is open, and missed runs are caught up the next time you open it. A query whose run fails is tried again after an hour at most. Click “Disable” on a card to keep that one out of automatic updates and “Run all”.</p>
+        <p>Click “Run”. This time it says “53 results, retrieved 20, added 14, skipped 6 existing”: Wisp Study recognizes papers already in the library by DOI, PMID and title, and those in the trash count too. It skipped one more than the preview said: two of the 20 records are the same article (snRNA-Seq Unveils Cell-Type-Specific Immune Dynamics in Arabidopsis During Pinewood Nematode Infection), one with a DOI and PMID and one without, its title written with different hyphens; the preview counted both as new, and the import recognized them as one paper by the title. Run it once more right away and the result is “53 results, retrieved 20, added 0, skipped 20 existing”. The first run fetches as many papers as “Retrieve” says; later runs go only for papers the library does not have yet, and usually end after one or two requests.</p>
+        <p>The 14 new papers did not go into “All papers”, which still shows 30 in the sidebar: they wait in “Screening”, whose number is now 14. Only once they are judged Included do they enter the paper list; until then the assistant's questions, writing and citations do not use them, so the search results that come in every week do not swamp the library.</p>
+        <p>Every run leaves a row in “Run history” at the bottom of the page. The row whose papers are still waiting says “14 waiting in Screening”, with “Title pass” (section 3) and “Undo” beside it. Undo works on the whole batch: papers you have screened, read, starred, written notes on, or given tags or attachments are kept; those nobody touched leave the library without going to the trash, so a later search can bring them in again, and their records are saved as <code>removed/undone-import-BATCH.bib</code> in the library folder. You are asked once more before it is undone.</p>
+        <p>“Automatic updates” at the top of the page is “Off” by default, and then the database is contacted only when you click “Run”. This example chose “Weekly”, and the note beside it changed to “Enabled searches run at this interval while the app is open. Missed runs are caught up next time you open it.” A query whose run fails is tried again after an hour at most. Click “Disable” on a card to keep that one out of automatic updates and “Run all”.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-03-auto.jpg" width="1372" height="870" loading="lazy" alt="The Search page: Automatic updates is set to “Weekly”; the third query says its last run matched 16 papers and added 0; in the run history below, the second row says 12 were added, with “12 waiting in Screening”, “Title pass” and “Undo” on its right. In the sidebar All papers shows 28 and Screening 12.">
-          <figcaption><b>Figure 3.</b> Automatic updates set to “Weekly”. The top two rows of the run history are two runs of the same query: the first added 12 papers, which are waiting in Screening; the second added 0, so it has no “Undo”.</figcaption>
+          <img src="../../img/en/t/follow-03-auto.jpg" width="1372" height="870" loading="lazy" alt="The Search page: Automatic updates is set to “Weekly”; the third query says its last run had 53 results, retrieved 20, added 0 and skipped 20 existing, and below it “Of the 14 it brought: Pending 14”; in the run history below, the second row says 14 were added, with “14 waiting in Screening”, “Title pass” and “Undo” on its right. In the sidebar All papers shows 30 and Screening 14.">
+          <figcaption><b>Figure 3.</b> Automatic updates set to “Weekly”. The top two rows of the run history are two runs of the same query: the first added 14 papers, which are waiting in Screening; the second added 0, so it has no “Undo”. The fourth row is the failure when Europe PMC briefly returned 503 while the library was being prepared; the run after it succeeded (the third row).</figcaption>
         </figure>
-        <p>The catching up is real: the next time this library was opened after choosing Weekly, the first two queries, last run more than a week before, ran at once (adding 0 papers each), and two more rows appeared in the run history. When an automatic update brings in new papers while that library is open, the window says “Automatic update: N awaiting screening”, and they too go to “Screening” first.</p>
+        <p>New papers that an automatic update brings in also go to “Screening” first, and each update has its row in the run history.</p>
       </section>
 
       <section id="s3">
         <h2><i>3</i>The weekly screening: only what is new</h2>
-        <p>How to screen a few hundred papers the first time is in <a href="start.html">Tutorial 01</a>. After that the weekly job is much smaller. Click “Title pass” on that row of the run history, and the Screening page opens on its “Title pass” with only the 12 papers this run brought: the tag above says “Only:” and this search, and its × shows all the pending papers again. One paper per row, its title followed by the journal and year; check several to include or exclude them together, or decide the highlighted one with <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd> (Included, Uncertain, Excluded).</p>
+        <p>How to screen a few hundred papers the first time is in <a href="start.html">Tutorial 01</a>. After that the weekly job is much smaller. Click “Title pass” on that row of the run history, and the Screening page opens on its “Title pass” with only the 14 papers this run brought: the tag above says “Only:” and this search, and its × shows all the pending papers again. One paper per row, its title followed by the journal and year; check several to include or exclude them together, or decide the highlighted one with <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd> (Included, Uncertain, Excluded).</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-07-titles.jpg" width="1372" height="870" loading="lazy" alt="“Title pass” on the Screening page: the page head switches between Batch, One by one and Title pass, with Title pass chosen; above the list are the field “Words in the title” and a tag “Only: Europe PMC: (TITLE:"single-nucleus" OR TITLE:…” with a ×, then “12 of 12 pending”, “Select all” and “Deselect all”; below are 12 titles, each with its journal and year on the right; the bottom lists the keys of this page.">
-          <figcaption><b>Figure 4.</b> “Title pass” opened from the run history lists only the 12 papers this search brought. The bottom line lists the keys of this page; <kbd>Z</kbd> takes back the last step.</figcaption>
+          <img src="../../img/en/t/follow-07-titles.jpg" width="1372" height="870" loading="lazy" alt="“Title pass” on the Screening page: the page head switches between Batch, One by one and Title pass, with Title pass chosen; above the list are the field “Words in the title” and a tag “Only: Europe PMC: (TITLE:"single-nucleus" OR TITLE:…” with a ×, then “14 of 14 pending”, “Select all” and “Deselect all”; below are 14 titles, each with its journal and year on the right; the bottom lists the keys of this page.">
+          <figcaption><b>Figure 4.</b> “Title pass” opened from the run history lists only the 14 papers this search brought. The bottom line lists the keys of this page; <kbd>Z</kbd> takes back the last step.</figcaption>
         </figure>
 
-        <p>All 12 titles are single-nucleus studies of plants, so none can be ruled out by its title; but a title does not say whether the work is transcriptomic, so let the assistant read the abstracts. Switch to “Batch” in the page head, leave the “Screening criteria” as they are, and click “Ask assistant to screen 12 papers”. The assistant reads several papers at once, the full text where there is one and the abstract where there is not. This round was read in under half a minute: Included was suggested for 10, and for the other 2 the assistant gave “Related”, a decision that has since become part of “Uncertain”.</p>
-
-        <aside class="note"><b>Tip</b>The figures of this section were taken when there were four screening decisions. Now there are three, Included, Uncertain and Excluded, with three buttons; what the figures show as “Related” is now “Uncertain”. One outcome differs: a paper written as “Related” joined the paper list then, while a paper decided as “Uncertain” now stays in “Screening” for the next round and joins the list once it is included. So the 40 papers of the later sections hold these two; following along today gives 38.</aside>
+        <p>All 14 titles are single-nucleus studies of plants, so none can be ruled out by its title; but a title does not say whether the work is transcriptomic (one is about chromatin accessibility, one about isolating nuclei), so let the assistant read the abstracts. Switch to “Batch” in the page head, leave the “Screening criteria” as they are, and click “Ask assistant to screen 14 papers”. The assistant reads several papers at once, the full text where there is one and the abstract where there is not. This round was read in a few seconds: Included was suggested for 13 papers and Uncertain for 1.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-04-queue.jpg" width="1372" height="870" loading="lazy" alt="The batch view of the Screening page: under the criteria text box “Round 1 · 12 → 28 included”, then “12 pending papers, 12 with suggestions under the current criteria” and the buttons “Review 29 screened papers”, “Screen within 28 included papers”, “Ask assistant to screen” and “Confirm 12 suggestions”; then the groups “All 12”, “Included 10” and “Related 2”, and a list of papers tagged “Suggestion: Included · Confidence 100%”.">
-          <figcaption><b>Figure 5.</b> The “Batch” view after the round: the queue is split by suggestion into “Included 10” and “Related 2” (now “Uncertain 2”), and the button at the top right is “Confirm 12 suggestions”.</figcaption>
+          <img src="../../img/en/t/follow-04-queue.jpg" width="1372" height="870" loading="lazy" alt="The batch view of the Screening page: under the criteria text box “Round 2 · 31 → 30 → 30 included”, then “14 pending papers, 14 with suggestions under the current criteria” and the buttons “Review 31 screened papers”, “Screen within 30 included papers”, “Ask assistant to screen” and “Confirm 14 suggestions”; then the bar “Round complete 14 / 14” with “claude-standin · Stand-in model · 8 papers at a time” and “The assistant has finished. Review its suggestions”, the groups “All 14”, “Included 13” and “Uncertain 1”, and a list of papers tagged “Suggestion: Included · Confidence 95%”.">
+          <figcaption><b>Figure 5.</b> The “Batch” view after the round: the queue is split by suggestion into “Included 13” and “Uncertain 1”, and the button at the top right is “Confirm 14 suggestions”. The criteria were reworded in English after the first round of the library, so this round counts as round 2 and the buttons for screened papers appear.</figcaption>
         </figure>
 
-        <p>“One by one” shows one paper at a time, with this round's papers on the left and, on the right, the assistant's suggestion, its reason, the sentence it quoted and the abstract, with the decision buttons below (three now: Included, Uncertain, Excluded); you can also press <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd>, and <kbd>A</kbd> accepts the suggestion. The two papers not suggested for inclusion are worth a look one by one:</p>
+        <p>“One by one” shows one paper at a time, with this round's papers on the left and, on the right, the assistant's suggestion, its reason, the sentence it quoted and the abstract, with the three decision buttons below: Included, Uncertain, Excluded; you can also press <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd>, and <kbd>A</kbd> accepts the suggestion. The paper not suggested for inclusion is worth a look one by one:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-05-single.jpg" width="1372" height="870" loading="lazy" alt="The one-by-one view: on the left the list of 12 papers with paper 12, GAMETE, selected; on the right the assistant suggests “Related”, confidence 99%, abstract only, with its reason and a sentence quoted from the abstract; below are the abstract and the four decision buttons, the “Related” button marked “Suggestion”.">
-          <figcaption><b>Figure 6.</b> Paper 12 in the “One by one” view. The assistant's reason: this work profiles chromatin accessibility by single-nucleus ATAC-seq and produces no transcriptome data, so it does not suggest “Included” (the figure shows “Related”, as it then was).</figcaption>
+          <img src="../../img/en/t/follow-05-single.jpg" width="1372" height="870" loading="lazy" alt="The one-by-one view: on the left the list of 14 papers with paper 14, Nuclei Isolation from Mature Leaves of Arabidopsis thaliana…, selected; on the right the assistant suggests “Uncertain”, confidence 68%, abstract only, with its reason and a sentence quoted from the abstract; below are the abstract and the three decision buttons, the “Uncertain” button marked “Suggestion”.">
+          <figcaption><b>Figure 6.</b> Paper 14 in the “One by one” view. The assistant's reason: a study of leaves of Arabidopsis that names single-nucleus RNA sequencing (snRNA-seq) and single-cell RNA sequencing (scRNA-seq) only in passing, as far as the abstract tells; whether single-cell data were produced or analysed is not clear.</figcaption>
         </figure>
-        <p>The two are GAMETE maps the genetic architecture of chromatin accessibility in rice pollen at single-nucleus resolution, and the 2017 single-nucleus sequencing of maize haploid induction (genome sequencing, not transcriptome). The assistant read only the abstracts, and the sentences it quotes can be found there, so the suggestions hold up. In this run the assistant wrote its reasons in Chinese.</p>
-        <p>To write them together, use the “Confirm suggestions” page: click “Confirm 12 suggestions” to enter it. Each paper has a row saying the decision that will be written; change a row you disagree with, uncheck those you are unsure of, and click “Confirm 12 papers” to write them all at once. Nothing changes before you write, and after writing you can still “Undo”.</p>
+        <p>It is Nuclei Isolation from Mature Leaves of Arabidopsis thaliana Infected by Bacterial Pathogens for Single-Nucleus Multi-Omics, a protocol for isolating nuclei whose abstract says only that it suits single-nucleus RNA and ATAC sequencing and reports no transcriptome data. The assistant read only the abstract, and the sentence it quotes can be found there, so “Uncertain” holds up: get the full text and look again in another round. GAMETE, whose title speaks of chromatin accessibility, is worth opening too: the assistant suggests “Included”, its reason saying the authors applied snRNA-seq and scRNA-seq to pollen and ovules of rice together with single-cell chromatin and epigenomics; the sentence it quotes is about MPS-ATAC-seq, so whether it belongs is something to check against the full text.</p>
+        <p>To write them together, use the “Confirm suggestions” page: click “Confirm 14 suggestions” to enter it. Each paper has a row saying the decision that will be written; change a row you disagree with, uncheck those you are unsure of, and click “Confirm 14 papers” to write them all at once. Nothing changes before you write, and after writing you can still “Undo”.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="The Confirm suggestions page: “All 12”, “Suggest Included 10” and “Suggest Related 2” above; one paper per row, a checkbox on the left, in the middle the title, the authors, the confidence and the start of the reason, and four decisions on the right with “Included” selected, the last row “Related”; at the bottom it says it will save 12 papers: Included 10 · Related 2, and at the lower right is the button “Confirm 12 papers”.">
+          <img src="../../img/en/t/follow-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="The Confirm suggestions page: “All 14”, “Suggest Included 13” and “Suggest Uncertain 1” above; one paper per row, a checkbox on the left, in the middle the title, the authors, the confidence and the start of the reason, and three decisions on the right with “Included” selected; at the bottom “Will save 14 papers: Included 13 · Uncertain 1.”, and at the lower right the button “Confirm 14 papers”.">
           <figcaption><b>Figure 7.</b> The “Confirm suggestions” page: the bottom line is the result that will be written, and below it are the keys available on this page.</figcaption>
         </figure>
-        <p>This example writes them as suggested, and the top of the page says “Confirmed 12 papers: Included 10 · Related 2.” with “Undo” on its right. In that run all 12 left Screening for the paper list: “All papers” went from 28 to 40, and the number next to “Screening” was gone. Today the 10 Included join the list; the other 2 are written as “Uncertain” and stay in Screening, and once the queue is done “Next round: 2 uncertain papers” puts them back for another look. The screening decision is yours from start to finish; the assistant only suggests.</p>
+        <p>This example writes them as suggested, and the top of the page says “Confirmed 14 papers: Included 13 · Uncertain 1.” with “Undo” on its right. The 13 Included leave Screening for the paper list: “All papers” went from 30 to 43. The paper written as “Uncertain” did not join the list and stays in Screening; the number next to “Screening” is gone, because it counts only pending papers. Back in “Batch”, the page says “No papers awaiting screening. 1 uncertain paper left for the next round.”, with “All screened” and the button “Next round: 1 uncertain paper” below: once you have its full text or clearer criteria, it puts this paper back in the queue for another look. The screening decision is yours from start to finish; the assistant only suggests.</p>
         <aside class="note"><b>After you change the screening criteria</b> Existing suggestions are marked “Suggestion under old criteria”, and the button becomes “Screen N under current criteria”. For papers already screened you can click “Review N screened papers” to have the assistant read them again under the new criteria: those where it disagrees with you go back to the queue, grouped under “Disagrees with your decision”, and you choose whether to keep or change; your original decisions are not touched.</aside>
       </section>
 
@@ -152,55 +151,63 @@
         <figure class="code">
           <figcaption>Command line · overview of the library</figcaption>
 <pre><code><span class="p">$</span> wisp list_libraries
-{ "libraries": [ { "id": "L-1794919865367-65179074", "name": "Plant single-cell transcriptomics",
-    "papers": 41, "autoSyncHours": 168, … } ] }
+{ "libraries": [ { "id": "L-1796017414335-4ba4433817ae63b2", "name": "Plant single-cell transcriptomics",
+    "topic": "Single-cell and single-nucleus transcriptomics of plants: cell atlases, methods and stress responses",
+    "papers": 44, "autoSyncHours": 168 } ] }
 
 <span class="p">$</span> wisp library_status
-{ "papers": 41, "inbox": 0, "inTrash": 0,
-  "screening": { "pending": 0, "included": 38, "excluded": 2, "uncertain": 0, "irrelevant": 1 },
-  "fulltext": { "missing": 0, "linked": 19, "stored": 22, "textless": 0 },
-  "labels": { "screening": { "excluded": "相关", … } }, … }</code></pre>
+{ "id": "L-1796017414335-4ba4433817ae63b2", "name": "Plant single-cell transcriptomics", …
+  "papers": 44, "inbox": 1, "inTrash": 0,
+  "screening": { "pending": 0, "included": 43, "uncertain": 0, "irrelevant": 1 }, …
+  "fulltext": { "missing": 1, "linked": 33, "stored": 10, "textless": 0 }, …
+  "tags": [ { "tag": "maize", "papers": 4 } ],
+  "labels": { "screening": { "pending": "待判断", "included": "已纳入", "uncertain": "不确定", "irrelevant": "排除" }, … } }</code></pre>
         </figure>
-        <p>Note that the screening decision is stored under an English key, and the lookup table is in <code>labels</code> (which gives the Chinese labels). This output is that of v0.24.0: <code>excluded</code> was “Related”, a decision that no longer exists and is read as <code>uncertain</code> (“Uncertain”) in a library that has it; <code>irrelevant</code> is shown in the interface as “Excluded”. <code>inbox</code> is the number of papers a search brought that are still in “Screening”, pending or decided as uncertain: after the writing in section 3 it is 0. Tools such as <code>list_papers</code> and <code>search_fulltext</code>, like the paper list in the window, do not see papers that are still waiting.</p>
+        <p>Note that the screening decision is stored under an English key, and the lookup table is in <code>labels</code>, which gives the Chinese labels: <code>pending</code> is “Pending”, <code>included</code> “Included”, <code>uncertain</code> “Uncertain” and <code>irrelevant</code> “Excluded”. <code>inbox</code> is the number of papers a search brought that are still in “Screening”, pending or decided as uncertain: after the writing in section 3 it is 1, the uncertain paper. <code>papers</code> and <code>screening</code> count only the papers that have left Screening, the 43 included and the 1 excluded, so <code>uncertain</code> is 0 here. Tools such as <code>list_papers</code> and <code>search_fulltext</code>, like the paper list in the window, do not see papers that are still in Screening.</p>
 
         <figure class="code">
           <figcaption>Command line · find papers and full text</figcaption>
 <pre><code><span class="p">$</span> wisp list_papers --query protoplast --limit 3
-{ "total": 6, "papers": [ { "id": "P-1794919880205-33da66a1",
-    "title": "Single-Cell Transcriptome and Network Analyses Unveil Key Transcription Factors …",
-    "year": 2022, "screening": "included", "fulltext": "linked", "suggested": "included" }, … ] }
+{ "library": "Plant single-cell transcriptomics", "total": 2, "offset": 0, "papers": [ {
+    "id": "P-1796017423595-1ccd26de14c0fc97",
+    "title": "FX-Cell: a method for single-cell RNA sequencing on difficult-to-digest and cryopreserved plant samples",
+    "year": 2025, "screening": "included", "fulltext": "linked", "suggested": "included", … }, … ] }
 
 <span class="p">$</span> wisp search_fulltext "protoplast isolation" --limit 3
-{ "query": "protoplast isolation", "total": 80, "hits": [ {
-    "paperId": "P-1794919877582-5ba8855d",
-    "title": "Transcriptional landscape of sweetpotato root tip development at the single-cell level",
-    "page": 2, "exact": true,
-    "snippet": "… Results Sweetpotato root protoplast isolation and scRNA-seq analysis …" }, …, {
-    "paperId": "P-1794919877581-a6b186c3",
-    "title": "Integrated experimental and computational workflows for single-cell transcriptomics in plants",
-    "page": 11, "exact": true,
-    "snippet": "… one was used immediately for protoplast isolation, another for fresh nucleus isola- tion …" } ],
-  "papersSearched": 22, "papersWithoutText": 19 }
+{ "query": "protoplast isolation", "total": 66, "hits": [ {
+    "paperId": "P-1796017423592-1dfaf5497802d8f9",
+    "title": "Multi-organ single-cell transcriptomic atlas identifies QrIAA14 as a candidate negative regulator …",
+    "page": 14, "exact": true,
+    "snippet": "… Previous studies have shown that optimized protoplast isolation strategies can resolve diverse cell populations …" }, {
+    "paperId": "P-1796017423589-2fcab886fda9e85d",
+    "title": "MF-PENS: An Efficient and Versatile Nuclear Extraction Method for Plant Single-cell Sequencing",
+    "page": 3, "exact": true,
+    "snippet": "… As a result, specific protoplast isolation protocols need to be developed for each plant species …" }, … ],
+  "papersSearched": 10, "papersWithoutText": 34 }
 
-<span class="p">$</span> wisp read_fulltext P-1794919877581-a6b186c3 --page 11
-{ "pageCount": 14, "pages": [ { "page": 11, "text": "Page 11 of 14\n\nWang et al. Plant Methods (2026) 22:12 …" } ] }</code></pre>
+<span class="p">$</span> wisp read_fulltext P-1796017423589-2fcab886fda9e85d --page 3
+{ "paperId": "P-1796017423589-2fcab886fda9e85d",
+  "title": "MF-PENS: An Efficient and Versatile Nuclear Extraction Method for Plant Single-cell Sequencing",
+  "pageCount": 16, "pages": [ { "page": 3, "text": "by which C4 plants evolved their highly efficient photosynthetic pathways using single-\ncell technology. …" } ] }</code></pre>
         </figure>
-        <p><code>search_fulltext</code> searches only papers whose full text is saved: here 22 papers have text and 19 do not (none of the 12 just imported has a PDF yet). <code>read_fulltext</code> reads at most 8 pages at a time, to check the context.</p>
+        <p><code>search_fulltext</code> searches only papers whose full text is saved: here 10 papers have text and 34 do not (none of the 13 just included has a PDF yet). <code>read_fulltext</code> reads at most 8 pages at a time, to check the context.</p>
 
         <figure class="code">
           <figcaption>Command line · preview search and run</figcaption>
 <pre><code><span class="p">$</span> wisp search_online pubmed '"single-nucleus"[Title] AND (plant[Title/Abstract] OR Arabidopsis[Title]) AND 2026[dp]' --limit 3
-{ "source": "pubmed", "total": 20, "fetched": 3, "new": 3, "inLibrary": 0,
+{ "source": "pubmed", "query": "…", "total": 20, "fetched": 3, "new": 2, "inLibrary": 1,
   "results": [ { "title": "A single-nucleus transcriptomic atlas reveals the endodermal gene regulatory network underlying Arabidopsis stem gravitropism",
-                 "year": 2026, "pmid": "43020179", "inLibrary": null }, … ] }
+                 "year": 2026, "pmid": "43020179", …,
+                 "inLibrary": { "id": "P-1796017423590-126259a66eb24dbd", "screening": "included", "inTrash": false } }, … ] }
 
-<span class="p">$</span> wisp run_search S-1795963379277-bf5f96481245c2c6
-{ "batchId": "B-1795963947893-d80dfb1fc8a346f8", "search": "Europe PMC: single-nucleus",
-  "total": 16, "fetched": 16, "added": 12, "skipped": 4,
-  "addedPapers": [ { "id": "P-1795963947886-e16f40b49b736b00",
-                     "title": "Single-nucleus transcriptomics reveals transcriptional dynamics underlying maize ligule development", "year": 2026 }, … ] }</code></pre>
+<span class="p">$</span> wisp run_search S-1796019467589-793edc2507adf83d
+{ "batchId": "B-1796019936723-74211683e10e11f6", "search": "Europe PMC: single-nucleus",
+  "total": 53, "fetched": 20, "added": 14, "skipped": 6,
+  "addedPapers": [ { "id": "P-1796019936718-6e14a65af6721880",
+                     "title": "Single-nucleus transcriptomics reveals transcriptional dynamics underlying maize ligule development", "year": 2026 }, … ],
+  "inbox": 14, "inboxNote": "新增的文献先放在「筛选」里，等用户判断：…" }</code></pre>
         </figure>
-        <p><code>search_online</code> writes nothing, like “Preview search” in the window, and for a paper already in the library <code>inLibrary</code> gives its ID and screening decision. The batch ID that <code>run_search</code> returns can be given to <code>undo_import</code> to undo the whole batch, with the same rules as in the window.</p>
+        <p>This <code>run_search</code> was run on a copy of the library made before the run, and its result is that of the first run in the window in section 2. Its <code>inboxNote</code>, like the command line's other messages, is in Chinese. <code>search_online</code> writes nothing, like “Preview search” in the window, and for a paper already in the library <code>inLibrary</code> gives its ID and screening decision. The batch ID that <code>run_search</code> returns can be given to <code>undo_import</code> to undo the whole batch, with the same rules as in the window.</p>
       </section>
 
       <section id="s5">
@@ -233,7 +240,7 @@
           <figcaption>Command line</figcaption>
 <pre><code><span class="p">$</span> claude mcp add wisp-study -- "/Applications/Wisp Study.app/Contents/MacOS/wisp" mcp --read-only</code></pre>
         </figure>
-        <p>First make sure the server answers: send it the two requests <code>initialize</code> and <code>tools/list</code>. In this example <code>wisp mcp</code> lists 72 tools and <code>wisp mcp --read-only</code> lists 36:</p>
+        <p>First make sure the server answers: send it the two requests <code>initialize</code> and <code>tools/list</code>. In this example <code>wisp mcp</code> lists 74 tools and <code>wisp mcp --read-only</code> lists 38:</p>
         <figure class="code">
           <figcaption>Command line · check the MCP server</figcaption>
 <pre><code><span class="p">$</span> printf '%s\n' \
@@ -258,32 +265,32 @@
 
       <section id="s7">
         <h2><i>7</i>Hand it to EndNote</h2>
-        <p>If your advisor or a colleague uses EndNote, export the paper list as a file EndNote reads. Back in “All papers”, click “Export” at the top right of the list and choose “EndNote (.xml)”. What is exported is the list in front of you: switch to a tag, or search first, and only those papers go. This example exports all 40.</p>
+        <p>If your advisor or a colleague uses EndNote, export the paper list as a file EndNote reads. Back in “All papers”, click “Export” at the top right of the list and choose “EndNote (.xml)”. What is exported is the list in front of you: switch to a tag, or search first, and only those papers go. This example exports all 43.</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/follow-08-export.jpg" width="1372" height="870" loading="lazy" alt="The All papers list, 40 papers; the menu opened from “Export” at the top right holds BibTeX (.bib), EndNote (.xml), Spreadsheet (.csv), the whole library with and without PDFs as .wispstudy, and sharing through a folder and connecting to the group's server.">
+          <img src="../../img/en/t/follow-08-export.jpg" width="1372" height="870" loading="lazy" alt="The All papers list, 43 papers, with All papers 43 in the sidebar, no number next to Screening and the tag “maize” on 4 papers; the menu opened from “Export” at the top right holds BibTeX (.bib), EndNote (.xml), Spreadsheet (.csv), the whole library with and without PDFs as .wispstudy, and sharing through a folder and connecting to the group's server.">
           <figcaption><b>Figure 8.</b> “Export” at the top right of the list. The first three items export the list in front of you; the rest are the whole library.</figcaption>
         </figure>
 
-        <p>The file name offered is <code>Plant single-cell transcriptomics-EndNote.xml</code>, saved wherever you choose. When it is written, the window says “Exported 40 papers to Documents/Plant single-cell transcriptomics-EndNote.xml. In EndNote: File › Import › File, with the import option EndNote generated XML”, and “Show in Finder” beside it opens its folder. In EndNote, open the <code>.enl</code> library it should go into, then import as that sentence says. Wisp Study does not write the <code>.enl</code> itself: that is a database only EndNote can write correctly.</p>
-        <p>The file is EndNote XML in UTF-8, one <code>record</code> per paper: authors, title, journal, volume, issue and pages, year, PMID, DOI, abstract and link, with tags and custom fields as keywords, any Chinese written as it is. PDFs and notes are not included. Four of this example's 40 records carry the tag “maize”:</p>
+        <p>The file name offered is <code>Plant single-cell transcriptomics-EndNote.xml</code>, saved wherever you choose. When it is written, the window says “Exported 43 papers to …/Plant single-cell transcriptomics-EndNote.xml. In EndNote: File › Import › File, with the import option EndNote generated XML” (the ellipsis stands for the full path of the folder chosen), and “Show in Finder” beside it opens its folder. In EndNote, open the <code>.enl</code> library it should go into, then import as that sentence says. Wisp Study does not write the <code>.enl</code> itself: that is a database only EndNote can write correctly.</p>
+        <p>The file is EndNote XML in UTF-8, one <code>record</code> per paper: authors, title, journal, volume, issue and pages, year, PMID, DOI, abstract and link, with tags and custom fields as keywords, any Chinese written as it is. PDFs and notes are not included. After the writing in section 3, <code>wisp organise_papers</code> gave the tag “maize” to the 4 papers with maize in the title, so 4 of this example's 43 records carry it:</p>
         <figure class="code">
           <figcaption>One record of Plant single-cell transcriptomics-EndNote.xml (laid out, a few lines left out, the abstract cut short)</figcaption>
 <pre><code>&lt;record&gt;
   &lt;ref-type name="Journal Article"&gt;17&lt;/ref-type&gt;
   &lt;contributors&gt;&lt;authors&gt;
-    &lt;author&gt;Bian, Jianwen&lt;/author&gt;&lt;author&gt;Zhuang, Zelong&lt;/author&gt; …
+    &lt;author&gt;Wang, Ting&lt;/author&gt;&lt;author&gt;Wang, Fanhua&lt;/author&gt; …
   &lt;/authors&gt;&lt;/contributors&gt;
   &lt;titles&gt;
-    &lt;title&gt;Single-cell RNA sequencing reveals cellular diversity and gene expression dynamics in maize root development&lt;/title&gt;
-    &lt;secondary-title&gt;Frontiers in plant science&lt;/secondary-title&gt;
+    &lt;title&gt;Single-cell transcriptomes reveal spatiotemporal heat stress response in maize roots&lt;/title&gt;
+    &lt;secondary-title&gt;Nature communications&lt;/secondary-title&gt;
   &lt;/titles&gt;
   &lt;keywords&gt;&lt;keyword&gt;maize&lt;/keyword&gt;&lt;/keywords&gt;
   &lt;dates&gt;&lt;year&gt;2025&lt;/year&gt;&lt;/dates&gt;
-  &lt;accession-num&gt;41393869&lt;/accession-num&gt;
-  &lt;electronic-resource-num&gt;10.3389/fpls.2025.1666531&lt;/electronic-resource-num&gt;
-  &lt;abstract&gt;INTRODUCTION: Roots are essential for plant growth, …&lt;/abstract&gt;
-  &lt;urls&gt;&lt;related-urls&gt;&lt;url&gt;https://doi.org/10.3389/fpls.2025.1666531&lt;/url&gt;&lt;/related-urls&gt;&lt;/urls&gt;
+  &lt;accession-num&gt;39747108&lt;/accession-num&gt;
+  &lt;electronic-resource-num&gt;10.1038/s41467-024-55485-3&lt;/electronic-resource-num&gt;
+  &lt;abstract&gt;Plant roots perceive heat stress (HS) and adapt their architecture accordingly, …&lt;/abstract&gt;
+  &lt;urls&gt;&lt;related-urls&gt;&lt;url&gt;https://doi.org/10.1038/s41467-024-55485-3&lt;/url&gt;&lt;/related-urls&gt;&lt;/urls&gt;
 &lt;/record&gt;</code></pre>
         </figure>
         <p>The PMID is in <code>accession-num</code> and the DOI in <code>electronic-resource-num</code>, where EndNote's own export puts them.</p>
@@ -292,9 +299,9 @@
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
-          <li>You added a search query for single-nucleus papers, previewed it and ran it, which added 12 papers that waited in “Screening”; running it again added 0, and the run history can undo a whole batch.</li>
+          <li>You added a search query for single-nucleus papers, previewed it and ran it, which added 14 papers that waited in “Screening”; running it again added 0, and the run history can undo a whole batch.</li>
           <li>Automatic updates are set to weekly; while the window is closed, cron runs <code>wisp sync_searches</code>, which runs only the queries that are due.</li>
-          <li>“Title pass” from the run history showed only the 12 new papers; the assistant read them in under half a minute, and after you looked at the two not suggested for inclusion one by one, you wrote everything at once on the “Confirm suggestions” page, which put them into the paper list.</li>
+          <li>“Title pass” from the run history showed only the 14 new papers; the assistant suggested Included for 13 and Uncertain for 1, and after you looked at that one one by one, you wrote everything at once on the “Confirm suggestions” page: the 13 Included joined the paper list (30 → 43), and the uncertain paper stays in “Screening” for the next round.</li>
           <li>The same library is queried with <code>wisp</code> in a terminal, read with <code>wisp mcp --read-only</code> in an outside client, and exported as EndNote XML for those who use EndNote; the screening decision is always yours, made in the window.</li>
           <li>Once new papers are in, go back to <a href="ask.html">Ask the whole library, and check the answers</a> or <a href="extract.html">Read a batch of papers into one table</a>.</li>
           <li>To hand the library to the people in your group as well, through a shared folder or <code>wisp serve</code>, see <a href="share.html">Share one library with a group</a>.</li>
@@ -321,7 +328,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers are from a run on November 29, 2026 on macOS with v0.24.0 and the English interface, the same run as the Chinese page: the library as it was after a run on November 17 with v0.10.0, the real Europe PMC, and GPT-6.1 screening. The four screening decisions have since become three (Included, Uncertain, Excluded): the text of sections 2 and 3 was brought in line with them, the figures and numbers are still those of that run, and where the outcome differs the tip in section 3 says so. The export in section 7 was checked as a file (40 records, well-formed XML, with the DOIs, PMIDs and tags), not imported into EndNote. A real model answers differently each time, so the wording and numbers will differ when you follow along; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots and numbers are from a run on November 30, 2026 on macOS with a development build after v0.24.0 and the English interface, against the real PubMed and Europe PMC. The service in the figures points at a stand-in model on this machine that answers by fixed rules (claude-standin): it reads only titles and abstracts and gives its suggestions and reasons by rule; it is not a real model. The starting library is the one made that day for the Chinese page: “植物单细胞转录组” was created, the first two queries were saved and run from the command line (the latest 23 from PubMed; up to 15 from Europe PMC, which matched 8, after a first request that Europe PMC answered with 503), the stand-in screened those 31 papers in the window and its suggestions were written (29 included, 1 excluded), the one without an abstract, which it left uncertain and unchecked, was included by its title in “Title pass”, and <code>wisp find_pdf</code> fetched open-access full text for 10 of them. A copy of that library was renamed “Plant single-cell transcriptomics”, its two queries renamed and its criteria rewritten in English, and the steps of this page were then run on it in the English interface, with the stand-in writing its reasons in English. Figure 5 is from a second run of the same steps on another copy (the first shot caught the suggestion tags still fading in); its numbers are the same. The <code>run_search</code> output in section 4 is from a copy made before the run. The export in section 7 was checked as a file (43 records, well-formed XML, 42 with a DOI and 41 with a PMID, the 4 tags), not imported into EndNote. A real model would word its suggestions and reasons differently and its confidences and counts would differ; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
     </div>
   </div>
