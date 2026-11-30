@@ -866,7 +866,9 @@ impl Library {
             self.close_pdf();
         }
         let held: HashSet<&str> = self.papers.iter().map(|p| p.id.as_str()).collect();
-        self.screen.round.keep(|id| held.contains(id));
+        // A round is of papers still in the inbox as often as not: they are the library's as those of the list are.
+        let waits: HashSet<&str> = self.inbox.iter().map(|p| p.id.as_str()).collect();
+        self.screen.round.keep(|id| held.contains(id) || waits.contains(id));
         let gone = |ids: &Vec<String>| ids.iter().any(|id| !held.contains(id.as_str()));
         if gone(&self.marked) || gone(&self.asked) {
             let held: HashSet<String> = held.into_iter().map(str::to_string).collect();

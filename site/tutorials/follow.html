@@ -40,7 +40,7 @@
     <h1>跟进新文献，把文献库交给别的工具</h1>
     <p class="lead">文献库建好了，也筛过一遍。接下来它要跟着领域往前走，又不能每周占掉你半天。这一篇先在窗口里让检索式定期运行、新文献由助手先读，再用命令行 <code>wisp</code> 和 MCP，把同一个库交给终端和外部的 AI 客户端，最后导出给 EndNote。</p>
     <dl class="facts">
-      <div><dt>场景</dt><dd>「植物单细胞转录组」已经有 29 篇筛过的文献，想把单核转录组（snRNA-seq）的新工作也跟上，在终端和 Claude Code 里查这个库，再交给用 EndNote 的同事一份。</dd></div>
+      <div><dt>场景</dt><dd>「植物单细胞转录组」已经有 31 篇筛过的文献（30 篇已纳入，1 篇排除），想把单核转录组（snRNA-seq）的新工作也跟上，在终端和 Claude Code 里查这个库，再交给用 EndNote 的同事一份。</dd></div>
       <div><dt>需要</dt><dd>一个有检索式的文献库，一个模型服务（筛选用）；会用终端。</dd></div>
       <div><dt>用时</dt><dd>约 15 分钟。</dd></div>
     </dl>
@@ -69,28 +69,29 @@
         <figure class="code">
           <figcaption>命令行</figcaption>
 <pre><code><span class="p">$</span> wisp save_search --source europepmc --name "Europe PMC：单核转录组" --max-results 20 \
-    --query '(TITLE:"single-nucleus" OR TITLE:"single-nuclei" OR TITLE:snRNA-seq) AND (TITLE:plant OR TITLE:Arabidopsis OR TITLE:rice OR TITLE:maize OR TITLE:tomato OR TITLE:wheat) AND OPEN_ACCESS:y'
+    --query '(TITLE:"single-nucleus" OR TITLE:"single-nuclei" OR TITLE:snRNA-seq) AND (TITLE:plant OR TITLE:Arabidopsis OR TITLE:rice OR TITLE:maize OR TITLE:tomato OR TITLE:wheat)'
 {
-  "id": "S-1795961220539-30e09413721d072c",
+  "id": "S-1796018977558-d8edb02f4ce78d02",
   "kind": "europepmc",
   "name": "Europe PMC：单核转录组",
   …
   "maxResults": 20,
   "enabled": true,
+  "createdAt": "2026-11-30T06:09:37.558Z",
   "lastRun": null
 }</code></pre>
         </figure>
         <p>新的检索式出现在页面最下面，「还没有运行过」。先点它的「试检索」：这一步只向数据库要结果，不往库里写任何东西。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-01-searches.jpg" width="1372" height="870" loading="lazy" alt="检索页：上方是自动更新的四个选项，选中「关闭」；下面三张检索式卡片，前两张写着上次运行的结果，第三张「Europe PMC：单核转录组」写着「还没有运行过」，下面展开了试检索的结果。">
-          <figcaption><b>图 1</b>　第三条检索式的试检索：数据库中共命中 16 篇，取回的 16 篇里 12 篇是新的，4 篇已在文献库中。</figcaption>
+          <img src="../img/t/follow-01-searches.jpg" width="1372" height="870" loading="lazy" alt="检索页：上方是联系邮箱的提示和自动更新的四个选项，选中「关闭」；下面三张检索式卡片，前两张写着上次运行的结果和新带来的文献各判断成了什么，第三张「Europe PMC：单核转录组」写着「还没有运行过」，下面展开了试检索的结果：「数据库中共命中 53 篇。取回最新的 20 篇：15 篇是新的，5 篇已在文献库中。」和一行「对照你的判断」：已纳入 5 / 30、排除 0 / 1、待判断 0 / 0、库里没有 48。">
+          <figcaption><b>图 1</b>　第三条检索式的试检索：数据库中共命中 53 篇，取回最新的 20 篇，15 篇是新的，5 篇已在文献库中。</figcaption>
         </figure>
 
-        <p>往下看列表。已经在库里的几篇字是灰的，右边标着「已在库中 · 已纳入」，说明这条检索式和库的方向一致；新的几篇题目都是植物的单核转录组研究，可以运行。</p>
+        <p>结果上面一行是「对照你的判断」：库里已纳入的 30 篇，这条检索式检出 5 篇；排除的那 1 篇它没有带进来；库里没有的命中 48 篇。往下看列表，已经在库里的几篇字是灰的，右边标着「已在库中 · 已纳入」，说明这条检索式和库的方向一致；新的几篇题目都是植物的单核研究，可以运行。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-02-trial.jpg" width="1372" height="870" loading="lazy" alt="试检索结果的列表：每行一篇文献的题目、作者、年份和期刊，其中三行字色较浅，右侧标着「已在库中 · 已纳入」。">
+          <img src="../img/t/follow-02-trial.jpg" width="1372" height="870" loading="lazy" alt="试检索结果的列表：每行一篇文献的题目、作者、年份和期刊，其中三行字色较浅，右侧标着「已在库中 · 已纳入」；列表上方还看得到「对照你的判断」那一行。">
           <figcaption><b>图 2</b>　试检索的结果按时间从新到旧。灰色的几行已经在库里，标签上是你当时的收录判断。</figcaption>
         </figure>
         <aside class="note"><b>提示</b>检索式会发给所选的数据库（这里是 Europe PMC）。命中上千篇的宽检索每次只带回最新的若干篇，宁可拆成几条聚焦的。</aside>
@@ -98,50 +99,48 @@
 
       <section id="s2">
         <h2><i>2</i>运行、运行记录与自动更新</h2>
-        <p>点「运行」。这次取回 16 篇，新增 12 篇，跳过已有的 4 篇：Wisp Study 按 DOI、PMID 和题目认出了库里已有的文献，回收站里的也算。紧接着再运行一次，结果是「取回 16 篇，新增 0 篇，跳过已有的 16 篇」。第一次运行把「每次取回」的篇数都取一遍，之后的运行只为库里还没有的文献而来，通常一两次请求就结束。</p>
-        <p>新增的 12 篇没有进「全部文献」，侧栏上那里还是 28 篇：它们在「筛选」里等你判断，「筛选」旁边的数字成了 12。判断为已纳入之后它们才进入文献列表；在那之前，助手提问、写作和引用都用不到它们，每周带进来的检索结果不会把文献库撑满。</p>
-        <p>每次运行都在页面下方的「运行记录」里留一行。还有文献在等的那一行写着「12 篇在筛选里等你判断」，旁边是「过标题」（第 3 节）和「撤销」。撤销是整批的：做过收录判断、读过、收藏、写过笔记、加过标签或附件的保留；没动过的移出文献库，不进回收站，以后的检索还能再把它们带进来，移出的记录另存为文献库文件夹里的 <code>removed/undone-import-批次号.bib</code>。撤销前会再问一遍。</p>
-        <p>页面顶上的「自动更新」默认是「关闭」，此时只在点「运行」时访问数据库。本例选了「每周」，旁边的说明随之变成：应用开着时按这个间隔运行已启用的检索式；关着时错过的，下次打开时补上。某条检索式运行失败的，最多一小时后再试。点卡片上的「停用」可以让某一条不参加自动更新和「全部运行」。</p>
+        <p>点「运行」。这次「命中 53 篇，取回 20 篇，新增 14 篇，跳过已有的 6 篇」：Wisp Study 按 DOI、PMID 和题目认出了库里已有的文献，回收站里的也算。比试检索说的多跳过了一篇：取回的 20 篇里有两条是同一篇文章（snRNA-Seq Unveils Cell-Type-Specific Immune Dynamics in Arabidopsis During Pinewood Nematode Infection），一条有 DOI 和 PMID，另一条没有、题目里的连字符也不一样，试检索把两条都算作新的，导入时按题目认成了一篇。紧接着再运行一次，结果是「命中 53 篇，取回 20 篇，新增 0 篇，跳过已有的 20 篇」。第一次运行把「每次取回」的篇数都取一遍，之后的运行只为库里还没有的文献而来，通常一两次请求就结束。</p>
+        <p>新增的 14 篇没有进「全部文献」，侧栏上那里还是 30 篇：它们在「筛选」里等你判断，「筛选」旁边的数字成了 14。判断为已纳入之后它们才进入文献列表；在那之前，助手提问、写作和引用都用不到它们，每周带进来的检索结果不会把文献库撑满。</p>
+        <p>每次运行都在页面下方的「运行记录」里留一行。还有文献在等的那一行写着「14 篇在筛选里等你判断」，旁边是「过标题」（第 3 节）和「撤销」。撤销是整批的：做过收录判断、读过、收藏、写过笔记、加过标签或附件的保留；没动过的移出文献库，不进回收站，以后的检索还能再把它们带进来，移出的记录另存为文献库文件夹里的 <code>removed/undone-import-批次号.bib</code>。撤销前会再问一遍。</p>
+        <p>页面顶上的「自动更新」默认是「关闭」，此时只在点「运行」时访问数据库。本例选了「每周」，旁边的说明随之变成「应用开着时按这个间隔运行已启用的检索式；关着时错过的，下次打开时补上。」某条检索式运行失败的，最多一小时后再试。点卡片上的「停用」可以让某一条不参加自动更新和「全部运行」。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-03-auto.jpg" width="1372" height="870" loading="lazy" alt="检索页：自动更新选中了「每周」；第三条检索式写着上次运行命中 16 篇、新增 0 篇；下方运行记录的第二行写着新增 12 篇，右侧是「12 篇在筛选里等你判断」「过标题」和「撤销」。侧栏里全部文献 28，筛选 12。">
-          <figcaption><b>图 3</b>　自动更新设为「每周」。运行记录最上面两行是同一条检索式的两次运行：第一次新增 12 篇，它们在筛选里等着；第二次新增 0 篇，所以没有「撤销」。</figcaption>
+          <img src="../img/t/follow-03-auto.jpg" width="1372" height="870" loading="lazy" alt="检索页：自动更新选中了「每周」；第三条检索式写着上次运行命中 53 篇、取回 20 篇、新增 0 篇、跳过已有的 20 篇，下面是「新带来的 14 篇：待判断 14」；下方运行记录的第二行写着新增 14 篇，右侧是「14 篇在筛选里等你判断」「过标题」和「撤销」。侧栏里全部文献 30，筛选 14。">
+          <figcaption><b>图 3</b>　自动更新设为「每周」。运行记录最上面两行是同一条检索式的两次运行：第一次新增 14 篇，它们在筛选里等着；第二次新增 0 篇，所以没有「撤销」。往下第四行是准备文献库时 Europe PMC 一时返回 503 的那次失败，随后重跑成功（第三行）。</figcaption>
         </figure>
-        <p>「补上」不是虚的：设成每周之后再打开这个库，前两条检索式上次运行已是一周多以前，打开时就各自补跑了一次（都是新增 0 篇），运行记录里多了两行。自动更新带进来新文献时，如果这个库正开着，窗口里会提示「自动更新：新增 N 篇待判断的文献」，它们同样先进「筛选」。</p>
+        <p>自动更新带进来的新文献同样先进「筛选」，在运行记录里也各有一行。</p>
       </section>
 
       <section id="s3">
         <h2><i>3</i>每周的筛选：只看新来的</h2>
-        <p>第一次筛几百篇的做法在<a href="start.html">教程 01</a>里。之后每周的事少得多。在运行记录那一行点「过标题」，筛选页打开它的「过标题」，只列这一次带来的 12 篇：上方的标签写着「只看：」和这次检索，点它的 × 就看全部待判断的文献。每行一篇，题目后面是期刊和年份；勾选几篇可以一起纳入或排除，也可以用 <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd>（已纳入、不确定、排除）判断光标所在的一篇。</p>
+        <p>第一次筛几百篇的做法在<a href="start.html">教程 01</a>里。之后每周的事少得多。在运行记录那一行点「过标题」，筛选页打开它的「过标题」，只列这一次带来的 14 篇：上方的标签写着「只看：」和这次检索，点它的 × 就看全部待判断的文献。每行一篇，题目后面是期刊和年份；勾选几篇可以一起纳入或排除，也可以用 <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd>（已纳入、不确定、排除）判断光标所在的一篇。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-07-titles.jpg" width="1372" height="870" loading="lazy" alt="筛选页的「过标题」：页头的切换是批量、逐篇、过标题，选中过标题；上方是「题目里有这些词」的输入框和一个标签「只看：Europe PMC：(TITLE:"single-nucleus" OR TITLE…」带 ×，旁边写着「12 篇，共 12 篇待判断」，右边是全选和全不选；下面 12 行题目，每行右边是期刊和年份；底部列着这一页的按键。">
-          <figcaption><b>图 4</b>　从运行记录进来的「过标题」只列这次检索带来的 12 篇。底下一行是能用的按键，<kbd>Z</kbd> 撤销刚才的一步。</figcaption>
+          <img src="../img/t/follow-07-titles.jpg" width="1372" height="870" loading="lazy" alt="筛选页的「过标题」：页头的切换是批量、逐篇、过标题，选中过标题；上方是「题目里有这些词」的输入框和一个标签「只看：Europe PMC：(TITLE:"single-nucleus" OR TITLE…」带 ×，旁边写着「14 篇，共 14 篇待判断」，右边是全选和全不选；下面 14 行题目，每行右边是期刊和年份；底部列着这一页的按键。">
+          <figcaption><b>图 4</b>　从运行记录进来的「过标题」只列这次检索带来的 14 篇。底下一行是能用的按键，<kbd>Z</kbd> 撤销刚才的一步。</figcaption>
         </figure>
 
-        <p>12 个题目都是植物的单核研究，看题目挑不出该排除的；可题目说不清做的是不是转录组，所以交给助手读摘要。切到页头的「批量」，上面的「筛选目标」保持原样，点「让助手判断 12 篇」。助手几篇同时读，有全文读全文，没有就读摘要。这一轮不到半分钟读完，建议是已纳入 10 篇，另外 2 篇它没有建议纳入：当时给的是「相关」，这一种判断现在并进了「不确定」。</p>
-
-        <aside class="note"><b>提示</b>这一节的图是收录判断还有四种时截的。现在只有三种：已纳入、不确定、排除，按钮也是三个；图里的「相关」现在是「不确定」。有一处结果不一样：当时写成「相关」的文献进了文献列表，现在判为「不确定」的留在「筛选」里等下一轮，纳入之后才进列表。所以后面各节的 40 篇里有这两篇，照现在的版本做会是 38 篇。</aside>
+        <p>14 个题目都是植物的单核研究，看题目挑不出该排除的；可题目说不清做的是不是转录组（有一篇讲染色质可及性，有一篇讲细胞核的分离方法），所以交给助手读摘要。切到页头的「批量」，上面的「筛选目标」保持原样，点「让助手判断 14 篇」。助手几篇同时读，有全文读全文，没有就读摘要。这一轮几秒钟就读完了，建议是已纳入 13 篇、不确定 1 篇。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-04-queue.jpg" width="1372" height="870" loading="lazy" alt="筛选页的批量视图：筛选目标的文字框下是「第 1 轮 · 12 → 28 篇已纳入」和「待判断 12 篇，其中 12 篇已有按当前目标的建议」，再下面是「这一轮判断完了 12 / 12」的进度条和「助手读完了，去确认它的建议」，然后是「全部 12」「已纳入 10」「相关 2」三个分组和带「建议：已纳入 · 把握 100%」标签的文献列表。">
-          <figcaption><b>图 5</b>　「批量」视图：一轮读完，队列按建议分成「已纳入 10」和「相关 2」（现在是「不确定 2」），右上角的按钮变成「确认 12 条建议」。</figcaption>
+          <img src="../img/t/follow-04-queue.jpg" width="1372" height="870" loading="lazy" alt="筛选页的批量视图：筛选目标的文字框下是「第 1 轮 · 31 → 30 篇已纳入」和「待判断 14 篇，其中 14 篇已有按当前目标的建议」，右边是「让助手判断」和「确认 14 条建议」；再下面是「这一轮判断完了 14 / 14」的进度条、「claude-standin · 替身模型 · 同时 8 篇」和「助手读完了，去确认它的建议」，然后是「全部 14」「已纳入 13」「不确定 1」三个分组和带「建议：已纳入 · 把握 95%」标签的文献列表。">
+          <figcaption><b>图 5</b>　「批量」视图：一轮读完，队列按建议分成「已纳入 13」和「不确定 1」，右上角的按钮变成「确认 14 条建议」。</figcaption>
         </figure>
 
-        <p>「逐篇」一次一篇，左边是这一轮的文献，右边是助手的建议、理由、它引的原句和摘要，下面是判断按钮（现在是三个：已纳入、不确定、排除），也可以按 <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd>，<kbd>A</kbd> 采纳建议。没有建议纳入的那两篇值得逐篇看：</p>
+        <p>「逐篇」一次一篇，左边是这一轮的文献，右边是助手的建议、理由、它引的原句和摘要，下面是三个判断按钮：已纳入、不确定、排除，也可以按 <kbd>Y</kbd> / <kbd>U</kbd> / <kbd>N</kbd>，<kbd>A</kbd> 采纳建议。没有建议纳入的那一篇值得逐篇看：</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-05-single.jpg" width="1372" height="870" loading="lazy" alt="逐篇视图：左侧是 12 篇的列表，第 12 篇 GAMETE 被选中；右侧是助手建议「相关」、把握 99%、只读了摘要，理由和一句引自摘要的原文，下方是摘要和四个判断按钮，「相关」按钮标着「建议」。">
-          <figcaption><b>图 6</b>　「逐篇」看第 12 篇。助手的理由：这篇做的是单核 ATAC-seq 染色质可及性，没有产生或分析转录组数据，所以没有建议「已纳入」（图里是当时的「相关」）。</figcaption>
+          <img src="../img/t/follow-05-single.jpg" width="1372" height="870" loading="lazy" alt="逐篇视图：左侧是 14 篇的列表，第 14 篇 Nuclei Isolation from Mature Leaves of Arabidopsis thaliana… 被选中；右侧是助手建议「不确定」、把握 68%、只读了摘要，理由和一句引自摘要的原文，下方是摘要和三个判断按钮，「不确定」按钮标着「建议」。">
+          <figcaption><b>图 6</b>　「逐篇」看第 14 篇。助手的理由：研究的是拟南芥的叶，但摘要里只是顺带提到单核转录组测序（snRNA-seq）、单细胞转录组测序（scRNA-seq），看不出是否真的产生或分析了单细胞数据。</figcaption>
         </figure>
-        <p>这两篇是 GAMETE maps the genetic architecture of chromatin accessibility in rice pollen at single-nucleus resolution 和 2017 年那篇玉米单倍体诱导的单核测序（全基因组测序，不是转录组）。助手只读了摘要，引的原句可以在摘要里找到，判断站得住。</p>
-        <p>一起写入用「确认建议」页：点「确认 12 条建议」进入，每篇一行，写着将要写入的判断，不同意的就在行上改，拿不准的取消勾选，再点「确认这 12 篇」一次写入。写入之前什么都不会改动，写入之后也能「撤销」。</p>
+        <p>这一篇是 Nuclei Isolation from Mature Leaves of Arabidopsis thaliana Infected by Bacterial Pathogens for Single-Nucleus Multi-Omics，一个分离细胞核的实验方法，摘要只说它适用于单核 RNA 和 ATAC 测序，没有报告转录组数据。助手只读了摘要，引的原句可以在摘要里找到，「不确定」站得住：补上全文再看一轮。题目里说染色质可及性的 GAMETE 也值得点开：助手建议「已纳入」，理由说作者对水稻的花粉与胚珠做了单核转录组测序和单细胞转录组测序，并结合了单细胞染色质与表观组；它引的那句原文讲的是 MPS-ATAC-seq，这一篇纳不纳入，读全文时还要再核对。</p>
+        <p>一起写入用「确认建议」页：点「确认 14 条建议」进入，每篇一行，写着将要写入的判断，不同意的就在行上改，拿不准的取消勾选，再点「确认这 14 篇」一次写入。写入之前什么都不会改动，写入之后也能「撤销」。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="确认建议页：上方是「全部 12」「建议已纳入 10」「建议相关 2」；每行一篇文献，左边是勾选框，中间是题目、把握和理由的开头，右边四个判断，已选中的是「已纳入」，最后一行是「相关」；底部写着将写入 12 篇：已纳入 10 · 相关 2，右下角是「确认这 12 篇」按钮。">
+          <img src="../img/t/follow-06-confirm.jpg" width="1372" height="870" loading="lazy" alt="确认建议页：上方是「全部 14」「建议已纳入 13」「建议不确定 1」；每行一篇文献，左边是勾选框，中间是题目、作者、把握和理由的开头，右边三个判断，已选中的是「已纳入」；底部写着「将写入 14 篇：已纳入 13 · 不确定 1。」，右下角是「确认这 14 篇」按钮。">
           <figcaption><b>图 7</b>　「确认建议」页：底下一行是将要写入的结果，下面列着这一页能用的按键。</figcaption>
         </figure>
-        <p>本例照建议写入，页面上方写着「已确认 12 篇：已纳入 10 · 相关 2。」，右边是「撤销」。当时这 12 篇都离开了筛选，进了文献列表：「全部文献」从 28 篇变成 40 篇，「筛选」旁边的数字没有了。照现在的版本，进列表的是已纳入的 10 篇；另外 2 篇写成「不确定」，留在筛选里，队列判断完之后，「开始下一轮：再看不确定的 2 篇」把它们放回来再看。收录判断从头到尾是你写的，助手只给建议。</p>
+        <p>本例照建议写入，页面上方写着「已确认 14 篇：已纳入 13 · 不确定 1。」，右边是「撤销」。已纳入的 13 篇离开筛选，进了文献列表：「全部文献」从 30 篇变成 43 篇。写成「不确定」的那一篇没有进列表，还留在筛选里；「筛选」旁边的数字没有了，因为它只数待判断的文献。回到「批量」，页面写着「没有待判断的文献。不确定的 1 篇留到下一轮。」，下面是「都判断过了」和按钮「开始下一轮：再看不确定的 1 篇」：补上全文、或者把筛选目标写清楚之后，点它就把这一篇放回队列再看。收录判断从头到尾是你写的，助手只给建议。</p>
         <aside class="note"><b>筛选目标改了之后</b>已有的建议标为「按旧目标」，按钮变成「按当前目标判断 N 篇」。已经判断过的文献可以点「复核已判断的 N 篇」，让助手按新目标再读一遍：看法和你不同的回到队列，归在「与你的判断不同」，保持还是改由你选，你原来的判断不会被动。</aside>
       </section>
 
@@ -152,55 +151,62 @@
         <figure class="code">
           <figcaption>命令行 · 库的概况</figcaption>
 <pre><code><span class="p">$</span> wisp list_libraries
-{ "libraries": [ { "id": "L-1794919865367-65179074", "name": "植物单细胞转录组",
-    "papers": 41, "autoSyncHours": 168, … } ] }
+{ "libraries": [ { "id": "L-1796017414335-4ba4433817ae63b2", "name": "植物单细胞转录组",
+    "topic": "植物的单细胞与单核转录组：细胞图谱、实验方法与胁迫响应", "papers": 44, "autoSyncHours": 168 } ] }
 
 <span class="p">$</span> wisp library_status
-{ "papers": 41, "inbox": 0, "inTrash": 0,
-  "screening": { "pending": 0, "included": 38, "excluded": 2, "uncertain": 0, "irrelevant": 1 },
-  "fulltext": { "missing": 0, "linked": 19, "stored": 22, "textless": 0 },
-  "labels": { "screening": { "excluded": "相关", … } }, … }</code></pre>
+{ "id": "L-1796017414335-4ba4433817ae63b2", "name": "植物单细胞转录组", …
+  "papers": 44, "inbox": 1, "inTrash": 0,
+  "screening": { "pending": 0, "included": 43, "uncertain": 0, "irrelevant": 1 }, …
+  "fulltext": { "missing": 1, "linked": 33, "stored": 10, "textless": 0 }, …
+  "tags": [ { "tag": "玉米", "papers": 4 } ],
+  "labels": { "screening": { "pending": "待判断", "included": "已纳入", "uncertain": "不确定", "irrelevant": "排除" }, … } }</code></pre>
         </figure>
-        <p>注意收录判断存的是英文键，对照表就在 <code>labels</code> 里。这段输出是 v0.24.0 的：<code>excluded</code> 是当时的「相关」，现在没有这一种了，旧文献库里的读成 <code>uncertain</code>（「不确定」）；<code>irrelevant</code> 在界面上显示为「排除」。<code>inbox</code> 是检索带来、还在「筛选」里的篇数，待判断的和判为不确定的都算：第 3 节写入之后它是 0。<code>list_papers</code>、<code>search_fulltext</code> 这些工具和窗口里的文献列表一样，看不到还在等的文献。</p>
+        <p>注意收录判断存的是英文键，对照表就在 <code>labels</code> 里：<code>pending</code> 是「待判断」，<code>included</code> 是「已纳入」，<code>uncertain</code> 是「不确定」，<code>irrelevant</code> 是「排除」。<code>inbox</code> 是检索带来、还在「筛选」里的篇数，待判断的和判为不确定的都算：第 3 节写入之后它是 1，就是那篇不确定的。<code>papers</code> 和 <code>screening</code> 只数已经离开筛选的文献：已纳入的 43 篇和排除的 1 篇，所以这里 <code>uncertain</code> 是 0。<code>list_papers</code>、<code>search_fulltext</code> 这些工具和窗口里的文献列表一样，看不到还在筛选里的文献。</p>
 
         <figure class="code">
           <figcaption>命令行 · 查文献和全文</figcaption>
 <pre><code><span class="p">$</span> wisp list_papers --query protoplast --limit 3
-{ "total": 6, "papers": [ { "id": "P-1794919880205-33da66a1",
-    "title": "Single-Cell Transcriptome and Network Analyses Unveil Key Transcription Factors …",
-    "year": 2022, "screening": "included", "fulltext": "linked", "suggested": "included" }, … ] }
+{ "library": "植物单细胞转录组", "total": 2, "offset": 0, "papers": [ {
+    "id": "P-1796017423595-1ccd26de14c0fc97",
+    "title": "FX-Cell: a method for single-cell RNA sequencing on difficult-to-digest and cryopreserved plant samples",
+    "year": 2025, "screening": "included", "fulltext": "linked", "suggested": "included", … }, … ] }
 
 <span class="p">$</span> wisp search_fulltext "protoplast isolation" --limit 3
-{ "query": "protoplast isolation", "total": 80, "hits": [ {
-    "paperId": "P-1794919877582-5ba8855d",
-    "title": "Transcriptional landscape of sweetpotato root tip development at the single-cell level",
-    "page": 2, "exact": true,
-    "snippet": "… Results Sweetpotato root protoplast isolation and scRNA-seq analysis …" }, …, {
-    "paperId": "P-1794919877581-a6b186c3",
-    "title": "Integrated experimental and computational workflows for single-cell transcriptomics in plants",
-    "page": 11, "exact": true,
-    "snippet": "… one was used immediately for protoplast isolation, another for fresh nucleus isola- tion …" } ],
-  "papersSearched": 22, "papersWithoutText": 19 }
+{ "query": "protoplast isolation", "total": 66, "hits": [ {
+    "paperId": "P-1796017423592-1dfaf5497802d8f9",
+    "title": "Multi-organ single-cell transcriptomic atlas identifies QrIAA14 as a candidate negative regulator …",
+    "page": 14, "exact": true,
+    "snippet": "… Previous studies have shown that optimized protoplast isolation strategies can resolve diverse cell populations …" }, {
+    "paperId": "P-1796017423589-2fcab886fda9e85d",
+    "title": "MF-PENS: An Efficient and Versatile Nuclear Extraction Method for Plant Single-cell Sequencing",
+    "page": 3, "exact": true,
+    "snippet": "… As a result, specific protoplast isolation protocols need to be developed for each plant species …" }, … ],
+  "papersSearched": 10, "papersWithoutText": 34 }
 
-<span class="p">$</span> wisp read_fulltext P-1794919877581-a6b186c3 --page 11
-{ "pageCount": 14, "pages": [ { "page": 11, "text": "Page 11 of 14\n\nWang et al. Plant Methods (2026) 22:12 …" } ] }</code></pre>
+<span class="p">$</span> wisp read_fulltext P-1796017423589-2fcab886fda9e85d --page 3
+{ "paperId": "P-1796017423589-2fcab886fda9e85d",
+  "title": "MF-PENS: An Efficient and Versatile Nuclear Extraction Method for Plant Single-cell Sequencing",
+  "pageCount": 16, "pages": [ { "page": 3, "text": "by which C4 plants evolved their highly efficient photosynthetic pathways using single-\ncell technology. …" } ] }</code></pre>
         </figure>
-        <p><code>search_fulltext</code> 只查保存了全文的文献：这里 22 篇有文字，19 篇没有（刚导入的 12 篇都还没有 PDF）。<code>read_fulltext</code> 一次最多读 8 页，用来核对上下文。</p>
+        <p><code>search_fulltext</code> 只查保存了全文的文献：这里 10 篇有文字，34 篇没有（刚纳入的 13 篇都还没有 PDF）。<code>read_fulltext</code> 一次最多读 8 页，用来核对上下文。</p>
 
         <figure class="code">
           <figcaption>命令行 · 试检索和运行</figcaption>
 <pre><code><span class="p">$</span> wisp search_online pubmed '"single-nucleus"[Title] AND (plant[Title/Abstract] OR Arabidopsis[Title]) AND 2026[dp]' --limit 3
-{ "source": "pubmed", "total": 20, "fetched": 3, "new": 3, "inLibrary": 0,
+{ "source": "pubmed", "query": "…", "total": 20, "fetched": 3, "new": 2, "inLibrary": 1,
   "results": [ { "title": "A single-nucleus transcriptomic atlas reveals the endodermal gene regulatory network underlying Arabidopsis stem gravitropism",
-                 "year": 2026, "pmid": "43020179", "inLibrary": null }, … ] }
+                 "year": 2026, "pmid": "43020179", …,
+                 "inLibrary": { "id": "P-1796017423590-126259a66eb24dbd", "screening": "included", "inTrash": false } }, … ] }
 
-<span class="p">$</span> wisp run_search S-1795961220539-30e09413721d072c
-{ "batchId": "B-1795962224728-a777dd6d47a7b6b3", "search": "Europe PMC：单核转录组",
-  "total": 16, "fetched": 16, "added": 12, "skipped": 4,
-  "addedPapers": [ { "id": "P-1795962224724-cd8e7cbf0fc11440",
-                     "title": "Single-nucleus transcriptomics reveals transcriptional dynamics underlying maize ligule development", "year": 2026 }, … ] }</code></pre>
+<span class="p">$</span> wisp run_search S-1796018977558-d8edb02f4ce78d02
+{ "batchId": "B-1796019452277-90ad64f384cb853a", "search": "Europe PMC：单核转录组",
+  "total": 53, "fetched": 20, "added": 14, "skipped": 6,
+  "addedPapers": [ { "id": "P-1796019452272-1120a1a03ebfda69",
+                     "title": "Single-nucleus transcriptomics reveals transcriptional dynamics underlying maize ligule development", "year": 2026 }, … ],
+  "inbox": 14, "inboxNote": "新增的文献先放在「筛选」里，等用户判断：…" }</code></pre>
         </figure>
-        <p><code>search_online</code> 和窗口里的「试检索」一样不写入，已在库里的文献 <code>inLibrary</code> 给出它的 ID 和收录判断。<code>run_search</code> 返回的批次号可以交给 <code>undo_import</code> 整批撤销，规则和窗口里相同。</p>
+        <p><code>run_search</code> 这一段是在运行之前那份文献库的副本上跑的，结果和第 2 节窗口里的第一次运行相同。<code>search_online</code> 和窗口里的「试检索」一样不写入，已在库里的文献 <code>inLibrary</code> 给出它的 ID 和收录判断。<code>run_search</code> 返回的批次号可以交给 <code>undo_import</code> 整批撤销，规则和窗口里相同。</p>
       </section>
 
       <section id="s5">
@@ -233,7 +239,7 @@
           <figcaption>命令行</figcaption>
 <pre><code><span class="p">$</span> claude mcp add wisp-study -- "/Applications/Wisp Study.app/Contents/MacOS/wisp" mcp --read-only</code></pre>
         </figure>
-        <p>先确认服务能回答：把 <code>initialize</code> 和 <code>tools/list</code> 两个请求送进去。本例的 <code>wisp mcp</code> 列出 72 个工具，<code>wisp mcp --read-only</code> 列出 36 个：</p>
+        <p>先确认服务能回答：把 <code>initialize</code> 和 <code>tools/list</code> 两个请求送进去。本例的 <code>wisp mcp</code> 列出 74 个工具，<code>wisp mcp --read-only</code> 列出 38 个：</p>
         <figure class="code">
           <figcaption>命令行 · 检查 MCP 服务</figcaption>
 <pre><code><span class="p">$</span> printf '%s\n' \
@@ -258,32 +264,32 @@
 
       <section id="s7">
         <h2><i>7</i>交给 EndNote</h2>
-        <p>导师或合作者用 EndNote 的话，把文献列表导出成 EndNote 能读的文件。回到「全部文献」，点列表右上角的「导出」，选「EndNote（.xml）」。导出的是眼前这张列表：换到一个标签、或者搜索之后再导出，就只是那几篇。本例导出全部 40 篇。</p>
+        <p>导师或合作者用 EndNote 的话，把文献列表导出成 EndNote 能读的文件。回到「全部文献」，点列表右上角的「导出」，选「EndNote（.xml）」。导出的是眼前这张列表：换到一个标签、或者搜索之后再导出，就只是那几篇。本例导出全部 43 篇。</p>
 
         <figure class="shot">
-          <img src="../img/t/follow-08-export.jpg" width="1372" height="870" loading="lazy" alt="全部文献列表，共 40 篇；右上角「导出」打开的菜单里是 BibTeX (.bib)、EndNote (.xml)、表格 (.csv)、整个文献库含 PDF 和不含 PDF 的 .wispstudy，以及共享到文件夹和连接小组的服务器。">
+          <img src="../img/t/follow-08-export.jpg" width="1372" height="870" loading="lazy" alt="全部文献列表，共 43 篇，侧栏里全部文献 43、筛选旁没有数字、标签「玉米」4 篇；右上角「导出」打开的菜单里是 BibTeX (.bib)、EndNote (.xml)、表格 (.csv)、整个文献库含 PDF 和不含 PDF 的 .wispstudy，以及共享到文件夹和连接小组的服务器。">
           <figcaption><b>图 8</b>　列表右上角的「导出」。前三项导出眼前这张列表，后面的是整个文献库。</figcaption>
         </figure>
 
-        <p>文件名默认是 <code>植物单细胞转录组-EndNote.xml</code>，存到哪里自己选。写完提示「已导出 40 篇到 Documents/植物单细胞转录组-EndNote.xml。在 EndNote 里用 File › Import › File 导入，Import Option 选 EndNote generated XML」，旁边的「在访达中显示」打开它所在的文件夹。在 EndNote 里先打开要放进去的 <code>.enl</code> 文献库，再照这句话导入。Wisp Study 不直接写 <code>.enl</code>：那是只有 EndNote 自己能正确写入的数据库。</p>
-        <p>文件是 UTF-8 的 EndNote XML，一篇文献一个 <code>record</code>：作者、题目、期刊、卷期页、年份、PMID、DOI、摘要和链接都在里面，标签和词条作为关键词，中文照原样写入。PDF 和笔记不带。本例的 40 条里有 4 条带着标签「玉米」：</p>
+        <p>文件名默认是 <code>植物单细胞转录组-EndNote.xml</code>，存到哪里自己选。写完提示「已导出 43 篇到 …/植物单细胞转录组-EndNote.xml。在 EndNote 里用 File › Import › File 导入，Import Option 选 EndNote generated XML」（省略号处是所选文件夹的完整路径），旁边的「在访达中显示」打开它所在的文件夹。在 EndNote 里先打开要放进去的 <code>.enl</code> 文献库，再照这句话导入。Wisp Study 不直接写 <code>.enl</code>：那是只有 EndNote 自己能正确写入的数据库。</p>
+        <p>文件是 UTF-8 的 EndNote XML，一篇文献一个 <code>record</code>：作者、题目、期刊、卷期页、年份、PMID、DOI、摘要和链接都在里面，标签和词条作为关键词，中文照原样写入。PDF 和笔记不带。第 3 节写入之后，用 <code>wisp organise_papers</code> 给题目里有 maize 的 4 篇加了标签「玉米」，所以本例的 43 条里有 4 条带着它：</p>
         <figure class="code">
           <figcaption>植物单细胞转录组-EndNote.xml 里的一条（排了版，省去几行，摘要从略）</figcaption>
 <pre><code>&lt;record&gt;
   &lt;ref-type name="Journal Article"&gt;17&lt;/ref-type&gt;
   &lt;contributors&gt;&lt;authors&gt;
-    &lt;author&gt;Bian, Jianwen&lt;/author&gt;&lt;author&gt;Zhuang, Zelong&lt;/author&gt; …
+    &lt;author&gt;Wang, Ting&lt;/author&gt;&lt;author&gt;Wang, Fanhua&lt;/author&gt; …
   &lt;/authors&gt;&lt;/contributors&gt;
   &lt;titles&gt;
-    &lt;title&gt;Single-cell RNA sequencing reveals cellular diversity and gene expression dynamics in maize root development&lt;/title&gt;
-    &lt;secondary-title&gt;Frontiers in plant science&lt;/secondary-title&gt;
+    &lt;title&gt;Single-cell transcriptomes reveal spatiotemporal heat stress response in maize roots&lt;/title&gt;
+    &lt;secondary-title&gt;Nature communications&lt;/secondary-title&gt;
   &lt;/titles&gt;
   &lt;keywords&gt;&lt;keyword&gt;玉米&lt;/keyword&gt;&lt;/keywords&gt;
   &lt;dates&gt;&lt;year&gt;2025&lt;/year&gt;&lt;/dates&gt;
-  &lt;accession-num&gt;41393869&lt;/accession-num&gt;
-  &lt;electronic-resource-num&gt;10.3389/fpls.2025.1666531&lt;/electronic-resource-num&gt;
-  &lt;abstract&gt;INTRODUCTION: Roots are essential for plant growth, …&lt;/abstract&gt;
-  &lt;urls&gt;&lt;related-urls&gt;&lt;url&gt;https://doi.org/10.3389/fpls.2025.1666531&lt;/url&gt;&lt;/related-urls&gt;&lt;/urls&gt;
+  &lt;accession-num&gt;39747108&lt;/accession-num&gt;
+  &lt;electronic-resource-num&gt;10.1038/s41467-024-55485-3&lt;/electronic-resource-num&gt;
+  &lt;abstract&gt;Plant roots perceive heat stress (HS) and adapt their architecture accordingly, …&lt;/abstract&gt;
+  &lt;urls&gt;&lt;related-urls&gt;&lt;url&gt;https://doi.org/10.1038/s41467-024-55485-3&lt;/url&gt;&lt;/related-urls&gt;&lt;/urls&gt;
 &lt;/record&gt;</code></pre>
         </figure>
         <p>PMID 在 <code>accession-num</code> 里，DOI 在 <code>electronic-resource-num</code> 里，这是 EndNote 自己导出时用的位置。</p>
@@ -292,9 +298,9 @@
       <section id="recap" class="recap">
         <h2>回顾</h2>
         <ul>
-          <li>加了一条单核转录组的检索式，试检索之后运行，新增 12 篇，先在「筛选」里等着；再运行一次新增 0 篇，运行记录里可以整批撤销。</li>
+          <li>加了一条单核转录组的检索式，试检索之后运行，新增 14 篇，先在「筛选」里等着；再运行一次新增 0 篇，运行记录里可以整批撤销。</li>
           <li>自动更新设为每周；窗口关着时由 cron 执行 <code>wisp sync_searches</code>，只运行到期的检索式。</li>
-          <li>从运行记录的「过标题」只看这次带来的 12 篇；助手不到半分钟读完，逐篇看过没有建议纳入的两篇后，在「确认建议」页一次写入，它们才进了文献列表。</li>
+          <li>从运行记录的「过标题」只看这次带来的 14 篇；助手建议已纳入 13 篇、不确定 1 篇，逐篇看过那一篇后，在「确认建议」页一次写入：已纳入的 13 篇进了文献列表（30 → 43），不确定的那篇留在「筛选」里，等「开始下一轮」再看。</li>
           <li>同一个库在终端里用 <code>wisp</code> 查、在外部客户端里用 <code>wisp mcp --read-only</code> 读，导出成 EndNote XML 交给用 EndNote 的人；收录判断始终在窗口里由你做。</li>
           <li>新文献进来之后，回到<a href="ask.html">向整个文献库提问</a>或<a href="extract.html">把一批文献读成一张表</a>。</li>
           <li>不只交给别的工具，还要交给组里的人：共享文件夹和 <code>wisp serve</code> 见<a href="share.html">几个人合用一个文献库</a>。</li>
@@ -321,7 +327,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月 29 日在 macOS 上用 v0.24.0 的一次实际操作，接着 11 月 17 日用 v0.10.0 做的那次：同一个文献库，同一条检索式，检索的是真实的 Europe PMC，筛选用的是 GPT-6.1。之后收录判断从四种并成了三种（已纳入、不确定、排除）：第 2、3 节的文字按现在的版本改过，图和数字还是当时的，结果不一样的地方写在第 3 节的提示里。图 4 是在去掉了助手建议的一份副本上截的，也就是助手读之前的样子。第 7 节导出的文件检查了它本身（40 条记录，XML 合乎格式，DOI、PMID 和标签都在），没有在 EndNote 里导入过。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。</p>
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月 30 日在 macOS 上用 v0.24.0 之后的开发版做的一次实际操作，检索的是真实的 PubMed 和 Europe PMC。图里的服务指向本机一个按固定规则回答的替身模型（claude-standin）：它只读题目和摘要，按规则给出建议和理由，不是真的模型。起始的文献库是当天做的：新建「植物单细胞转录组」，用命令行保存并运行前两条检索式（PubMed 取最新的 23 篇，Europe PMC 取 15 篇，命中 8 篇；第一次请求 Europe PMC 返回 503，重跑成功），在窗口里让替身模型判断这 31 篇、照建议写入（已纳入 29 篇，排除 1 篇），没有摘要、它标为不确定也没有勾选的那一篇，在「过标题」里按题目判为已纳入，再用 <code>wisp find_pdf</code> 为其中 10 篇取到了开放获取的全文。第 4 节 <code>run_search</code> 的输出来自运行之前的一份副本。第 7 节导出的文件检查了它本身（43 条记录，XML 合乎格式，42 条有 DOI、41 条有 PMID，4 个标签都在），没有在 EndNote 里导入过。换成真的模型，建议和理由的措辞、把握和篇数都会有出入，步骤是一样的。</p>
       <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
     </div>
   </div>

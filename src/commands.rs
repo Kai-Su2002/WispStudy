@@ -2497,7 +2497,7 @@ impl Workspace {
                 let counts = wisp_core::screening::tally(ids.iter().filter_map(|id| lib.paper(id)).map(|p| p.screening.as_str()));
                 let each: Vec<String> = SCREENINGS.iter().zip(counts).filter(|(_, n)| *n > 0).map(|((key, _), n)| format!("{} {n}", crate::i18n::label(&SCREENINGS, key))).collect();
                 self.modal_error.clear();
-                self.modal = Some(Modal::Confirm { title: tf!("把排除的 {} 篇移到回收站？", "Move {} excluded papers to trash?", ids.len()), message: tf!("其中{}。它们的笔记、词条和 PDF 都留着，可以在回收站里恢复。", "Of them: {}. Their notes, fields and PDFs are kept, and they can be restored from the trash.", each.join(" · ")), action: t("移到回收站").into(), cmd: Cmd::TrashPapers(ids) });
+                self.modal = Some(Modal::Confirm { title: tn!("把排除的 {n} 篇移到回收站？", "Move {n} to trash?", ids.len(), "excluded paper"), message: tf!("其中{}。它们的笔记、词条和 PDF 都留着，可以在回收站里恢复。", "Of them: {}. Their notes, fields and PDFs are kept, and they can be restored from the trash.", each.join(" · ")), action: t("移到回收站").into(), cmd: Cmd::TrashPapers(ids) });
             }
             Cmd::ScreenNextRound => self.screen_next_round(cx),
             Cmd::ScreenStop => {

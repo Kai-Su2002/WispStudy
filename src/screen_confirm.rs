@@ -258,8 +258,8 @@ impl Workspace {
             t("没有勾选的文献：勾选要写入的，或回到队列。").to_string()
         } else {
             let mut text = tf!("将写入 {} 篇：{}。", "Will save {} papers: {}.", plan.len(), breakdown(&counts));
-            if changed > 0 { text.push_str(&tf!("其中 {changed} 篇改了助手的建议。", "{changed} suggestions were changed.")) }
-            if skipped > 0 { text.push_str(&tf!("{skipped} 篇没有勾选，保持原样。", "{skipped} unchecked papers stay as they are.")) }
+            if changed > 0 { text.push_str(&tf!("其中 {changed} 篇改了助手的建议。", " {changed} suggestions were changed.")) }
+            if skipped > 0 { text.push_str(&tf!("{skipped} 篇没有勾选，保持原样。", " {skipped} unchecked papers stay as they are.")) }
             text
         };
         let hint = |key: &'static str, what: &'static str| div().flex().flex_none().items_center().gap(px(5.)).child(ui::keycap(key)).child(what);
