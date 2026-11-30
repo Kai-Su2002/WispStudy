@@ -802,6 +802,9 @@ pub struct Rich {
     pub text: String,
     pub looks: Vec<(Range<usize>, crate::docx::Look)>,
     pub links: Vec<(Range<usize>, String)>,
+    /// Each citation whole: its words, and the papers it cites in the order written. What a reference manager's
+    /// field stands around (`citefields`), where a link stands on one paper's words.
+    pub cites: Vec<(Range<usize>, Vec<String>)>,
 }
 
 impl Rich {
@@ -845,7 +848,8 @@ impl Rich {
         let moved = |range: &Range<usize>| now.get(range.start).copied().unwrap_or(text.len())..now.get(range.end).copied().unwrap_or(text.len());
         let looks = self.looks.iter().map(|(range, look)| (moved(range), crate::docx::Look { sup: false, ..*look })).filter(|(_, look)| *look != crate::docx::Look::default()).collect();
         let links = self.links.iter().map(|(range, to)| (moved(range), to.clone())).collect();
-        Rich { text, looks, links }
+        let cites = self.cites.iter().map(|(range, papers)| (moved(range), papers.clone())).collect();
+        Rich { text, looks, links, cites }
     }
 
     pub(crate) fn append(&mut self, other: &Rich) {
@@ -853,6 +857,7 @@ impl Rich {
         self.text.push_str(&other.text);
         self.looks.extend(other.looks.iter().map(|(range, look)| (base + range.start..base + range.end, *look)));
         self.links.extend(other.links.iter().map(|(range, to)| (base + range.start..base + range.end, to.clone())));
+        self.cites.extend(other.cites.iter().map(|(range, papers)| (base + range.start..base + range.end, papers.clone())));
     }
 
     /// Without the blanks around it: what is set apart and what cites stays on its words.
@@ -862,7 +867,8 @@ impl Rich {
         let within = |range: Range<usize>| range.start.saturating_sub(lead).min(text.len())..range.end.saturating_sub(lead).min(text.len());
         let looks = self.looks.into_iter().map(|(range, look)| (within(range), look)).filter(|(range, _)| !range.is_empty()).collect();
         let links = self.links.into_iter().map(|(range, to)| (within(range), to)).filter(|(range, _)| !range.is_empty()).collect();
-        Rich { text, looks, links }
+        let cites = self.cites.into_iter().map(|(range, papers)| (within(range), papers)).filter(|(range, _)| !range.is_empty()).collect();
+        Rich { text, looks, links, cites }
     }
 }
 
@@ -989,9 +995,12 @@ impl Formatter {
         let (mut out, mut at) = (Rich::default(), 0);
         for group in written_groups(text, index) {
             let Some(first) = group.first() else { continue };
-            let Some(written) = cited_ids(&group, |id| self.numbers.contains_key(id)).and_then(|ids| self.written(&ids)) else { continue };
+            let Some(ids) = cited_ids(&group, |id| self.numbers.contains_key(id)) else { continue };
+            let Some(written) = self.written(&ids) else { continue };
             out.push(&text[at..first.group.start]);
+            let start = out.text.len();
             out.append(&written);
+            out.cites.push((start..out.text.len(), ids.iter().map(|id| id.to_string()).collect()));
             at = first.group.end;
         }
         out.push(&text[at..]);
@@ -1626,9 +1635,9 @@ mod tests {
         assert_eq!(drawn.links.iter().map(|(range, to)| (&drawn.text[range.clone()], to.as_str())).collect::<Vec<_>>(), [("¹", "1"), ("²", "2"), ("³", "3")]);
         let entry = nature.list[0].raised_as_characters();
         assert_eq!(entry, nature.list[0]);
-        let mixed = Rich { text: "a 14–16 b".into(), looks: vec![(2..9, crate::docx::Look { sup: true, ..Default::default() }), (10..11, crate::docx::Look { italic: true, ..Default::default() })], links: vec![] }.raised_as_characters();
+        let mixed = Rich { text: "a 14–16 b".into(), looks: vec![(2..9, crate::docx::Look { sup: true, ..Default::default() }), (10..11, crate::docx::Look { italic: true, ..Default::default() })], ..Default::default() }.raised_as_characters();
         assert_eq!((mixed.text.as_str(), &mixed.text[mixed.looks[0].0.clone()], mixed.looks.len()), ("a ¹⁴⁻¹⁶ b", "b", 1));
-        let bracketed = Rich { text: "a[1,2]".into(), looks: vec![(1..6, crate::docx::Look { sup: true, ..Default::default() })], links: vec![] }.raised_as_characters();
+        let bracketed = Rich { text: "a[1,2]".into(), looks: vec![(1..6, crate::docx::Look { sup: true, ..Default::default() })], ..Default::default() }.raised_as_characters();
         assert_eq!((bracketed.text.as_str(), bracketed.looks.len()), ("a[1,2]", 0));
         // Every style offered first can be shown.
         for one in crate::csl::common() {

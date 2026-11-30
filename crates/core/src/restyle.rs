@@ -1320,13 +1320,13 @@ pub fn restyle(bytes: &[u8], inspected: &Inspected, style: &csl::Loaded, options
     if old_list.is_some() { fields.extend(&inspected.list_fields) }
     done.kept = inspected.citations.len() - done.rewritten;
     let plain = docx::unfielded(bytes, &fields)?;
-    done.bytes = docx::rewrite(&plain, &wanted, &docx::Options { track: options.track, author: options.author.clone(), date: options.date.clone() })?.bytes;
+    done.bytes = docx::rewrite(&plain, &wanted, &docx::Options { track: options.track, author: options.author.clone(), date: options.date.clone(), ..Default::default() })?.bytes;
     Ok(done)
 }
 
 /// A text with `lead` bytes put before its words, its ranges moved along.
 fn shifted(rich: &Rich, lead: usize, text: String) -> Rich {
-    Rich { text, looks: rich.looks.iter().map(|(range, look)| (range.start + lead..range.end + lead, *look)).collect(), links: rich.links.iter().map(|(range, to)| (range.start + lead..range.end + lead, to.clone())).collect() }
+    Rich { text, looks: rich.looks.iter().map(|(range, look)| (range.start + lead..range.end + lead, *look)).collect(), links: rich.links.iter().map(|(range, to)| (range.start + lead..range.end + lead, to.clone())).collect(), cites: vec![] }
 }
 
 #[cfg(test)]

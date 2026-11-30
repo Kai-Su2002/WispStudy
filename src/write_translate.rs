@@ -1779,7 +1779,7 @@ impl Workspace {
             ExportOut::BilingualDocx => {
                 let Some(manuscript) = self.build_bilingual_manuscript(&id, &code) else { return };
                 if manuscript.sections.iter().all(|s| s.body.trim().is_empty()) { return self.fail(t("这份稿件还没有写什么。"), cx) }
-                let (bytes, note) = match self.manuscript_word(&manuscript, false) {
+                let (bytes, note) = match self.manuscript_word(&manuscript, ManuscriptExport::Docx) {
                     Ok(done) => done,
                     Err(err) => return self.fail(err, cx),
                 };

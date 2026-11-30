@@ -1730,6 +1730,15 @@ pub struct Link {
     pub to: String,
 }
 
+/// Words that are what a field of another program shows: a citation a reference manager's plug-in keeps
+/// (`citefields`). The field's code is the caller's, written as given.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Coded {
+    /// In bytes of the paragraph's text.
+    pub range: Range<usize>,
+    pub code: String,
+}
+
 /// A comment to put on a paragraph.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Note {
@@ -1751,6 +1760,13 @@ pub struct Wanted {
     pub anchor: Option<String>,
     /// Written as Word's fields (`HYPERLINK \l`), which jump to the bookmark; one whose anchor no paragraph has is left out.
     pub links: Vec<Link>,
+    /// Words written as the result of a field with a code of the caller's.
+    pub fields: Vec<Coded>,
+    /// A field that shows more than one paragraph (a reference list a plug-in writes anew): the code of one that
+    /// begins before this paragraph's words, and whether one ends after them. The first paragraph has the code,
+    /// the last the end; a field of one paragraph has both.
+    pub opens: Option<String>,
+    pub closes: bool,
     pub looks: Vec<(Range<usize>, Look)>,
     /// Words that are set on the line whatever the file's own words there were: a citation that was a raised number and is one no more.
     pub level: Vec<Range<usize>>,
@@ -1873,6 +1889,8 @@ pub struct Options {
     /// Whose changes they are, and when they were made.
     pub author: String,
     pub date: String,
+    /// A value an add-in keeps with the document, by its name (`keep_property`).
+    pub property: Option<(String, String)>,
 }
 
 /// A Word file written again, and what was done to it.
@@ -1893,6 +1911,8 @@ pub struct Rewritten {
     /// The pictures the manuscript names that were not put in, by their addresses: said by whoever read them
     /// (`Store::manuscript_word`), not by `rewrite`.
     pub left_out: Vec<String>,
+    /// The citations asked for as a reference manager's fields (`Wanted::fields`): said by whoever asked, too.
+    pub fields: usize,
 }
 
 /// The widest and the tallest a picture is set in a document, in EMU (914400 to the inch): the text of a page with
@@ -2092,10 +2112,19 @@ type Anchors = BTreeMap<String, (u32, String)>;
 /// A bookmark's name begins so: with `_`, Word keeps it out of the list of bookmarks a person made.
 const BOOKMARK: &str = "_WPREF_";
 
+const FIELD_END: &str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+
+/// A field up to the words it shows: its opening mark, its code, and the mark that parts the code from the words.
+/// The code's quotation marks stay as they are, as Word writes them: text between tags needs only `&`, `<` and `>` said otherwise.
+fn field_start(code: &str) -> String {
+    let code = code.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>")
+}
+
 /// A paragraph with its looks, its links as fields and its bookmark. `xml` says the paragraph's text with the file's own spaces around it.
 fn dressed(xml: String, wanted: &Wanted, anchors: &Anchors) -> String {
     let anchor = wanted.anchor.as_ref().and_then(|anchor| anchors.get(anchor));
-    if wanted.looks.is_empty() && wanted.level.is_empty() && anchor.is_none() && !wanted.links.iter().any(|link| anchors.contains_key(&link.to)) { return xml }
+    if wanted.looks.is_empty() && wanted.level.is_empty() && anchor.is_none() && wanted.fields.is_empty() && wanted.opens.is_none() && !wanted.closes && !wanted.links.iter().any(|link| anchors.contains_key(&link.to)) { return xml }
     let mut para = Para::parse(&xml);
     let text = para.text();
     let lead = text.len() - text.trim_start().len();
@@ -2113,9 +2142,18 @@ fn dressed(xml: String, wanted: &Wanted, anchors: &Anchors) -> String {
         let (Some((_, name)), (start, end)) = (anchors.get(&link.to), within(&link.range)) else { continue };
         if end <= start { continue }
         // A field, as Word's own cross-references are: its code, then the words it shows, which stay the paragraph's runs.
-        para.insert_as(start, &format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> HYPERLINK \\l \"{name}\" </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>"), false, true);
-        para.insert_as(end, "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", true, true);
+        para.insert_as(start, &field_start(&format!("HYPERLINK \\l \"{name}\"")), false, true);
+        para.insert_as(end, FIELD_END, true, true);
     }
+    for field in &wanted.fields {
+        let (start, end) = within(&field.range);
+        if end <= start { continue }
+        para.insert_as(start, &field_start(&field.code), false, true);
+        para.insert_as(end, FIELD_END, true, true);
+    }
+    // A field of several paragraphs stands around all their words.
+    if let Some(code) = &wanted.opens { para.items.insert(0, Item::Raw(field_start(code))) }
+    if wanted.closes { para.items.push(Item::Raw(FIELD_END.to_string())) }
     if let Some((id, name)) = anchor {
         para.items.insert(0, Item::Raw(format!("<w:bookmarkStart w:id=\"{id}\" w:name=\"{name}\"/>")));
         para.items.push(Item::Raw(format!("<w:bookmarkEnd w:id=\"{id}\"/>")));
@@ -2407,8 +2445,55 @@ fn rewrite_as(source: &[u8], wanted: &[Wanted], options: &Options, reading: Read
         }
     }
     done.comments = comments.count;
+    if let Some((name, value)) = &options.property { keep_property(&mut zip, name, value)? }
     done.bytes = zip.write();
     Ok(done)
+}
+
+/// The most characters Word lets one custom property hold.
+const PROPERTY_MOST: usize = 255;
+
+/// Keep `value` with the document as custom properties (`docProps/custom.xml`) named `<name>_1`, `<name>_2`…,
+/// each a piece of at most 255 characters: how an add-in keeps what one property is too short for (Zotero, a
+/// document's preferences under `ZOTERO_PREF`). The file's own properties of those names go, so no piece of an
+/// older value is left behind a shorter one; its other properties stay, numbered anew.
+fn keep_property(zip: &mut Zip, name: &str, value: &str) -> Result<()> {
+    const KIND: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
+    let rels = zip.text("_rels/.rels")?;
+    let named = relationships(&rels).into_iter().find(|(kind, _)| kind.ends_with("/custom-properties")).map(|(_, target)| target.trim_start_matches('/').to_string());
+    let part = named.clone().unwrap_or_else(|| "docProps/custom.xml".into());
+    let had = zip.text(&part)?;
+    let root = had.find("<Properties").map_or("", |at| &had[at..]);
+    let ours = |tag: &str| attr(tag, "name").is_some_and(|known| known.strip_prefix(name).and_then(|rest| rest.strip_prefix('_')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())));
+    let mut properties: Vec<String> = children(inside(root)).into_iter().filter(|(kind, xml)| *kind == "property" && !ours(open_tag(xml))).map(|(_, xml)| xml.to_string()).collect();
+    let characters: Vec<char> = value.chars().collect();
+    for (n, piece) in characters.chunks(PROPERTY_MOST).enumerate() {
+        properties.push(format!("<property fmtid=\"{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}\" pid=\"0\" name=\"{}_{}\"><vt:lpwstr>{}</vt:lpwstr></property>", crate::manuscript::xml_escape(name), n + 1, crate::manuscript::xml_escape(&piece.iter().collect::<String>())));
+    }
+    // A property's number is its own in the part, from 2 on.
+    let mut body = String::new();
+    for (n, property) in properties.iter().enumerate() {
+        let tag = open_tag(property);
+        match tag.find(" pid=\"").map(|at| at + " pid=\"".len()) {
+            Some(from) => body.push_str(&format!("{}{}{}", &tag[..from], n + 2, &tag[from + tag[from..].find('"').unwrap_or(0)..])),
+            None => body.push_str(tag),
+        }
+        body.push_str(&property[tag.len()..]);
+    }
+    zip.set(&part, format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/custom-properties\" xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">{body}</Properties>").as_bytes());
+    if named.is_none() {
+        let mut id = 1;
+        while rels.contains(&format!("\"rIdKept{id}\"")) { id += 1 }
+        let relationship = format!("<Relationship Id=\"rIdKept{id}\" Type=\"{KIND}\" Target=\"{part}\"/>");
+        let end = rels.rfind("</Relationships>").ok_or_else(|| anyhow!(NOT_DOCX))?;
+        zip.set("_rels/.rels", format!("{}{relationship}{}", &rels[..end], &rels[end..]).as_bytes());
+    }
+    let types = zip.text("[Content_Types].xml")?;
+    if !types.contains(&format!("\"/{part}\"")) {
+        let end = types.rfind("</Types>").ok_or_else(|| anyhow!(NOT_DOCX))?;
+        zip.set("[Content_Types].xml", format!("{}<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.custom-properties+xml\"/>{}", &types[..end], &types[end..]).as_bytes());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2542,7 +2627,7 @@ pub(crate) mod tests {
         wanted[2].text = "Roots grow down into the wet ground.".into();
         wanted.remove(3);
         wanted.push(body("A new paragraph."));
-        let options = Options { track: true, author: "Xu & Co".into(), date: "2026-11-12T00:00:00Z".into() };
+        let options = Options { track: true, author: "Xu & Co".into(), date: "2026-11-12T00:00:00Z".into(), ..Default::default() };
         let done = rewrite(&source, &wanted, &options).unwrap();
         let out = body_of(&done.bytes);
         let who = "w:author=\"Xu &amp; Co\" w:date=\"2026-11-12T00:00:00Z\"";
@@ -2585,7 +2670,7 @@ pub(crate) mod tests {
     fn revisions_nobody_decided_come_back_as_the_file_has_them() {
         let source = with_revisions();
         let (before, after): (Vec<Wanted>, Vec<Wanted>) = (BEFORE.iter().map(|text| body(text)).collect(), AFTER.iter().map(|text| body(text)).collect());
-        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into() };
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into(), ..Default::default() };
         let done = revised(&source, &before, &after, &options).unwrap();
         assert_eq!(body_of(&done.bytes), body_of(&source));
         assert_eq!((done.changed, done.added, done.removed), (0, 0, 0));
@@ -2598,7 +2683,7 @@ pub(crate) mod tests {
         // since then the last paragraph was changed.
         let before: Vec<Wanted> = ["Nobody touched this one.", "Roots take up nothing from the soil.", "A paragraph Li added.", "A paragraph Li took out.", "Last one."].iter().map(|text| body(text)).collect();
         let after: Vec<Wanted> = ["Nobody touched this one.", "Roots take up nothing from the soil.", "A paragraph Li added.", "A paragraph Li took out.", "The last one."].iter().map(|text| body(text)).collect();
-        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into() };
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into(), ..Default::default() };
         let done = revised(&source, &before, &after, &options).unwrap();
         let out = body_of(&done.bytes);
         // Nothing of Li's is waiting any more; the change since is Xu's.
@@ -2616,7 +2701,7 @@ pub(crate) mod tests {
         let before: Vec<Wanted> = BEFORE.iter().map(|text| body(text)).collect();
         let mut after: Vec<Wanted> = AFTER.iter().map(|text| body(text)).collect();
         after[1].text = "Roots take up water from the wet soil.".into();
-        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into() };
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-29T00:00:00Z".into(), ..Default::default() };
         let done = revised(&source, &before, &after, &options).unwrap();
         let out = body_of(&done.bytes);
         assert!(out.contains(&format!("<w:ins w:id=\"9\" {LI}>")) && out.contains(&format!("<w:del w:id=\"10\" {LI}>")), "{out}");
@@ -2632,7 +2717,7 @@ pub(crate) mod tests {
         let text = "Roots differ [1].";
         let cited = Wanted { text: text.into(), links: vec![Link { range: 14..15, to: "P1".into() }, Link { range: 0..5, to: "nothing".into() }], looks: vec![(14..15, Look { sup: true, ..Default::default() })], ..Default::default() };
         let entry = Wanted { text: "[1] Zhang, W. Atlas. Cell.".into(), anchor: Some("P1".into()), looks: vec![(21..25, Look { italic: true, ..Default::default() })], ..Default::default() };
-        let options = Options { track: true, author: "Xu".into(), date: "2026-11-12T00:00:00Z".into() };
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-12T00:00:00Z".into(), ..Default::default() };
         let done = rewrite(&source, &[cited.clone(), entry.clone()], &options).unwrap();
         if let Ok(path) = std::env::var("DOCX_DUMP") { std::fs::write(path, &done.bytes).unwrap() }
         let out = body_of(&done.bytes);
@@ -2657,7 +2742,7 @@ pub(crate) mod tests {
         let text = "Roots grow down into the soil. They branch where water is.";
         let note = |range: std::ops::Range<usize>| Note { range, author: "助手".into(), date: "2026-11-12T00:00:00Z".into(), body: "补了一句".into() };
         let wanted = vec![Wanted { text: text.into(), notes: vec![note(0..text.len())], ..Default::default() }, body("Hairs take up water.")];
-        let options = Options { track: true, author: "Xu".into(), date: "2026-11-12T00:00:00Z".into() };
+        let options = Options { track: true, author: "Xu".into(), date: "2026-11-12T00:00:00Z".into(), ..Default::default() };
         let done = rewrite(&source, &wanted, &options).unwrap();
         if let Ok(path) = std::env::var("DOCX_DUMP") { std::fs::write(path, &done.bytes).unwrap() }
         let out = body_of(&done.bytes);
@@ -2837,5 +2922,34 @@ pub(crate) mod tests {
         assert_eq!(marks(&lifted).unwrap().raised[0].len(), 1);
         let done = rewrite(&lifted, &[Wanted { text: "Roots grow [1]".into(), level: std::iter::once(10..14).collect(), edits: vec![(10..11, " [1]".into())], ..Default::default() }], &Options::default()).unwrap();
         assert!(body_of(&done.bytes).ends_with("<w:r><w:rPr></w:rPr><w:t xml:space=\"preserve\"> [1]</w:t></w:r></w:p>"), "{}", body_of(&done.bytes));
+    }
+
+    #[test]
+    fn words_shown_by_a_field_of_another_program_and_what_it_keeps_with_the_document() {
+        let source = file("<w:p><w:r><w:t>Roots grow (1) deep.</w:t></w:r></w:p><w:p><w:r><w:t>1. First.</w:t></w:r></w:p><w:p><w:r><w:t>2. Second.</w:t></w:r></w:p>", "");
+        let wanted = [
+            Wanted { text: "Roots grow (1) deep.".into(), fields: vec![Coded { range: 11..14, code: "ADDIN X {\"a\":\"<1 & 2>\"}".into() }], ..Default::default() },
+            Wanted { text: "1. First.".into(), opens: Some("ADDIN LIST".into()), ..Default::default() },
+            Wanted { text: "2. Second.".into(), closes: true, ..Default::default() },
+        ];
+        let done = rewrite(&source, &wanted, &Options { property: Some(("KEPT".into(), "x".repeat(300))), ..Default::default() }).unwrap();
+        assert_eq!((done.kept, texts(&done.bytes)), (3, vec!["Roots grow (1) deep.".to_string(), "1. First.".into(), "2. Second.".into()]));
+        // The code is as given, its quotation marks as Word writes them; the list's field stands around both its paragraphs.
+        assert!(body_of(&done.bytes).contains("<w:instrText xml:space=\"preserve\"> ADDIN X {\"a\":\"&lt;1 &amp; 2&gt;\"} </w:instrText>"), "{}", body_of(&done.bytes));
+        let found = marks(&done.bytes).unwrap();
+        assert_eq!(found.fields.iter().map(|field| (field.code.trim(), field.from, field.to, field.start, field.end, field.whole)).collect::<Vec<_>>(), [("ADDIN X {\"a\":\"<1 & 2>\"}", 0, 0, 11, 14, true), ("ADDIN LIST", 1, 2, 0, 10, true)]);
+        // What is kept is cut into pieces a property can hold, in a part the package names.
+        let zip = Zip::read(&done.bytes).unwrap();
+        let custom = zip.text("docProps/custom.xml").unwrap();
+        assert!(custom.contains(&format!("pid=\"2\" name=\"KEPT_1\"><vt:lpwstr>{}</vt:lpwstr>", "x".repeat(255))) && custom.contains(&format!("pid=\"3\" name=\"KEPT_2\"><vt:lpwstr>{}</vt:lpwstr>", "x".repeat(45))), "{custom}");
+        assert_eq!((zip.text("_rels/.rels").unwrap().matches("/custom-properties\"").count(), zip.text("[Content_Types].xml").unwrap().matches("/docProps/custom.xml").count()), (1, 1));
+        // Written again with a shorter value: no piece of the longer one is left, and a property of someone else's stays, numbered anew.
+        let mut theirs = Zip::read(&done.bytes).unwrap();
+        theirs.set("docProps/custom.xml", custom.replace("</Properties>", "<property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"9\" name=\"KEPT_BY\"><vt:lpwstr>them</vt:lpwstr></property></Properties>").as_bytes());
+        let again = rewrite(&theirs.write(), &wanted, &Options { property: Some(("KEPT".into(), "short".into())), ..Default::default() }).unwrap();
+        let zip = Zip::read(&again.bytes).unwrap();
+        let custom = zip.text("docProps/custom.xml").unwrap();
+        assert!(custom.ends_with("pid=\"2\" name=\"KEPT_BY\"><vt:lpwstr>them</vt:lpwstr></property><property fmtid=\"{D5CDD505-2E9C-101B-9397-08002B2CF9AE}\" pid=\"3\" name=\"KEPT_1\"><vt:lpwstr>short</vt:lpwstr></property></Properties>") && !custom.contains("KEPT_2"), "{custom}");
+        assert_eq!((zip.text("_rels/.rels").unwrap().matches("/custom-properties\"").count(), zip.text("[Content_Types].xml").unwrap().matches("/docProps/custom.xml").count()), (1, 1));
     }
 }

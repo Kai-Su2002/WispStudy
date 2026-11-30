@@ -20,6 +20,8 @@ pub enum ManuscriptExport {
     Docx,
     /// A Word file with what changed since the file the manuscript came from written as revisions.
     DocxTracked,
+    /// A Word file whose citations and reference list are Zotero's fields, for whoever goes on in Word with Zotero.
+    DocxZotero,
     /// The whole text to the clipboard.
     Copy,
 }
@@ -715,7 +717,7 @@ impl Workspace {
                 return self.say(t("已复制整份稿件。"), cx);
             }
             ManuscriptExport::Markdown => (manuscript::markdown(&manuscript).into_bytes(), "md"),
-            ManuscriptExport::Docx | ManuscriptExport::DocxTracked => match self.manuscript_word(&manuscript, kind == ManuscriptExport::DocxTracked) {
+            ManuscriptExport::Docx | ManuscriptExport::DocxTracked | ManuscriptExport::DocxZotero => match self.manuscript_word(&manuscript, kind) {
                 Ok((bytes, said)) => {
                     note = said;
                     (bytes, "docx")
@@ -743,14 +745,22 @@ impl Workspace {
     }
 
     /// The manuscript as a Word file with its comments, and what was done in words: one that came from a Word file is that file written again.
-    pub(crate) fn manuscript_word(&self, manuscript: &Manuscript, track: bool) -> Result<(Vec<u8>, String), String> {
+    /// `kind` is which Word file: plain, with its changes as revisions, or with its citations as Zotero's fields.
+    pub(crate) fn manuscript_word(&self, manuscript: &Manuscript, kind: ManuscriptExport) -> Result<(Vec<u8>, String), String> {
+        let (track, zotero) = (kind == ManuscriptExport::DocxTracked, kind == ManuscriptExport::DocxZotero);
         let Some(lib) = self.lib.as_ref() else { return Err(String::new()) };
         let mut comments = lib.store.comments(&manuscript.id).map_err(|err| format!("{err:#}"))?;
         // The assistant's comments are known by where they are from, not by its name: the file names it in the interface's language.
         for comment in comments.iter_mut().filter(|comment| comment.origin == wisp_core::comment::ASSISTANT && comment.author == wisp_core::comment::ASSISTANT_NAME) { comment.author = t(wisp_core::comment::ASSISTANT_NAME).to_string() }
         let style = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root()).map_err(|err| tf!("没有导出，引用样式读不了：{err:#}", "Not exported, the citation style cannot be read: {err:#}"))?;
-        let (done, from_file) = lib.store.manuscript_word(manuscript, &comments, track, &self.settings.author_name(), style).map_err(|err| tf!("没有导出：{err:#}", "Not exported: {err:#}"))?;
+        // Zotero is told the style only when it can know it by its id; any other it asks for when first used on the file.
+        let style_named = zotero && wisp_core::citefields::preferences(&style, &manuscript.language).is_some();
+        let written = if zotero { lib.store.manuscript_word_for_zotero(manuscript, &comments, &self.settings.author_name(), style) } else { lib.store.manuscript_word(manuscript, &comments, track, &self.settings.author_name(), style) };
+        let (done, from_file) = written.map_err(|err| tf!("没有导出：{err:#}", "Not exported: {err:#}"))?;
         let mut said = vec![];
+        if zotero && done.fields == 0 { said.push(t("稿件里没有引用，没有可交给 Zotero 的").to_string()) }
+        if done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 Zotero 的域，在 Word 里点 Zotero 的 Refresh 接手", "{} citations and the reference list are Zotero fields: press Refresh on Zotero's tab in Word to take over", done.fields)) }
+        if done.fields > 0 && !style_named { said.push(t("Zotero 第一次用时会让你选引用样式").to_string()) }
         if from_file {
             if done.changed + done.added + done.removed == 0 { said.push(t("文字与原文件相同").to_string()) }
             if done.changed > 0 { said.push(tf!("改动 {} 段", "{} paragraphs changed", done.changed)) }
@@ -790,9 +800,9 @@ impl Workspace {
     }
 
     /// Write the manuscript on show as a Word file at `path`, without asking where: a scripted run's export.
-    pub(crate) fn write_word_to(&mut self, path: std::path::PathBuf, track: bool, cx: &mut Context<Self>) {
+    pub(crate) fn write_word_to(&mut self, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
         let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
-        match self.manuscript_word(&manuscript, track).and_then(|(bytes, said)| std::fs::write(&path, bytes).map(|_| said).map_err(|err| err.to_string())) {
+        match self.manuscript_word(&manuscript, kind).and_then(|(bytes, said)| std::fs::write(&path, bytes).map(|_| said).map_err(|err| err.to_string())) {
             Ok(said) => self.say(tf!("已导出到 {}{said}", "Exported to {}{said}", path.display()), cx),
             Err(error) => self.fail(error, cx),
         }
@@ -872,6 +882,8 @@ impl Workspace {
                 } else {
                     items.push(item(if writing.comments.list.is_empty() { "Word（.docx）".into() } else { t("Word（.docx），带批注").into() }, false, Cmd::ExportManuscript(ManuscriptExport::Docx)));
                 }
+                // For whoever goes on in Word with Zotero: its plug-in takes the citations and the list over (`citefields`).
+                items.push(item(t("Word（.docx）：引用交给 Zotero").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxZotero)));
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
                 // What it cites, as a file of its own for a reference manager: the .bib beside the Markdown for Pandoc, or EndNote's.
                 breaks.push(items.len());
