@@ -7,8 +7,10 @@
 //! changed something: changed words are another key, and an entry is made for them. What no frame asked for since the
 //! cache last filled up goes (`Memo`: two generations, the older one dropped when the newer is full).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+#[cfg(debug_assertions)]
+use std::rc::Rc;
 use std::hash::{Hash, Hasher};
 
 /// A number standing for `value`: the key of what is made of it.
@@ -22,16 +24,35 @@ pub fn key(value: impl Hash) -> u64 {
 /// one; once the newer one holds `cap` (entries, or what `get_weighed` says they weigh) it becomes the older, and the
 /// older one is dropped: what is asked for in every frame stays, what was last asked for two fillings ago goes.
 pub struct Memo<V> {
+    /// How often it was asked, and how often it made what was asked: the `memos` debug step reads them.
+    #[cfg(debug_assertions)]
+    tally: Rc<Cell<(usize, usize)>>,
     cap: usize,
     now: RefCell<HashMap<u64, V>>,
     /// What the entries of `now` weigh together.
-    weight: std::cell::Cell<usize>,
+    weight: Cell<usize>,
     last: RefCell<HashMap<u64, V>>,
 }
 
 impl<V: Clone> Memo<V> {
+    #[cfg(test)]
     pub fn new(cap: usize) -> Memo<V> {
-        Memo { cap: cap.max(1), now: RefCell::default(), weight: Default::default(), last: RefCell::default() }
+        Self::named("", cap)
+    }
+
+    /// A memo the `memos` debug step names (debug builds).
+    #[cfg_attr(not(debug_assertions), allow(unused_variables))]
+    pub fn named(name: &'static str, cap: usize) -> Memo<V> {
+        #[cfg(debug_assertions)]
+        let tally = { let tally = Rc::new(Cell::new((0, 0))); TALLIES.with(|all| all.borrow_mut().push((name, tally.clone()))); tally };
+        Memo {
+            #[cfg(debug_assertions)]
+            tally,
+            cap: cap.max(1),
+            now: RefCell::default(),
+            weight: Default::default(),
+            last: RefCell::default(),
+        }
     }
 
     /// What was made for `key`, or `make` run now and kept. `make` may ask this memo for something else.
@@ -42,9 +63,18 @@ impl<V: Clone> Memo<V> {
     /// `get` for an entry that weighs `weight` of the memo's `cap` (a text's length): a memo of what is made of long
     /// texts is bounded by how much text, not by how many.
     pub fn get_weighed(&self, key: u64, weight: usize, make: impl FnOnce() -> V) -> V {
+        #[cfg(debug_assertions)]
+        self.tally.set((self.tally.get().0 + 1, self.tally.get().1));
         if let Some(value) = self.now.borrow().get(&key) { return value.clone() }
         let older = self.last.borrow_mut().remove(&key);
-        let value = match older { Some(value) => value, None => make() };
+        let value = match older {
+            Some(value) => value,
+            None => {
+                #[cfg(debug_assertions)]
+                self.tally.set((self.tally.get().0, self.tally.get().1 + 1));
+                make()
+            }
+        };
         let mut now = self.now.borrow_mut();
         if self.weight.get() >= self.cap {
             *self.last.borrow_mut() = std::mem::take(&mut *now);
@@ -80,11 +110,24 @@ pub fn picture_lines(body: &str) -> std::rc::Rc<Vec<wisp_core::manuscript::Pictu
     PICTURE_LINES.with(|memo| memo.get_weighed(key(body), body.len(), || std::rc::Rc::new(wisp_core::manuscript::picture_lines(body))))
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Every named memo's tally of asks and makes.
+    static TALLIES: RefCell<Vec<(&'static str, Rc<Cell<(usize, usize)>>)>> = RefCell::default();
+}
+
+/// Each memo's asks and makes since the last call (the `memos` debug step): a memo that makes nearly all it is asked
+/// for in frames that changed nothing is not keeping what it should.
+#[cfg(debug_assertions)]
+pub fn tallied() -> Vec<(&'static str, usize, usize)> {
+    TALLIES.with(|all| all.borrow().iter().map(|(name, tally)| { let (asked, made) = tally.replace((0, 0)); (*name, asked, made) }).collect())
+}
+
 /// `memo!(NAME: Type, cap)` declares a memo of the thread that draws the window, for a function of its inputs.
 #[macro_export]
 macro_rules! memo {
     ($name:ident: $ty:ty, $cap:expr) => {
-        thread_local! { static $name: $crate::memo::Memo<$ty> = $crate::memo::Memo::new($cap); }
+        thread_local! { static $name: $crate::memo::Memo<$ty> = $crate::memo::Memo::named(stringify!($name), $cap); }
     };
 }
 

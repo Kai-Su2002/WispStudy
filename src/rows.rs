@@ -47,6 +47,9 @@ struct Row {
 #[derive(Clone, Default)]
 pub struct Rows {
     kept: Rc<RefCell<HashMap<u64, Row>>>,
+    /// How the rows of the last frame were drawn: empty, and whole because new or made of something else since, live,
+    /// or in the band (the `rows` debug step says it).
+    drawn: Rc<std::cell::Cell<[usize; 4]>>,
 }
 
 /// The part of a scrolled page whose rows are drawn whole: what is in view and half a view's height over and under
@@ -78,6 +81,18 @@ impl Rows {
     pub fn frame(&self) {
         let mut kept = self.kept.borrow_mut();
         kept.retain(|_, row| std::mem::take(&mut row.asked));
+        self.drawn.set([0; 4]);
+    }
+
+    /// How the rows of the last frame were drawn: `[empty, whole as new or changed, whole as live, whole in the band]`.
+    pub fn drawn(&self) -> [usize; 4] {
+        self.drawn.get()
+    }
+
+    fn count(&self, how: usize) {
+        let mut drawn = self.drawn.get();
+        drawn[how] += 1;
+        self.drawn.set(drawn);
     }
 
     /// Whether the row `id`, made of `print`, would stand as an empty block (out of `band`, drawn whole before with
@@ -89,6 +104,8 @@ impl Rows {
     /// The row `id` of a page scrolled by `scroll`: `build` drawn whole and measured, or the empty block of its height.
     pub fn row(&self, scroll: &ScrollHandle, id: u64, print: u64, live: bool, recording: Option<&Recording>, build: impl FnOnce() -> AnyElement) -> AnyElement {
         let band = band(scroll);
+        let known = self.kept.borrow().get(&id).is_some_and(|row| row.print == print);
+        self.count(if self.stands_empty(id, print, live, &band) { 0 } else if !known { 1 } else if live { 2 } else { 3 });
         if self.stands_empty(id, print, live, &band) {
             let mut kept = self.kept.borrow_mut();
             let row = kept.get_mut(&id).expect("a row that stands empty was drawn before");

@@ -452,6 +452,23 @@ impl Workspace {
                     });
                     return;
                 }
+                // `memos` / `memos:<label>`: how often each memo (memo.rs) was asked since the last `memos`, and how often it
+                // had to make what was asked: in frames that change nothing it should make nothing.
+                "memos" => {
+                    for (name, asked, made) in crate::memo::tallied() { eprintln!("memos: {name} asked {asked}, made {made}{}", if arg.is_empty() { String::new() } else { format!(" ({arg})") }) }
+                    return;
+                }
+                // `rows`: how the long pages' rows were drawn in the last frame (rows.rs): empty, and whole because new or
+                // made of something else since, live, or in view.
+                "rows" => {
+                    if let Some(lib) = self.lib.as_mut() {
+                        let said = |name: &str, [empty, changed, live, band]: [usize; 4]| eprintln!("rows: {name}: {empty} empty, whole {changed} new or changed, {live} live, {band} in view");
+                        said("version", lib.writing.translate.rows.drawn());
+                        said("read", lib.writing.read.rows.drawn());
+                        for talk in [Talk::Library, Talk::Paper, Talk::Write] { said(talk.side(), chat_of!(lib, talk).rows.drawn()) }
+                    }
+                    return;
+                }
                 // `display:<seconds>` / `display:<seconds>;<label>`: the window shown on a screen of 60 Hz for that long, which a
                 // scripted window is not (its display asks for no frames): sixty times a second what a frame of the display
                 // does is done (`Window::play_frame`), and how many frames were drawn, because something asked for them, is
