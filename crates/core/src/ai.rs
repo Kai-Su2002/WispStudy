@@ -1935,6 +1935,13 @@ impl Assist {
     }
 }
 
+/// The last line of the instructions of every action that writes a passage anew (润色, 仿写, 换个说法, 译成…): a
+/// formula stays as it is written. Without it a small model took the `$` off a formula in a translation and wrote
+/// `\frac` out in words, or changed a notation while polishing (`docs/dev/core.md`, measured on 2026-11-30); the
+/// translations beside a manuscript say the same in their own instructions (`bilingual`, `follow`, `discuss`). A
+/// person's own command is said as they wrote it and does not carry this.
+pub const KEEP_FORMULAS: &str = "公式（$…$ 和 $$…$$，连同两边的 $）原样保留：不改写、不改记法，也不去掉 $。";
+
 /// What a writing request is made of: the instructions and the message. `language` is what the result is written
 /// in: the manuscript's, or for a translation the one asked for. `ask` is what the request carries besides the
 /// text: the terms of the glossary that occur in it, the manuscript's standing requirement, and for the actions
@@ -1947,7 +1954,7 @@ pub fn assist_prompt(assist: &Assist, language: &str, paragraph: &str, examples:
     let system = format!(
         "你是学术写作助手，帮用户修改他正在写的论文稿件。稿件语言是{language}。\n\
          只输出处理后的文字本身：不加解释、不加标题、不加引号，不用 Markdown。段落之间空一行。\n\
-         段落里已有的引用（如 [@Smith2020]、(Smith et al., 2020)、[3]）保持原样，不删除、不改写；不要编造文献或数据。"
+         段落里已有的引用（如 [@Smith2020]、(Smith et al., 2020)、[3]）保持原样，不删除、不改写；不要编造文献或数据。\n{KEEP_FORMULAS}"
     );
     let message = match assist {
         Assist::Rewrite => {
@@ -2720,6 +2727,12 @@ mod tests {
         let own = vec![Command { name: "style".into(), about: String::new(), template: "按本刊格式检查：{}。".into() }, Command { name: "short".into(), about: String::new(), template: "缩短到两句。".into() }];
         assert_eq!(assist_prompt(&Assist::Own("style".into()), "English", "Roots.", &[], &own, &none).unwrap().1, "按本刊格式检查：Roots.。");
         assert_eq!(assist_prompt(&Assist::Own("short".into()), "English", "Roots.", &[], &own, &none).unwrap().1, "缩短到两句。\n\nRoots.");
+        // Whatever writes the passage anew is told to keep a formula as written, one version or three; a person's own
+        // command is not.
+        let (one, example) = (crate::versions::Ask { single: true, ..Default::default() }, [Example { text: "The rate rose.".into(), ..Default::default() }]);
+        for (assist, ask, kept) in [(Assist::Polish, &none, true), (Assist::Rewrite, &none, true), (Assist::Reword, &none, true), (Assist::Translate, &none, true), (Assist::Reword, &one, true), (Assist::Translate, &one, true), (Assist::Own("short".into()), &none, false)] {
+            assert_eq!(assist_prompt(&assist, "en", "The rate is $v = \\frac{V_{max}[S]}{K_m + [S]}$.", &example, &own, ask).unwrap().0.ends_with(KEEP_FORMULAS), kept, "{assist:?}");
+        }
         assert!(assist_prompt(&Assist::Own("gone".into()), "English", "Roots.", &[], &own, &none).is_err());
         // Nothing to work on, and too much, are refused before anything is sent.
         assert!(assist_prompt(&Assist::Polish, "English", " \n ", &[], &[], &none).is_err());

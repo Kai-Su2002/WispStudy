@@ -119,6 +119,7 @@ pub mod pdflink;
 pub mod pdftext;
 pub mod provider;
 pub mod quoting;
+pub mod reflist;
 pub mod restyle;
 pub mod retrieval;
 pub mod review;

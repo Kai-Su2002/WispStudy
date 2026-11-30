@@ -1158,9 +1158,11 @@ impl Workspace {
                     None
                 }
                 // 全库查找: `libfind` what the search box holds, `libfind:<words>` those (as the palette's row), `libfind:go;<n>`
-                // the n-th row of the places (a paper, a place), `libfind:close` the list again.
+                // the n-th row of the places (a paper, a place), `libfind:add;<n>` the 「+」 of the n-th row (a place in a
+                // reference list: the cited work is looked up and added), `libfind:close` the list again.
                 "libfind" => Some(Cmd::LibraryFind(match arg.split_once(';') {
                     Some(("go", n)) => crate::library_find::Do::Go(n.parse().unwrap_or(0)),
+                    Some(("add", n)) => crate::library_find::Do::Add(n.parse().unwrap_or(0)),
                     _ if arg == "close" => crate::library_find::Do::Close,
                     _ if arg.is_empty() => crate::library_find::Do::Open,
                     _ => crate::library_find::Do::Query(arg.to_string()),
