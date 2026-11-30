@@ -1,5 +1,5 @@
 //! What a library goes on with while another is on show (#275). A run of the assistant through a library's
-//! papers (筛选, 提取, 查找全文, a batch of translations, a paper's whole translation), and the runs of its saved
+//! papers (筛选, 提取, 查找全文, 批量补全, a batch of translations, a paper's whole translation), and the runs of its saved
 //! searches, do not stop when the library is left: like a conversation that is answering, the library is kept
 //! off screen (`Workspace::parked`) and its answers are handled through `Workspace::in_library` as if it were on show.
 //!
@@ -32,11 +32,13 @@ pub(crate) enum Kind {
     Search,
     /// A manuscript's version in another language: its first pass, and the blocks that follow the primary (`write_translate.rs`).
     Version,
+    /// 批量补全: the records of papers looked up (`complete_many.rs`).
+    Complete,
 }
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 7] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version];
+    pub(crate) const ALL: [Kind; 8] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete];
 
     /// The run's name, a key of `locales/en.json`.
     pub(crate) fn label(self) -> &'static str {
@@ -48,13 +50,14 @@ impl Kind {
             Kind::Facing => "翻译全文",
             Kind::Search => "运行检索",
             Kind::Version => "翻译稿件",
+            Kind::Complete => "补全题录",
         }
     }
 
     /// What it counts, in Chinese: papers, the texts of a list, the paragraphs of a paper.
     fn unit(self) -> &'static str {
         match self {
-            Kind::Screen | Kind::Extract | Kind::Fetch | Kind::Search => "篇",
+            Kind::Screen | Kind::Extract | Kind::Fetch | Kind::Search | Kind::Complete => "篇",
             Kind::Translate => "条",
             Kind::Facing | Kind::Version => "段",
         }
@@ -113,6 +116,7 @@ impl Library {
         let extract = &self.extract;
         if extract.total > 0 || extract.running() { works.push(Work { kind: Kind::Extract, done: extract.done, total: extract.total, failed: extract.failed, running: extract.running(), error: extract.error.clone() }) }
         if let Some(run) = &self.fetching { works.push(Work { kind: Kind::Fetch, done: run.rows.len(), total: run.total, failed: run.count("failed"), running: run.running(), error: String::new() }) }
+        if let Some(run) = &self.completing { works.push(Work { kind: Kind::Complete, done: run.rows.len(), total: run.total, failed: run.failed(), running: run.running(), error: String::new() }) }
         for (kind, run) in [(Kind::Translate, &self.translation_run), (Kind::Facing, &self.facing_run)] {
             if let Some(run) = run { works.push(Work { kind, done: run.batch.done(), total: run.batch.total, failed: run.batch.failed, running: run.batch.running(), error: run.batch.error.clone() }) }
         }
@@ -131,20 +135,27 @@ impl Library {
         self.works().into_iter().filter(|work| work.running).collect()
     }
 
-    /// Whether leaving the library must not let go of it: a conversation is answering or waits for a yes, or a run is going on.
+    /// Whether leaving the library must not let go of it: a conversation is answering or waits for a yes, a run is going
+    /// on, or 批量补全's table holds rows ticked and not written. What the other runs bring is in the library already;
+    /// that table is only here, and a round that ended off screen would go with the library before anyone saw it.
     pub(crate) fn at_work(&self) -> bool {
-        self.answering() || self.works().iter().any(|work| work.running)
+        self.answering() || self.works().iter().any(|work| work.running) || self.completing.as_ref().is_some_and(|run| run.pending())
     }
 }
 
 impl Workspace {
     /// A library left while it was at work (`Workspace::parked`): a mark for its card or row that says what it goes on
-    /// with. A yes it waits for comes first, since nothing moves until it is given; then an answer on its way; then the
-    /// first of its runs with how far it is. None for one not at work off screen.
+    /// with. A yes it waits for comes first, since nothing moves until it is given; then an answer on its way; then 批量补全's
+    /// table waiting to be gone over, when nothing runs; then the first of its runs with how far it is. None for one not at
+    /// work off screen.
     pub(crate) fn off_screen_mark(&self, id: &str) -> Option<Div> {
         let lib = self.parked.iter().find(|lib| lib.info.id == id)?;
         let mark = SharedString::from(format!("off-screen-{id}"));
         if lib.answering() { return Some(Self::at_work_mark(mark, lib.waits_for_yes())) }
+        // 批量补全 over, its table waiting for the person: said as a yes waited for is, nothing turning.
+        if lib.running().is_empty() && lib.completing.as_ref().is_some_and(|run| run.pending()) {
+            return Some(div().flex().flex_none().items_center().gap(px(5.)).text_size(text_px(12.)).text_color(Theme::accent()).child(ui::icon("info", 12., Theme::accent())).child(t("补全题录等你核对")));
+        }
         let work = lib.running().into_iter().next()?;
         Some(div().flex().flex_none().items_center().gap(px(5.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(ui::spinner(mark, 11., Theme::accent())).child(work.brief()))
     }

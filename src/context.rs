@@ -272,6 +272,9 @@ impl Workspace {
                 // Those without a PDF that have a number to be looked up by.
                 let lacking: Vec<String> = papers.iter().filter(|p| lib.pdf_file(&p.id).is_none() && wisp_core::openaccess::lookable(p)).map(|p| p.id.clone()).collect();
                 if !lacking.is_empty() { items.push(MenuItem { label: t("查找开放全文").into(), checked: false, note: Some(tf!("{} 篇缺 PDF", "{} missing PDFs", lacking.len()).into()), cmd: Cmd::FindPdfsOf(lacking) }) }
+                // Those without an abstract or a number: their records looked up, and a table to go over (批量补全).
+                let wanting: Vec<String> = papers.iter().filter(|p| crate::complete_many::wanting(p)).map(|p| p.id.clone()).collect();
+                if !wanting.is_empty() { items.push(MenuItem { label: t("补全题录").into(), checked: false, note: Some(tf!("{} 篇缺摘要或编号", "{} missing abstract or ID", wanting.len()).into()), cmd: Cmd::CompleteMany(crate::complete_many::Do::Start(wanting)) }) }
 
                 breaks.push(items.len());
                 items.push(item(t("批量翻译标题"), Cmd::TranslatePapers(ids.clone(), wisp_core::translation::Field::Title)));

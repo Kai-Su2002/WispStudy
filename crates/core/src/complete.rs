@@ -68,7 +68,7 @@ fn plain(title: &str) -> String {
 pub fn crossref_url(query: &Query) -> String {
     let wanted = [plain(&query.title), query.year.map(|y| y.to_string()).unwrap_or_default()].join(" ");
     let author = if query.author.trim().is_empty() { String::new() } else { format!("&query.author={}", encode(query.author.trim())) };
-    format!("https://api.crossref.org/works?rows={PER_SOURCE}&select={}&query.bibliographic={}{author}", encode("DOI,title,author,published,published-print,published-online,issued,container-title,abstract,type,URL,publisher"), encode(wanted.trim()))
+    format!("https://api.crossref.org/works?rows={PER_SOURCE}&select={}&query.bibliographic={}{author}", encode("DOI,title,author,published,published-print,published-online,issued,container-title,volume,issue,page,article-number,abstract,type,URL,publisher"), encode(wanted.trim()))
 }
 
 /// `exact` asks for the title as a phrase; without it the words may stand anywhere in the title.
@@ -129,7 +129,9 @@ fn candidate(mut paper: Paper, source: &'static str, query: &Query) -> Candidate
     let wanted: Vec<String> = words(&query.author).into_iter().filter(|word| word.chars().count() >= 2).collect();
     if !wanted.is_empty() && !paper.authors.is_empty() {
         let authors = paper.authors.to_lowercase();
-        if wanted.iter().any(|word| authors.contains(word)) { same.push(format!("作者里有 {}", query.author.trim())) } else { differs.push(format!("作者里没有 {}", query.author.trim())) }
+        // A Chinese name is written whole (付永硕) where a record parts it (付, 永硕): each name read without the gap too.
+        let whole: String = authors.split(';').map(|name| name.replace([',', ' '], "")).collect::<Vec<_>>().join(";");
+        if wanted.iter().any(|word| authors.contains(word) || whole.contains(word)) { same.push(format!("作者里有 {}", query.author.trim())) } else { differs.push(format!("作者里没有 {}", query.author.trim())) }
     }
     let lower = paper.authors.to_lowercase();
     let partial_authors = lower.contains("et al") || lower.trim_end().ends_with("...") || lower.trim_end().ends_with('…');
@@ -176,6 +178,11 @@ pub fn find(query: &Query, fetch: Fetch) -> Found {
     found
 }
 
+/// What a paper is looked for by, as the record holds it: its title, its first author's family name and its year.
+pub fn query(paper: &Paper) -> Query {
+    Query { title: paper.title.clone(), author: crate::model::author_names(&paper.authors).into_iter().next().map(|(family, _)| family).unwrap_or_default(), year: paper.year }
+}
+
 /// The number a paper is looked up by: its DOI, else its PMID.
 pub fn identifier(paper: &Paper) -> Option<Identifier> {
     if !paper.doi.is_empty() { return Some(Identifier::Doi(paper.doi.clone())) }
@@ -194,8 +201,7 @@ pub fn by_identifier(paper: &Paper, placeholder: bool, fetch: Fetch) -> Result<C
         Identifier::Doi(_) => ("DOI", vec!["Crossref", "Europe PMC"]),
         Identifier::Pmid(_) => ("PMID", vec!["Europe PMC"]),
     };
-    let query = Query { title: paper.title.clone(), author: crate::model::author_names(&paper.authors).into_iter().next().map(|(family, _)| family).unwrap_or_default(), year: paper.year };
-    let mut found = candidate(record, sources[0], &query);
+    let mut found = candidate(record, sources[0], &query(paper));
     (found.sources, found.by) = (sources, by);
     // The first note is the title's.
     if placeholder || paper.title.trim().is_empty() {
@@ -248,6 +254,23 @@ pub fn placeholder_title(paper: &Paper, files: &[PaperFile]) -> bool {
 /// often than not.
 pub const ALIKE_ENOUGH: f32 = 0.9;
 
+/// Of the records found for a paper, the one sure enough to be ticked before the person looks (批量补全): its
+/// title is the one asked for give or take (`ALIKE_ENOUGH`), the year or an author agrees too, nothing it
+/// says differs, it has all its authors, and no record of another DOI is as sure: a preprint and the article it
+/// became, posted and published in one year, are two records alike in all of that, and which one the paper is
+/// the person says. None leaves the choice to the person, which is never wrong.
+pub fn sure(candidates: &[Candidate]) -> Option<usize> {
+    let at = candidates.iter().position(alike)?;
+    let first = &candidates[at].paper.doi;
+    if candidates.iter().any(|other| alike(other) && other.paper.doi != *first) { return None }
+    Some(at)
+}
+
+/// A record that would be sure but for the others (`sure`): when two of other DOIs are, which one the paper is the person says.
+pub fn alike(candidate: &Candidate) -> bool {
+    candidate.similarity >= ALIKE_ENOUGH && candidate.differs.is_empty() && !candidate.partial_authors && candidate.same.iter().any(|note| !note.starts_with("题目"))
+}
+
 /// The fields in which the candidate says something the paper does not.
 pub fn offered(paper: &Paper, candidate: &Paper) -> Vec<&'static str> {
     FIELDS.iter().map(|(key, _)| *key).filter(|key| !value(candidate, key).is_empty() && value(candidate, key) != value(paper, key)).collect()
@@ -264,21 +287,7 @@ pub fn suggested(paper: &Paper, candidate: &Paper, placeholder: bool) -> Vec<&'s
 pub fn apply(paper: &mut Paper, candidate: &Candidate, keys: &[&str]) {
     let from = &candidate.paper;
     for key in keys {
-        if value(from, key).is_empty() { continue }
-        match *key {
-            "title" => paper.title = from.title.clone(),
-            "authors" => paper.authors = from.authors.clone(),
-            "year" => paper.year = from.year,
-            "journal" => paper.journal = from.journal.clone(),
-            "volume" => paper.volume = from.volume.clone(),
-            "issue" => paper.issue = from.issue.clone(),
-            "pages" => paper.pages = from.pages.clone(),
-            "status" => paper.publication_status = from.publication_status.clone(),
-            "doi" => paper.doi = from.doi.clone(),
-            "pmid" => paper.pmid = from.pmid.clone(),
-            "abstract" => paper.abstract_text = from.abstract_text.clone(),
-            _ => {}
-        }
+        if !value(from, key).is_empty() { copy(paper, from, key) }
     }
     if keys.is_empty() { return }
     // "按题目从", "按 DOI 从": a Latin word stands apart from the Chinese ones.
@@ -286,6 +295,34 @@ pub fn apply(paper: &mut Paper, candidate: &Candidate, keys: &[&str]) {
     let note = format!("按{by}从 {} 补全", candidate.sources.join("、"));
     let before = paper.source.split('；').next().unwrap_or("").trim().to_string();
     paper.source = if before.is_empty() { note } else { format!("{before}；{note}") };
+}
+
+/// One field of `from` put into the paper as it is there, an empty one too.
+fn copy(paper: &mut Paper, from: &Paper, key: &str) {
+    match key {
+        "title" => paper.title = from.title.clone(),
+        "authors" => paper.authors = from.authors.clone(),
+        "year" => paper.year = from.year,
+        "journal" => paper.journal = from.journal.clone(),
+        "volume" => paper.volume = from.volume.clone(),
+        "issue" => paper.issue = from.issue.clone(),
+        "pages" => paper.pages = from.pages.clone(),
+        "status" => paper.publication_status = from.publication_status.clone(),
+        "doi" => paper.doi = from.doi.clone(),
+        "pmid" => paper.pmid = from.pmid.clone(),
+        "abstract" => paper.abstract_text = from.abstract_text.clone(),
+        _ => {}
+    }
+}
+
+/// Take back what `apply` wrote into a paper that was `before` and became `after`: each field of `keys`
+/// that still holds what was written gets back what it held, and so does 来源. A field changed since
+/// keeps the change: it is the person's.
+pub fn undo(paper: &mut Paper, before: &Paper, after: &Paper, keys: &[&str]) {
+    for key in keys {
+        if value(paper, key) == value(after, key) { copy(paper, before, key) }
+    }
+    if paper.source == after.source { paper.source = before.source.clone() }
 }
 
 #[cfg(test)]
@@ -309,6 +346,8 @@ mod tests {
     fn what_is_asked() {
         let crossref = crossref_url(&query());
         assert!(crossref.contains("rows=5") && crossref.contains("query.bibliographic=A%20single-cell%20RNA") && crossref.ends_with("Arabidopsis%20root%202019&query.author=Wang"));
+        // Where in its journal the paper is comes with the record: a reference list wants it.
+        assert!(crossref.contains(&encode("container-title,volume,issue,page,article-number,")));
         let quoted = Query { title: " The “root”  cap\n\"atlas\" ".into(), ..Default::default() };
         assert!(europepmc_url(&quoted, true).ends_with(&format!("query={}", encode("TITLE:\"The root cap atlas\""))));
         assert!(europepmc_url(&query(), false).ends_with(&encode("TITLE:(A single cell RNA sequencing profiles the developmental landscape of Arabidopsis root) AND AUTH:\"Wang\"")));
@@ -358,6 +397,51 @@ mod tests {
     }
 
     #[test]
+    fn sure_without_looking() {
+        let fetch = |url: &str| -> Result<String, String> { Ok(if url.contains("crossref") { CROSSREF } else if url.contains("arxiv") { ARXIV } else { EUROPEPMC }.into()) };
+        let found = find(&query(), &fetch);
+        // The article agrees in title, year and author; the preprints differ in the year: it is the one.
+        assert_eq!(sure(&found.candidates), Some(0));
+        // A preprint posted the year the article came out is as sure as the article: the person says which.
+        let mut twins = found.candidates.clone();
+        (twins[1].same, twins[1].differs) = (vec!["题目一致".into(), "年份 2019".into()], vec![]);
+        assert_eq!((sure(&twins), alike(&twins[0]), alike(&twins[1]), alike(&twins[2])), (None, true, true, false));
+        // The same record from two sources is not a rival.
+        twins[1].paper.doi = twins[0].paper.doi.clone();
+        assert_eq!(sure(&twins), Some(0));
+        // Nothing but the title known, a part of the authors, or a title only alike: not sure.
+        let bare = find(&Query { title: query().title, ..Default::default() }, &fetch);
+        assert_eq!(sure(&bare.candidates), None);
+        let mut partial = found.candidates.clone();
+        partial[0].partial_authors = true;
+        assert_eq!(sure(&partial), None);
+        let mut alike = found.candidates.clone();
+        alike[0].similarity = 0.85;
+        assert_eq!(sure(&alike), None);
+        assert_eq!(sure(&[]), None);
+        // The record a paper's own DOI names is sure by its DOI when the title agrees.
+        let paper = Paper { title: query().title, authors: "Wang, Jia-Wei".into(), year: Some(2019), doi: "10.1104/pp.18.01482".into(), ..Default::default() };
+        let work = r#"{"message":{"DOI":"10.1104/pp.18.01482","title":["A Single-Cell RNA Sequencing Profiles the Developmental Landscape of Arabidopsis Root"],"author":[{"family":"Wang","given":"Jia-Wei"}],"published-print":{"date-parts":[[2019,5]]},"type":"journal-article"}}"#;
+        let by_doi = by_identifier(&paper, false, &|url: &str| Ok(if url.contains("crossref") { work.to_string() } else { r#"{"resultList":{"result":[]}}"#.to_string() })).unwrap();
+        assert_eq!(sure(&[by_doi]), Some(0));
+    }
+
+    #[test]
+    fn chinese_names_whole_and_parted() {
+        // Google Scholar writes 付永硕 where Crossref parts the name as 付, 永硕.
+        let record = Paper { title: "全球变化背景下的植物物候模型研究进展与展望".into(), authors: "付, 永硕; 张, 雅茹".into(), year: Some(2020), ..Default::default() };
+        let paper = Paper { title: record.title.clone(), authors: "付永硕; 张雅茹; 耿晓君".into(), year: Some(2020), ..Default::default() };
+        // The test's own `query` stands in this module's way.
+        let asked = super::query(&paper);
+        assert_eq!((asked.author.as_str(), asked.year), ("付永硕", Some(2020)));
+        let found = candidate(record, "Crossref", &asked);
+        assert_eq!((found.same.as_slice(), found.differs.is_empty()), (["题目一致".to_string(), "年份 2020".into(), "作者里有 付永硕".into()].as_slice(), true));
+        // Another name is still another name.
+        let other = candidate(Paper { authors: "黄, 健".into(), ..found.paper.clone() }, "Crossref", &asked);
+        assert_eq!(other.differs, ["作者里没有 付永硕"]);
+    }
+
+    #[test]
     fn fields_taken() {
         let fetch = |url: &str| -> Result<String, String> { Ok(if url.contains("crossref") { CROSSREF } else if url.contains("arxiv") { ARXIV } else { EUROPEPMC }.into()) };
         let found = find(&query(), &fetch);
@@ -379,6 +463,19 @@ mod tests {
         assert_eq!((offered(&held, &placed.paper), suggested(&held, &placed.paper, false)), (vec!["volume", "issue", "pages"], vec!["issue", "pages"]));
         apply(&mut held, &placed, &["issue", "pages"]);
         assert_eq!((held.volume.as_str(), held.issue.as_str(), held.pages.as_str()), ("11", "5", "648-660"));
+        // Taken back: what still holds what was written gets its old value, a field changed since stays as the person left it.
+        let before = Paper { abstract_text: String::new(), ..held.clone() };
+        let mut after = before.clone();
+        apply(&mut after, &placed, &["abstract", "doi"]);
+        let mut now = Paper { doi: "10.1/typed".into(), tags: vec!["kept".into()], ..after.clone() };
+        undo(&mut now, &before, &after, &["abstract", "doi"]);
+        assert_eq!((now.abstract_text.as_str(), now.doi.as_str(), now.source.as_str(), now.tags.as_slice()), ("", "10.1/typed", before.source.as_str(), ["kept".to_string()].as_slice()));
+        let mut year = Paper { year: Some(2018), ..paper.clone() };
+        let was = year.clone();
+        apply(&mut year, &found.candidates[1], &["year"]);
+        let written = year.clone();
+        undo(&mut year, &was, &written, &["year"]);
+        assert_eq!(year, was);
         // Completed again, the note is said once.
         apply(&mut paper, &found.candidates[1], &["year"]);
         assert_eq!((paper.year, paper.source.as_str()), (Some(2018), "PDF 导入；按题目从 Crossref 补全"));

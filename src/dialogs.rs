@@ -79,6 +79,7 @@ impl Workspace {
             Modal::Bind { .. } => self.render_bind_dialog(cx)?,
             Modal::CiteStyle { .. } => self.render_cite_style_dialog(window, cx)?,
             Modal::FileInto { .. } => self.render_file_into_dialog(cx)?,
+            Modal::CompleteMany => self.render_complete_many_dialog(cx)?,
             Modal::Zotero { open } => ui::dialog(560.)
                 .child(ui::dialog_title(t("从 Zotero 导入")))
                 .child(body()

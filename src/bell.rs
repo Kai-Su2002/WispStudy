@@ -240,6 +240,12 @@ impl Workspace {
                 self.run(Cmd::SetPage(Page::Papers), window, cx);
                 if report { self.run(Cmd::ShowFetch, window, cx) }
             }
+            // The table, while the library still holds the round (taken up as it stood).
+            Spot::Run { kind: Kind::Complete, .. } => {
+                let table = lib.completing.is_some();
+                self.run(Cmd::SetPage(Page::Papers), window, cx);
+                if table { self.run(Cmd::CompleteMany(crate::complete_many::Do::Show), window, cx) }
+            }
             Spot::Run { kind: Kind::Translate, .. } => self.run(Cmd::SetPage(Page::Papers), window, cx),
             Spot::Run { kind: Kind::Search, .. } => self.run(Cmd::SetPage(Page::Sources), window, cx),
             // A manuscript's version: 写作, where it is read beside its manuscript.
