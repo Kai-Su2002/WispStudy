@@ -82,10 +82,12 @@ pub fn context(text: &str, range: std::ops::Range<usize>) -> String {
 
 /// The instructions of a request for one version (each model of a comparison): only the words.
 pub fn single_system() -> String {
-    "你是学术写作助手，帮用户处理他正在写的论文稿件里的文字。\n\
-     只输出处理后的文字本身：不加解释、标题、引号或 Markdown，不给几个备选。\n\
-     文字里已有的引用（如 [@Smith2020]、(Smith et al., 2020)、[3]）保持原样，不删除、不改写；不要编造文献或数据。"
-        .to_string()
+    format!(
+        "你是学术写作助手，帮用户处理他正在写的论文稿件里的文字。\n\
+         只输出处理后的文字本身：不加解释、标题、引号或 Markdown，不给几个备选。\n\
+         文字里已有的引用（如 [@Smith2020]、(Smith et al., 2020)、[3]）保持原样，不删除、不改写；不要编造文献或数据。\n{}",
+        crate::ai::KEEP_FORMULAS
+    )
 }
 
 /// The instructions of a request for versions of a translation or a rewording: how the answer is laid out.
@@ -94,8 +96,9 @@ pub fn system(translating: bool) -> String {
     format!(
         "你是学术写作助手，帮用户处理他正在写的论文稿件里的文字。\n\
          按用户要的格式输出：每个版本前一行是用【】括起来的标题，标题下面只写这个版本的文字，不加解释、引号或 Markdown。格式如下：\n{}\n\
-         文字里已有的引用（如 [@Smith2020]、(Smith et al., 2020)、[3]）保持原样，不删除、不改写；不要编造文献或数据。",
-        headings.join("\n")
+         文字里已有的引用（如 [@Smith2020]、(Smith et al., 2020)、[3]）保持原样，不删除、不改写；不要编造文献或数据。\n{}",
+        headings.join("\n"),
+        crate::ai::KEEP_FORMULAS
     )
 }
 
@@ -235,6 +238,8 @@ mod tests {
         let one = translate_message("中文", "英文", "这说明微环境很重要。", &single);
         assert!(!one.contains("三个版本") && !one.contains("【") && one.contains("- 微环境 → niche") && one.contains("用被动语态") && one.ends_with("这说明微环境很重要。"));
         assert!(single_system().contains("不给几个备选"));
+        // Every one of these instructions ends in the line that keeps a formula as it is written.
+        for said in [system(true), system(false), single_system()] { assert!(said.ends_with(crate::ai::KEEP_FORMULAS), "{said}") }
         // The paragraph around a sentence; around a whole paragraph, the ones beside it.
         let text = "第一段。\n\n根毛变短。这说明微环境很重要。\n\n第三段。";
         let at = text.find("这说明").unwrap();
