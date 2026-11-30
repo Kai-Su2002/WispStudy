@@ -335,8 +335,6 @@ fn face_on_box(side: &str, chat: &Chat) -> Div {
     )
 }
 
-/// A line of the conversation that says the assistant is at work, for the window without the animation: a turning
-/// mark, in words what it is doing, and for how long.
 /// Whether a text's key (`Workspace::selectable`) is of the message `at` of a conversation on `side`: `<name>-<side>-<at>`,
 /// with or without more after it (`asked-quote-text-write-3-0`).
 fn keyed_by(key: &str, side: &str, at: usize) -> bool {
@@ -344,6 +342,8 @@ fn keyed_by(key: &str, side: &str, at: usize) -> bool {
     key.match_indices(&needle).any(|(found, _)| key[found + needle.len()..].is_empty() || key[found + needle.len()..].starts_with('-'))
 }
 
+/// A line of the conversation that says the assistant is at work, for the window without the animation: a turning
+/// mark, in words what it is doing, and for how long.
 fn working_line(side: &str, activity: Activity, words: Option<&'static str>, time: Option<String>) -> AnyElement {
     div()
         .flex()
