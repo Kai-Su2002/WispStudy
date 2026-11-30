@@ -380,6 +380,21 @@ impl Workspace {
         self.lib.as_ref().map(|lib| lib.writing.seek.held.clone()).unwrap_or_default()
     }
 
+    /// How a row of a page read through records itself while painted, for its empty block (rows.rs): the places
+    /// search finds in it (`seek_holder`), recorded again where the block stands.
+    pub(crate) fn seek_recording(&self) -> crate::rows::Recording {
+        let held = self.seek_held_list();
+        let marked = held.clone();
+        crate::rows::Recording {
+            mark: Rc::new(move || marked.borrow().len()),
+            taken: Rc::new(move |mark, top| {
+                let holders: Vec<(Holder, f32, f32)> = held.borrow().get(mark..).unwrap_or(&[]).iter().map(|(holder, from, to)| (holder.clone(), from - top, to - top)).collect();
+                let held = held.clone();
+                Rc::new(move |top| held.borrow_mut().extend(holders.iter().map(|(holder, from, to)| (holder.clone(), top + from, top + to))))
+            }),
+        }
+    }
+
     /// Whether the place the search went to is in `within` of the section (or in the unit `unit` of the version):
     /// the row that holds it is drawn whole, so it is brought into view by where its words are drawn.
     pub(crate) fn seek_going_in(&self, section: &str, unit: Option<usize>, within: &Range<usize>) -> bool {

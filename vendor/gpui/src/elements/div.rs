@@ -3272,6 +3272,12 @@ impl ScrollHandle {
         state.scroll_to_bottom = true;
     }
 
+    /// quiet.md: whether a `scroll_to_bottom` waits for the next layout, which sets the offset: what is drawn of a
+    /// long page by the rows in view is drawn for the bottom it is going to, not for the offset it leaves.
+    pub fn bottom_wanted(&self) -> bool {
+        self.0.borrow().scroll_to_bottom
+    }
+
     /// Set the offset explicitly. The offset is the distance from the top left of the
     /// parent container to the top left of the first child.
     /// As you scroll further down the offset becomes more negative.

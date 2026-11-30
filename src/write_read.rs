@@ -76,6 +76,8 @@ pub struct Read {
     size: Option<Size<Pixels>>,
     /// The comment's field beside it is to have the keyboard once it is drawn (`read_tend`): a field not in the frame loses it.
     focus: bool,
+    /// The rows of the page read through, or of 译文对照, as last drawn: those out of view stand as empty blocks (rows.rs).
+    pub rows: crate::rows::Rows,
 }
 
 impl Read {

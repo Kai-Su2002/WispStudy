@@ -88,6 +88,19 @@ enum Beside {
     Failed(String),
 }
 
+/// A text's instructions for 译文对照 (`bilingual::prompt_for`) and the key its translation is kept under, kept for
+/// the next frame (`memo.rs`): every text on show is looked up by it before every frame and as it is drawn.
+fn facing_key(code: &str, text: &str, pairs: &[(String, String)], requirement: &str) -> Rc<(String, String)> {
+    crate::memo!(KEYS: Rc<(String, String)>, 1024);
+    KEYS.with(|memo| {
+        memo.get(crate::memo::key((code, text, pairs, requirement)), || {
+            let prompt = bilingual::prompt_for(code, text, pairs, requirement);
+            let key = translation_key(text, &prompt);
+            Rc::new((prompt, key))
+        })
+    })
+}
+
 /// How far the translation of the manuscript on show has come.
 #[derive(Default)]
 struct Tally {
@@ -322,13 +335,12 @@ impl Workspace {
         if writing.facing_holds("") && !manuscript.title.trim().is_empty() { wanted.push(manuscript.title.trim().to_string()) }
         for section in &manuscript.sections[writing.facing_sections()] {
             if !section.name.trim().is_empty() { wanted.push(section.name.trim().to_string()) }
-            wanted.extend(bilingual::blocks(&section.body).into_iter().map(|block| block.sent).filter(|sent| !sent.is_empty()));
+            wanted.extend(crate::memo::blocks(&section.body).iter().map(|block| block.sent.clone()).filter(|sent| !sent.is_empty()));
         }
         wanted
             .into_iter()
             .map(|text| {
-                let prompt = bilingual::prompt_for(code, &text, &pairs, &requirement);
-                let key = translation_key(&text, &prompt);
+                let (prompt, key) = (*facing_key(code, &text, &pairs, &requirement)).clone();
                 (text, prompt, key)
             })
             .collect()
@@ -367,7 +379,7 @@ impl Workspace {
         let mut look = |sent: &str| -> Beside {
             if sent.trim().is_empty() { return Beside::Nothing }
             tally.asked += 1;
-            match lib.translations.get(&translation_key(sent, &bilingual::prompt_for(code, sent, &pairs, &requirement))) {
+            match lib.translations.get(&facing_key(code, sent, &pairs, &requirement).1) {
                 None => Beside::Waiting,
                 Some(Translated::Busy) => Beside::Busy,
                 Some(Translated::Done(text)) => {
@@ -380,6 +392,14 @@ impl Workspace {
                     Beside::Failed(error.clone())
                 }
             }
+        };
+        // Only the rows in or near the view are drawn whole (rows.rs); the others stand as empty blocks of their height.
+        let (page_rows, scroll, recording) = (&lib.writing.read.rows, &lib.citing.read_scroll, self.seek_recording());
+        page_rows.frame();
+        let common = crate::memo::key((crate::rows::look(), half.to_bits(), whole.to_bits(), side, code, &pairs, &requirement));
+        // What a translation beside a row is, as the row's print holds it.
+        let said = |beside: &Beside| -> (u8, String) {
+            match beside { Beside::Nothing => (0, String::new()), Beside::Waiting => (1, String::new()), Beside::Busy => (2, String::new()), Beside::Done(text) => (3, text.clone()), Beside::Failed(error) => (4, error.clone()) }
         };
         // A name: the manuscript's title, a section's.
         let named = |size: f32, line: f32, text: String| div().text_size(text_px(size)).line_height(text_px(line)).font_weight(FontWeight::SEMIBOLD).child(text);
@@ -407,11 +427,14 @@ impl Workspace {
                 .child(named(20., 28., section.name.clone()).text_color(Theme::text()).hover(|s| s.text_color(Theme::accent())))
                 .when(section.kind != "other", |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(label(&SECTIONS, &section.kind).to_string())));
             let beside = look(&section.name);
-            let translated = match &beside {
-                Beside::Done(text) => Some(named(20., 28., ui::one_line(text)).into_any_element()),
-                other => standing(format!("write-face-name-{n}"), other),
-            };
-            let mut rows = vec![pair(side, half, false, heading.into_any_element(), translated)];
+            let print = crate::memo::key((common, 'h', &section.name, &section.kind, said(&beside)));
+            let mut rows = vec![page_rows.row(scroll, crate::memo::key(("face", &section.id, "heading")), print, false, Some(&recording), || {
+                let translated = match &beside {
+                    Beside::Done(text) => Some(named(20., 28., ui::one_line(text)).into_any_element()),
+                    other => standing(format!("write-face-name-{n}"), other),
+                };
+                pair(side, half, false, heading.into_any_element(), translated)
+            })];
             let blocks = crate::memo::blocks(&section.body);
             if blocks.is_empty() { rows.push(pair(side, half, false, div().text_size(text_px(13.)).text_color(Theme::text_tertiary()).child(t("这一节还没有写。")).into_any_element(), None)) }
             let pictures = crate::memo::picture_lines(&section.body);
@@ -432,22 +455,34 @@ impl Workspace {
                         rows.push(self.facing_revealed(&section.id, b, pair(side, half, true, drawn, right)));
                     }
                     Kind::Words | Kind::Kept => {
-                        let right = match (block.kind, &beside) {
-                            // Code and rules read the same in any language: beside themselves, and not said twice in one column.
-                            (Kind::Kept, _) => side.then(|| page(format!("{id}-t"), &section.body[block.range.clone()])),
-                            // Looked over with no model: a term of the glossary not used, a number lost, is a mark at its right.
-                            (_, Beside::Done(text)) => Some(checked(format!("{id}-c"), page(format!("{id}-t"), &bilingual::restored(text, &section.body, block, labels)), &glossary::check(&block.sent, text, &glossary::occurring(&block.sent, &pairs)))),
-                            (_, other) => standing(format!("{id}-w"), other),
-                        };
-                        // The original is the preview's: selected, copied and commented on as it is (write_read.rs).
-                        let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
-                        rows.push(self.facing_revealed(&section.id, b, pair(side, half, false, original, right)));
+                        let print = crate::memo::key((common, 'w', block.kind == Kind::Kept, &section.body[block.range.clone()], labels, said(&beside)));
+                        let live = self.facing_reveals(&section.id, b) || lib.writing.read.pick.as_ref().is_some_and(|pick| pick.facing && pick.section == section.id && pick.piece == b) || self.seek_going_in(&section.id, None, &block.range);
+                        let row = page_rows.row(scroll, crate::memo::key(("face", &section.id, b)), print, live, Some(&recording), || {
+                            let right = match (block.kind, &beside) {
+                                // Code and rules read the same in any language: beside themselves, and not said twice in one column.
+                                (Kind::Kept, _) => side.then(|| page(format!("{id}-t"), &section.body[block.range.clone()])),
+                                // Looked over with no model: a term of the glossary not used, a number lost, is a mark at its right.
+                                (_, Beside::Done(text)) => Some(checked(format!("{id}-c"), page(format!("{id}-t"), &bilingual::restored(text, &section.body, block, labels)), &glossary::check(&block.sent, text, &glossary::occurring(&block.sent, &pairs)))),
+                                (_, other) => standing(format!("{id}-w"), other),
+                            };
+                            // The original is the preview's: selected, copied and commented on as it is (write_read.rs).
+                            let original = self.render_read_piece(section, n, b, block.range.clone(), &crate::memo::section_markdown(&read(block.range.clone()), 1), true, window, cx);
+                            pair(side, half, false, original, right)
+                        });
+                        rows.push(self.facing_revealed(&section.id, b, row));
                     }
                 }
             }
             sections.push(div().flex().flex_col().flex_none().gap(theme::paragraph_gap(10.)).text_size(text_px(READ_SIZE)).children(rows).into_any_element());
         }
-        let references = whole_shown.then(|| self.render_references_read(cx)).flatten().map(|list| pair(side, half, false, list, None));
+        let (refs_id, refs_print) = (crate::memo::key(("face", "references")), crate::memo::key((common, lib.citing.read.made_from, lib.citing.listed_from, lib.papers.len())));
+        let references = if !whole_shown {
+            None
+        } else if page_rows.stands_empty(refs_id, refs_print, false, &crate::rows::band(scroll)) {
+            Some(page_rows.row(scroll, refs_id, refs_print, false, None, || div().into_any_element()))
+        } else {
+            self.render_references_read(cx).map(|list| page_rows.row(scroll, refs_id, refs_print, false, None, || pair(side, half, false, list, None)))
+        };
 
         // The line between the halves, from the head down the page.
         let divider = || div().absolute().top_0().bottom_0().left(px(half + GUTTER / 2.)).w(px(1.)).bg(Theme::line());

@@ -52,11 +52,13 @@ pub struct Rows {
 /// The part of a scrolled page whose rows are drawn whole: what is in view and half a view's height over and under
 /// it, in terms of the scrolled page. Everything, before the page was first laid out. A scroll is drawn with the
 /// offset it comes to, so a row coming into view is drawn whole in the frame it shows in, however far the scroll
-/// went; the half view over and under is for what measures a row's place in the frame before it is shown.
+/// went: the wheel's offset is not yet held to the page's ends when the page is built, so it is held here, and a
+/// scroll to the bottom waits for the layout that does it (`ScrollHandle::bottom_wanted`).
 pub fn band(scroll: &ScrollHandle) -> Range<f32> {
     let height = f32::from(scroll.bounds().size.height);
     if height <= 0. { return f32::MIN..f32::MAX }
-    let seen = -f32::from(scroll.offset().y);
+    let most = f32::from(scroll.max_offset().height).max(0.);
+    let seen = if scroll.bottom_wanted() { most } else { (-f32::from(scroll.offset().y)).clamp(0., most) };
     seen - height / 2.0..seen + 1.5 * height
 }
 
@@ -93,10 +95,12 @@ impl Rows {
             row.asked = true;
             let (height, replay) = (row.height, row.replay.clone());
             let (rows, scroll) = (self.kept.clone(), scroll.clone());
-            let block = canvas(|_, _, _| (), move |bounds, _, _, _| {
+            let block = canvas(|_, _, _| (), move |bounds, _, window, _| {
                 let top = top_in(&scroll, bounds);
                 if let Some(row) = rows.borrow_mut().get_mut(&id) { row.top = top }
                 if let Some(replay) = &replay { replay(top) }
+                // Laid out in view after all (the page was scrolled by something its build could not see): drawn whole in the next frame.
+                if bounds.intersects(&scroll.bounds()) { window.request_animation_frame() }
             });
             return div().flex_none().h(px(height)).child(block.size_full()).into_any_element();
         }
