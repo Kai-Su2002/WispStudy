@@ -48,20 +48,31 @@ A change anywhere (a streamed word of an answer, a key, the pointer over a row t
 
 Steps are compiled into debug builds only. For the numbers of a release build: `cargo build --release --config 'profile.release.package.wisp_study.debug-assertions=true'` (the app's own crate with the steps, everything else as released; about 30% less a frame than a debug build). Draw a frame with `shot:` before `frames`, as before any step that needs the window drawn, and give the window the size it is to be measured at (`size:2000;1296`). Where the time goes: `sample <pid> 8 -file out.txt` (macOS) while a `frames:4000` runs, and read the main thread's tree by `render` (the elements built: the app's own work on the text), `compute_layout`, `prepaint` and `paint`.
 
+`frames` says what a frame costs; `display:<seconds>;<label>` says how many are asked for. A scripted window is off the screen and its display asks it for no frames, so what asks for them (a turning mark, a notify with every piece of a streamed answer, the working face's beats) draws nothing there; `display` plays a display of 60 Hz for that long (`Window::play_frame`, vendored: what a frame of the display does, done sixty times a second) and prints `display: 101 frames drawn of 300 in 5.0 s (label)`. The notes an assistant leaves under the units of a version it changed exist only in a live session; `wtranslate:mimic;<n>;<old>;<new>` makes the first n units in view whose translation holds `old` read `new` as the assistant's tool would, and tells the window, so they stand the same in every run without a model. `rows` says how the long pages' rows were drawn in the last frame (empty; whole because new or changed, live, or in view: `rows.rs`), and `memos` how often each memo was asked and how often it had to make what was asked since the last `memos` (`memo.rs`); in frames where nothing changed, nothing should be made.
+
+Measure within the first minute of a run. A scripted window left off the screen is slowed by the system after a few minutes: Methods beside its version with the three-request conversation and 32 notes was 3.6 ms a frame at 5 s and 26.2 ms at 336 s, nothing done in between but `shot:`s, every function on the main thread slower alike and no other thread busy. A `frames` after a model's answer that took minutes measures that, not the frame: give the window the state with `wtranslate:mimic` (or a stand-in for the model) and measure at once.
+
 As measured on 2026-11-30 (release build, Apple M6, window 2000×1296; a manuscript of 20,978 字 in 54 sections with 150 records, its English version made by a model, 助手写 asked through a local gateway):
 
-| The window shows | A frame (median) |
-|---|---|
-| The list of 150 papers (a `uniform_list`: rows off the screen are not built) | 1.3 ms |
-| 写作, a section of 357 字 | 3.0 ms |
-| The whole manuscript read (`reading`) | 6.8 ms |
-| Methods (14,505 字, 42 subsections, 127 units) beside its version (`write:methods`, `wtranslate:en`) | 12.8 ms |
-| The same, 助手写 beside it after one request answered | 14.5 ms |
-| After a second request (the assistant's notes under the units it changed) | 20.9 ms |
-| After a third (32 units with a note) | 23.2 ms |
-| The whole manuscript beside its version (164 units) | 20.6 ms |
+| The window shows | A frame (median), first measured | The same build, measured again on 2026-11-30 | After `memo.rs` and `rows.rs`, 2026-11-30 |
+|---|---|---|---|
+| The list of 150 papers (a `uniform_list`: rows off the screen are not built) | 1.3 ms | 1.3 ms | 1.3 ms |
+| 写作, a section of 357 字 (`write:abstract`) | 3.0 ms | 2.9 ms | 1.5 ms |
+| The whole manuscript read (`reading`) | 6.8 ms | 6.3 ms | 1.8 ms |
+| Methods (14,505 字, 42 subsections, 127 units) beside its version (`write:methods`, `wtranslate:en`) | 12.8 ms | 11.7 ms | 2.3 ms |
+| The same, 助手写 beside it after one request answered | 14.5 ms | | |
+| After a second request (the assistant's notes under the units it changed) | 20.9 ms | | |
+| After a third (32 units with a note) | 23.2 ms | | |
+| The same three-request conversation reopened (its notes are not kept) | 15.5 ms | 14.4 ms | 3.4 ms |
+| That conversation and 32 notes (`wtranslate:mimic;32;were;had been`: whole paragraphs, so more to mark than the third request's) | | 25.6 ms | 3.4 ms |
+| The whole manuscript beside its version (164 units) | 20.6 ms | 18.5 ms | 2.4 ms |
+| Methods beside a Japanese 译文对照 (113 of 127 blocks translated) | | 8.9 ms | 2.2 ms |
+| A section of half the characters in as many units, beside its version (`size-0.78`) | 10.0 ms | 9.0 ms | 2.4 ms |
+| One of twice the characters (`size-3.1`) | 15.5 ms | 14.1 ms | 2.4 ms |
 
-A section of half the characters in as many units was 10.0 ms beside its version and one of twice the characters 15.5 ms. Of the 23.2 ms, 3 are the window around the page, some 9.5 the 127 pairs of the version, 3 the conversation and 7.7 the 32 notes (each runs `ai::word_diff` and `revise::added` on its paragraph with every frame). In the profile of the page without a conversation, half of a frame is the elements built (`render_translating` 28% of the frame: the Markdown of every block read again, `bilingual::blocks`, `glossary::check`; the outline's `text_length`, `cite::listed`, and `follow::units` in `translate_tend` 3 to 6% each), a third their layout, a tenth their paint: three quarters of a frame is spent on what is off the screen and has not changed. Nothing of the page or of a conversation is kept from one frame to the next or left out when out of view; what a change to either should bring down is these rows, and what it must not bring up is the first three.
+Before these changes, of the 23.2 ms after the third request 3 were the window around the page, some 9.5 the 127 pairs of the version, 3 the conversation and 7.7 the 32 notes (each ran `ai::word_diff` and `revise::added` on its paragraph with every frame); half a frame was elements built (the Markdown of every block read again, `bilingual::blocks`, `glossary::check`, the outline's `text_length`, `cite::listed`, `follow::units` in `translate_tend`), a third their layout, a tenth their paint, and three quarters of a frame went to what was off the screen and had not changed. The changes and where they went: notes 27.1 → 16.6 ms (their diffs kept), → 14.1 (what changes only with the manuscript worked out when it changes), → 12.1 (parsed Markdown kept), → 5.0 (the version page drawn by the rows in view, three views of them), → 3.5 (the conversation too, two views). How the page and the conversation are kept and drawn now: `docs/dev/app.md`, "What a frame keeps". The rows after one, two and three requests answered were not measured again as they were: a request takes minutes, and a window measured that late is slowed by the system (above; the original build too, 18.9 ms at 5 s and 149 ms at 336 s with 11 notes). The row with `wtranslate:mimic` stands for them; in a live session (助手写 asked through the gateway to change 25 units of Methods, real notes under them), `rows` said 6 rows of the version drawn whole and 121 empty and 4 items of the conversation whole, and `memos` that nothing was made in 20 frames.
+
+What a frame spends now, in the scene with the conversation and its notes (`sample`, main thread): the elements built 14% (`render_translating` 6%), layout about half (`compute_layout`; GPUI measuring the text in view, `Text::layout`'s measure, 15%: a text element's measured size is not kept from one frame to the next, so each one finds its lines in the cache of shaped lines again with every frame), paint 15%. The cost no longer grows with the manuscript (`size-0.78` and `size-3.1` are the same) or with the conversation, only with what is in view. Frames asked for, counted with `display`: Methods beside a 译文对照 with marks turning, 300 in 5 s before and 101 after (`ui::spinner` drawn in beats); an answer streamed at some 300 pieces a second, 299 and 153 (`STREAM_FRAME`). Measured on a Mac only: Windows, where the slowness was seen, was not measured.
 
 ## Progress previews
 
