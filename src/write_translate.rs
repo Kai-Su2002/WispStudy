@@ -2656,6 +2656,28 @@ impl Workspace {
             "assisted" => Do::Assisted(self.lib.as_ref().and_then(|lib| lib.writing.translate.assisted.keys().next().map(|(id, _, _)| id.clone())).unwrap_or_default(), rest.to_string()),
             // 全部重译 by the model of this id (换个模型全部重译…).
             "redowith" => Do::RedoAll(Some(rest.to_string())),
+            // `mimic;<n>;<old>;<new>`: an assistant's `edit_translation` without a model, as frames are measured with its
+            // notes standing: the first n units in view whose translation holds `old` have it replaced with `new`, each
+            // kept as the assistant's, and the window told as after the tool (`versions_synced`).
+            "mimic" => {
+                let mut parts = rest.splitn(3, ';');
+                let (n, old, new) = (parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(1), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                let Some((id, language)) = self.translate_shown() else { return };
+                if old.is_empty() { return }
+                let before = self.versions_read();
+                let Some(lib) = self.lib.as_mut() else { return };
+                let Some(version) = lib.writing.translate.kept.get(&(id.clone(), language.clone())) else { return };
+                let within = lib.writing.facing_sections();
+                let shown: Vec<&str> = lib.writing.current().map(|m| m.sections[within].iter().map(|s| s.id.as_str()).collect()).unwrap_or_default();
+                let mut changed: Vec<Kept> = (0..version.units.len()).filter(|u| shown.contains(&version.units[*u].section.as_str())).filter_map(|u| version.kept_at(u)).filter(|kept| kept.text.contains(old)).take(n).cloned().collect();
+                for one in &mut changed {
+                    (one.text, one.edited, one.assisted) = (one.text.replacen(old, new, 1), true, true);
+                    if let Err(err) = lib.store.save_version_block(&id, &language, one) { eprintln!("mimic: {err:#}") }
+                }
+                eprintln!("mimic: {} units changed", changed.len());
+                self.versions_synced(before, cx);
+                return;
+            }
             // 重译本句 / 换个说法 of the sentence at the caret of unit u (`sentence;<u>;reword`).
             "sentence" => {
                 let (u, how) = rest.split_once(';').unwrap_or((rest, ""));
