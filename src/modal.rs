@@ -673,6 +673,14 @@ impl Workspace {
             }
             Modal::AddById { input, run } => {
                 if run.is_some() { return }
+                // The text of a reference file pasted here is taken in as the file would be: nothing is looked up.
+                // Where they came from is said as a file's is (`import_paths`), the text standing for the file's name.
+                let name = t("粘贴的文字").to_string();
+                if let Ok(papers) = wisp_core::import::parse_references(&text(input, cx), &tf!("导入 · {name}", "Import · {name}")) {
+                    let chosen = self.lib.as_ref().map(|lib| lib.import_tags()).unwrap_or_default();
+                    self.run(Cmd::CloseModal, window, cx);
+                    return self.take_references(vec![(name, Ok(papers))], &chosen, cx);
+                }
                 let (ids, words) = lookup::parse_identifiers(&text(input, cx));
                 // The web addresses among the other words: an article's page at its publisher, or its PDF.
                 let (urls, unknown): (Vec<String>, Vec<String>) = words.into_iter().partition(|word| wisp_core::webpage::is_address(word));

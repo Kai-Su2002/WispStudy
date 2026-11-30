@@ -114,7 +114,7 @@ Asking, the library wizard, screening, translation and the model's sectioning on
 ## Features
 
 - **Libraries**: several independent libraries, each with a name, a topic and an accent color.
-- **Collect**: paste a DOI or PMID, drop in PDFs, import BibTeX / RIS, or enter a record by hand; you can also [import from a local Zotero database](docs/ZOTERO.md) its records, tags, notes and downloaded PDFs. Deduplicated by DOI, PMID and title. Bulk imports show progress and a summary of the result.
+- **Collect**: paste a DOI or PMID, drop in PDFs, import reference files (BibTeX, RIS, EndNote, PubMed's .nbib and others, told by their content), or enter a record by hand; you can also [import from a local Zotero database](docs/ZOTERO.md) its records, tags, notes and downloaded PDFs. Deduplicated by DOI, PMID and title. Bulk imports show progress and a summary of the result.
 - **Organise**: search, filter, sort; reading status, inclusion decision, favorites, tags, notes; fields each library defines for itself; a trash; export to BibTeX, EndNote and CSV.
 - **Saving notes**: “My notes” can be saved to a signed-in Notion MCP, or exported as Markdown with image attachments. On the Ask page you can pick earlier questions, preview them and save; the original notes and conversations stay. The assistant can call the same tools, see [exporting notes](docs/CLI.md#笔记保存与导出).
 - **Search**: save search queries, try a search before running it, undo any run as a whole; scheduled updates are available. New papers wait in Screening and join the library's list only once you decide them, so a broad search does not flood the library.
@@ -126,7 +126,7 @@ Asking, the library wizard, screening, translation and the model's sectioning on
 - **PDF**: read right in the detail panel, whose width can be dragged; zoom, fit width or fit page; select text, copy, take a screenshot; underline, highlight and attach notes. Annotations are saved as separate metadata and drawn over the page, and the assistant can read the text, the notes and where they are. A PDF that gives no text says why, and a model that can see can read its pages.
 - **Figures**: frame a figure or a table on a PDF and save it to Figures, under Favorites; the figure number and caption are read off the page, or a model can look at the picture and write a caption, tags and a reading of it. Find figures by tag and keyword, and go back to the page they came from in one click.
 - **Find open full text**: look up open-access full texts in bulk for papers that have no PDF, and attach the downloads to their records; paywalls are not bypassed.
-- **Command line and MCP**: without opening a window, `wisp` creates libraries, imports local PDFs / folders, BibTeX / RIS and Zotero, and reads and writes the same data folder; `wisp mcp` hands the same set of tools to an outside AI client. See [docs/CLI.md](docs/CLI.md) and [SKILL.md](SKILL.md).
+- **Command line and MCP**: without opening a window, `wisp` creates libraries, imports local PDFs / folders, reference files and Zotero, and reads and writes the same data folder; `wisp mcp` hands the same set of tools to an outside AI client. See [docs/CLI.md](docs/CLI.md) and [SKILL.md](SKILL.md).
 - **Settings**: light / dark, rebindable shortcuts, a global proxy and one per model provider. Changes are saved as you make them.
 
 The detail of each is in [docs/FEATURES.md](docs/FEATURES.md) (in Chinese).

@@ -1421,6 +1421,11 @@ impl Workspace {
                     if let Some(Modal::AddById { input, .. }) = &self.modal { input.update(cx, |input, cx| input.set_text(arg, cx)) }
                     None
                 }
+                // `addpaste:<file>`: what ⌘V over the list of papers does when the clipboard holds that file's text (`paste_to_add`).
+                "addpaste" => {
+                    if let Ok(bytes) = std::fs::read(arg) { self.add_pasted(&wisp_core::import::decode(&bytes), window, cx) }
+                    None
+                }
                 "modal" => match arg {
                     "fields" => Some(Cmd::ManageFields),
                     "library" => Some(Cmd::NewLibrary),

@@ -498,27 +498,36 @@ impl Workspace {
                     .child(footer(if promoting { t("建成文献库") } else if editing.is_some() { t("保存") } else { t("创建") }, false, self, cx))
             }
 
-            Modal::AddById { input, run } => ui::dialog(480.)
+            Modal::AddById { input, run } => {
+                // A text pasted that is a reference file's (BibTeX, RIS, EndNote…) is taken in as the file would be: how many
+                // records it holds is said while it stands in the field, and the button says what it will do with them.
+                let records = wisp_core::import::parse_references(input.read(cx).text(), "").map_or(0, |papers| papers.len());
+                ui::dialog(480.)
                 .child(ui::dialog_title(t("通过 DOI / PMID / 网址添加")))
                 .child(
                     body()
                         .child(ui::form_row(t("DOI、PMID 或网址"), ui::field(input, window, cx)))
                         // Under tags chosen in the sidebar, what is added holds them (#411): said before anything is asked.
                         .when_some(self.lib.as_ref().map(|lib| lib.import_tags()).filter(|tags| !tags.is_empty()), |d, tags| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tf!("侧栏选中了标签{}：添加的文献会带上它。", "The sidebar has the tag {} chosen: papers added will have it.", crate::tagging::named(&tags)))))
-                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("可以一次粘贴多个，多个时在后台查询，进度在左侧栏。题目、作者、期刊、年份和摘要会从 Crossref 与 Europe PMC 查询后填入；已有的文献和认不出的行会跳过。查询会把这些编号发送给这两个服务。")))
-                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以粘贴文献网页或 PDF 的网址：用本机的网络打开一次（校园网能下载的就能取到），添加文献并下载 PDF；需要登录或验证的网页不会去绕过。")))
+                        .when(records > 0, |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tn!("这是题录文件的文字，认出 {n} 条：照原样导入，不联网查询，已有的文献会跳过。", "This is the text of a reference file, with {n}: imported as written, nothing looked up, papers already here skipped.", records, "record"))))
+                        .when(records == 0, |d| {
+                            d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("可以一次粘贴多个，多个时在后台查询，进度在左侧栏。题目、作者、期刊、年份和摘要会从 Crossref 与 Europe PMC 查询后填入；已有的文献和认不出的行会跳过。查询会把这些编号发送给这两个服务。")))
+                                .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("也可以粘贴文献网页或 PDF 的网址：用本机的网络打开一次（校园网能下载的就能取到），添加文献并下载 PDF；需要登录或验证的网页不会去绕过。")))
+                        })
                         .child(error),
                 )
                 .child(footer(
                     &match run {
                         Some(run) if run.total > 1 => tf!("正在查询 {}/{}…", "Looking up {}/{}…", run.done, run.total),
                         Some(_) => t("正在查询…").to_string(),
+                        None if records > 0 => tn!("导入 {n} 条文献", "Import {n}", records, "record"),
                         None => t("查询并添加").to_string(),
                     },
                     false,
                     self,
                     cx,
-                )),
+                ))
+            }
 
             Modal::Complete(form) => {
                 let lib = self.lib.as_ref()?;

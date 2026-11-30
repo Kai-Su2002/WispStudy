@@ -57,7 +57,7 @@ WISP_STUDY_HOME=/tmp/wisp-demo cargo run
 | `libraries` | 数据目录下的各个文献库 |
 | `store` | 一个文献库：SQLite 数据库和 `papers/` 里的附件 |
 | `filter` | 搜索、筛选、排序、侧栏计数 |
-| `import` / `export` | BibTeX、RIS 读入；BibTeX、CSV 写出 |
+| `import` / `export` | 题录文件读入（BibTeX、RIS、EndNote、PubMed 等）；BibTeX、EndNote XML、CSV 写出 |
 | `zotero` | 只读 Zotero 本地 SQLite 快照，列出个人库和群组库，读取全部或其中一个的元数据、标签、笔记与分类，逐条去重并复制 PDF；单条失败保留在结果中 |
 | `lookup` | Crossref / Europe PMC 返回值 → 文献 |
 | `sources` | 文献数据库检索：要请求的地址，以及从返回内容读出的记录 |
