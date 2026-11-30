@@ -452,6 +452,27 @@ impl Workspace {
                     });
                     return;
                 }
+                // `frames` / `frames:<n>` / `frames:<n>;<label>`: what one frame of the window as it stands costs. The
+                // window is drawn n times (60 when not said), each as a change anywhere draws it (the whole tree built,
+                // laid out and painted; nothing is sent to the screen), and the milliseconds a frame took are printed.
+                "frames" => {
+                    let (count, label) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (count, label) = (count.parse::<usize>().unwrap_or(60).max(1), label.to_string());
+                    window.defer(cx, move |window, cx| {
+                        let mut took: Vec<f64> = (0..count + 3)
+                            .map(|_| {
+                                window.refresh();
+                                let from = std::time::Instant::now();
+                                window.draw(cx).clear();
+                                from.elapsed().as_secs_f64() * 1000.
+                            })
+                            .collect();
+                        // The first frames lay out text no frame before them had: they are not what a frame costs.
+                        took.drain(..3);
+                        eprintln!("frames: {}{}", frame_cost(&mut took), if label.is_empty() { String::new() } else { format!(" ({label})") });
+                    });
+                    return;
+                }
                 // The pointer, as the window hears of it: `press:x;y`, `move:x;y` (the button held), `release:x;y`,
                 // `click:x;y`, `click2:x;y` / `click3:x;y` (the second click of a double click, the third of a triple), and `wheel:x;y;dy;cmd` (dy in pixels;
                 // `cmd` or `shift` held, or nothing).
@@ -1471,5 +1492,25 @@ impl Workspace {
             };
             if let Some(cmd) = cmd { self.run(cmd, window, cx) }
         }
+    }
+}
+
+/// What `frames` prints of the milliseconds its frames took: the one in the middle, the one only a twentieth were
+/// slower than, the slowest, and how many a second that middle one allows.
+#[cfg(debug_assertions)]
+fn frame_cost(took: &mut [f64]) -> String {
+    if took.is_empty() { return "none drawn".into() }
+    took.sort_by(f64::total_cmp);
+    let at = |share: f64| took[((took.len() - 1) as f64 * share).round() as usize];
+    format!("median {:.1} ms, p95 {:.1} ms, max {:.1} ms over {} frames: {:.0} a second at most", at(0.5), at(0.95), at(1.), took.len(), 1000. / at(0.5).max(0.001))
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    #[test]
+    fn frame_cost_reads_the_middle_and_the_slow_end() {
+        let mut took: Vec<f64> = (1..=21).rev().map(f64::from).collect();
+        assert_eq!(super::frame_cost(&mut took), "median 11.0 ms, p95 20.0 ms, max 21.0 ms over 21 frames: 91 a second at most");
+        assert_eq!(super::frame_cost(&mut []), "none drawn");
     }
 }
