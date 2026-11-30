@@ -319,14 +319,15 @@ impl Workspace {
             }
 
             Modal::Tag { tag, name } => {
-                let count = self.lib.as_ref().map_or(0, |lib| lib.papers.iter().filter(|p| p.tags.contains(tag)).count());
+                // A parent is renamed as its branch: the tags under it move with it.
+                let (tags, count) = self.lib.as_ref().map_or((0, 0), |lib| wisp_core::filter::branch_use(&lib.papers, tag));
                 // The name being typed is another tag's: said while it is typed, with the tag it joins and how many papers that one is on.
                 let into = self.tag_merged(tag, &wisp_core::model::clean_tag(name.read(cx).text()));
                 ui::dialog(420.)
                     .child(ui::dialog_title(t("重命名标签")))
                     .child(
                         body()
-                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(tf!("「{tag}」在 {count} 篇文献上，都会改成新的名字。改成一个已有的标签，两个就合成一个。", "“{tag}” is used on {count} papers. All will be renamed. Choosing an existing tag merges them.")))
+                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(if tags > 1 { tf!("「{tag}」这一支一共 {tags} 个标签，在 {count} 篇文献上，都会改到新的名字下面。改成一个已有的标签，两个就合成一个。", "The branch “{tag}” is {tags} tags on {count} papers. All move under the new name. Choosing an existing tag merges them.") } else { tf!("「{tag}」在 {count} 篇文献上，都会改成新的名字。改成一个已有的标签，两个就合成一个。", "“{tag}” is used on {count} papers. All will be renamed. Choosing an existing tag merges them.") }))
                             .child(ui::field(name, window, cx))
                             .when_some(into.as_ref(), |d, (kept, held)| d.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::accent()).child(tn!("已有标签「{kept}」（{n} 篇）：「{tag}」会并入它。", "“{kept}” is a tag already ({n}): “{tag}” will be merged into it.", *held, "paper"))))
                             .child(error),

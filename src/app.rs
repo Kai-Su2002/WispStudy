@@ -296,6 +296,11 @@ pub struct Library {
     /// Every tag of the library and how many papers have it (those judged irrelevant apart, as the sidebar counts),
     /// the most used first: what `@` offers in the library's conversation (`mention.rs`). Made by `reload`.
     pub tags: Vec<(String, usize)>,
+    /// The tags as the sidebar draws them: a tree read off their names (`filter::tag_tree`), made anew with `tags`.
+    pub tag_tree: Vec<filter::TagNode>,
+    /// The branches of that tree that are unfolded, each as `filter::branch_key` knows it; kept from one run to the
+    /// next in `Settings::tags_open`.
+    pub tags_open: HashSet<String>,
     /// The figures and tables of the papers a paper's conversation is about, by paper, as `@` offers them there: read
     /// off the main thread when first wanted (`Workspace::want_figures`).
     pub figure_lists: HashMap<String, crate::mention::PaperFigures>,
@@ -781,9 +786,15 @@ impl Library {
         Ok(())
     }
 
-    /// The library's tags holding the words typed into the sidebar's tag search, most used first, with how many papers hold each.
-    pub fn tags_found(&self, words: &str) -> Vec<(String, usize)> {
-        filter::tag_counts(&self.papers).into_iter().filter(|(tag, _)| filter::tag_matches(tag, words)).collect()
+    /// How many papers a tag picks, as the sidebar counts it: those holding it or a tag under it (`TagNode::papers`).
+    pub fn tag_papers(&self, tag: &str) -> usize {
+        let key = filter::branch_key(tag);
+        self.tag_tree.iter().find(|node| node.key == key).map_or(0, |node| node.papers)
+    }
+
+    /// The first of the tags the sidebar lists for the words typed into its tag search (`filter::tag_hits`): what Enter there chooses.
+    pub fn tag_found(&self, words: &str) -> Option<String> {
+        filter::tag_hits(&self.tag_tree, words).first().map(|&at| self.tag_tree[at].path.clone())
     }
 
     pub fn refilter(&mut self) {
@@ -834,6 +845,7 @@ impl Library {
         let keys = wisp_core::mention::Keys::new(&crate::cite::index(self), &self.papers);
         self.keys = keys;
         self.tags = filter::tag_counts(&self.papers);
+        self.tag_tree = filter::tag_tree(&self.papers);
         // A pinned paper taken away, or its file, goes from its pane.
         let (papers, files) = (&self.papers, &self.files);
         let order = self.pane_order();
@@ -1158,7 +1170,7 @@ impl Workspace {
             // Enter chooses the first tag found, as a plain click on it would; Esc empties the field.
             cx.subscribe_in(&tag_find, window, |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Changed => cx.notify(),
-                InputEvent::Submit => if let Some(tag) = this.lib.as_ref().filter(|_| !input.read(cx).text().trim().is_empty()).and_then(|lib| lib.tags_found(input.read(cx).text()).into_iter().next()) { this.run(Cmd::ClickTag(tag.0, false), window, cx) },
+                InputEvent::Submit => if let Some(tag) = this.lib.as_ref().filter(|_| !input.read(cx).text().trim().is_empty()).and_then(|lib| lib.tag_found(input.read(cx).text())) { this.run(Cmd::ClickTag(tag, false), window, cx) },
                 InputEvent::Cancel => input.update(cx, |input, cx| input.set_text("", cx)),
                 _ => {}
             }),
@@ -1247,6 +1259,7 @@ impl Workspace {
         // The sort kept with the library may name a partition the 分区 column no longer shows (the setting was changed while
         // another library, or none, was open): the list is sorted by the column's, so its header says so.
         let filters = Filters { sort: crate::library::sort_in_zone(&info.sort, &self.settings), ..Default::default() };
+        let tags_open = self.settings.tags_open.get(&info.id).into_iter().flatten().cloned().collect();
         let mut lib = Library {
             info,
             store,
@@ -1258,6 +1271,8 @@ impl Workspace {
             trash: vec![],
             keys: Default::default(),
             tags: vec![],
+            tag_tree: vec![],
+            tags_open,
             figure_lists: HashMap::new(),
             figure_cuts: HashMap::new(),
             rounds: vec![],
@@ -1450,24 +1465,31 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A tag under another name on every paper that has it (one that has both keeps one), or taken off
-    /// them. The list stays on the same papers when it is narrowed to that tag.
+    /// A tag under another name on every paper that has it (one that has both keeps one), or taken off them, and
+    /// with it every tag under it (`Store::retag`): a parent is renamed or taken off as its branch. The list stays
+    /// on the same papers when it is narrowed to that tag, and what was unfolded under the old name is under the new.
     pub(crate) fn retag(&mut self, tag: &str, name: Option<&str>, cx: &mut Context<Self>) -> bool {
-        self.change(cx, |lib| {
-            let ids: Vec<String> = lib.papers.iter().filter(|p| p.tags.iter().any(|t| t == tag)).map(|p| p.id.clone()).collect();
-            for id in ids {
-                let mut paper = lib.store.get_paper(&id)?;
-                let mut tags: Vec<String> = vec![];
-                for old in &paper.tags {
-                    let kept = if old == tag { name.map(str::to_string) } else { Some(old.clone()) };
-                    if let Some(kept) = kept && !tags.contains(&kept) { tags.push(kept) }
-                }
-                paper.tags = tags;
-                lib.store.save_paper(&mut paper)?;
-            }
+        let done = self.change(cx, |lib| {
+            lib.store.retag(tag, name)?;
             lib.filters.retag(tag, name);
+            lib.tags_open = lib.tags_open.drain().filter_map(|open| if filter::tag_under(&open, tag) { name.and_then(|name| filter::moved(&open, tag, name)).map(|moved| filter::branch_key(&moved)) } else { Some(open) }).collect();
+            // Renamed under another tag, it is seen where it went: what it now stands under unfolds.
+            if let Some(name) = name { lib.tags_open.extend(filter::branches_above(name)) }
             Ok(())
-        })
+        });
+        self.keep_tags_open(cx);
+        done
+    }
+
+    /// The branches of the open library's tree of tags that are unfolded, written where the next run finds them
+    /// (`Settings::tags_open`), when they are not what is written there.
+    pub(crate) fn keep_tags_open(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let mut open: Vec<String> = lib.tags_open.iter().cloned().collect();
+        open.sort();
+        if self.settings.tags_open.get(&lib.info.id).map_or(open.is_empty(), |kept| *kept == open) { return }
+        if open.is_empty() { self.settings.tags_open.remove(&lib.info.id); } else { self.settings.tags_open.insert(lib.info.id.clone(), open); }
+        self.save_settings(cx);
     }
 
     /// Change one paper and save it.

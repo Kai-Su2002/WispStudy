@@ -179,6 +179,27 @@ impl Store {
         Ok(ids)
     }
 
+    /// A branch of tags (a tag and every tag under it, `filter::tag_under`) under another name on every paper that
+    /// holds one of them, or with `None` taken off them: all of it or none, in one write, and how many papers that
+    /// changed. A tag below the branch keeps its levels below the new name; renamed onto a tag the library has, the
+    /// two are one, spelt that tag's way (`filter::retagged`). Papers in the trash are renamed with the rest.
+    pub fn retag(&mut self, branch: &str, name: Option<&str>) -> Result<usize> {
+        let known = self.known_tags()?;
+        let now = time::now_iso();
+        let tx = self.db.transaction()?;
+        let held: Vec<(String, String)> = tx.prepare("SELECT id, tags_json FROM papers WHERE tags_json != '[]'")?.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut changed = 0;
+        for (id, kept) in held {
+            let tags: Vec<String> = serde_json::from_str(&kept).unwrap_or_default();
+            let renamed = crate::filter::retagged(&tags, branch, name, &known);
+            if renamed == tags { continue }
+            tx.execute("UPDATE papers SET tags_json = ?2, updated_at = ?3 WHERE id = ?1", params![id, serde_json::to_string(&renamed)?, now])?;
+            changed += 1;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Take a tagging back, all of it or none, and say how many papers that changed. A paper still as the
     /// tagging left it has the tags it held before, in their order; one whose tags were changed since loses
     /// only what the tagging gave it and gets back what the tagging took.
@@ -363,6 +384,27 @@ mod tests {
         assert_eq!(store.get_paper(&new).unwrap().tags, vec!["scRNA"]);
         assert_eq!(store.get_paper(&a).unwrap().tags, vec!["scRNA"]);
         assert_eq!(store.get_paper(&b).unwrap().tags, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_branch_of_tags_is_renamed_in_one_write() {
+        let mut store = Store::in_memory(std::path::Path::new("/tmp/wisp-organise-test")).unwrap();
+        let mut add = |title: &str, tags: &[&str]| store.add_paper(Paper { title: title.into(), tags: tags.iter().map(|tag| tag.to_string()).collect(), ..Default::default() }).unwrap().id;
+        let (a, b, c, d) = (add("Root atlas", &["单细胞/植物", "综述"]), add("Tumour atlas", &["单细胞/肿瘤", "单细胞"]), add("Foundation models", &["AI/大模型"]), add("Virtual cell", &["ai/虚拟细胞", "单细胞图谱"]));
+        store.trash_paper(&c).unwrap();
+        let tags = |store: &Store, id: &str| store.get_paper(id).unwrap().tags;
+        // The parent and every tag under it, and nothing that only begins with its name.
+        assert_eq!(store.retag("单细胞", Some("scRNA")).unwrap(), 2);
+        assert_eq!((tags(&store, &a), tags(&store, &b), tags(&store, &d)), (vec!["scRNA/植物".to_string(), "综述".into()], vec!["scRNA/肿瘤".to_string(), "scRNA".into()], vec!["ai/虚拟细胞".to_string(), "单细胞图谱".into()]));
+        // Onto a branch the library has, case aside, it is merged and spelt that branch's way; a paper in the trash too.
+        assert_eq!(store.retag("ai", Some("AI")).unwrap(), 1);
+        assert_eq!(tags(&store, &d), ["AI/虚拟细胞", "单细胞图谱"]);
+        assert_eq!(store.retag("scRNA/肿瘤", Some("ai/大模型")).unwrap(), 1);
+        assert_eq!(tags(&store, &b), ["AI/大模型", "scRNA"]);
+        // Asked again nothing changes; taken off, the whole branch goes from every paper.
+        assert_eq!(store.retag("单细胞", Some("x")).unwrap(), 0);
+        assert_eq!(store.retag("AI", None).unwrap(), 3);
+        assert_eq!((tags(&store, &b), tags(&store, &d)), (vec!["scRNA".to_string()], vec!["单细胞图谱".to_string()]));
     }
 
     #[test]

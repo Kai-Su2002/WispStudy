@@ -306,6 +306,14 @@ impl Workspace {
                 // its box written with `tagtext:` too.
                 "tagshown" => Some(Cmd::TagShown),
                 "renametag" => Some(Cmd::RenameTag(arg.to_string())),
+                // The sidebar's tree of tags: `removetag:<tag>` is 去掉这个标签… (the question, `submit` answers it), `foldtag:<tag>` a click
+                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it).
+                "removetag" => Some(Cmd::AskRemoveTag(arg.to_string())),
+                "foldtag" => Some(Cmd::FoldTag(wisp_core::filter::branch_key(arg))),
+                "findtag" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.tag_find.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    None
+                }
                 "tagtext" => {
                     if let Some(Modal::TagPapers { name, .. } | Modal::Tag { name, .. }) = &self.modal { name.update(cx, |input, cx| input.set_text(arg, cx)) }
                     None
