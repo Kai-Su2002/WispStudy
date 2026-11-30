@@ -5,8 +5,8 @@
 //! editable block by block and sentence by sentence; in any other language it is 译文对照's look, read only,
 //! whose language menu keeps it as a version («保留成译稿»).
 //!
-//! Following: before each frame the version on show is found against the primary as it now stands
-//! (`follow::align`, `settle`) and what changed is saved. A block a model made follows by itself: it is asked
+//! Following: before each frame in which the primary's words changed, the version on show is found against the
+//! primary as it now stands (`follow::align`, `settle`) and what changed is saved. A block a model made follows by itself: it is asked
 //! for again (`Run`, a run of `works` that goes on when the library is left, one block at a time through
 //! `translate_text`, so it is cached as every translation is). A block the person changed keeps their words
 //! and says 「原文已改」 with the words that differ, until they choose 重译, 只带改动 (a comparison to take or
@@ -2616,7 +2616,7 @@ impl Workspace {
         let note = |text: &'static str| div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t(text));
         let (before, after) = (plainly(&kept.source), plainly(&unit.sent));
         let changed: AnyElement = match &*word_diff(&before, &after) {
-            Some((_, now)) => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(&now)).into_any_element(),
+            Some((_, now)) => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(crate::write_assist::marked(now)).into_any_element(),
             None => div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(after.clone()).into_any_element(),
         };
         let card = div().flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).rounded(px(6.)).bg(Theme::note()).border_l_2().border_color(Theme::note_line());

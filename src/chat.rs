@@ -2818,9 +2818,19 @@ pub(crate) const WRITE_PLACEHOLDER: &str = "告诉助手写什么、改什么，
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{COLUMN_GROWTH, beside_selection, column_width, paper_placeholder, tools_summary};
+    use super::{COLUMN_GROWTH, beside_selection, column_width, keyed_by, paper_placeholder, tools_summary};
     use crate::i18n::translate;
     use wisp_core::settings::Language;
+
+    #[test]
+    fn a_selection_is_known_by_the_message_it_is_in() {
+        // The keys `selectable` texts of a conversation are drawn with: a question, a passage it quotes.
+        assert!(keyed_by("asked-write-3", "write", 3));
+        assert!(keyed_by("asked-quote-text-write-3-0", "write", 3));
+        assert!(!keyed_by("asked-write-30", "write", 3), "another message whose place begins the same");
+        assert!(!keyed_by("asked-write-3", "library", 3), "another conversation");
+        assert!(!keyed_by("asked-quote-text-write-13-0", "write", 3));
+    }
 
     #[test]
     fn the_box_says_how_many_papers_are_asked_about() {
