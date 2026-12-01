@@ -1552,8 +1552,8 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
             let hidden = piece.part == Part::Syntax && !revealed;
             // A citation as a reader will read it, unless the caret or all of what is selected is inside it.
             let folded = piece.cite.then(|| input.folds.iter().find(|(range, _)| *range == piece.range)).flatten().filter(|(range, _)| !(focused && opens(range, &reveal))).map(|(_, label)| label.as_str());
-            // Raised words (`^72^`) in raised characters while their marks are out of sight: nothing here is drawn off the line.
-            let raised = (piece.marks.sup && piece.part == Part::Text && !revealed && folded.is_none()).then(|| wisp_core::markdown::raised(written)).flatten();
+            // Raised words (`^72^`) in raised characters, lowered ones (`~2~`) in lowered, while their marks are out of sight: nothing here is drawn off the line.
+            let raised = ((piece.marks.sup || piece.marks.sub) && piece.part == Part::Text && !revealed && folded.is_none()).then(|| if piece.marks.sup { wisp_core::markdown::raised(written) } else { wisp_core::markdown::lowered(written) }).flatten();
             let drawn: &str = if let Some(label) = folded { label } else if let Some(raised) = &raised { raised } else if piece.part == Part::Bullet && !revealed { "•" } else if hidden { "" } else { written };
             let same = drawn.len() == written.len() && !hidden && drawn == written;
             let marks = &piece.marks;
@@ -1568,7 +1568,7 @@ fn shape_markdown(input: &TextInput, style: &TextStyle, window: &mut Window, wra
                 // Words the person gave a colour (`[words]{color=red}`).
                 Part::Text if marks.color.is_some() => Theme::written_ink(marks.color.as_deref().unwrap_or_default()),
                 // Raised words with no raised characters to draw them in (`n^th^`), their carets out of sight: set back a little.
-                Part::Text if marks.sup && raised.is_none() && !revealed => Theme::text_secondary(),
+                Part::Text if (marks.sup || marks.sub) && raised.is_none() && !revealed => Theme::text_secondary(),
                 // A picture's caption is set a little back from the text.
                 Part::Text if line.picture.is_some() => Theme::text_secondary(),
                 Part::Text => base_color,

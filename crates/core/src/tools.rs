@@ -674,10 +674,11 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_manuscript",
             "读取稿件",
-            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。",
+            "读取用户在写作页写的稿件正文，可以只读其中一节。只读；要改稿件用 edit_section，写出一节的全文用 write_section。稿件里的引用写作 [@Key]，Key 对应文献库里的一篇文献；每节的 passages 是已记下的引用出处：稿件里的哪句话（sentence）依据文献的哪句原文（passage，page 为 0 时出自摘要）。从 Word 文件导入的稿件，body 只有文字和几种标记（^上标^、~下标~、~~删除线~~）；每节的 inWord 数出原文件在这一节里还有什么（表格、脚注、公式、文本框、图片、着色或高亮的文字、斜体、修订…），要看这些时带 word 再读这一节。",
             json!({
                 "manuscript": {"type": "string", "description": "稿件的 ID 或题目；只有一份稿件时可以省略。"},
                 "section": {"type": "string", "description": "只读这一节：节的 ID 或名称。省略时返回所有写了内容的节。"},
+                "word": {"type": "boolean", "description": "为 true 时每节多返回 word：这一节在原 Word 文件里的 XML，只去掉了版式、字体和修订编号，没有改写（脚注的内容接在它的标记里，链接带着地址）。它是文件导入时的样子，body 才是稿件现在的文字。"},
             }),
             &[],
         ),
@@ -2652,12 +2653,27 @@ fn read_manuscript(store: &mut Store, args: &Value) -> Result<Value> {
         found
     };
     let numbers: std::collections::HashMap<&str, String> = manuscript.sections.iter().map(|s| s.id.as_str()).zip(crate::manuscript::numbers(&manuscript.sections)).collect();
-    Ok(json!({
-        "id": manuscript.id,
-        "title": manuscript.shown_title(),
-        "language": manuscript.language,
-        "sections": sections.iter().map(|s| json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
-    }))
+    // What the Word file a manuscript was made of says where each section stands: counted for every reading, and
+    // the file's own XML when it is asked for.
+    let word = store.word_xml(manuscript).unwrap_or_default();
+    let whole = args["word"].as_bool().unwrap_or(false);
+    let in_word = |id: &str| -> Value {
+        let Some((_, xml)) = word.iter().find(|(section, _)| section == id) else { return Value::Null };
+        Value::Object(crate::wordxml::holds(xml).into_iter().map(|(what, n)| (what.to_string(), json!(n))).collect())
+    };
+    let sections: Vec<Value> = sections.iter().map(|s| {
+        let mut section = section_read(s, &numbers, &comments, &passages);
+        let held = in_word(&s.id);
+        if held.as_object().is_some_and(|held| !held.is_empty()) { section["inWord"] = held }
+        if whole && let Some((_, xml)) = word.iter().find(|(section, _)| *section == s.id) { section["word"] = json!(xml) }
+        section
+    }).collect();
+    Ok(json!({ "id": manuscript.id, "title": manuscript.shown_title(), "language": manuscript.language, "sections": sections }))
+}
+
+/// A section as `read_manuscript` gives it: its text, the comments that still wait and where its citations are from.
+fn section_read(s: &crate::manuscript::Section, numbers: &std::collections::HashMap<&str, String>, comments: &[crate::comment::Comment], passages: &[crate::passage::Passage]) -> Value {
+    json!({"id": s.id, "number": numbers.get(s.id.as_str()), "level": s.level, "name": s.name, "kind": s.kind, "body": s.body, "comments": comments.iter().filter(|c| c.section_id == s.id && c.state != crate::comment::DONE).map(|c| json!({"quote": c.quote, "comment": c.body, "by": c.author, "from": c.origin, "proposes": c.suggestion})).collect::<Vec<_>>(), "passages": passages.iter().filter(|p| p.section_id == s.id && p.found()).map(|p| json!({"paperId": p.paper_id, "sentence": p.claim, "passage": p.passage, "in": p.part, "page": p.page, "from": p.origin})).collect::<Vec<_>>()})
 }
 
 /// Record what an agent thinks a custom field of a paper should hold. The

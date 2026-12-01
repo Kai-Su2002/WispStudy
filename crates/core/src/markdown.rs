@@ -24,6 +24,8 @@ pub struct Marks {
     pub underline: bool,
     /// Raised off the line, `^words^` as Pandoc writes it: the number a Word file cites by, an exponent.
     pub sup: bool,
+    /// Lowered under the line, `~words~`: the `2` of H~2~O.
+    pub sub: bool,
 }
 
 /// Text with marks: `runs` are (byte length, marks), cover `text` exactly,
@@ -1080,7 +1082,7 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
         // `[@Key]`, `[@A; @B, p. 5]`, `[-@Key]`: a citation, as it is written.
         if c == '[' && (rest.starts_with("[@") || rest.starts_with("[-@")) && let Some(end) = rest.find(']').filter(|end| !rest[1..*end].contains('[')) {
             // How a citation is set is its style's to say: carets around one do not raise it.
-            push(out, i..i + end + 1, Marks { sup: false, ..marks.clone() }, Part::Text, true);
+            push(out, i..i + end + 1, Marks { sup: false, sub: false, ..marks.clone() }, Part::Text, true);
             i += end + 1;
             continue;
         }
@@ -1100,6 +1102,16 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
             syntax(out, i..i + 1);
             read.nests.push(Nest { whole: base + i..base + i + end + 2, inner: base + i + 1..base + i + 1 + end, bracketed: false, tint: false });
             pieces_of(&rest[1..1 + end], base + i + 1, &inside, out, read);
+            syntax(out, i + 1 + end..i + end + 2);
+            i += end + 2;
+            continue;
+        }
+        // `~words~`: lowered, right after a letter or a bracket (`H~2~O`, `log~2~FC`). A `~` between numbers is a range (`10~20`).
+        if c == '~' && prev.is_some_and(|p| p.is_alphabetic() || p == ')' || p == ']') && let Some(end) = lowered_close(&rest[1..]) {
+            let inside = Marks { sub: true, ..marks.clone() };
+            syntax(out, i..i + 1);
+            read.nests.push(Nest { whole: base + i..base + i + end + 2, inner: base + i + 1..base + i + 1 + end, bracketed: false, tint: false });
+            push(out, i + 1..i + 1 + end, inside, Part::Text, false);
             syntax(out, i + 1 + end..i + end + 2);
             i += end + 2;
             continue;
@@ -1167,6 +1179,25 @@ fn raised_close(s: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Where the `~` that closes lowered words stands in `s`, what follows the one that opens them: a few letters,
+/// digits and signs (`2`, `10`, `max`, `2+`), and no second `~` after it, which would strike words through.
+fn lowered_close(s: &str) -> Option<usize> {
+    let end = s.find('~').filter(|end| (1..=12).contains(end) && !s[end + 1..].starts_with('~'))?;
+    s[..end].chars().all(|c| c.is_ascii_alphanumeric() || "+-−".contains(c)).then_some(end)
+}
+
+/// Lowered words in lowered characters, when each of them has one: `2` is `₂`.
+pub fn lowered(words: &str) -> Option<String> {
+    words.chars().map(|c| match c {
+        '0'..='9' => char::from_u32(0x2080 + c as u32 - '0' as u32),
+        '+' => Some('₊'),
+        '-' | '−' => Some('₋'),
+        '(' => Some('₍'),
+        ')' => Some('₎'),
+        _ => None,
+    }).collect()
 }
 
 /// A character as its raised form (`¹²³`, a dash as `⁻`), for a place that draws nothing raised.
@@ -1302,6 +1333,19 @@ mod tests {
 
     fn bold() -> Marks {
         Marks { bold: true, ..Marks::default() }
+    }
+
+    #[test]
+    fn lowered_words_are_read_between_tildes_after_a_letter() {
+        let said = |text: &str| -> Vec<(String, bool)> { lines(text)[0].pieces.iter().filter(|piece| piece.part == Part::Text).map(|piece| (text[piece.range.clone()].to_string(), piece.marks.sub)).collect() };
+        assert_eq!(said("H~2~O and log~2~FC"), [("H".to_string(), false), ("2".to_string(), true), ("O and log".to_string(), false), ("2".to_string(), true), ("FC".to_string(), false)]);
+        assert_eq!(plain("IC~50~, (NH~4~)~2~SO~4~ and NO~3~^−^"), "IC50, (NH4)2SO4 and NO3−");
+        // A range between numbers, an about, two ranges on a line, words struck through, and a tilde written with its backslash are none.
+        for text in ["10~20 个", "10~20个，30~40个", "5~10 mm or 20~30 mm", "~5 mm and ~10 mm", "a ~~b~~ c", "x~~2~~", r"H\~2\~O", "K~a long one~"] {
+            assert!(said(text).iter().all(|(_, sub)| !sub), "{text}");
+        }
+        assert_eq!((plain("10~20个，30~40个"), plain("x~~2~~")), ("10~20个，30~40个".to_string(), "x2".to_string()));
+        assert_eq!((lowered("2").as_deref(), lowered("10").as_deref(), lowered("max")), (Some("₂"), Some("₁₀"), None));
     }
 
     #[test]

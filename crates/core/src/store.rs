@@ -628,6 +628,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("reading_places", "turns", "TEXT NOT NULL DEFAULT ''"),
     // What a manuscript took over of the citations its Word file kept as a reference manager's fields (`manuscript::Cited`, as JSON).
     ("manuscript_sources", "cited", "TEXT NOT NULL DEFAULT ''"),
+    // How the file was read when the manuscript was made of it (`docx::READING`); a manuscript of a build before the column, the first way.
+    ("manuscript_sources", "reading", "INTEGER NOT NULL DEFAULT 1"),
 ];
 
 /// The turns kept for a file's pages (`Store::page_turns`): what does not read is left out.
