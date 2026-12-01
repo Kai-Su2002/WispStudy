@@ -25,7 +25,7 @@
 //! two papers, whose changes the window lists before it asks; one containing
 //! 「建成一个文献库」 (the home page's start 从 Word 建文献库) calls `import_docx_references`
 //! on the Word file it came with, without the network, and then `offer_action` with a card of 建成文献库; a question containing
-//! 「试试卡片」 ends in a card of 去筛选, 查找开放全文 and a reply. In the
+//! 「试试卡片」 ends in a card of 去筛选, 查找开放全文 and a reply labelled by its whole sentence, which wraps. In the
 //! conversation that writes a manuscript (助手写) it calls `edit_section`
 //! and puts a paragraph citing the first paper at the end of the section on
 //! show; asked there to 「试试大纲」, it calls `set_outline` with three sections,
@@ -437,7 +437,7 @@ fn answer(mut stream: TcpStream, delay: u64) {
             let card = if request.rfind("试试卡片") < request.rfind("建成一个文献库") {
                 r#"{"text": "（假模型）参考文献已经收进这次对话。建成文献库后，它会出现在首页。", "actions": [{"kind": "promote_library"}, {"kind": "reply", "label": "先找全文", "text": "先为这些文献找开放全文。"}]}"#
             } else {
-                r#"{"text": "（假模型）文献都在库里了，下一步可以筛选，或者先找全文。", "actions": [{"kind": "open_page", "page": "screen", "label": "去筛选"}, {"kind": "find_pdfs"}, {"kind": "reply", "text": "再找几篇综述。"}]}"#
+                r#"{"text": "（假模型）文献都在库里了，下一步可以筛选，或者先找全文。", "actions": [{"kind": "open_page", "page": "screen", "label": "去筛选"}, {"kind": "find_pdfs"}, {"kind": "reply", "text": "把这几条主线的关键文献收进这次对话，并顺便补上近两年的综述、预印本和植物多倍体单细胞整合的工作，导入前在窗口里确认。"}]}"#
             };
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_offer","name":"offer_action","input":{}}}"#));

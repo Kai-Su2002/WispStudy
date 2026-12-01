@@ -121,6 +121,17 @@ pub fn fade_in(id: impl Into<ElementId>, element: Div) -> impl IntoElement {
 
 /// The filled button of a dialog or toolbar, in the library's accent.
 pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    primary_shell(id).child(label.into())
+}
+
+/// A button whose words may be a whole sentence (a card's reply, which says what the person would): no wider than
+/// its row, it grows to more lines and its words wrap. `primary` is the filled one.
+pub fn wrapping_button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+    let shell = if primary { primary_shell(id) } else { secondary_shell(id) };
+    shell.h_auto().min_h(text_px(28.)).max_w_full().py(px(4.)).line_height(text_px(20.)).child(div().min_w_0().child(label.into()))
+}
+
+fn primary_shell(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -138,10 +149,13 @@ pub fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) 
         .cursor_pointer()
         .hover(|s| s.opacity(0.9))
         .active(|s| s.opacity(0.8))
-        .child(label.into())
 }
 
 pub fn secondary_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    secondary_shell(id).child(label.into())
+}
+
+fn secondary_shell(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -160,7 +174,6 @@ pub fn secondary_button(id: impl Into<ElementId>, label: impl Into<SharedString>
         .cursor_pointer()
         .hover(|s| s.bg(Theme::bg_sunken()))
         .active(|s| s.bg(Theme::pressed()))
-        .child(label.into())
 }
 
 /// A borderless button: an icon, a label, or both.

@@ -2054,18 +2054,35 @@ impl Workspace {
         let (at, offer) = chat.offer.as_ref()?;
         if *at > chat.messages.len() || chat.messages[*at..].iter().any(|item| matches!(item, ChatItem::User { .. })) { return None }
         let side = talk.side();
-        let buttons: Vec<AnyElement> = offer.actions.iter().enumerate().filter(|(_, action)| self.offer_fits(action)).enumerate().map(|(shown, (n, action))| {
+        // A reply without words of its own is labelled by the whole sentence it says (`offer::parse`): such a button has a
+        // row of its own and its words wrap. A row that wraps measures wrapping words at another width than it draws them,
+        // so a card with one is a column: the sentence, the short buttons on a line, each long one under them.
+        let mut short: Vec<AnyElement> = vec![];
+        let mut long: Vec<AnyElement> = vec![];
+        for (shown, (n, action)) in offer.actions.iter().enumerate().filter(|(_, action)| self.offer_fits(action)).enumerate() {
             let label: SharedString = if action.label.is_empty() { offer_label(action).into() } else { action.label.clone().into() };
             let id = SharedString::from(format!("offer-{side}-{n}"));
             let cmd = self.on(Cmd::Offer(talk, Some(n)), cx);
             // The first is what the assistant recommends.
-            if shown == 0 { ui::primary_button(id, label).h(text_px(28.)).on_click(cmd).into_any_element() } else { ui::secondary_button(id, label).h(text_px(28.)).on_click(cmd).into_any_element() }
-        }).collect();
-        if buttons.is_empty() { return None }
-        Some(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken())
-            .child(div().flex_1().min_w(px(240.)).line_height(theme::body_line(21.)).child(offer.text.clone()))
-            .child(div().flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(buttons)
-                .child(ui::ghost_button(SharedString::from(format!("offer-{side}-away")), Some("x"), None).h(text_px(28.)).min_w(px(28.)).tooltip(ui::tip(t("收起"))).on_click(self.on(Cmd::Offer(talk, None), cx))))
+            let primary = shown == 0;
+            if label.chars().count() > OFFER_SHORT { long.push(ui::wrapping_button(id, label, primary).on_click(cmd).into_any_element()) }
+            else if primary { short.push(ui::primary_button(id, label).h(text_px(28.)).on_click(cmd).into_any_element()) }
+            else { short.push(ui::secondary_button(id, label).h(text_px(28.)).on_click(cmd).into_any_element()) }
+        }
+        if short.is_empty() && long.is_empty() { return None }
+        let away = ui::ghost_button(SharedString::from(format!("offer-{side}-away")), Some("x"), None).h(text_px(28.)).min_w(px(28.)).tooltip(ui::tip(t("收起"))).on_click(self.on(Cmd::Offer(talk, None), cx));
+        let text = div().line_height(theme::body_line(21.)).child(offer.text.clone());
+        let card = div().flex().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken());
+        if long.is_empty() {
+            // The sentence and the buttons share a line while they fit.
+            return Some(card.flex_wrap().items_center().child(text.flex_1().min_w(px(240.))).child(div().flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(short).child(away)).into_any_element())
+        }
+        Some(card.items_start()
+            .child(div().flex_1().min_w_0().flex().flex_col().items_start().gap(px(8.))
+                .child(text.pt(px(4.)))
+                .when(!short.is_empty(), |d| d.child(div().flex().flex_wrap().items_center().gap(px(8.)).children(short)))
+                .children(long))
+            .child(away)
             .into_any_element())
     }
 
@@ -2911,6 +2928,9 @@ pub(crate) fn choice_row(id: SharedString, picked: bool) -> Stateful<Div> {
 }
 
 /// The window's words for a button of the assistant's card that came without its own.
+/// The most characters a button on an offer card shows on one line; a longer label is a sentence and wraps.
+const OFFER_SHORT: usize = 12;
+
 fn offer_label(action: &wisp_core::offer::Action) -> &'static str {
     match (action.kind.as_str(), action.arg.as_str()) {
         ("promote_library", _) => t("建成文献库"),
