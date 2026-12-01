@@ -1,6 +1,7 @@
 //! 提问: the conversation with the library (the current list) or with the
-//! selected paper. The answer cites labels like [P3 p.5]; the chips under
-//! it open the paper, or its PDF at that page. Between the pieces of an
+//! selected paper. The answer cites labels like [P3 p.5]; what it cites
+//! is one line under it that unfolds into a row for each, which opens the
+//! paper, or its PDF at that page. Between the pieces of an
 //! answer stand the tools the assistant called to find it, folded into one
 //! line once they are done. Under the conversation is the box the next
 //! question is written in, with its pictures; over it, while a slash
@@ -18,9 +19,6 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
 use wisp_core::{ai, time};
-
-/// The sources shown under an answer before the rest is asked for.
-const SOURCES_SHOWN: usize = 8;
 
 /// The papers the first question is kept to that are named over the question box; the rest are counted.
 const PINNED_SHOWN: usize = 8;
@@ -270,12 +268,6 @@ pub(crate) fn reading_column(content: Div, inset: f32) -> Div {
 /// would run past the end. Before the first frame there is no width yet, and the padding is the narrow one.
 pub(crate) fn reading_pad(width: f32) -> f32 {
     ((width - column_width(width, reading_width())) / 2.).max(16.)
-}
-
-/// The shell of a chip under an answer: a source, or the one that shows the rest.
-fn source_chip(id: SharedString, max_width: f32) -> Stateful<Div> {
-    // In a narrow column a chip gives way rather than run out of it.
-    div().id(id).flex().items_center().gap(px(4.)).min_w_0().max_w(px(max_width)).h(text_px(24.)).px(px(8.)).rounded(px(6.)).border_1().border_color(Theme::line()).text_size(text_px(12.)).cursor_pointer().hover(|s| s.bg(Theme::hover()).border_color(Theme::accent()))
 }
 
 /// A file that goes, or went, with a question (a Word file, or a PowerPoint file as the reference for slides): its name, quiet.
@@ -1793,54 +1785,7 @@ impl Workspace {
             // Where the bar of what can be done with the selection goes, once it is made and drawn, and how wide it may be.
             // Its size is known from the frame before; the first time, that of the bar with its two buttons.
             let bar = chat.spot.filter(|_| picked.is_some() && !holding && !covered).and_then(|spot| Some((spot.bar_at(chat.scroll.offset(), chat.bar_size.unwrap_or(size(px(156.), px(30.))))?, spot.view.width - px(12.))));
-            // Each cited label, once, in the order the answer uses it.
-            let cited: Vec<(&ai::Source, Option<usize>, Option<usize>, String)> = ai::citations(content).into_iter().filter_map(|cited| chat.sources().iter().find(|s| s.label == cited.label).map(|s| (s, cited.file, cited.page, cited.quote))).collect();
-            // An answer that surveys the library cites dozens of papers: the first few are shown, the rest on request.
-            let (total, open) = (cited.len(), chat.sources_open.contains(&i));
-            let shown = if open || total <= SOURCES_SHOWN + 2 { total } else { SOURCES_SHOWN };
-            let mut chips: Vec<AnyElement> = cited
-                .into_iter()
-                .take(shown)
-                .enumerate()
-                .map(|(n, (source, file, page, quote))| {
-                    // An attachment is named on the chip, by its number and its file's name; the main text is not.
-                    let attachment = file.and_then(|n| { let found = self.lib.as_ref()?.attachments(&source.paper_id).get(n - 1).map(|f| (f.id.clone(), f.title.clone()))?; Some((n, found.0, found.1)) });
-                    let label = match &attachment {
-                        Some((n, _, title)) => tf!("{} 附件 S{n} {title}", "{} Attachment S{n} {title}", source.label),
-                        // A paper read in another library says which, right after its label, where a narrow chip does not cut it:
-                        // the click opens that library.
-                        None if !source.library_name.is_empty() => format!("{}（{}）", source.label, source.library_name),
-                        None => source.label.clone(),
-                    };
-                    let text = match page {
-                        // A quoted sentence is what the click will look for in the PDF.
-                        _ if !quote.is_empty() => format!("{label}{} · “{quote}”", page.map(|page| format!(" p.{page}")).unwrap_or_default()),
-                        Some(page) => format!("{label} p.{page} · {}", source.title),
-                        None => format!("{label} · {}", source.title),
-                    };
-
-                    // What looking the quotation up in the paper's text came to: said on the chip, not left to trust.
-                    let check = chat.checks.get(&(source.label.clone(), file, page, quote.clone()));
-                    let (mark, verdict, color) = quote_verdict(check).unwrap_or(("file-text", String::new(), Theme::accent()));
-                    // The click leads to where the sentence really is.
-                    let page = match check {
-                        Some(ai::Quoted::Elsewhere(at) | ai::Quoted::Begins(at, _)) => Some(*at),
-                        _ => page,
-                    };
-                    source_chip(SharedString::from(format!("cite-{side}-{i}-{n}")), if quote.is_empty() { 300. } else { 520. })
-                        .text_color(Theme::text_secondary())
-                        // A paper of another library is followed by its label, which says the library to open (`Cmd::GotoCited`).
-                        .on_click(self.on(if source.library.is_empty() { Cmd::GotoFile(source.paper_id.clone(), attachment.map(|(_, id, _)| id), page, quote) } else { Cmd::GotoCited(talk, source.label.clone(), None, page, quote) }, cx))
-                        .child(ui::icon(mark, 12., color))
-                        .child(div().min_w_0().truncate().child(text))
-                        .when(!verdict.is_empty(), |d| d.child(div().flex_none().text_color(color).child(verdict)))
-                        .into_any_element()
-                })
-                .collect();
-            if shown < total || open {
-                let label = if open { t("收起").to_string() } else { tf!("另外 {} 个出处", "{} more sources", total - shown) };
-                chips.push(source_chip(SharedString::from(format!("cite-more-{side}-{i}")), 300.).text_color(Theme::accent()).on_click(self.on(Cmd::ToggleSources(talk, i), cx)).child(label).into_any_element());
-            }
+            let sources = self.render_sources(talk, chat, i, content, cx);
             // Under the last piece of a finished answer: a button that copies the whole of it, pieces between tool calls included.
             let last = i + 1 == chat.messages.len();
             let whole = ((last && !chat.busy) || matches!(chat.messages.get(i + 1), Some(ChatItem::User { .. }))).then(|| {
@@ -1907,7 +1852,7 @@ impl Workspace {
                                 }),
                         ).with_priority(1))
                     })
-                    .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
+                    .children(sources)
                     .when_some(whole, |d, (question, whole)| {
                         d.child(
                             div()
@@ -2186,6 +2131,93 @@ impl Workspace {
                 .child(div().line_height(theme::body_line(21.)).child(words)))
             .child(div().flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(buttons))
             .into_any_element()
+    }
+
+    /// What an answer cites, under it: one quiet line that says how many, as the tools of a run are one line, and on a click a row
+    /// for each, which opens the paper, or its PDF at the page cited. A single source is its row: one line is nothing to fold.
+    /// What looking a quoted sentence up came to is said on its row, and the folded line counts the ones that did not hold:
+    /// folding hides what is in order, never what went wrong.
+    fn render_sources(&self, talk: Talk, chat: &Chat, i: usize, content: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let side = talk.side();
+        // Each cited label, once, in the order the answer uses it.
+        let cited: Vec<(&ai::Source, Option<usize>, Option<usize>, String)> = ai::citations(content).into_iter().filter_map(|cited| chat.sources().iter().find(|s| s.label == cited.label).map(|s| (s, cited.file, cited.page, cited.quote))).collect();
+        if cited.is_empty() { return None }
+        let total = cited.len();
+        let open = total == 1 || chat.sources_open.contains(&i);
+        let (mut missing, mut differ) = (0, 0);
+        let mut rows: Vec<AnyElement> = vec![];
+        for (n, (source, file, page, quote)) in cited.into_iter().enumerate() {
+            // What looking the quotation up in the paper's text came to: said on the row, not left to trust.
+            let check = chat.checks.get(&(source.label.clone(), file, page, quote.clone()));
+            match check {
+                Some(ai::Quoted::Missing) => missing += 1,
+                Some(ai::Quoted::Elsewhere(_) | ai::Quoted::Begins(..)) => differ += 1,
+                _ => {}
+            }
+            if !open { continue }
+            // An attachment is named on the row, by its number and its file's name; the main text is not.
+            let attachment = file.and_then(|n| { let found = self.lib.as_ref()?.attachments(&source.paper_id).get(n - 1).map(|f| (f.id.clone(), f.title.clone()))?; Some((n, found.0, found.1)) });
+            let label = match &attachment {
+                Some((n, _, title)) => tf!("{} 附件 S{n} {title}", "{} Attachment S{n} {title}", source.label),
+                // A paper read in another library says which, right after its label: the click opens that library.
+                None if !source.library_name.is_empty() => format!("{}（{}）", source.label, source.library_name),
+                None => source.label.clone(),
+            };
+            let label = match page { Some(page) => format!("{label} p.{page}"), None => label };
+            // A quoted sentence is what the click will look for in the PDF.
+            let words = if quote.is_empty() { ui::one_line(&source.title) } else { format!("“{}”", ui::one_line(&quote)) };
+            // The click leads to where the sentence really is.
+            let page = match check {
+                Some(ai::Quoted::Elsewhere(at) | ai::Quoted::Begins(at, _)) => Some(*at),
+                _ => page,
+            };
+            rows.push(
+                div()
+                    .id(SharedString::from(format!("cite-{side}-{i}-{n}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(text_px(20.))
+                    .min_w_0()
+                    .cursor_pointer()
+                    .text_color(Theme::text_secondary())
+                    .hover(|s| s.text_color(Theme::text()))
+                    // A paper of another library is followed by its label, which says the library to open (`Cmd::GotoCited`).
+                    .on_click(self.on(if source.library.is_empty() { Cmd::GotoFile(source.paper_id.clone(), attachment.map(|(_, id, _)| id), page, quote) } else { Cmd::GotoCited(talk, source.label.clone(), None, page, quote) }, cx))
+                    // The label in the accent, as the answer writes it: the row is found from the text by it.
+                    .child(div().flex_none().max_w(relative(0.5)).truncate().text_color(Theme::accent()).child(label))
+                    .child(div().min_w_0().truncate().child(words))
+                    .when_some(quote_verdict(check), |d, (mark, verdict, color)| d.child(div().flex().flex_none().items_center().gap(px(4.)).text_color(color).child(ui::icon(mark, 11., color)).child(verdict)))
+                    .into_any_element(),
+            );
+        }
+        let toggle = self.on(Cmd::ToggleSources(talk, i), cx);
+        Some(div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .text_size(text_px(12.))
+            .when(total > 1, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("cites-{side}-{i}")))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .h(text_px(22.))
+                        .cursor_pointer()
+                        .text_color(Theme::text_tertiary())
+                        .hover(|s| s.text_color(Theme::text_secondary()))
+                        .on_click(toggle)
+                        .child(div().flex_none().child(tn!("{n} 个出处", "{n}", total, "source")))
+                        .when(missing > 0, |d| d.child(div().flex_none().text_color(Theme::danger()).child(tf!("· {missing} 句原文里没有", "· {missing} not in the paper"))))
+                        .when(differ > 0, |d| d.child(div().min_w_0().truncate().text_color(Theme::warning()).child(tf!("· {differ} 句和原文有出入", "· {differ} differ from the paper"))))
+                        .child(ui::icon(if open { "chevron-down" } else { "chevron-right" }, 12., Theme::text_tertiary())),
+                )
+            })
+            // Under the line the rows stand off it by a rule, as a run's tools do; a single row stands by itself.
+            .when(open, |d| d.child(div().flex().flex_col().gap(px(3.)).when(total > 1, |d| d.pl(px(10.)).ml(px(3.)).border_l_1().border_color(Theme::line())).children(rows)))
+            .into_any_element())
     }
 
     /// A run of tool calls: those done as one line that unfolds, those
