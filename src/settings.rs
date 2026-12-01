@@ -9,7 +9,7 @@
 //! cards, the title on the left and the control on the right.
 
 use crate::i18n::t;
-use crate::app::{Cmd, MenuKind, Modal, Workspace, default_root};
+use crate::app::{Choose, Cmd, MenuKind, Modal, Pick, Workspace, default_root};
 use crate::input::{InputEvent, TextInput};
 use crate::shortcuts::{self, GROUPS, SHORTCUTS};
 use crate::theme::{self, Theme, text_px};
@@ -786,7 +786,7 @@ impl Workspace {
     // ---- 通用
 
     pub fn pick_data_dir(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("选择").into()), extensions: None });
+        let picked = self.pick_paths(Pick::DataFolder, Choose::Folder, t("选择"), None, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await && let Some(dir) = paths.into_iter().next() {
                 this.update(cx, |this, cx| this.set_data_dir(Some(dir), cx)).ok();

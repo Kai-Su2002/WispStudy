@@ -39,6 +39,7 @@ pub(crate) use crate::listening::{podcast_files, podcast_list};
 pub use crate::menus::{Menu, MenuItem, MenuKind, menu_place};
 pub use crate::mention::Place;
 pub use crate::modal::Modal;
+pub(crate) use crate::places::{Choose, Pick};
 pub use crate::screen_record::Step;
 pub use crate::screen_run::{Confirmed, Screen, ScreenMode};
 pub use crate::searches::SearchRuns;
@@ -1518,7 +1519,7 @@ impl Workspace {
         // The open library's own description is the newest.
         let Some(info) = self.lib.as_ref().map(|l| &l.info).filter(|i| i.id == id).or_else(|| self.libraries.iter().find(|l| l.id == id)).cloned() else { return };
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&archive::file_name(&info.name)));
+        let picked = self.pick_new_path(Pick::LibraryFile, &directory, &archive::file_name(&info.name), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(mut path))) = picked.await else { return };
             if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(archive::EXTENSION)) {
@@ -1540,7 +1541,7 @@ impl Workspace {
     }
 
     pub(crate) fn pick_library_file(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("导入").into()), extensions: Some(vec![archive::EXTENSION.into(), archive::FORMER_EXTENSION.into()]) });
+        let picked = self.pick_paths(Pick::LibraryFile, Choose::Files, t("导入"), Some(vec![archive::EXTENSION.into(), archive::FORMER_EXTENSION.into()]), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             this.update(cx, |this, cx| for path in paths { this.import_library(path, cx) }).ok();

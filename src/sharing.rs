@@ -3,7 +3,7 @@
 //! library. While a shared library is open a round runs every `ROUND_SECS` on a connection of its own; what came is
 //! read in, and a block both changed is said, its other words waiting in 批注.
 
-use crate::app::{Cmd, MenuItem, Modal, Workspace};
+use crate::app::{Choose, Cmd, MenuItem, Modal, Pick, Workspace};
 use crate::i18n::t;
 use gpui::*;
 use std::path::PathBuf;
@@ -201,7 +201,7 @@ impl Workspace {
 
     /// 共享到文件夹…: an empty folder becomes a share of this library, one already shared is joined.
     pub(crate) fn share_to(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("共享到这里").into()), extensions: None });
+        let picked = self.pick_paths(Pick::Share, Choose::Folder, t("共享到这里"), None, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await && let Some(folder) = paths.into_iter().next() {
                 this.update(cx, |this, cx| this.share_to_folder(folder, cx)).ok();
@@ -244,7 +244,7 @@ impl Workspace {
 
     /// 加入共享文件夹 (the home page): a new library made of what the share holds, opened.
     pub(crate) fn share_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("加入").into()), extensions: None });
+        let picked = self.pick_paths(Pick::Share, Choose::Folder, t("加入"), None, cx);
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await && let Some(folder) = paths.into_iter().next() {
                 this.update_in(cx, |this, window, cx| this.share_join_folder(folder, window, cx)).ok();

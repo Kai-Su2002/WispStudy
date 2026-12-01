@@ -14,7 +14,7 @@
 //! at once and kept only when asked: as a file of the person's own beside the style, which stays as it is.
 //! The sparkle beside it takes anything else to the assistant, with the style named in its box.
 
-use crate::app::{Cmd, Modal, Page, Talk, Workspace};
+use crate::app::{Choose, Cmd, Modal, Page, Pick, Talk, Workspace};
 use crate::context::Nav;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
@@ -442,7 +442,7 @@ impl Workspace {
     /// 添加 .csl 文件: a style as Zotero's style repository has them, taken into the data folder and put where
     /// it was asked for: the dialog goes to it, the settings choose it.
     pub(crate) fn add_cite_style(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("添加").into()), extensions: Some(vec!["csl".into()]) });
+        let picked = self.pick_paths(Pick::CiteStyle, Choose::File, t("添加"), Some(vec!["csl".into()]), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };

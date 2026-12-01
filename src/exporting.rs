@@ -2,7 +2,7 @@
 //! (`export`), and the save step 写作's cited papers share (`save_export`): where the file goes, its name, and the
 //! toast that says how EndNote takes its file in.
 
-use crate::app::{Cmd, ExportKind, Workspace};
+use crate::app::{Cmd, ExportKind, Pick, Workspace};
 use crate::i18n::t;
 use gpui::*;
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ impl Workspace {
         // An .xml named after the library says nothing of whose file it is.
         let name = if kind == ExportKind::EndNote { format!("{stem}-EndNote.{extension}") } else { format!("{stem}.{extension}") };
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = self.pick_new_path(Pick::Export, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }

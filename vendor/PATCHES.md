@@ -51,6 +51,7 @@ diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 | 30 | `platform/windows/events.rs` | `handle_hit_test_msg`：应用标成拖动区（`WindowControlArea::Drag`）的地方不再立刻回 `HTCAPTION`，先让边框的判断过一遍（顶边 `SM_CYFRAME` 以内回 `HTTOP`），都不是才回 `HTCAPTION`；最小化、最大化、关闭三个按钮仍然立刻回 | Windows 上自绘标题栏的窗口顶边可以拖着改大小。原来标题条一直铺到窗口顶边，顶边那几像素也被当成标题栏，左、右、下三边能拉，唯独上边不行（#446） |
 | 31 | `elements/div.rs` | `ScrollHandle::bottom_wanted`：`scroll_to_bottom` 设的标记还在等下一次布局时返回 true | 写作的长页面和对话只画视野里的行（`src/rows.rs`）：`scroll_to_bottom` 要到布局时才改偏移，建元素时据此按要去的底部决定画哪些行，不按要离开的位置 |
 | 32 | `window.rs` | `Window::play_frame`：做一次显示器的一帧要做的事（等下一帧的回调先跑，有东西要画就画一帧），返回画了没有 | 脚本窗口不在屏幕上，显示器不向它要帧；调试步骤 `display:` 每秒六十次替它要，数出说明文字流出、转圈的标记各要了多少帧（`docs/dev/debugging.md`） |
+| 33 | `platform.rs`、`platform/mac/platform.rs`、`platform/windows/platform.rs`、`platform/linux/platform.rs` | `PathPromptOptions.directory`：「打开」对话框从给定的文件夹开始（macOS `setDirectoryURL`，Windows `IFileOpenDialog::SetFolder`，Linux 门户的 `current_folder`）；不给或文件夹已不在时，仍由系统决定 | 每类选择（Zotero 数据库、导入、附件……）回到上次选的地方（`src/places.rs`，#459）；原来只有「保存」对话框能指定起始文件夹 |
 
 
 ## taffy 0.9.0

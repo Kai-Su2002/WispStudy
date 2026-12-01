@@ -24,7 +24,7 @@
 //! and smaller in its stage and carried about there (`leafing.rs`).
 
 use crate::i18n::{t, tc};
-use crate::app::{Cmd, MenuItem, MenuKind, Modal, Page, Picture, Tab, Workspace};
+use crate::app::{Cmd, MenuItem, MenuKind, Modal, Page, Pick, Picture, Tab, Workspace};
 use crate::input::{InputEvent, TextInput};
 use crate::pdf::Piece;
 use crate::theme::{Theme, text_px};
@@ -458,7 +458,7 @@ impl Workspace {
         let Some(figure) = lib.gallery.figure(id) else { return };
         let (from, name) = (lib.store.figure_path(figure), file_name(lib.paper(&figure.paper_id), figure));
         let directory = dirs::picture_dir().or_else(dirs::document_dir).or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = self.pick_new_path(Pick::Figure, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() && let Some(extension) = from.extension() { path.set_extension(extension); }

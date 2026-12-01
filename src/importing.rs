@@ -2,7 +2,7 @@
 //! database, identifiers (DOI / PMID) and addresses. Each run keeps what came of every file (`ImportRun`), which
 //! the report shows.
 
-use crate::app::{Cmd, Library, Page, Talk, Workspace};
+use crate::app::{Choose, Cmd, Library, Page, Pick, Talk, Workspace};
 use crate::modal::Modal;
 use crate::i18n::t;
 use gpui::*;
@@ -190,11 +190,18 @@ fn url_row(url: &str, result: Result<Value, String>) -> ImportRow {
 }
 
 impl Workspace {
+    /// 从 Zotero 导入 as it opens: with the database chosen last time while it is still there (#459), else the one
+    /// found where Zotero keeps it. Either is imported without looking for it again; the dialog shows the whole path.
+    pub(crate) fn zotero_dialog(&self) -> Modal {
+        let known = self.settings.place(Pick::Zotero.key()).filter(|path| path.is_file()).map(|path| (path, true)).or_else(|| zotero::default_database().map(|path| (path, false)));
+        Modal::Zotero { open: known.as_ref().is_some_and(|(path, _)| zotero::in_use(path)), known }
+    }
+
     pub(crate) fn pick_zotero(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         if lib.zotero.as_ref().is_some_and(|run| run.running) { return }
         let library = lib.info.id.clone();
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("选择 zotero.sqlite").into()), extensions: Some(vec!["sqlite".into()]) });
+        let picked = self.pick_paths(Pick::Zotero, Choose::File, t("选择 zotero.sqlite"), Some(vec!["sqlite".into()]), cx);
         cx.spawn(async move |this, cx| {
             let result = picked.await;
             this.update(cx, |this, cx| {
@@ -300,7 +307,7 @@ impl Workspace {
 
     pub(crate) fn pick_files(&mut self, prompt: &'static str, pdfs: bool, cx: &mut Context<Self>) {
         let extensions: Vec<SharedString> = if pdfs { vec!["pdf".into()] } else { import::EXTENSIONS.iter().map(|&extension| extension.into()).collect() };
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(prompt.into()), extensions: Some(extensions) });
+        let picked = self.pick_paths(if pdfs { Pick::Pdfs } else { Pick::References }, Choose::Files, prompt, Some(extensions), cx);
         self.import_picked(picked, cx);
     }
 
@@ -320,7 +327,7 @@ impl Workspace {
 
     /// Folders picked: every PDF under them, tagged with the folders it lies in.
     pub(crate) fn pick_folders(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: true, prompt: Some(t("导入").into()), extensions: None });
+        let picked = self.pick_paths(Pick::PdfFolders, Choose::Folders, t("导入"), None, cx);
         self.import_picked(picked, cx);
     }
 

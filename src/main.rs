@@ -20,6 +20,7 @@ mod listening;
 mod menus;
 mod modal;
 mod paper_files;
+mod places;
 mod screen_run;
 mod roundtrip;
 mod sharing;

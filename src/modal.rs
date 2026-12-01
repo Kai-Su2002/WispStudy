@@ -1,7 +1,7 @@
 //! The dialogs: each is a `Modal` variant, built here with its text fields and submitted here
 //! (`Workspace::submit_modal`). Drawing them is `dialogs.rs`.
 
-use crate::app::{Cmd, FilterKey, ReviewText, Talk, Workspace};
+use crate::app::{Cmd, FilterKey, Pick, ReviewText, Talk, Workspace};
 use crate::importing::IMPORT_WORKERS;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
@@ -117,8 +117,9 @@ pub enum Modal {
     EmptyTrash { phrase: Entity<TextInput> },
     /// What came of each PDF of the last import (`Library::import`).
     ImportReport,
-    /// `open`: Zotero holds its database right now, as far as the usual place of it tells.
-    Zotero { open: bool },
+    /// `known`: a database that can be imported without looking for it, and whether it is the one chosen last time
+    /// (else the one found where Zotero keeps it). `open`: Zotero holds that database right now.
+    Zotero { open: bool, known: Option<(PathBuf, bool)> },
     /// The database picked holds more than one library with items, or collections: which library to import (`None`: all),
     /// and which of its collections (`picked`, `zotero::Collection::id`; none: the whole library).
     ZoteroLibraries { path: PathBuf, libraries: Vec<zotero::Library>, chosen: Option<i64>, collections: Vec<zotero::Collection>, picked: Vec<i64> },
@@ -560,7 +561,14 @@ impl Workspace {
             Modal::Complete(form) => {
                 if form.chosen.is_some() { self.complete_apply(window, cx) } else if form.by_id { self.complete_lookup(cx) } else { self.complete_find(cx) }
             }
-            Modal::Zotero { .. } => self.run(Cmd::PickZotero, window, cx),
+            // The database on offer is the one imported; with none, the button looks for one.
+            Modal::Zotero { known, .. } => match known.clone() {
+                Some((path, _)) => {
+                    self.remember_place(Pick::Zotero, &path, cx);
+                    self.zotero_picked(path, cx);
+                }
+                None => self.run(Cmd::PickZotero, window, cx),
+            },
             Modal::ZoteroLibraries { path, chosen, picked, .. } => {
                 let (path, chosen, picked) = (path.clone(), *chosen, picked.clone());
                 self.import_zotero(path, chosen, picked, cx);

@@ -1345,6 +1345,9 @@ pub struct PathPromptOptions {
     /// File extensions (without the dot) the prompt lets the user pick;
     /// `None` allows any file. Only honoured on macOS.
     pub extensions: Option<Vec<SharedString>>,
+    /// quiet.md: the folder the prompt opens in; `None`, or a folder that is
+    /// not there, leaves it to the system (where the last prompt was left).
+    pub directory: Option<PathBuf>,
 }
 
 /// What kind of prompt styling to show

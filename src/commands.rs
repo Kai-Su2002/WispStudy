@@ -2,7 +2,7 @@
 //! `Workspace::run` is the one place that says what each does. A new feature usually means a variant here,
 //! its arm in `run`, and the element that emits it.
 
-use crate::app::{Library, Page, Side, Tab, Talk, Workspace};
+use crate::app::{Choose, Library, Page, Pick, Side, Tab, Talk, Workspace};
 use crate::chat_state::{ChatItem, Consent, Picture};
 use crate::listening::podcast_files;
 use crate::manuscripts::ManuscriptExport;
@@ -1248,7 +1248,7 @@ impl Workspace {
             Cmd::ImportZotero => {
                 if self.lib.is_none() { return self.fail(t("请先打开一个文献库。"), cx) }
                 self.modal_error.clear();
-                self.modal = Some(if self.lib.as_ref().and_then(|l| l.zotero.as_ref()).is_some_and(|r| r.running) { Modal::ZoteroReport } else { Modal::Zotero { open: zotero::default_database().is_some_and(|path| zotero::in_use(&path)) } });
+                self.modal = Some(if self.lib.as_ref().and_then(|l| l.zotero.as_ref()).is_some_and(|r| r.running) { Modal::ZoteroReport } else { self.zotero_dialog() });
             }
             Cmd::PickZotero => self.pick_zotero(cx),
             Cmd::ChooseZoteroLibrary(id) => {
@@ -2143,7 +2143,7 @@ impl Workspace {
                 let documents = paper == Talk::Library;
                 let draft = documents && self.in_draft();
                 let extensions: Vec<SharedString> = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"].into_iter().chain(if documents { ["docx", "pptx", "potx"].as_slice() } else { [].as_slice() }.iter().copied()).chain(draft.then_some("pdf")).map(SharedString::from).collect();
-                let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(if draft { t("添加图片、Word、PowerPoint 文件或 PDF") } else if documents { t("添加图片、Word 或 PowerPoint 文件") } else { t("添加图片") }.into()), extensions: Some(extensions) });
+                let picked = self.pick_paths(Pick::ChatFile, Choose::Files, if draft { t("添加图片、Word、PowerPoint 文件或 PDF") } else if documents { t("添加图片、Word 或 PowerPoint 文件") } else { t("添加图片") }, Some(extensions), cx);
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await {
                         this.update(cx, |this, cx| {

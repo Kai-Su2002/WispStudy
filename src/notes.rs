@@ -1,6 +1,6 @@
 //! A destination picker for notes and selected questions; tools share the same document.
 
-use crate::{app::{Cmd, Modal, Talk, Workspace}, i18n::t, input::TextInput, theme::{Theme, text_px}, ui};
+use crate::{app::{Cmd, Modal, Pick, Talk, Workspace}, i18n::t, input::TextInput, theme::{Theme, text_px}, ui};
 use gpui::{prelude::FluentBuilder, *};
 use serde_json::Value;
 use wisp_core::{notes::{self, Document, Questions, Saved, Selection}, store::Store};
@@ -151,7 +151,7 @@ impl Workspace {
         } else {
             let name = format!("{}.md", doc.title.chars().take(80).collect::<String>().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-"));
             let directory = dirs::document_dir().unwrap_or_else(|| info.dir.clone());
-            let picked = cx.prompt_for_new_path(&directory, Some(&name));
+            let picked = self.pick_new_path(Pick::Note, &directory, &name, cx);
             cx.spawn(async move |this, cx| {
                 let result = match picked.await {
                     Ok(Ok(Some(mut path))) => {
