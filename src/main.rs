@@ -43,6 +43,7 @@ mod diagram;
 mod extract;
 mod facing;
 mod figures;
+mod leafing;
 mod filing;
 mod floating;
 mod folds;

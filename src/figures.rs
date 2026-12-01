@@ -19,6 +19,9 @@
 //!
 //! A figure kept may be linked to methods of 方法库 (`excerpts.rs`), what produced it: its dialog names them,
 //! each a way to that method's dialog. The links are set from the method's side.
+//!
+//! A figure opened from the page goes on to the ones beside it in the page's list, and its picture is made larger
+//! and smaller in its stage and carried about there (`leafing.rs`).
 
 use crate::i18n::{t, tc};
 use crate::app::{Cmd, MenuItem, MenuKind, Modal, Page, Picture, Tab, Workspace};
@@ -62,6 +65,11 @@ const GRAB: f32 = 96.;
 const TOOLS_H: f32 = 52.;
 const DRAW_H: f32 = 172.;
 
+/// The room kept around the dialog's picture, both sides of it together, and how far the picture is made smaller
+/// and larger than it is first drawn (`leafing.rs`).
+const STAGE_PAD: f32 = 40.;
+const ZOOM: (f32, f32) = (0.25, 8.);
+
 /// The tag a picture a model drew is given, so that such pictures can be told from those cut out of papers.
 /// A tag is the person's from then on: it is given in the interface's language.
 const DRAWN_TAG: &str = "AI 生成";
@@ -74,6 +82,8 @@ pub struct Gallery {
     /// Only the figures with this tag; empty for all of them.
     pub tag: String,
     pub scroll: UniformListScrollHandle,
+    /// How many cards the page last drew in a row: the row a figure leafed to is in.
+    pub columns: usize,
     /// The cards' pictures read so far, the least lately shown first in `recent`.
     thumbs: HashMap<String, Arc<RenderImage>>,
     recent: VecDeque<String>,
@@ -116,6 +126,12 @@ pub struct FigureForm {
     from_pdf: bool,
     /// A figure kept was framed anew on its page: `png`, `page` and `bbox` are kept with the words.
     reframed: bool,
+    /// How many times the size it is first drawn at the picture is shown: 1 as the dialog opens.
+    pub zoom: f32,
+    /// Where a picture larger than its stage is scrolled to.
+    pan: ScrollHandle,
+    /// The picture is held and carried: where the pointer took it, and where it was scrolled to then.
+    panning: Option<(Point<Pixels>, Point<Pixels>)>,
 }
 
 impl FigureForm {
@@ -123,6 +139,16 @@ impl FigureForm {
     /// words are copied from, and its frame there is sized (`PdfEvent::Reframe`).
     pub fn beside_page(&self) -> bool {
         self.from_pdf && self.draw.is_none()
+    }
+
+    /// Its dialog goes on to the figures beside it in the page's list: one kept, opened from that list.
+    pub(crate) fn leafs(&self) -> bool {
+        self.id.is_some() && !self.from_pdf && !self.back && self.draw.is_none()
+    }
+
+    /// Its picture is made larger and smaller. Not one being drawn: the box under it has no place for the size.
+    pub(crate) fn zooms(&self) -> bool {
+        self.draw.is_none()
     }
 }
 
@@ -162,6 +188,24 @@ pub(crate) fn fit(natural: (f32, f32), room: (f32, f32)) -> (f32, f32) {
     if natural.0 <= 0. || natural.1 <= 0. { return (0., 0.) }
     let scale = (room.0 / natural.0).min(room.1 / natural.1).min(1.);
     ((natural.0 * scale).max(1.), (natural.1 * scale).max(1.))
+}
+
+/// What the dialog's stage scrolls over: the picture `zoom` times the size it is first drawn at, with the room kept
+/// around it, and never less than the stage.
+fn spread(fitted: (f32, f32), zoom: f32, room: (f32, f32)) -> (f32, f32) {
+    ((fitted.0 * zoom + STAGE_PAD).max(room.0), (fitted.1 * zoom + STAGE_PAD).max(room.1))
+}
+
+/// Where the stage is scrolled to once its picture goes from `was` to `now` times its size, so that what of the
+/// picture is under `at` (a place in the stage) stays there. A scroll offset: 0 at the start, less further on.
+fn zoomed_offset(offset: (f32, f32), at: (f32, f32), fitted: (f32, f32), room: (f32, f32), was: f32, now: f32) -> (f32, f32) {
+    let (before, after) = (spread(fitted, was, room), spread(fitted, now, room));
+    let axis = |offset: f32, at: f32, before: f32, after: f32, room: f32| {
+        // The picture stands in the middle of what is scrolled over: this far from it is the point under `at`.
+        let from_middle = at - offset - before / 2.;
+        (at - after / 2. - from_middle * now / was).clamp(room - after, 0.)
+    };
+    (axis(offset.0, at.0, before.0, after.0, room.0), axis(offset.1, at.1, before.1, after.1, room.1))
 }
 
 /// How many cards stand in a row `width` wide, and how wide each is.
@@ -293,7 +337,7 @@ impl Gallery {
             if let Some(lib) = this.lib.as_mut() { lib.gallery.scroll = UniformListScrollHandle::new() }
             cx.notify();
         }));
-        Gallery { items: vec![], search, tag: String::new(), scroll: UniformListScrollHandle::new(), thumbs: HashMap::new(), recent: VecDeque::new(), loading: HashSet::new(), broken: HashSet::new(), large: None }
+        Gallery { items: vec![], search, tag: String::new(), scroll: UniformListScrollHandle::new(), columns: 1, thumbs: HashMap::new(), recent: VecDeque::new(), loading: HashSet::new(), broken: HashSet::new(), large: None }
     }
 
     pub fn figure(&self, id: &str) -> Option<&Figure> {
@@ -311,6 +355,11 @@ impl Gallery {
                 (self.tag.is_empty() || figure.tags.contains(&self.tag)) && figure.matches(by_id.get(figure.paper_id.as_str()).copied(), &words)
             })
             .collect()
+    }
+
+    /// The figures the page lists, in its order: what a figure's dialog leafs through.
+    pub(crate) fn listed(&self, papers: &[Paper], cx: &App) -> Vec<&str> {
+        self.shown(papers, self.search.read(cx).text()).into_iter().map(|at| self.items[at].id.as_str()).collect()
     }
 
     fn touch(&mut self, id: &str) {
@@ -455,6 +504,9 @@ impl Workspace {
             uploaded: from.uploaded().then(|| from.file_name.clone()),
             from_pdf: false,
             reframed: false,
+            zoom: 1.,
+            pan: ScrollHandle::new(),
+            panning: None,
         }
     }
 
@@ -629,7 +681,7 @@ impl Workspace {
     }
 
     /// The dialog of a piece cut out, taken hold of by its title or its picture.
-    fn figure_grab(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn figure_grab(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let Some(Modal::Figure(form)) = self.modal.as_ref().filter(|modal| matches!(modal, Modal::Figure(form) if form.beside_page())) else { return };
         // From where it is drawn, so a window made smaller since does not leave it far off.
         let size = Self::figure_dialog_size(form, window);
@@ -641,15 +693,21 @@ impl Workspace {
     }
 
     fn figure_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // A picture larger than its stage, carried: GPUI keeps what it is scrolled to within what there is.
+        if let Some(Modal::Figure(form)) = self.modal.as_mut() && let Some((from, offset)) = form.panning {
+            if event.pressed_button != Some(MouseButton::Left) { form.panning = None } else { form.pan.set_offset(point(offset.x + event.position.x - from.x, offset.y + event.position.y - from.y)) }
+            return cx.notify();
+        }
         let Some((from, at)) = self.figure_drag else { return };
         if event.pressed_button != Some(MouseButton::Left) { return self.figure_drag = None }
         self.figure_at = (at.0 + f32::from(event.position.x - from.x), at.1 + f32::from(event.position.y - from.y));
         cx.notify();
     }
 
-    /// While the dialog of a piece cut out is held, a layer over the whole window takes the pointer's moves.
+    /// While the dialog of a piece cut out is held, or a picture larger than its stage is carried, a layer over the
+    /// whole window takes the pointer's moves.
     pub fn render_figure_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.figure_drag?;
+        if self.figure_drag.is_none() && !matches!(&self.modal, Some(Modal::Figure(form)) if form.panning.is_some()) { return None }
         Some(
             div()
                 .id("figure-drag-layer")
@@ -661,6 +719,7 @@ impl Workspace {
                 .cursor(CursorStyle::ClosedHand)
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.figure_move(event, cx)))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                    if let Some(Modal::Figure(form)) = this.modal.as_mut() && form.panning.take().is_some() { return cx.notify() }
                     this.figure_drag = None;
                     // Kept where it was let go, as it is drawn.
                     if let Some(Modal::Figure(form)) = this.modal.as_ref() {
@@ -679,6 +738,58 @@ impl Workspace {
     pub(crate) fn figure_dialog_focused(&self, window: &Window, cx: &App) -> bool {
         let Some(Modal::Figure(form)) = self.modal.as_ref() else { return false };
         [&form.label, &form.legend, &form.tags, &form.notes].into_iter().chain(form.draw.as_ref().map(|draw| &draw.prompt)).any(|input| input.focus_handle(cx).is_focused(window))
+    }
+
+    /// The stage a figure's dialog gives its picture as reckoned from the window, and the size the picture is first
+    /// drawn at there. `None` until the picture is read.
+    fn figure_fitted(&self, form: &FigureForm, window: &Window) -> Option<((f32, f32), (f32, f32))> {
+        let (_, image) = self.lib.as_ref()?.gallery.large.as_ref().filter(|(key, _)| *key == form.key)?;
+        let (width, height) = Self::figure_dialog_size(form, window);
+        let stage = (width - SIDE_W, height - if form.draw.is_some() { DRAW_H } else { TOOLS_H });
+        let natural = image.size(0);
+        // A piece of a page is drawn at the screen's density: at its own size it is as sharp as the page was.
+        // A model's picture has no size of its own on a page: it is given the room there is.
+        let density = if form.paper_id.is_empty() { 1. } else { window.scale_factor().min(2.) };
+        Some((stage, fit((natural.width.0 as f32 / density, natural.height.0 as f32 / density), (stage.0 - STAGE_PAD, stage.1 - STAGE_PAD))))
+    }
+
+    /// The stage as it was last drawn (shorter than reckoned when the line of tools under it wraps), and where in
+    /// the window it is.
+    fn figure_stage(form: &FigureForm, reckoned: (f32, f32)) -> ((f32, f32), Point<Pixels>) {
+        let drawn = form.pan.bounds();
+        let room = (f32::from(drawn.size.width), f32::from(drawn.size.height));
+        (if room.0 > 0. && room.1 > 0. { room } else { reckoned }, drawn.origin)
+    }
+
+    /// The picture of the figure's dialog, `by` times as large as it is; `None` puts it back as it was first drawn.
+    /// What of it is under `at`, a place in the window, stays there; without one, what is in the middle of the stage.
+    pub(crate) fn zoom_figure(&mut self, by: Option<f32>, at: Option<Point<Pixels>>, window: &Window) -> bool {
+        let Some(Modal::Figure(form)) = self.modal.as_ref() else { return false };
+        let Some((reckoned, fitted)) = self.figure_fitted(form, window) else { return false };
+        let now = by.map_or(1., |by| crate::leafing::zoomed(form.zoom, by, ZOOM));
+        if now == form.zoom { return false }
+        let (room, origin) = Self::figure_stage(form, reckoned);
+        let at = at.map_or((room.0 / 2., room.1 / 2.), |at| (f32::from(at.x - origin.x), f32::from(at.y - origin.y)));
+        let offset = form.pan.offset();
+        let to = zoomed_offset((f32::from(offset.x), f32::from(offset.y)), at, fitted, room, form.zoom, now);
+        form.pan.set_offset(point(px(to.0), px(to.1)));
+        if let Some(Modal::Figure(form)) = self.modal.as_mut() { form.zoom = now }
+        true
+    }
+
+    /// A picture larger than its stage is taken hold of, to be carried about in it.
+    fn figure_pan_hold(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(Modal::Figure(form)) = self.modal.as_mut() else { return };
+        form.panning = Some((at, form.pan.offset()));
+        cx.notify();
+    }
+
+    /// The dialog of a figure kept holds other words than the library does: something was typed, or a model wrote a field.
+    pub(crate) fn figure_unsaved(&self, cx: &App) -> bool {
+        let (Some(Modal::Figure(form)), Some(lib)) = (self.modal.as_ref(), self.lib.as_ref()) else { return false };
+        let Some(held) = form.id.as_deref().and_then(|id| lib.gallery.figure(id)) else { return false };
+        let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
+        form.reframed || text(&form.label) != held.label.trim() || text(&form.legend) != held.legend.trim() || split_list(&text(&form.tags)) != held.tags || text(&form.notes) != held.notes.trim()
     }
 
     /// Read the dialog's picture off the main thread; it is shown when it is the dialog's still.
@@ -794,14 +905,29 @@ impl Workspace {
 
     pub(crate) fn submit_figure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Modal::Figure(form)) = self.modal.as_ref() else { return };
+        let (fresh, drawing) = (form.id.is_none(), form.draw.is_some());
+        if !self.keep_figure(window, cx) { return }
+        self.run(Cmd::CloseModal, window, cx);
+        if drawing {
+            self.say(t("已收藏到图片库。"), cx);
+        } else if fresh {
+            self.say(t("已收藏到图片库，在左侧「收藏」里的「图片」下。"), cx);
+        }
+    }
+
+    /// Write what the figure's dialog holds into the library; the dialog stays as it is. `false` when nothing was
+    /// kept, and the dialog says why.
+    pub(crate) fn keep_figure(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(Modal::Figure(form)) = self.modal.as_ref() else { return false };
         let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
         let (label, legend, tags, notes) = (text(&form.label), text(&form.legend), split_list(&text(&form.tags)), text(&form.notes));
-        let (id, png, drawing) = (form.id.clone(), form.png.clone(), form.draw.is_some());
+        let (id, png) = (form.id.clone(), form.png.clone());
         // A figure kept and framed anew on its page: its new piece is kept with its words.
         let reframe = form.reframed.then(|| png.clone().zip(form.bbox).map(|(png, bbox)| (form.page, bbox, png))).flatten();
         if id.is_none() && png.is_none() {
             self.modal_error = t("还没有图片：先写下要画什么，点「生成」。").into();
-            return cx.notify();
+            cx.notify();
+            return false;
         }
         let mut figure = Figure { paper_id: form.paper_id.clone(), resource_id: form.resource_id.clone(), page: form.page, bbox: form.bbox, label, legend, tags, notes, ..Default::default() };
         let mut failed = String::new();
@@ -822,19 +948,17 @@ impl Workspace {
             if let Err(err) = &result { failed = format!("{err:#}") }
             Ok(())
         });
-        if !failed.is_empty() { return self.modal_error = failed }
-        if !kept { return }
+        if !failed.is_empty() {
+            self.modal_error = failed;
+            return false;
+        }
+        if !kept { return false }
         // The card shows the new piece: the picture read before is let go of.
         if reframe.is_some() && let Some(id) = id.as_ref() && let Some(lib) = self.lib.as_mut() {
             lib.gallery.broken.remove(id);
             if let Some(image) = lib.gallery.thumbs.remove(id) { cx.drop_image(image, Some(window)) }
         }
-        self.run(Cmd::CloseModal, window, cx);
-        if drawing {
-            self.say(t("已收藏到图片库。"), cx);
-        } else if id.is_none() {
-            self.say(t("已收藏到图片库，在左侧「收藏」里的「图片」下。"), cx);
-        }
+        true
     }
 
     pub(crate) fn render_figure_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -844,6 +968,10 @@ impl Workspace {
         // A piece cut out: the dialog is moved by its title or its picture, off what is to be read on the page.
         let movable = form.beside_page();
         let stage = (width - SIDE_W, height - if form.draw.is_some() { DRAW_H } else { TOOLS_H });
+        // The size the picture is first drawn at, and whether it is larger than its stage now: carried about then.
+        let fitted = self.figure_fitted(form, window).map(|(_, fitted)| fitted);
+        let (room, _) = Self::figure_stage(form, stage);
+        let carried = !movable && form.zooms() && fitted.is_some_and(|fitted| spread(fitted, form.zoom, room) != room);
         let paper = lib.paper(&form.paper_id);
         let held = form.id.as_deref().and_then(|id| lib.gallery.figure(id));
         // A model's picture, here or kept: it was cut from no paper.
@@ -853,11 +981,7 @@ impl Workspace {
         // The picture, whole, on the white of the page it came from.
         let picture = match lib.gallery.large.as_ref().filter(|(key, _)| *key == form.key) {
             Some((_, image)) => {
-                let natural = image.size(0);
-                // A piece of a page is drawn at the screen's density: at its own size it is as sharp as the page was.
-                // A model's picture has no size of its own on a page: it is given the room there is.
-                let density = if drawn { 1. } else { window.scale_factor().min(2.) };
-                let (w, h) = fit((natural.width.0 as f32 / density, natural.height.0 as f32 / density), (stage.0 - 40., stage.1 - 40.));
+                let (w, h) = fitted.map_or((1., 1.), |fitted| (fitted.0 * form.zoom, fitted.1 * form.zoom));
                 div().flex_none().bg(gpui::white()).border_1().border_color(Theme::line()).shadow(crate::theme::shadow_card()).when(drawing, |d| d.opacity(0.45)).child(img(image.clone()).w(px(w)).h(px(h))).into_any_element()
             }
             None if drawing => div().flex().flex_col().items_center().gap(px(10.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(crate::mascot::desk_large("figure-drawing-desk", crate::mascot::Activity::Drawing, None)).child(t("正在画，大图可能要一两分钟…")).into_any_element(),
@@ -937,7 +1061,30 @@ impl Workspace {
             .rounded_l(px(14.))
             .bg(Theme::bg_sunken())
             .overflow_hidden()
-            .child(div().flex().flex_1().min_h_0().items_center().justify_center().child(picture).when(movable, |d| d.cursor(CursorStyle::OpenHand).on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| this.figure_grab(event.position, window, cx)))))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    // ⌘ / Ctrl and the wheel size the picture; the wheel alone moves one larger than the stage.
+                    .when(form.zooms(), |d| d.child(Self::zoom_wheel(cx)))
+                    .child(
+                        div()
+                            .id("figure-stage")
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            // Not stretched to the stage's height: what holds a larger picture is as high as the picture.
+                            .items_start()
+                            .overflow_scroll()
+                            .track_scroll(&form.pan)
+                            // The picture in the middle of what is scrolled over, which is the stage or, around a larger picture, more.
+                            .child(div().flex().flex_none().items_center().justify_center().min_w_full().min_h_full().p(px(STAGE_PAD / 2.)).child(picture))
+                            .when(movable, |d| d.cursor(CursorStyle::OpenHand).on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| this.figure_grab(event.position, window, cx))))
+                            .when(carried, |d| d.cursor(CursorStyle::OpenHand).on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.figure_pan_hold(event.position, cx)))),
+                    ),
+            )
             .child(under);
 
         // The tags the library's figures already carry, to take with a click.
@@ -1032,9 +1179,11 @@ impl Workspace {
             .child(div().flex_1())
             .child(ui::secondary_button("modal-cancel", if fresh { t("取消") } else { crate::i18n::tc("dialog.close", "关闭") }).on_click(self.on(Cmd::CloseModal, cx)))
             .child(ui::primary_button("modal-ok", if fresh { tc("action.save_figure", "收藏") } else { t("保存") }).on_click(self.on(Cmd::SubmitModal, cx)));
-        let title = ui::dialog_title(if form.draw.is_some() { t("生成图片") } else if fresh { t("收藏到图片库") } else { t("图片") }).when(movable, |d| d.cursor(CursorStyle::OpenHand).on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| this.figure_grab(event.position, window, cx))));
+        let place = self.leaf_place(cx);
+        let title = self.render_leaf_title(if form.draw.is_some() { t("生成图片") } else if fresh { t("收藏到图片库") } else { t("图片") }, form.zooms().then_some(form.zoom), place.as_ref(), (t("上一张（←）"), t("下一张（→）")), movable, cx);
         let right = div().flex().flex_col().flex_none().w(px(SIDE_W)).h_full().child(title).child(fields).child(footer);
-        Some(ui::dialog(width).h(px(height)).flex_row().child(left).child(right))
+        // A press on the dialog that no field takes gives the keyboard back to the window, where ← and → leaf.
+        Some(ui::dialog(width).h(px(height)).flex_row().child(left).child(right).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| if !window.default_prevented() { window.focus(&this.focus) })))
     }
 
     // ---- the page
@@ -1089,6 +1238,7 @@ impl Workspace {
     }
 
     pub fn render_figures(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(lib) = self.lib.as_mut() { lib.gallery.columns = grid(width).0 }
         let lib = self.lib.as_ref().unwrap();
         let gallery = &lib.gallery;
         let query = gallery.search.read(cx).text().to_string();
@@ -1222,7 +1372,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{CARD_MIN, GAP, file_name, fit, grid, pixels, source_line};
+    use super::{CARD_MIN, GAP, STAGE_PAD, file_name, fit, grid, pixels, source_line, spread, zoomed_offset};
     use wisp_core::figure::Figure;
     use wisp_core::model::Paper;
 
@@ -1235,6 +1385,29 @@ mod tests {
             assert!(card >= CARD_MIN - 0.01 && ((card * columns as f32 + GAP * (columns - 1) as f32) - (width - 32.).max(CARD_MIN)).abs() < 0.01, "{width}");
         }
         assert_eq!((grid(760.).0, grid(1100.).0), (3, 4));
+    }
+
+    #[test]
+    fn a_picture_zoomed_keeps_what_is_under_the_pointer() {
+        // A stage of 600 by 400 and a picture first drawn 300 by 200 in it.
+        let (fitted, room) = ((300., 200.), (600., 400.));
+        // While it fits, what is scrolled over is the stage, and there is nowhere to scroll to.
+        assert_eq!(spread(fitted, 1., room), room);
+        assert_eq!(zoomed_offset((0., 0.), (300., 200.), fitted, room, 1., 1.5), (0., 0.));
+        // Larger than the stage, it is scrolled over with its room around it.
+        assert_eq!(spread(fitted, 4., room), (1200. + STAGE_PAD, 800. + STAGE_PAD));
+        // About the middle of the stage, the middle of the picture stays in the middle.
+        let middle = zoomed_offset((0., 0.), (300., 200.), fitted, room, 1., 4.);
+        assert_eq!(middle, (-(1200. + STAGE_PAD - 600.) / 2., -(800. + STAGE_PAD - 400.) / 2.));
+        // Under the pointer: the point of the picture there (50 right of and 25 under its middle) is there afterwards.
+        let at = (350., 225.);
+        let to = zoomed_offset((0., 0.), at, fitted, room, 1., 4.);
+        let after = spread(fitted, 4., room);
+        assert_eq!((at.0 - to.0 - after.0 / 2., at.1 - to.1 - after.1 / 2.), (200., 100.));
+        // And back again it is where it began; never scrolled past either end.
+        assert_eq!(zoomed_offset(to, at, fitted, room, 4., 1.), (0., 0.));
+        assert_eq!(zoomed_offset((0., 0.), (0., 0.), fitted, room, 1., 4.), (0., 0.));
+        assert_eq!(zoomed_offset((0., 0.), (600., 400.), fitted, room, 1., 4.), (600. - after.0, 400. - after.1));
     }
 
     #[test]
