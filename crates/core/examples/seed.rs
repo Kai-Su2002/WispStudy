@@ -7,6 +7,8 @@
 //! full text, so 写作 has sentences to show. PDFs after `--supplement` are
 //! the first paper's attachments S1, S2, … The first paper of the second
 //! library gets three figures, methods (one linked to the first of them) and introductions.
+//! Both libraries get conversations (with the library and with a paper), and the home side one of its own, so
+//! 历史, 最近对话 and their searches have something to show; 「位置编码」 is said once, in the middle of a long one.
 //! `--screening` adds a third library halfway through its screening.
 
 use wisp_core::annotation::{Kind, TextStyle};
@@ -78,6 +80,21 @@ fn main() -> anyhow::Result<()> {
         for path in &supplements { store.import_file(id, path, "supplement")?; }
     }
 
+    seed_conversation(&mut store, "", &[
+        ("Transformer 为什么能取代 RNN？", "主要有三点。\n\n1. **并行**：自注意力一次看到整个序列，训练不必一步步展开。\n2. **长程依赖**：任意两个位置之间只隔一层注意力。\n3. **可扩展**：层数和宽度加上去，效果跟着涨。"),
+        ("自注意力的计算量怎么算？", "序列长为 n、维度为 d 时，每层是 O(n²·d)。句子不长时比循环层便宜，长文档就成了瓶颈，后来的稀疏注意力、线性注意力都是冲着这一项去的。"),
+        ("没有循环，它怎么知道词的先后？", "靠**位置编码**：把每个位置映射成一个向量，加到词向量上。原文用不同频率的正弦和余弦函数，这样相对位置可以表示成线性变换；后来的模型多改成可学习的位置向量或旋转位置编码。"),
+        ("预训练语言模型是怎么接上去的？", "BERT 只用编码器，做掩码语言模型；GPT 只用解码器，做自回归。两条路线都先在大语料上预训练，再在下游任务上微调或直接提示。"),
+        ("评测方法有哪些要注意的？", "三件事：基准是否已经被训练语料覆盖，指标是否对应真实任务，以及不同提示词之间的方差有多大。只报一个最好的数字是不够的。"),
+        ("长上下文建模现在有哪些路线？", "大致四条。\n\n- **稀疏注意力**：只算局部窗口加少量全局位置，Longformer、BigBird 是这一类。\n- **线性注意力**：用核近似把 n² 降到 n，Performer、Linformer。\n- **检索增强**：不把全文塞进上下文，先检索再读，代价是多一个可能出错的环节。\n- **直接加长窗口**：靠更好的工程和训练把窗口做到几十万词元，效果最直接，也最贵。\n\n它们并不互斥，实际系统里常常是后两条一起用。"),
+        ("这些路线各自的短处是什么？", "稀疏注意力要事先决定谁看谁，结构一旦定死，跨段的依赖就可能看不到。\n\n线性注意力在理论上漂亮，但近似误差在长序列上会累积，很多任务上不如原始注意力。\n\n检索增强的上限取决于检索：没检出来的段落，模型再强也读不到。\n\n直接加长窗口的问题是成本，以及窗口中段的内容容易被忽略。"),
+        ("帮我列一个阅读顺序。", "1. 先读 *Attention Is All You Need*，把编码器、解码器和多头注意力弄清楚。\n2. 再读 BERT 和 GPT-3 两篇，看预训练的两条路线。\n3. 然后挑一篇稀疏注意力和一篇检索增强的文章对照着读。\n4. 最后回到评测：找一篇专门讨论基准污染的文章。\n\n每一步读完，可以回到这里问我这篇和前一篇的差别。"),
+        ("LSTM 那篇还有必要读吗？", "有。它解释了为什么循环网络难以记住长距离的信息，以及门控是怎么缓解的；读过它，才明白 Transformer 省掉的是什么、换来的又是什么。不必逐式推导，读前三节和实验就够了。"),
+    ])?;
+    if let Some(id) = &first {
+        seed_conversation(&mut store, id, &[("这篇文献的主要贡献是什么？", "提出了只用注意力机制的 Transformer 架构，在机器翻译上超过了当时最好的循环和卷积模型，训练时间也短得多。"), ("多头注意力有什么用？", "让模型同时从不同的表示子空间看同一句话：有的头盯着句法关系，有的头盯着指代。")])?;
+    }
+
     let roots = libraries::create(&root, "植物根尖单细胞", "根尖分生组织的单细胞转录组研究：细胞类型图谱、发育轨迹和干细胞微环境。", "green")?;
     let mut store = Store::open(&roots.dir)?;
     for (index, path) in more.iter().enumerate() {
@@ -123,8 +140,21 @@ fn main() -> anyhow::Result<()> {
         let mut own = Excerpt { name: "qPCR 引物验证".into(), text: "每对引物做 5 个梯度的标准曲线，扩增效率在 90%–110% 之间才用。".into(), tags: vec!["qPCR".into()], ..Default::default() };
         store.add_excerpt(&mut own)?;
     }
+    seed_conversation(&mut store, "", &[("根尖里一共分出了多少种细胞类型？", "按已发表的几套图谱，大致是表皮（根毛和非根毛细胞）、皮层、内皮层、中柱鞘、木质部、韧皮部、根冠和静止中心这几类，每类下面还能按发育阶段再分。"), ("静止中心的细胞怎么认出来？", "数量很少，要靠 *WOX5* 这样的标记基因；有的数据集里它们和周围的干细胞聚在一起，需要单独再聚一次类。")])?;
+    // One of the home side's own: a conversation not yet made a library.
+    let own = libraries::create_draft(&root, "帮我调研根毛发育的调控网络")?;
+    seed_conversation(&mut Store::open(&own.dir)?, "", &[("帮我调研根毛发育的调控网络", "可以从三条线入手：决定细胞命运的 WER–GL2 通路，启动根毛的 RHD6 及其下游的 RSL4，以及生长素和乙烯对它们的调节。需要的话，我去检索近五年的综述。")])?;
     if screening { seed_screening(&root)? }
     println!("seeded {}", root.display());
+    Ok(())
+}
+
+/// A conversation as the window keeps one: what was asked and answered, with the library (`about` empty) or a paper.
+fn seed_conversation(store: &mut Store, about: &str, said: &[(&str, &str)]) -> anyhow::Result<()> {
+    use wisp_core::ai::{Said, Transcript};
+    let items = said.iter().flat_map(|(question, answer)| [Said::User { text: question.to_string(), images: vec![], files: vec![], prompt: String::new() }, Said::Answer { text: answer.to_string() }]).collect();
+    let mut conversation = wisp_core::store::Conversation { paper_id: about.into(), transcript: Transcript { items, ..Default::default() }, ..Default::default() };
+    store.save_conversation(&mut conversation)?;
     Ok(())
 }
 

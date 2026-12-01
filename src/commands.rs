@@ -502,6 +502,8 @@ pub enum Cmd {
     ToggleHistory(Talk),
     /// Take up a past conversation again.
     OpenChat(Talk, String),
+    /// The same, standing at the thing said (by its place among the conversation's items) a search found the words in.
+    OpenChatAt(Talk, String, usize),
     AskRemoveChat(Talk, String),
     RemoveChat(Talk, String),
     /// 历史 lists every conversation of the library (true) or only those of this place: the library's, the paper's.
@@ -2095,6 +2097,11 @@ impl Workspace {
                 }
                 if let Some(lib) = self.lib.as_ref() { lib.chat(paper).input.read(cx).focus(window) }
             }
+            // Taken up as any other (in its own place when it is another's), then put at the thing said.
+            Cmd::OpenChatAt(paper, id, at) => {
+                self.run(Cmd::OpenChat(paper, id.clone()), window, cx);
+                self.chat_goto(&id, at, cx);
+            }
             Cmd::AskRemoveChat(paper, id) => {
                 let Some(title) = self.lib.as_ref().and_then(|l| l.chat(paper).history.as_ref()?.iter().find(|c| c.id == id).map(|c| c.title.clone())) else { return };
                 // A review is reached through its conversation alone, so it goes with it: say so first.
@@ -2705,6 +2712,11 @@ impl Workspace {
             pdf.update(cx, |pdf, cx| pdf.toggle_overview(cx));
         } else if self.home.open && self.home.pastes.iter().any(|p| p.preview_open) {
             for paste in &mut self.home.pastes { paste.preview_open = false }
+        } else if (self.lib.is_none() && self.home.open || self.in_draft() && self.home.listing) && self.talks_searching(cx) {
+            // 最近对话's search: what is typed goes first, then the page (or, in a conversation, the list).
+            self.run(Cmd::Draft(crate::draft::Do::ClearFind), window, cx);
+        } else if self.in_draft() && self.home.listing {
+            self.run(Cmd::Draft(crate::draft::Do::History), window, cx);
         } else if self.lib.is_none() && self.home.open {
             // The assistant's page goes back to the home page; what is in its box stays.
             self.run(Cmd::GoHome, window, cx);
@@ -2810,6 +2822,11 @@ impl Workspace {
             // 收藏 of every library has a search of its own.
             "search" if !in_settings && self.lib.is_none() && self.collected.is_some() && self.tutorials.is_none() && !self.home.open => return self.collected_search(window, cx),
             "search" if !in_settings && self.lib.is_none() && self.written.is_some() && self.tutorials.is_none() && !self.home.open => return self.written_search(window, cx),
+            // The assistant's page looks through 最近对话, and so does 历史 in a conversation not yet a library.
+            "search" if !in_settings && self.tutorials.is_none() && (self.lib.is_none() && self.home.open && self.talks_any() || self.in_draft() && self.home.listing) => {
+                self.home.talks.find.read(cx).focus(window);
+                return cx.notify();
+            }
             // The rest act on the open library, when it is the one in view.
             _ if in_settings || self.lib.is_none() => return,
             // The words are looked for in what is read (#328). A paper that has the window (reading mode, the one asked

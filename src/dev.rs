@@ -124,6 +124,8 @@ impl Workspace {
                 },
                 // 收藏 of every library: `collected` opens it as the star on the home page does, `collected:<kind>` shows 文献, 图片, 方法 or 导言 (`papers`, `figures`, `methods`, `intros`), `collected:library:<n>` the n-th library that holds something alone (`collected:library` all again), `collected:go:<n>` is a click on the n-th row on show, `collected:star:<n>` on the n-th paper's star, `collected:close` leaves it.
                 "collected" => self.collected_step(arg, cx),
+                // 最近对话 on the assistant's page (or 历史 in a conversation not yet a library): `recent:find=<words>` types into its search, `recent:clear` empties it, `recent:<n>` clicks the n-th row on show (from 0).
+                "recent" => self.talks_step(arg, cx),
                 // 写作 from the home page: `written` opens it as the pen does, `written:all` / `written:unbound` / `written:library:<n>` show a place, `written:go:<n>` goes to the n-th row, `written:new` is 新稿件, `written:bind:<n>` opens the dialog that binds the n-th row (in a conversation's window: that conversation), `written:to:<n>` picks the n-th library in it (`submit` binds).
                 "written" => self.written_step(arg, cx),
                 "starask" => {
@@ -1445,7 +1447,7 @@ impl Workspace {
                     let Some(lib) = self.lib.as_ref() else { return };
                     let talk = if lib.page == Page::Ask && lib.library_chat.history.is_some() { Talk::Library } else { Talk::Paper };
                     let chat = lib.chat(talk);
-                    let nth = |n: &str| chat.history.as_ref().and_then(|list| list.iter().filter(|c| chat.history_hits.as_ref().is_none_or(|hits| hits.contains(&c.id))).nth(n.parse::<usize>().unwrap_or(0)).map(|c| c.id.clone()));
+                    let nth = |n: &str| chat.history.as_ref().and_then(|list| list.iter().filter(|c| chat.history_hits.as_ref().is_none_or(|hits| hits.contains_key(&c.id))).nth(n.parse::<usize>().unwrap_or(0)).map(|c| c.id.clone()));
                     match name {
                         "historyall" => Some(Cmd::HistoryAll(talk, arg != "off")),
                         "historyfind" => {
@@ -1453,7 +1455,11 @@ impl Workspace {
                             self.history_typed(talk, arg.to_string(), cx);
                             None
                         }
-                        "historyrow" => nth(arg).map(|id| Cmd::OpenChat(talk, id)),
+                        // As the row does: at the thing said, where the search found the words in one.
+                        "historyrow" => nth(arg).map(|id| match chat.history_hits.as_ref().and_then(|hits| hits.get(&id)).and_then(|said| said.as_ref()) {
+                            Some(said) => Cmd::OpenChatAt(talk, id, said.item),
+                            None => Cmd::OpenChat(talk, id),
+                        }),
                         _ => nth(arg).map(|id| Cmd::AskRenameChat(talk, id)),
                     }
                 }

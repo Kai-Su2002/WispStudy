@@ -1761,6 +1761,19 @@ impl Store {
         self.read_conversations("WHERE c.paper_id = '' OR c.paper_id IN (SELECT id FROM papers WHERE id NOT IN (SELECT paper_id FROM trashed_papers))", [])
     }
 
+    /// Every conversation kept, whatever it is about (a manuscript's too), the latest first: what a conversation not
+    /// yet made a library is looked through by, being one thing to the person (`talks::saying`).
+    pub fn list_every_conversation(&self) -> Result<Vec<ConversationInfo>> {
+        self.read_conversations("", [])
+    }
+
+    /// When a conversation was last spoken in, set by a test that needs an order.
+    #[cfg(test)]
+    pub(crate) fn set_conversation_time(&self, id: &str, at: &str) -> Result<()> {
+        self.db.execute("UPDATE conversations SET updated_at = ?2 WHERE id = ?1", params![id, at])?;
+        Ok(())
+    }
+
     fn read_conversations(&self, filter: &str, values: impl rusqlite::Params) -> Result<Vec<ConversationInfo>> {
         let sql = format!("SELECT c.id, c.paper_id, coalesce(p.title, ''), CASE WHEN c.name <> '' THEN c.name ELSE c.title END, c.questions, c.updated_at FROM conversations c LEFT JOIN papers p ON p.id = c.paper_id {filter} ORDER BY c.updated_at DESC, c.id DESC LIMIT 500");
         let mut stmt = self.db.prepare(&sql)?;
@@ -1777,17 +1790,40 @@ impl Store {
 
     /// The conversations that hold every one of the words (apart by spaces; Latin letters in any case)
     /// somewhere: in their name or title, the title of the paper they are about, or what was asked and
-    /// answered in them (not what a tool brought back). The bodies are looked through by the database,
-    /// not read into memory.
-    pub fn conversations_saying(&self, words: &str) -> Result<std::collections::HashSet<String>> {
-        let patterns: Vec<String> = words.split_whitespace().map(|word| format!("%{}%", like_escaped(word))).collect();
+    /// answered in them (not what a tool brought back). Each comes with where it says them (`talks::SaidAt`):
+    /// the first thing asked or answered that holds the most of the words, none for one found by its name or
+    /// its paper's title alone. The bodies are looked through by the database, which hands back only the
+    /// things said that hold a word; one of each conversation is kept while they are read.
+    pub fn conversations_saying(&self, words: &str) -> Result<HashMap<String, Option<crate::talks::SaidAt>>> {
+        let looked = crate::talks::words(words);
+        let patterns: Vec<String> = looked.iter().map(|word| format!("%{}%", like_escaped(word))).collect();
         if patterns.is_empty() { return Ok(Default::default()) }
         let each = (1..=patterns.len())
             .map(|n| format!("(c.title LIKE ?{n} ESCAPE '\\' OR c.name LIKE ?{n} ESCAPE '\\' OR coalesce(p.title, '') LIKE ?{n} ESCAPE '\\' OR EXISTS (SELECT 1 FROM json_each(c.body, '$.items') said WHERE json_extract(said.value, '$.kind') IN ('user', 'answer') AND json_extract(said.value, '$.text') LIKE ?{n} ESCAPE '\\'))"))
             .collect::<Vec<_>>()
             .join(" AND ");
         let mut stmt = self.db.prepare(&format!("SELECT c.id FROM conversations c LEFT JOIN papers p ON p.id = c.paper_id WHERE json_valid(c.body) AND {each}"))?;
-        Ok(stmt.query_map(rusqlite::params_from_iter(patterns.iter()), |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?)
+        let mut found: HashMap<String, Option<crate::talks::SaidAt>> = stmt.query_map(rusqlite::params_from_iter(patterns.iter()), |r| Ok((r.get::<_, String>(0)?, None)))?.collect::<rusqlite::Result<_>>()?;
+        if found.is_empty() { return Ok(found) }
+        // Where each says them: of the things said that hold a word, the first that holds the most.
+        let any = (1..=patterns.len()).map(|n| format!("json_extract(said.value, '$.text') LIKE ?{n} ESCAPE '\\'")).collect::<Vec<_>>().join(" OR ");
+        let ids = serde_json::to_string(&found.keys().collect::<Vec<_>>())?;
+        let mut stmt = self.db.prepare(&format!(
+            "SELECT c.id, said.key, json_extract(said.value, '$.kind') = 'answer', json_extract(said.value, '$.text') FROM conversations c, json_each(c.body, '$.items') said \
+             WHERE c.id IN (SELECT value FROM json_each(?{})) AND json_extract(said.value, '$.kind') IN ('user', 'answer') AND ({any}) ORDER BY c.id, said.key",
+            patterns.len() + 1
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(patterns.iter().chain(std::iter::once(&ids))))?;
+        let mut best: HashMap<String, (usize, usize, bool, String)> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let (id, item, answer, text): (String, i64, bool, String) = (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            let held = crate::talks::holds(&text, &looked);
+            if best.get(&id).is_none_or(|(most, ..)| held > *most) { best.insert(id, (held, item as usize, answer, text)); }
+        }
+        for (id, (_, item, answer, text)) in best {
+            found.insert(id, Some(crate::talks::said_at(item, answer, &text, &looked)));
+        }
+        Ok(found)
     }
 
     pub fn conversation(&self, id: &str) -> Result<Option<Conversation>> {
@@ -2826,7 +2862,7 @@ mod tests {
         let roots = save(&paper.id, asked("这篇的实验设计如何？", "用了拟南芥的突变体", "PIN1 abundance"));
         let percent = save("", asked("100% 覆盖率可信吗", "要看样本", ""));
         let underscore = save("", asked("什么是 file_name", "一个名字", ""));
-        let found = |store: &Store, words: &str| { let mut ids: Vec<String> = store.conversations_saying(words).unwrap().into_iter().collect(); ids.sort(); ids };
+        let found = |store: &Store, words: &str| { let mut ids: Vec<String> = store.conversations_saying(words).unwrap().into_keys().collect(); ids.sort(); ids };
         // In the answer, in Chinese; in the paper's title, any case; every word must be somewhere.
         assert_eq!(found(&store, "拟南芥"), std::slice::from_ref(&roots));
         assert_eq!(found(&store, "auxin 突变体"), std::slice::from_ref(&roots));
@@ -2838,6 +2874,13 @@ mod tests {
         assert_eq!(found(&store, "file_name"), [underscore]);
         assert!(found(&store, "file%name").is_empty() && found(&store, "e_n").len() == 1);
         assert!(found(&store, "   ").is_empty());
+        // Where it was said: the answer, the third thing of the conversation, with the word marked in its line.
+        let said = store.conversations_saying("拟南芥").unwrap().remove(&roots).unwrap().unwrap();
+        assert_eq!((said.item, said.answer, &said.excerpt[said.marks[0].clone()]), (2, true, "拟南芥"));
+        assert_eq!(said.excerpt, "用了拟南芥的突变体");
+        // Found by its paper's title alone, it has no place; with a word that was said, the place of that word.
+        assert_eq!(store.conversations_saying("auxin").unwrap().remove(&roots), Some(None));
+        assert_eq!(store.conversations_saying("auxin 实验").unwrap().remove(&roots).unwrap().map(|said| (said.item, said.answer)), Some((0, false)));
         // A name given counts as the title.
         store.rename_conversation(&roots, "根的笔记").unwrap();
         assert_eq!(found(&store, "根的笔记"), [roots]);
