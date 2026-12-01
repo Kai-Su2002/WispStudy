@@ -44,12 +44,19 @@ const SHOWN: [usize; 7] = [EXPLORE, 0, 1, 2, 3, 4, 5];
 /// The start that explores a direction (`explore.rs`): what the box holds is then the keyword, and sending it opens
 /// a conversation with its canvas instead of asking the assistant.
 const EXPLORE: usize = 6;
+/// The start that has a manuscript refereed (`referee.rs`): it picks the file, and what the box holds is then what
+/// the referees are asked to mind; sending opens a conversation with the review beside it.
+const REVIEW: usize = 1;
 /// The start that asks the libraries on the shelf (跨库提问): not offered while there is none.
 const ACROSS: usize = 4;
 /// The start that begins a manuscript in no library (`Do::Write`): it opens that manuscript, and puts no words in the box.
 const WRITE: usize = 5;
 /// The start whose Word file is read for the works it cites (`import_docx_references`), not taken in as a manuscript to review.
 const COLLECT: usize = 3;
+
+/// The words a file dropped on the page leaves in an empty box, by what the file is: a question to begin with, which
+/// 审一份稿件 takes out again (what its box holds is what the referees are to mind).
+const OPENINGS: [&str; 3] = ["把这篇文献做成幻灯片，以附上的这份幻灯片为参考。", "看看这份幻灯片：之后做幻灯片时以它为参考。", "这篇文献讲了什么？方法和主要结论是什么？"];
 
 /// What the assistant's page says over its box, one line each time it opens: an invitation in words a
 /// researcher might be thinking in, never the same one twice running.
@@ -91,6 +98,8 @@ pub struct Home {
     pub focus: bool,
     /// 探索一个方向 was chosen: what is sent is a keyword to explore, said by a chip in the box.
     pub exploring: bool,
+    /// 审一份稿件 was chosen: the box's file is refereed, on the side and in the way set here (`referee.rs`).
+    pub refereeing: Option<crate::referee::Setup>,
     /// The assistant's page is on show in place of the home page: the box, the starts and 最近对话 (`render_start_page`).
     /// No library is open meanwhile; what is in the box stays while the app runs.
     pub open: bool,
@@ -129,7 +138,7 @@ impl Home {
             input
         });
         let heard = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| this.home_input(*event, window, cx));
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, refereeing: None, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -148,6 +157,10 @@ pub enum Do {
     Start(usize),
     /// The box's chip of 探索一个方向 closed: what is sent is a question again.
     Exploring(bool),
+    /// 审一份稿件 chosen, or its chip closed; the side the person is on and the way of reviewing, set in the box.
+    Refereeing(bool),
+    RefereeAs(wisp_core::referee::Angle),
+    RefereeBy(wisp_core::referee::Mode),
     /// Pick a Word file or a PDF for the box.
     Pick,
     RemoveFile(usize),
@@ -182,6 +195,11 @@ fn explore_line() -> String {
 /// a PowerPoint file (the reference slides are made after).
 pub fn starts_one(path: &Path) -> bool {
     path.is_file() && (crate::comments::is_deck(path) || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("docx") || e.eq_ignore_ascii_case("pdf")))
+}
+
+/// Whether a file can be refereed: a PDF or a Word file.
+fn reviewed(path: &Path) -> bool {
+    crate::comments::is_word(path) || path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
 impl Workspace {
@@ -226,10 +244,22 @@ impl Workspace {
             }
             Do::Start(WRITE) => return self.run_draft(Do::Write, window, cx),
             Do::Start(EXPLORE) => return self.run_draft(Do::Exploring(true), window, cx),
+            Do::Start(REVIEW) => return self.run_draft(Do::Refereeing(true), window, cx),
             Do::Exploring(on) => {
                 self.home.exploring = on;
+                if on { self.home.refereeing = None }
                 self.home.input.read(cx).focus(window);
             }
+            Do::Refereeing(on) => {
+                self.home.refereeing = on.then(|| self.home.refereeing.unwrap_or_default());
+                if on { (self.home.exploring, self.home.collect) = (false, false) }
+                // The opening words a dropped file left in the box are a question's, not what the referees are to mind.
+                if on && STARTS.iter().map(|start| start.2).chain(OPENINGS).any(|words| !words.is_empty() && self.home.input.read(cx).text().trim() == t(words)) { self.home.input.update(cx, |input, cx| input.set_text("", cx)) }
+                if on && !self.home.files.iter().any(|path| reviewed(path)) { return self.draft_pick(None, cx) }
+                self.home.input.read(cx).focus(window);
+            }
+            Do::RefereeAs(angle) => if let Some(setup) = self.home.refereeing.as_mut() { setup.angle = angle },
+            Do::RefereeBy(mode) => if let Some(setup) = self.home.refereeing.as_mut() { setup.mode = mode },
             Do::Start(n) => {
                 let Some((_, _, words, pick)) = STARTS.get(n) else { return };
                 self.home.collect = n == COLLECT;
@@ -307,8 +337,8 @@ impl Workspace {
         for path in paths {
             if !self.home.files.contains(&path) { self.home.files.push(path) }
         }
-        if self.home.input.read(cx).text().trim().is_empty() {
-            let words = if word { STARTS[1].2 } else if deck && paper { "把这篇文献做成幻灯片，以附上的这份幻灯片为参考。" } else if deck { "看看这份幻灯片：之后做幻灯片时以它为参考。" } else { "这篇文献讲了什么？方法和主要结论是什么？" };
+        if self.home.input.read(cx).text().trim().is_empty() && self.home.refereeing.is_none() {
+            let words = if word { STARTS[1].2 } else if deck && paper { OPENINGS[0] } else if deck { OPENINGS[1] } else { OPENINGS[2] };
             self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
         }
         self.home.focus = true;
@@ -341,6 +371,14 @@ impl Workspace {
         let files = self.home.files.clone();
         let has_pastes = !self.home.pastes.is_empty();
         if text.is_empty() && files.is_empty() && !has_pastes { return }
+        // 审一份稿件: the box's file is refereed, and its words are what the referees are asked to mind.
+        if let Some(setup) = self.home.refereeing {
+            let Some(file) = files.iter().find(|path| reviewed(path)).cloned() else { return self.fail(t("先附上要审的稿件：一份 PDF 或 Word 文件。"), cx) };
+            self.home.refereeing = None;
+            self.home.input.update(cx, |input, cx| input.set_text("", cx));
+            self.home.files.clear();
+            return self.referee_begin(file, setup, text, window, cx);
+        }
         // 探索一个方向: the words are the keyword, and the conversation opens with its canvas.
         if self.home.exploring {
             if text.is_empty() { return }
@@ -389,7 +427,7 @@ impl Workspace {
     }
 
     /// A PDF of the first question becomes the conversation's paper, read off the main thread as an import reads it.
-    fn draft_take_pdf(&mut self, library: String, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn draft_take_pdf(&mut self, library: String, path: PathBuf, cx: &mut Context<Self>) {
         let file = path.clone();
         let work = cx.background_executor().spawn(async move {
             let pages = wisp_core::fulltext::file_pages(&file);
@@ -415,6 +453,8 @@ impl Workspace {
         *left = left.saturating_sub(1);
         if *left > 0 { return cx.notify() }
         self.home.waiting = None;
+        // A conversation made to referee its file starts the review; any other asks its first question.
+        if self.referee_start(library, cx) { return cx.notify() }
         if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) { self.ask_library(cx) }
         cx.notify();
     }
@@ -536,6 +576,17 @@ impl Workspace {
                     .child(ui::icon("git-branch", 12., Theme::accent())).child(t("探索一个方向"))
                     .child(ui::ghost_button("home-explore-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Exploring(false)), cx)))))
             })
+            // 审一份稿件: the chip, and beside it the two things to set before it starts.
+            .when_some(self.home.refereeing, |d, setup| {
+                use wisp_core::referee::{Angle, Mode};
+                let switch = |id: &'static str, choices: Vec<(&'static str, Cmd)>, chosen: usize, this: &Self, cx: &mut Context<Self>| crate::settings::segmented(id, choices, chosen, this, cx).text_size(text_px(12.));
+                d.child(div().flex().flex_wrap().items_center().gap(px(8.)).px(px(2.)).pt(px(2.))
+                    .child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
+                        .child(ui::icon("scan-text", 12., Theme::accent())).child(t("审稿"))
+                        .child(ui::ghost_button("home-referee-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Refereeing(false)), cx))))
+                    .child(div().id("home-referee-angle").tooltip(ui::tip(t("我是审稿人：意见写成要作者回应什么。我是作者：投稿前自查，意见写成可以怎么改"))).child(switch("home-referee-as", vec![(t("我是审稿人"), Cmd::Draft(Do::RefereeAs(Angle::Referee))), (t("我是作者"), Cmd::Draft(Do::RefereeAs(Angle::Author)))], usize::from(setup.angle == Angle::Author), self, cx)))
+                    .child(div().id("home-referee-mode").tooltip(ui::tip(t("快速：三位专长不同的审稿人各自独立审，只看正文。挑刺：一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟"))).child(switch("home-referee-by", vec![(t("快速"), Cmd::Draft(Do::RefereeBy(Mode::Quick))), (t("挑刺"), Cmd::Draft(Do::RefereeBy(Mode::Picky)))], usize::from(setup.mode == Mode::Picky), self, cx))))
+            })
             .when(!self.home.files.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(self.home.files.iter().enumerate().map(|(n, path)| {
                     crate::chat::document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("home-file-remove-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::RemoveFile(n)), cx)))
@@ -564,7 +615,7 @@ impl Workspace {
             .gap(px(6.))
             .when_some(mentioning, |d, popup| d.child(popup))
             .child(card)
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path))) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
     }
@@ -592,6 +643,8 @@ impl Workspace {
     pub(crate) fn render_draft(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // A manuscript closed with its × leaves the conversation the page; 稿件 in the conversation's header brings it back.
         // A canvas of ideas beside the conversation (`explore.rs`) has the page before a manuscript does.
+        // So has the report of a review (`referee.rs`).
+        if self.referee_on_show() { return self.render_with_referee(width, window, cx) }
         if self.explore_on_show() { return self.render_with_exploration(width, window, cx) }
         let reviewing = self.draft_manuscript() && self.lib.as_ref().is_some_and(|lib| !lib.writing.away);
         if !reviewing { return self.render_chat(Talk::Library, window, cx) }
@@ -655,6 +708,10 @@ impl Workspace {
 
     /// What a draft's conversation shows before anything is said in it: its files still being taken in, or a line on what it is.
     pub(crate) fn render_draft_start(&self) -> AnyElement {
+        // Beside a review the conversation is where its comments are talked over.
+        if self.lib.as_ref().is_some_and(|lib| lib.refereeing.is_some()) {
+            return ui::empty_state("scan-text", t("审稿在右边"), t("报告出来以后，把某条意见或整份记录交给这里（引号按钮）：问这条该怎么回应、怎么改，或者让助手起草审稿报告、排修改计划。")).into_any_element();
+        }
         let waiting = self.lib.as_ref().is_some_and(|lib| self.home.waiting.as_ref().is_some_and(|(id, _)| *id == lib.info.id));
         if waiting {
             return div().flex().flex_1().items_center().justify_center().gap(px(8.)).text_color(Theme::text_secondary()).child(ui::spinner("draft-taking", 14., Theme::accent())).child(t("正在读入文件，读完就把问题交给助手…")).into_any_element();

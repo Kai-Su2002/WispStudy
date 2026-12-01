@@ -215,6 +215,14 @@ CREATE TABLE IF NOT EXISTS explorations (
     updated_at TEXT NOT NULL
 );
 
+-- A review of a manuscript (`referee::Refereeing` as JSON): who refereed it
+-- and what each said. Kept whole after every step, as an exploration is.
+CREATE TABLE IF NOT EXISTS refereeings (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Translations already made, so that a title or an abstract is translated
 -- once. The key is `translation_key`: the source text and the instructions.
 CREATE TABLE IF NOT EXISTS translations (
@@ -1712,6 +1720,21 @@ impl Store {
         bodies.iter().map(|body| Ok(serde_json::from_str::<crate::explore::Exploration>(body).context("一次探索的记录读不出来")?.resumed())).collect()
     }
 
+    /// Keep a review as it stands, in place of what was kept of it.
+    pub fn save_refereeing(&mut self, run: &crate::referee::Refereeing) -> Result<()> {
+        if run.id.trim().is_empty() { bail!("这次审稿没有编号，无法保存。") }
+        self.db.execute("INSERT INTO refereeings(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![run.id, serde_json::to_string(run)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The reviews kept here, the one last worked on first. A step that was being done when one was kept waits
+    /// again (`Refereeing::resumed`).
+    pub fn refereeings(&self) -> Result<Vec<crate::referee::Refereeing>> {
+        let mut rows = self.db.prepare("SELECT body FROM refereeings ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::referee::Refereeing>(body).context("一次审稿的记录读不出来")?.resumed())).collect()
+    }
+
     /// The translation kept under a `translation_key`, if there is one.
     pub fn translation(&self, key: &str) -> Result<Option<String>> {
         Ok(self.db.query_row("SELECT translated_text FROM translations WHERE cache_key = ?1", [key], |r| r.get(0)).optional()?)
@@ -2887,6 +2910,22 @@ mod tests {
         // A name given counts as the title.
         store.rename_conversation(&roots, "根的笔记").unwrap();
         assert_eq!(found(&store, "根的笔记"), [roots]);
+    }
+
+    #[test]
+    fn a_review_is_kept_as_it_stands() {
+        use crate::referee::{Plan, Refereeing, Script, State};
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-refereeings")).unwrap();
+        assert!(store.refereeings().unwrap().is_empty() && store.save_refereeing(&Refereeing::default()).is_err());
+        let mut run = Refereeing::new(&Script::paged("A manuscript", &["Its text.".to_string()]), Plan::default());
+        run.next_job().unwrap();
+        store.save_refereeing(&run).unwrap();
+        store.save_refereeing(&run).unwrap();
+        // Kept once, and what was being done waits again.
+        let kept = store.refereeings().unwrap();
+        assert_eq!((kept.len(), kept[0].title.as_str(), kept[0].steps[0].state), (1, "A manuscript", State::Waiting));
+        store.save_refereeing(&Refereeing::new(&Script::paged("Another", &[]), Plan::default())).unwrap();
+        assert_eq!(store.refereeings().unwrap().iter().map(|run| run.title.as_str()).collect::<Vec<_>>(), vec!["Another", "A manuscript"]);
     }
 
     #[test]

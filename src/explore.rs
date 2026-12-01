@@ -799,10 +799,17 @@ impl Workspace {
     /// The assistant's page with the canvas beside the conversation: the conversation at the left, the canvas, which
     /// is what is looked at, with the rest of the page; over the conversation where both do not fit side by side.
     pub(crate) fn render_with_exploration(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let canvas = self.render_exploration(window, cx);
+        self.render_beside_conversation(width, canvas, window, cx)
+    }
+
+    /// A column of its own beside the library's conversation (the canvas, the report of 审稿 in `referee.rs`): the
+    /// conversation at the left, the column with the rest of the page and the edge between them to drag; over the
+    /// conversation where both do not fit side by side.
+    pub(crate) fn render_beside_conversation(&mut self, width: f32, canvas: Div, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let stacked = width < STACK_UNDER;
         let chat_width = if stacked { width } else { self.explore_chat_width(width) };
         let chat = self.render_chat(Talk::Library, window, cx);
-        let canvas = self.render_exploration(window, cx);
         if stacked {
             return div().id("explore-page").flex().flex_col().size_full()
                 .child(div().flex().flex_none().w(px(width)).h(relative(0.54)).overflow_hidden().border_b_1().border_color(Theme::line()).child(canvas))
@@ -845,6 +852,11 @@ impl Workspace {
             .child(div().relative().flex().flex_none().w(px(width - chat_width)).h_full().border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())).child(canvas))
             .child(between)
             .into_any_element()
+    }
+
+    /// How wide the column beside the conversation is, of a page this wide: all of it where the two are stacked.
+    pub(crate) fn beside_width(&self, page: f32) -> f32 {
+        if page < STACK_UNDER { page } else { page - self.explore_chat_width(page) }
     }
 
     /// How wide the conversation stands beside the canvas, of a page this wide: as the person left the edge between

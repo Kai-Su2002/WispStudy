@@ -82,7 +82,7 @@ fn has_year(lines: &[Line]) -> bool {
 }
 
 /// The words read as an entry of a reference list: long enough to name a work, with its year and where it stands.
-fn reads_as_entry(text: &str) -> bool {
+pub fn reads_as_entry(text: &str) -> bool {
     text.chars().count() >= SHORTEST && YEAR.is_match(text) && PLACED.is_match(text)
 }
 
@@ -158,9 +158,15 @@ fn joined(lines: &[Line]) -> String {
 
 /// Every entry of the reference list on a page, in the page's order: where it stands in the page's text, and its words on one line.
 pub fn entries(page: &str) -> Vec<(Range<usize>, String)> {
+    numbered_entries(page).into_iter().map(|(_, range, text)| (range, text)).collect()
+}
+
+/// `entries`, each with the number it stands under in a numbered list (none in a list cut by its authors).
+pub fn numbered_entries(page: &str) -> Vec<(Option<u32>, Range<usize>, String)> {
     let lines = lines(page);
     let mut found = numbered(&lines);
-    if found.len() < 2 { found = by_author(&lines) }
+    let by_number = found.len() >= 2;
+    if !by_number { found = by_author(&lines) }
     let texts: Vec<String> = found.iter().map(|range| joined(&lines[range.clone()])).collect();
     let reads: Vec<bool> = texts.iter().map(|text| reads_as_entry(text)).collect();
     // A list has its entries one after another: a numbered step of the methods that names a year has no such neighbour.
@@ -170,7 +176,7 @@ pub fn entries(page: &str) -> Vec<(Range<usize>, String)> {
         .zip(texts)
         .enumerate()
         .filter(|(n, _)| reads[*n] && beside(*n))
-        .map(|(_, (range, text))| (lines[range.start].at..lines.get(range.end).map_or(page.len(), |line| line.at), text))
+        .map(|(_, (range, text))| (label(lines[range.start].text).filter(|_| by_number).map(|(number, _)| number), lines[range.start].at..lines.get(range.end).map_or(page.len(), |line| line.at), text))
         .collect()
 }
 
@@ -265,6 +271,13 @@ pub fn picked(entry: &str, body: &Value) -> Option<Paper> {
 /// The paper an entry of a reference list means: by the DOI it writes, when the record of that DOI has the title the
 /// entry says, else by its words in Crossref. `Ok(None)` when no record's title is the entry's.
 pub fn find(entry: &str, fetch: Fetch) -> Result<Option<Paper>, String> {
+    // The record whole: Europe PMC adds the abstract and the PMID.
+    Ok(known(entry, fetch)?.map(|paper| lookup::find(&Identifier::Doi(paper.doi.clone()), fetch).unwrap_or(paper)))
+}
+
+/// `find` without reading the record whole: the record as Crossref's search gives it, which is enough to say that
+/// the work exists and how it is written (审稿 looks a whole list up, one request an entry).
+pub fn known(entry: &str, fetch: Fetch) -> Result<Option<Paper>, String> {
     let key = entry_key(entry);
     let says = |paper: &Paper| {
         let title = title_key(&paper.title);
@@ -273,9 +286,7 @@ pub fn find(entry: &str, fetch: Fetch) -> Result<Option<Paper>, String> {
     // A DOI the page prints in pieces ("10. 1038/ nbt. 3820") reads as another: its record has to be this entry's.
     if let Some(doi) = lookup::find_doi(entry) && let Ok(paper) = lookup::find(&Identifier::Doi(doi), fetch) && says(&paper) { return Ok(Some(paper)) }
     let body = fetch(&search_url(entry)).map_err(|err| format!("查询 Crossref 失败：{err}"))?;
-    let Some(paper) = picked(entry, &serde_json::from_str(&body).unwrap_or_default()) else { return Ok(None) };
-    // The record whole: Europe PMC adds the abstract and the PMID.
-    Ok(Some(lookup::find(&Identifier::Doi(paper.doi.clone()), fetch).unwrap_or(paper)))
+    Ok(picked(entry, &serde_json::from_str(&body).unwrap_or_default()))
 }
 
 #[cfg(test)]
