@@ -616,7 +616,19 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("screening_writes", "face", "TEXT NOT NULL DEFAULT ''"),
     // A translation an assistant changed last, at the person's asking (`follow::Kept::assisted`).
     ("version_blocks", "assisted", "INTEGER NOT NULL DEFAULT 0"),
+    // The pages of a PDF the reader turned (旋转, #460), as `page:quarter turns` by commas (`Store::page_turns`).
+    ("reading_places", "turns", "TEXT NOT NULL DEFAULT ''"),
 ];
+
+/// The turns kept for a file's pages (`Store::page_turns`): what does not read is left out.
+fn read_turns(text: &str) -> HashMap<usize, u8> {
+    text.split(',').filter_map(|pair| {
+        let (page, turn) = pair.split_once(':')?;
+        let turn = turn.trim().parse::<u8>().ok()? % 4;
+        let page = page.trim().parse().ok()?;
+        (turn > 0).then_some((page, turn))
+    }).collect()
+}
 
 /// Add the columns added to a table after it was first made: `CREATE TABLE IF NOT
 /// EXISTS` leaves a table of an earlier build as it is. An older build reads
@@ -1646,6 +1658,22 @@ impl Store {
             tx.execute("INSERT INTO reading_places(resource_id, page, down, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(resource_id) DO UPDATE SET page = excluded.page, down = excluded.down, updated_at = excluded.updated_at", params![id, *page as i64, f64::from(*down), now])?;
         }
         tx.commit()?;
+        Ok(())
+    }
+
+    /// The pages of a PDF turned to be read (旋转): by 0-based page, quarter turns clockwise (1 to 3). None for
+    /// a file never turned.
+    pub fn page_turns(&self, resource_id: &str) -> Result<HashMap<usize, u8>> {
+        let kept: Option<String> = self.db.query_row("SELECT turns FROM reading_places WHERE resource_id = ?1", [resource_id], |r| r.get(0)).optional()?;
+        Ok(kept.as_deref().map(read_turns).unwrap_or_default())
+    }
+
+    /// Keep how the pages of a PDF are turned, in place of what was kept; where it was read stays.
+    pub fn save_page_turns(&mut self, resource_id: &str, turns: &HashMap<usize, u8>) -> Result<()> {
+        let mut pages: Vec<(usize, u8)> = turns.iter().map(|(page, turn)| (*page, turn % 4)).filter(|(_, turn)| *turn > 0).collect();
+        pages.sort_unstable();
+        let written = pages.iter().map(|(page, turn)| format!("{page}:{turn}")).collect::<Vec<_>>().join(",");
+        self.db.execute("INSERT INTO reading_places(resource_id, page, down, updated_at, turns) VALUES (?1, 0, 0, ?2, ?3) ON CONFLICT(resource_id) DO UPDATE SET turns = excluded.turns", params![resource_id, now_iso(), written])?;
         Ok(())
     }
 
@@ -2861,6 +2889,22 @@ mod tests {
         assert_eq!(places.len(), 2);
         assert_eq!(places["r1"], (7, 33.));
         assert_eq!(places["r2"], (0, 0.));
+    }
+
+    #[test]
+    fn turned_pages_are_kept_beside_the_place() {
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-turns")).unwrap();
+        assert!(store.page_turns("r1").unwrap().is_empty());
+        // Turned before the place was kept: the place stays at the start.
+        store.save_page_turns("r1", &HashMap::from([(3, 1), (7, 2), (9, 0)])).unwrap();
+        assert_eq!(store.page_turns("r1").unwrap(), HashMap::from([(3, 1), (7, 2)]));
+        assert_eq!(store.reading_places().unwrap()["r1"], (0, 0.));
+        // Read on and turned back: each keeps what the other wrote.
+        store.save_reading_places(&[("r1".into(), (5, 12.))]).unwrap();
+        store.save_page_turns("r1", &HashMap::from([(3, 1)])).unwrap();
+        assert_eq!(store.reading_places().unwrap()["r1"], (5, 12.));
+        assert_eq!(store.page_turns("r1").unwrap(), HashMap::from([(3, 1)]));
+        assert_eq!(read_turns("2:3, x:1,4:9,5:4"), HashMap::from([(2, 3), (4, 1)]));
     }
 
     #[test]

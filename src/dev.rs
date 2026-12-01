@@ -1251,6 +1251,8 @@ impl Workspace {
                 }
                 // `pdfoverview`: 页面总览 of the PDF on show, on or off.
                 "pdfoverview" => Some(Cmd::PdfOverview),
+                // `pdfturn`: the page read in the PDF on show a quarter turn clockwise, as the bar's button turns it.
+                "pdfturn" => Some(Cmd::PdfTurn),
                 // `pdfpage`: the dialog that goes to a page typed. `pdfpage:12` goes there.
                 "pdfpage" => match arg.parse::<usize>() {
                     Ok(page) => {

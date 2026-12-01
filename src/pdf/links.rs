@@ -54,6 +54,7 @@ impl PdfView {
         let mut boxes = vec![];
         for (n, (link, verdict)) in self.links_on(page).iter().enumerate() {
             for (line, b) in link.boxes.iter().enumerate() {
+                let b = self.shown_rect(page, *b);
                 // Unique in the view: the same page may be drawn in both halves.
                 let id = ((pane * 10_000 + page) * 1_000 + n.min(999)) * 64 + line.min(63);
                 boxes.push(
@@ -112,9 +113,7 @@ impl PdfView {
     pub(super) fn link_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.selecting { return None }
         let card = self.link_card.clone()?;
-        let (x, y) = self.sheet_place(card.page)?;
-        let at = self.scale_of(card.page);
-        let anchor = [x + card.anchor[0] * at, y + card.anchor[1] * at, x + card.anchor[2] * at, y + card.anchor[3] * at];
+        let anchor = self.on_sheet(card.page, card.anchor)?;
         let verdict = &card.verdict;
         let close = div().id("pdf-link-close").flex().flex_none().items_center().justify_center().size(px(24.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(ui::icon("x", 13., Theme::text_tertiary())).on_click(cx.listener(|this, _, _, cx| {
             this.link_card = None;
