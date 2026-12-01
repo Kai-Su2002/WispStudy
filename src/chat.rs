@@ -1067,7 +1067,7 @@ impl Workspace {
         } else if !configured && chat.messages.is_empty() {
             ui::empty_state("sparkle", t("还没有配置模型"), t("提问需要一个模型服务：Claude API，或任何 OpenAI 兼容的服务。API Key 只保存在本机。以前的对话在右上角的「历史」里，不配置也能看。")).child(ui::primary_button(SharedString::from(format!("chat-settings-{side}")), t("打开设置")).on_click(self.on(Cmd::OpenSettings(SettingsPage::Ai), cx))).into_any_element()
         } else if chat.messages.is_empty() && chat.error.is_empty() && chat.retracted.is_none() && talk == Talk::Write {
-            self.render_agent_start(cx)
+            self.render_agent_start(chat.drawn_width, cx)
         } else if chat.messages.is_empty() && chat.error.is_empty() && chat.retracted.is_none() && draft {
             self.render_draft_start()
         } else if chat.messages.is_empty() && chat.error.is_empty() && chat.retracted.is_none() && talk == Talk::Library {

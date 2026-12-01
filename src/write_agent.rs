@@ -691,7 +691,8 @@ impl Workspace {
     }
 
     /// The conversation that writes, before anything is said: what the assistant can be asked to do with this manuscript.
-    pub(crate) fn render_agent_start(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `width` is the conversation's as last drawn (`Chat::drawn_width`, 0 before the first frame).
+    pub(crate) fn render_agent_start(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let lib = self.lib.as_ref().unwrap();
         let writing = &lib.writing;
         let manuscript = writing.manuscripts.iter().find(|m| m.id == writing.agent.about);
@@ -712,13 +713,16 @@ impl Workspace {
                 tf!("我来说要点，你来成文。先问我这篇稿件要讲什么。", "I give the points, you write. Start by asking me what this manuscript is about."),
             ]
         };
+        // A card's width in pixels, what the column leaves less the empty state's padding, at most 520: as `w_full().max_w(…)`
+        // its text was laid out at the column's whole width and the card cut to 520 after, a line's last words past its border.
+        let card = |button: Stateful<Div>| if width > 0. { button.w(px((width - 48.).clamp(0., 520.))) } else { button.w_full().max_w(px(520.)) };
         ui::empty_state("sparkle", t("让助手来写"), t("交代要写什么、改什么，助手会查文献库、读全文，直接写进右边的稿件，并说明依据。每次动笔前，那一节的文字都会留一个版本，随时可以换回去；稿件你也可以随时亲手改。"))
             .id("agent-start")
             .w_full()
             .min_h_0()
             .overflow_y_scroll()
             .justify_start()
-            .children(asks.into_iter().enumerate().map(|(n, text)| ui::secondary_button(("agent-suggest", n), "").w_full().max_w(px(520.)).h_auto().min_h(px(30.)).py(px(6.)).child(div().flex_1().min_w_0().child(text.clone())).on_click(self.on(Cmd::Suggest(Talk::Write, text), cx))))
+            .children(asks.into_iter().enumerate().map(|(n, text)| ui::secondary_button(("agent-suggest", n), "").map(card).h_auto().min_h(px(30.)).py(px(6.)).child(div().flex_1().min_w_0().child(text.clone())).on_click(self.on(Cmd::Suggest(Talk::Write, text), cx))))
             .into_any_element()
     }
 }
