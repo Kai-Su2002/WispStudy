@@ -76,6 +76,7 @@ pub mod compose;
 pub mod connector;
 pub mod csl;
 pub mod discuss;
+pub mod copied;
 pub mod docx;
 pub mod endnote;
 pub mod explore;

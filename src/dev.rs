@@ -1503,6 +1503,14 @@ impl Workspace {
                     }
                     None
                 }
+                // `pasteword:<file.html>` pastes into the section being written what a word processor copied: the HTML of
+                // the file, and as plain text the file of the same name ending in `.txt` (the two things a clipboard holds).
+                "pasteword" => {
+                    let html = std::fs::read_to_string(arg).unwrap_or_default();
+                    let text = std::fs::read_to_string(std::path::Path::new(arg).with_extension("txt")).unwrap_or_default();
+                    if let Some(lib) = self.lib.as_ref() { lib.writing.editor.update(cx, |input, cx| input.paste_copied(&text, Some(&html), cx)) }
+                    None
+                }
                 // `typewrite:/jo` does the same in the box of the assistant that writes the manuscript on show.
                 "typewrite" => {
                     self.agent_attend(cx);

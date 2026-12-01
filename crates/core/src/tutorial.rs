@@ -413,7 +413,7 @@ fn inline_text(nodes: &[Node], keep: &dyn Fn(&Node) -> bool) -> String {
 // ---- A small reader of HTML: enough for pages written by hand
 
 #[derive(Clone, Debug, PartialEq)]
-enum Node {
+pub(crate) enum Node {
     Element { name: String, attrs: Vec<(String, String)>, children: Vec<Node> },
     Text(String),
 }
@@ -493,7 +493,7 @@ const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "inpu
 /// HTML as a tree. Comments and the doctype are dropped, the contents of `<script>` and `<style>` too; a
 /// closing tag with no open element of its name is ignored, and one that closes an outer element closes the
 /// ones left open inside it.
-fn parse(html: &str) -> Vec<Node> {
+pub(crate) fn parse(html: &str) -> Vec<Node> {
     // The open elements, each with its children so far; the bottom one is the document.
     let mut stack: Vec<(String, Vec<(String, String)>, Vec<Node>)> = vec![(String::new(), vec![], vec![])];
     let close = |stack: &mut Vec<(String, Vec<(String, String)>, Vec<Node>)>| {
