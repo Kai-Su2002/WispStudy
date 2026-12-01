@@ -30,6 +30,10 @@ pub struct LibraryInfo {
     pub auto_sync_hours: u32,
     /// The paper list's last order (`Filters::sort`), so the library opens as it was left.
     pub sort: String,
+    /// How 筛选's queue is ordered (`screening::ORDERS`): empty is by the assistant's suggestions. Not written
+    /// while empty: a library's file stays as before.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub screen_order: String,
     pub created_at: String,
     /// Last time the library was opened: shown on its card, and the conversations not yet made libraries are listed by it.
     pub opened_at: String,

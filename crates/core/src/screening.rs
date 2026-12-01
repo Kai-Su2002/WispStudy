@@ -45,6 +45,23 @@ pub fn tally<'a>(statuses: impl Iterator<Item = &'a str>) -> [usize; 4] {
     counts
 }
 
+/// The orders 筛选's queue can be in (`LibraryInfo::screen_order`): the key kept and its label. The first is the
+/// queue as it is made, the suggested papers first; the others are by the year of publication, which is all a
+/// library keeps of a paper's date.
+pub const ORDERS: [(&str, &str); 3] = [("", "按助手的建议"), ("year-desc", "发表年份 ↓"), ("year-asc", "发表年份 ↑")];
+
+/// The queue in the order asked for. By year, the papers of one year stay as the queue had them (the
+/// suggested ones first), and a paper without a year comes last either way: it is not the newest, nor the
+/// oldest. A key no build knows leaves the queue as it is.
+pub fn in_order<'a>(mut queue: Vec<&'a Paper>, order: &str) -> Vec<&'a Paper> {
+    match order {
+        "year-desc" => queue.sort_by_key(|p| (p.year.is_none(), std::cmp::Reverse(p.year))),
+        "year-asc" => queue.sort_by_key(|p| (p.year.is_none(), p.year)),
+        _ => {}
+    }
+    queue
+}
+
 /// What a paper was before a decision, so the decision can be taken back (`screening_record`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Before {
@@ -260,6 +277,17 @@ mod tests {
 
     fn suggestion(id: &str, verdict: &str, confidence: f64) -> Suggestion {
         Suggestion { paper_id: id.into(), verdict: verdict.into(), reason: format!("because {id}"), confidence: Some(confidence), ..Default::default() }
+    }
+
+    #[test]
+    fn the_queue_by_year_keeps_its_own_order_within_one() {
+        let year = |id: &str, year: Option<i32>| Paper { year, ..paper(id, "pending") };
+        let papers = [year("a", Some(2021)), year("b", None), year("c", Some(2024)), year("d", Some(2021)), year("e", Some(2019))];
+        let ids = |order: &str| in_order(papers.iter().collect(), order).iter().map(|p| p.id.as_str()).collect::<String>();
+        assert_eq!((ids(""), ids("year-desc"), ids("year-asc"), ids("impact-desc")), ("abcde".into(), "cadeb".into(), "eadcb".into(), "abcde".into()));
+        // Every order has a key of its own, and the first is the queue as it is made.
+        assert_eq!(ORDERS[0].0, "");
+        assert_eq!(ORDERS.iter().map(|(key, _)| *key).collect::<BTreeSet<_>>().len(), ORDERS.len());
     }
 
     #[test]

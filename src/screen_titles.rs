@@ -289,7 +289,7 @@ impl Workspace {
             .children(run)
             .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(count))
             .child(div().flex_1())
-            .when(!rows.is_empty(), |d| d.child(small("titles-all", t("全选")).on_click(self.on(Cmd::Titles(Do::TickAll(true)), cx))).child(small("titles-none", t("全不选")).on_click(self.on(Cmd::Titles(Do::TickAll(false)), cx))));
+            .when(!rows.is_empty(), |d| d.child(self.render_screen_order(cx)).child(small("titles-all", t("全选")).on_click(self.on(Cmd::Titles(Do::TickAll(true)), cx))).child(small("titles-none", t("全不选")).on_click(self.on(Cmd::Titles(Do::TickAll(false)), cx))));
 
         if rows.is_empty() {
             let (title, hint) = match (words.trim().is_empty(), narrowed) {

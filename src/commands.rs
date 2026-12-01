@@ -642,6 +642,8 @@ pub enum Cmd {
     ScreenDecide(String, String),
     /// Show only the queue's papers with this suggestion (a key of `SCREENINGS`), those without one (`none`), or all (empty).
     ScreenFilter(String),
+    /// Have the queue in this order (a key of `screening::ORDERS`), kept with the library.
+    ScreenOrder(String),
     /// How the queue is worked through: with the assistant's run over it (批量), one paper at a time (逐篇), or its suggestions confirmed together (确认).
     ScreenMode(ScreenMode),
     /// 逐篇: show the paper at this place of the round; one past the last is the round's summary.
@@ -2540,6 +2542,7 @@ impl Workspace {
             Cmd::ScreenFilter(filter) => {
                 if let Some(lib) = self.lib.as_mut() { lib.screen.filter = filter }
             }
+            Cmd::ScreenOrder(order) => self.screen_order(order, cx),
             Cmd::ScreenDecide(..) | Cmd::ScreenMode(_) | Cmd::ScreenGo(_) | Cmd::ScreenUndo | Cmd::ScreenAskOne(_) | Cmd::ScreenBeside => self.run_screen(cmd, window, cx),
             Cmd::AskUndoScreening(id) => self.ask_undo_screening(id, cx),
             Cmd::UndoScreening(id) => {
