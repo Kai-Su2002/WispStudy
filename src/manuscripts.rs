@@ -35,7 +35,7 @@ fn library_beside(path: &std::path::Path, records: &[(i64, String)]) -> String {
     let Some(beside) = (1..100).map(|n| path.with_file_name(if n == 1 { format!("{stem}.enl") } else { format!("{stem}-{n}.enl") })).find(|beside| !beside.exists()) else { return String::new() };
     let name = beside.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     match wisp_core::endnote::library(&beside, records) {
-        Ok(()) => tf!("。所引的 {} 篇文献写成了旁边的 EndNote 文库 {name}：用 EndNote 打开它（EndNote 2025 会提示没有 .Data 文件夹，并把它转成新格式）", ". The {} cited papers are the EndNote library {name} beside it: open it with EndNote (EndNote 2025 says it has no .Data folder and converts it)", records.len()),
+        Ok(()) => tf!("。所引的 {} 篇文献在旁边的 EndNote 文库 {name} 里", ". The {} cited papers are in the EndNote library {name} beside it", records.len()),
         Err(err) => tf!("。旁边的 EndNote 文库没有写成：{err:#}", ". The EndNote library beside it was not written: {err:#}"),
     }
 }
@@ -793,8 +793,9 @@ impl Workspace {
         if zotero && done.fields > 0 && !style_named { said.push(t("Zotero 第一次用时会让你选引用样式").to_string()) }
         if endnote && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 EndNote 的域，在 Word 的 EndNote 选项卡里点 Update Citations and Bibliography 接手", "{} citations and the reference list are EndNote fields: press Update Citations and Bibliography on EndNote's tab in Word to take over", done.fields)) }
         // Citations the file keeps as its reference manager's fields which the manuscript did not take over (in a table or a
-        // footnote, with a page or a prefix): only that program writes them and the list to agree again.
-        let left = lib.store.manuscript_source(&manuscript.id).ok().flatten().filter(|_| from_file).map(|source| source.cited).filter(|cited| cited.left > 0);
+        // footnote, with a page or a prefix): only that program writes them and the list to agree again. Handed to
+        // EndNote, the file is updated there anyway, which the line above says.
+        let left = lib.store.manuscript_source(&manuscript.id).ok().flatten().filter(|_| from_file && !(endnote && done.fields > 0)).map(|source| source.cited).filter(|cited| cited.left > 0);
         if let Some(cited) = left {
             said.push(tf!("文件里另有 {} 处 {} 的引用域留着原样（表格、脚注里的，或带页码、前缀的），要在 Word 里用 {1} 更新一次，它们的写法和参考文献表才对得上", "{} more citation fields of {}'s stay as the file had them (in tables or footnotes, or with a page or a prefix): update the file with {1} in Word so that they and the reference list agree", cited.left, cited.manager));
         }
