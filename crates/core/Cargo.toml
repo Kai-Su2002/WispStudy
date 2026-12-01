@@ -37,5 +37,9 @@ idna = "1"
 # Searching inside a pasted or local text file by keyword or regular expression (`pasted.rs`); already in the tree.
 regex = "1"
 
+# A file given to another library as a clone of its blocks where the disk can (`store::copy_shared`); already in the tree through gpui.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [lints]
 workspace = true

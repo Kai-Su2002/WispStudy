@@ -189,6 +189,17 @@ Yes, in two ways.
 - It writes to the library's database directly. While Wisp Study has that library open, the new papers and files do not show at once: go back to the home page (`⌘` / `Ctrl` + `Shift` + `H`) and open the library again.
 - It is a tool written by a user, not part of Wisp Study: look for how to use it, and report problems, in its own repository.
 
+### Does copying a paper to another library take the PDF's disk space a second time?
+
+No. The PDFs, attachments and figures that “Copy to library…” and “Move to library…” bring along share one copy of their data on the disk with the originals: each library's folder has a file of its own, and the data is stored once (a clone on macOS, a hard link on Windows). This needs both libraries on the same disk, which is the default; only where the disk cannot do it (another disk, an exFAT external drive, some network drives) is the file copied whole, as before.
+
+Deleting either side leaves the other as it is. After a paper is copied from library A to library B, deleting library A altogether, or deleting that paper for good from A's trash, leaves the PDF in B; the data is freed from the disk only when the last library that uses it lets it go.
+
+- Settings › Storage counts each library by itself, so a shared file is counted once in each. The libraries can add up to more than the disk really holds, and deleting one of them frees less than its line says.
+- A library folder copied to another disk, exported as a `.wispstudy` file or synchronised by a cloud drive takes whole files along; nothing is missing.
+- On Windows, the two files of a hard link are one file: another program that rewrites and saves a PDF inside a library folder changes it in both libraries. Wisp Study itself never rewrites a stored file; annotations are kept in the database.
+- Earlier versions copied the whole file, and the two copies they left are not merged afterwards.
+
 ## Documentation
 
 Apart from the tutorials, the documents below are in Chinese.
