@@ -117,6 +117,8 @@ impl Library {
     /// another look: the suggested ones first, by verdict and then by how
     /// sure the assistant was, then those it disagreed with the person on,
     /// those suggested for an earlier goal, and the ones without a suggestion.
+    /// That is the queue as it is made; the person may have it by year instead
+    /// (`LibraryInfo::screen_order`), and every face of 筛选 follows.
     pub fn screen_queue(&self) -> Vec<&Paper> {
         let rank = |p: &Paper| match self.screen_group(&p.id) {
             "differs" => (20, -self.suggestions[&p.id].confidence.unwrap_or(0.)),
@@ -127,7 +129,7 @@ impl Library {
         let mut queue: Vec<&Paper> = self.screenable().filter(|p| p.screening == "pending" || self.rechecking(p)).collect();
         // Stable: within a group the library's own order holds.
         queue.sort_by(|a, b| rank(a).partial_cmp(&rank(b)).unwrap_or(std::cmp::Ordering::Equal));
-        queue
+        wisp_core::screening::in_order(queue, &self.info.screen_order)
     }
 
     /// Which part of the queue a paper belongs to: its suggested verdict,
@@ -169,6 +171,16 @@ impl Library {
 }
 
 impl Workspace {
+    /// Have the queue in another order (a key of `screening::ORDERS`), kept
+    /// with the library as the list's is. 过标题 shows it from its top.
+    pub(crate) fn screen_order(&mut self, order: String, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        lib.info.screen_order = order;
+        lib.screen.titles_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        if let Err(err) = wisp_core::libraries::save(&lib.info) { self.fail(format!("{err:#}"), cx) }
+        cx.notify();
+    }
+
     /// Start asking the assistant about the pending papers it has not judged
     /// against the goal as it is now (with `decided`, the decided ones),
     /// several at a time (设置 › AI says how many, and with which model).

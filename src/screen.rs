@@ -28,7 +28,20 @@ pub(crate) fn progress_bar(done: usize, total: usize) -> Div {
     div().w_full().h(px(6.)).rounded_full().bg(Theme::groove()).overflow_hidden().child(fill.with_animation(("screen-progress", done), Animation::new(Duration::from_millis(350)).with_easing(ease_out_quint()), move |fill, moved| fill.w(relative(from + (to - from) * moved))))
 }
 
+/// The order a library keeps for the queue, as this build knows it: one a later build wrote is the queue as it is made.
+pub(crate) fn order_now(kept: &str) -> &'static str {
+    screening::ORDERS.iter().map(|(key, _)| *key).find(|key| *key == kept).unwrap_or("")
+}
+
 impl Workspace {
+    /// The queue's order, as a quiet button that opens its menu: 「排序」 while
+    /// the queue is as it is made, the order's name once the person chose one.
+    pub(crate) fn render_screen_order(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let order = self.lib.as_ref().map_or("", |lib| order_now(&lib.info.screen_order));
+        let text = if order.is_empty() { t("排序") } else { label(&screening::ORDERS, order) };
+        ui::ghost_button("screen-order", Some("sort-down"), Some(text.into())).h(text_px(26.)).text_size(text_px(12.)).when(!order.is_empty(), |d| d.text_color(Theme::accent())).on_click(self.on_menu(MenuKind::ScreenOrder, cx))
+    }
+
     /// The ways of working through the queue, as a switch at the page's top.
     pub(crate) fn render_screen_modes(&self, cx: &mut Context<Self>) -> Div {
         let on = match self.lib.as_ref().map(|lib| lib.screen.mode) {
@@ -145,6 +158,8 @@ impl Workspace {
         };
         let rows: Vec<AnyElement> = queue.iter().take(SHOWN).map(|paper| self.render_screen_row(paper, lib.suggestions.get(&paper.id), lib.screen_group(&paper.id), lib.selected.as_deref() == Some(paper.id.as_str()), screen.reading.contains(&paper.id), cx)).collect();
         let titles: Vec<String> = screen.reading.iter().filter_map(|id| lib.paper(id)).map(|p| p.title.clone()).collect();
+        let chips = parts.len() > 1 || parts.first().is_some_and(|(key, _, _)| *key != "none");
+        let order = self.render_screen_order(cx);
 
         // The title stays in the header band, level with the paper's beside it; the rest scrolls under it.
         div()
@@ -203,7 +218,8 @@ impl Workspace {
                     )
                     .when(screen.total > 0, |d| d.child(self.render_screen_run(screen, &titles, next)))
                     .when(!screen.error.is_empty(), |d| d.child(ui::error_line(&screen.error)))
-                    .when(parts.len() > 1 || parts.first().is_some_and(|(key, _, _)| *key != "none"), |d| d.child(div().flex().items_center().flex_wrap().gap(px(6.)).pt(px(2.)).children(bar).child(div().flex_1()).when(!queue.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("点开一篇，按 Y / U / N 判断，A 采纳建议")))))),
+                    // The queue's parts once the assistant has said something, and its order, there with the first paper: what a search brought has no suggestion yet.
+                    .when(chips || !queue.is_empty(), |d| d.child(div().flex().items_center().flex_wrap().gap(px(6.)).pt(px(2.)).when(chips, |d| d.children(bar)).child(div().flex_1()).when(!queue.is_empty(), |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("点开一篇，按 Y / U / N 判断，A 采纳建议"))).child(order)))),
             )
             .child(if rows.is_empty() {
                 // What was not included can go to the trash in one go.
