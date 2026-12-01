@@ -1144,6 +1144,8 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         assert_eq!(network_error(Error::Io(std::io::ErrorKind::ConnectionRefused.into())), format!("网络请求失败：{REFUSED}"));
         // Anything else stays in the library's words.
         assert_eq!(network_error(Error::TooManyRedirects), "网络请求失败：too many redirects");
+        // All of them are of the moment for a run of many steps, which waits and tries again (探索, 审稿).
+        for err in [Error::Timeout(Timeout::Connect), Error::Timeout(Timeout::RecvResponse), Error::HostNotFound, Error::Io(std::io::ErrorKind::ConnectionRefused.into()), Error::Io(std::io::ErrorKind::ConnectionReset.into())] { assert!(sources::not_now(&network_error(err))) }
         // 连接测试 says "no answer within a minute" only of a service it reached.
         assert!(unreached(&Error::Timeout(Timeout::Connect)) && !unreached(&Error::Timeout(Timeout::Global)) && !unreached(&Error::HostNotFound));
     }
