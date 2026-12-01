@@ -147,6 +147,60 @@ impl Workspace {
                 }
                 // `homestart:<n>` is the n-th start under the box; one that picks a Word file takes the one in the box when there is one.
                 "homestart" => Some(Cmd::Draft(crate::draft::Do::Start(arg.parse().unwrap_or(0)))),
+                // 探索 (`explore.rs`). `explore:<keyword>` starts one as the home box's 探索一个方向 does (it asks the model);
+                // `exploreload:<explore.json>` opens a conversation holding a record a probe wrote, with nothing asked;
+                // `explorepick:i3` / `p2` / (nothing) points at an idea, a paper or nothing; `explorecut:3`, `explorestar:3`
+                // and `exploreown:<words>` (`exploreown:3;<words>` under idea 3) are the card's; `exploredo:stop|go|more|keep|hand|copy|close|show` the head's.
+                "explore" => {
+                    self.explore_begin(arg.to_string(), window, cx);
+                    None
+                }
+                "exploreload" => {
+                    match std::fs::read_to_string(arg).map_err(|err| err.to_string()).and_then(|body| serde_json::from_str::<wisp_core::explore::Exploration>(&body).map_err(|err| err.to_string())) {
+                        Ok(run) => match libraries::create_draft(&self.root, &run.keyword) {
+                            Ok(info) => {
+                                let saved = wisp_core::store::Store::open(&info.dir).and_then(|mut store| store.save_exploration(&run.resumed()));
+                                if let Err(err) = saved { eprintln!("exploreload: {err:#}") }
+                                self.libraries = libraries::list(&self.root);
+                                self.open_library(&info.id, window, cx);
+                            }
+                            Err(err) => eprintln!("exploreload: {err:#}"),
+                        },
+                        Err(err) => eprintln!("exploreload: {arg}: {err}"),
+                    }
+                    None
+                }
+                "explorepick" => {
+                    use crate::explore::{Do, Pick};
+                    let pick = arg.strip_prefix('i').and_then(|n| n.parse().ok()).map(Pick::Idea).or_else(|| arg.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()).map(|n| Pick::Paper(n.saturating_sub(1))));
+                    Some(Cmd::Explore(Do::Pick(pick)))
+                }
+                "explorecut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Cut(id, !arg.starts_with('-')))),
+                "explorestar" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Star(id, !arg.starts_with('-')))),
+                "exploreown" => {
+                    let (under, words) = match arg.split_once(';') {
+                        Some((id, words)) if id.parse::<usize>().is_ok() => (id.parse().ok(), words),
+                        _ => (None, arg),
+                    };
+                    self.run(Cmd::Explore(crate::explore::Do::Own(Some(under))), window, cx);
+                    if let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) { ex.own.update(cx, |input, cx| input.set_text(words, cx)) }
+                    (!words.is_empty()).then_some(Cmd::Explore(crate::explore::Do::AddOwn))
+                }
+                "exploredo" => {
+                    use crate::explore::Do;
+                    match arg {
+                        "stop" => Some(Do::Stop),
+                        "go" => Some(Do::Go),
+                        "more" => Some(Do::More),
+                        "keep" => Some(Do::Keep(None)),
+                        "hand" => Some(Do::Hand(None)),
+                        "summarize" => Some(Do::Summarize),
+                        "copy" => Some(Do::Copy),
+                        "close" => Some(Do::Show(false)),
+                        "show" => Some(Do::Show(true)),
+                        _ => None,
+                    }.map(Cmd::Explore)
+                }
                 "homeask" => {
                     if !arg.is_empty() { self.home.input.update(cx, |input, cx| input.set_text(arg, cx)) }
                     Some(Cmd::Draft(crate::draft::Do::Send))

@@ -483,6 +483,8 @@ pub struct Library {
     pub fetching: Option<FetchRun>,
     /// 批量补全: the papers' records being looked up, and the table of what came of them until it is put away.
     pub completing: Option<crate::complete_many::Run>,
+    /// 探索: the canvas of ideas and papers this library keeps, when it has one (`explore.rs`).
+    pub exploring: Option<crate::explore::Exploring>,
     /// Where the fetched files came from, by file: (address, who listed it, version).
     pub origins: BTreeMap<String, (String, String, String)>,
     pub writing: Writing,
@@ -1372,6 +1374,7 @@ impl Workspace {
             zotero: None,
             fetching: None,
             completing: None,
+            exploring: None,
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
             writing,
@@ -1398,6 +1401,7 @@ impl Workspace {
         self.share_watch(cx);
         window.focus(&self.focus);
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
+        self.explore_take_up(window, cx);
         self.extract_missing(cx);
     }
 

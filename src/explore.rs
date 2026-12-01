@@ -1,0 +1,951 @@
+//! 探索 in the window: the record of `wisp_core::explore` as a canvas beside the conversation. Ideas stand in
+//! columns by how far they are from a seed, the paper that opened an idea stands on the line to it, and the whole
+//! grows while the loop runs: `explore_pump` hands ideas to the background as `Exploration::next_job` gives them,
+//! `explore_back` writes what came of one and hands out the next, and the record is kept after every step
+//! (`Store::save_exploration`), so the canvas is there again when its library is opened.
+//!
+//! The canvas (`ExploreView`) is a sheet moved about and drawn larger or smaller as the mind map is; it only draws
+//! and says what was pointed at (`MapEvent`). What the person does with an idea or a paper is in the card under
+//! the canvas and the column's head, all `Cmd::Explore(Do)`: cut a branch, star an idea, write one of their own,
+//! take a paper into the library, hand an idea or the whole canvas to the conversation beside it.
+
+use crate::app::{Cmd, Talk, Workspace};
+use crate::i18n::t;
+use crate::input::{InputEvent, TextInput};
+use crate::shortcuts::{ZoomFit, ZoomIn, ZoomOut};
+use crate::theme::{text_px, Theme};
+use crate::ui;
+use gpui::{prelude::FluentBuilder, *};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
+use wisp_core::ai;
+use wisp_core::explore::{self, Basis, Exploration, Idea, Outcome, Outside, Plan, Progress, Role, State, Status};
+use wisp_core::model::Paper;
+use wisp_core::settings::Task;
+
+/// An idea on the canvas, and the paper on the line to it.
+const NODE: (f32, f32) = (236., 48.);
+const PAPER: (f32, f32) = (104., 22.);
+/// Between two columns of ideas (the paper stands there) and between two ideas one under the other.
+const GAP: (f32, f32) = (140., 12.);
+/// Around the whole canvas.
+const EDGE: f32 = 28.;
+/// How much smaller and larger the canvas is drawn, the step of a click or a key, and how small it is made to fit.
+const ZOOM: (f32, f32) = (0.3, 2.);
+const ZOOM_STEP: f32 = 1.2;
+const FIT_LEAST: f32 = 0.5;
+/// How far the pointer goes with the ground held before it is a drag and not a click.
+const DRAG: f32 = 4.;
+/// How much of the canvas stays in view however far it is pulled away.
+const KEEP: f32 = 56.;
+/// Ideas looked for at once.
+const AT_ONCE: usize = 3;
+/// How many more ideas 再展开 asks for a new one.
+const MORE: usize = 4;
+/// A page narrower than this puts the canvas over the conversation.
+const STACK_UNDER: f32 = 860.;
+
+/// What is pointed at on the canvas: an idea by its number, a paper by its place in the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Idea(usize),
+    Paper(usize),
+}
+
+pub enum MapEvent {
+    /// An idea or a paper was clicked, or the ground (nothing).
+    Pick(Option<Pick>),
+}
+
+/// The canvas: the record as it is drawn.
+pub struct ExploreView {
+    run: Exploration,
+    /// What is being done for the ideas being looked for, in words.
+    doing: HashMap<usize, String>,
+    chosen: Option<Pick>,
+    /// The papers of the record the library holds.
+    kept: Vec<bool>,
+    /// The first ideas are being asked for.
+    seeding: bool,
+    focus: FocusHandle,
+    zoom: f32,
+    pan: (f32, f32),
+    view: Rc<Cell<Bounds<Pixels>>>,
+    /// The ground held: where it was pressed, the pan then, and whether the pointer has gone far enough to move it.
+    grab: Option<(Point<Pixels>, (f32, f32), bool)>,
+    /// The canvas follows its own growth: fitted into the view anew when an idea comes onto it, until the person
+    /// moves or sizes it; the button that fits it turns this on again.
+    follows: bool,
+    /// The canvas is to be fitted into the view when it is next drawn.
+    fit: bool,
+    /// What is pointed at is to be brought into view when it is next drawn: the card under the canvas took room.
+    reveal: bool,
+}
+
+impl EventEmitter<MapEvent> for ExploreView {}
+
+impl Focusable for ExploreView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ExploreView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, follows: true, fit: true, reveal: false }
+    }
+
+    /// The record as it stands now.
+    pub fn set(&mut self, run: Exploration, doing: HashMap<usize, String>, chosen: Option<Pick>, kept: Vec<bool>, seeding: bool, cx: &mut Context<Self>) {
+        if self.follows && run.ideas.len() != self.run.ideas.len() { self.fit = true }
+        if chosen.is_some() && chosen != self.chosen { self.reveal = true }
+        (self.run, self.doing, self.chosen, self.kept, self.seeding) = (run, doing, chosen, kept, seeding);
+        cx.notify();
+    }
+
+    fn in_view(&self, at: Point<Pixels>) -> (f32, f32) {
+        let view = self.view.get();
+        (f32::from(at.x - view.origin.x), f32::from(at.y - view.origin.y))
+    }
+
+    /// Draw the canvas `to` times its own size, the point `about` of the view (its middle without one) staying put.
+    fn zoom_to(&mut self, to: f32, about: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        let to = to.clamp(ZOOM.0, ZOOM.1);
+        if (to - self.zoom).abs() < 0.001 { return }
+        let size = self.view.get().size;
+        let about = about.unwrap_or((f32::from(size.width) / 2., f32::from(size.height) / 2.));
+        let k = to / self.zoom;
+        self.pan = (about.0 - (about.0 - self.pan.0) * k, about.1 - (about.1 - self.pan.1) * k);
+        (self.zoom, self.follows) = (to, false);
+        cx.notify();
+    }
+
+    /// The wheel moves the canvas; with ⌘ or Ctrl (a pinch comes as the wheel with Ctrl) it zooms about the pointer.
+    fn wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let delta = event.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        if event.modifiers.secondary() || event.modifiers.control {
+            if dy != 0. { self.zoom_to(self.zoom * (dy / 240.).exp(), Some(self.in_view(event.position)), cx) }
+            return;
+        }
+        let (dx, dy) = if event.modifiers.shift && dx == 0. { (dy, 0.) } else { (dx, dy) };
+        self.pan = (self.pan.0 + dx, self.pan.1 + dy);
+        self.follows = false;
+        cx.notify();
+    }
+
+    fn drag(&mut self, at: Point<Pixels>, held: bool, cx: &mut Context<Self>) {
+        let Some((from, pan, moving)) = self.grab else { return };
+        if !held { return self.release(cx) }
+        let moving = moving || f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) > DRAG;
+        self.grab = Some((from, pan, moving));
+        if moving {
+            self.pan = (pan.0 + f32::from(at.x - from.x), pan.1 + f32::from(at.y - from.y));
+            self.follows = false;
+        }
+        cx.notify();
+    }
+
+    /// Let go of the ground: one pressed and not moved was a click on nothing.
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, _, false)) = self.grab.take() { cx.emit(MapEvent::Pick(None)) }
+        cx.notify();
+    }
+
+    fn zoom_bar(&self, cx: &mut Context<Self>) -> Div {
+        let button = |id: &'static str, icon: &'static str, tip: &'static str| {
+            div().id(id).flex().flex_none().items_center().justify_center().size(text_px(22.)).rounded(px(5.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t(tip))).child(ui::icon(icon, 13., Theme::text_secondary()))
+        };
+        let percent = div().id("explore-zoom-reset").flex().flex_none().items_center().justify_center().w(text_px(42.)).h(text_px(22.)).rounded(px(5.)).text_size(text_px(11.)).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+            .tooltip(ui::tip(t("原始大小")))
+            .child(format!("{:.0}%", self.zoom * 100.))
+            .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1., None, cx)));
+        div().absolute().right(px(10.)).bottom(px(10.)).flex().items_center().gap(px(1.)).p(px(2.)).rounded(px(7.)).bg(Theme::bg_body()).border_1().border_color(Theme::line())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button("explore-zoom-out", "minus", "缩小").on_click(cx.listener(|this, _, _, cx| this.zoom_to(this.zoom / ZOOM_STEP, None, cx))))
+            .child(percent)
+            .child(button("explore-zoom-in", "plus", "放大").on_click(cx.listener(|this, _, _, cx| this.zoom_to(this.zoom * ZOOM_STEP, None, cx))))
+            .child(button("explore-fit", "scan", "整张画布放进这一栏").on_click(cx.listener(|this, _, _, cx| { (this.follows, this.fit) = (true, true); cx.notify() })))
+    }
+
+    /// What an idea's second line says: where it stands in the queue, what is being done for it, or what was read.
+    fn standing(&self, idea: &Idea, cut: bool) -> String {
+        if cut { return t("已剪掉").into() }
+        match idea.state {
+            State::Waiting => t("排队，还没查").into(),
+            State::Working => self.doing.get(&idea.id).cloned().unwrap_or_else(|| t("正在查…").into()),
+            State::Unread => t("没有读到文献").into(),
+            State::Checked => {
+                let mut papers: Vec<usize> = idea.links.iter().map(|link| link.paper).collect();
+                papers.sort_unstable();
+                papers.dedup();
+                let read = tf!("连着 {} 篇文献", "{} papers tied", papers.len());
+                match idea.status {
+                    Status::Alive => read,
+                    Status::Done => format!("{read} · {}", t("模型：已有人做")),
+                    Status::Refuted => format!("{read} · {}", t("模型：前提被否定")),
+                }
+            }
+        }
+    }
+}
+
+impl Render for ExploreView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = self.view.get().size;
+        let (wide, high) = (f32::from(view.width), f32::from(view.height));
+        let placed = self.run.layout();
+        let (columns, rows) = placed.iter().fold((0usize, 0f32), |(columns, rows), at| (columns.max(at.depth + 1), rows.max(at.row + 1.)));
+        // The canvas at its own size.
+        let own = (columns as f32 * NODE.0 + columns.saturating_sub(1) as f32 * GAP.0, rows * NODE.1 + (rows - 1.).max(0.) * GAP.1);
+        if self.fit && wide > 0. && own.0 > 0. {
+            self.fit = false;
+            let room = (wide - 2. * EDGE, high - 2. * EDGE - 30.);
+            self.zoom = (room.0 / own.0).min(room.1 / own.1).clamp(FIT_LEAST, 1.);
+            // In the view's middle when it fits; from its top left when it does not, where the seeds are.
+            self.pan = (((wide - own.0 * self.zoom) / 2.).max(EDGE), ((room.1 - own.1 * self.zoom) / 2. + EDGE).max(EDGE));
+        }
+        let zoom = self.zoom;
+        if wide > 0. && own.0 > 0. {
+            let keep = |pan: f32, size: f32, view: f32| {
+                let (least, most) = (KEEP.min(size) - size, view - KEEP);
+                if least <= most { pan.clamp(least, most) } else { pan }
+            };
+            self.pan = (keep(self.pan.0, own.0 * zoom, wide), keep(self.pan.1, own.1 * zoom, high));
+        }
+        // What was just pointed at stays in sight when the card under the canvas takes its room.
+        if std::mem::take(&mut self.reveal) && wide > 0. {
+            let at = match self.chosen {
+                Some(Pick::Idea(id)) => placed.get(id.wrapping_sub(1)),
+                Some(Pick::Paper(paper)) => self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).and_then(|idea| placed.get(idea.id - 1)),
+                None => None,
+            };
+            if let Some(at) = at {
+                let (top, bottom) = (self.pan.1 + at.row * (NODE.1 + GAP.1) * zoom, self.pan.1 + (at.row * (NODE.1 + GAP.1) + NODE.1) * zoom);
+                if top < EDGE { self.pan.1 += EDGE - top } else if bottom > high - EDGE { self.pan.1 -= bottom - (high - EDGE) }
+            }
+        }
+        let spot = |id: usize| placed.get(id.wrapping_sub(1)).map(|at| (at.depth as f32 * (NODE.0 + GAP.0) * zoom, at.row * (NODE.1 + GAP.1) * zoom));
+        let (node_w, node_h) = (NODE.0 * zoom, NODE.1 * zoom);
+        let (paper_w, paper_h) = (PAPER.0 * zoom, PAPER.1 * zoom);
+        // Where the paper that opened an idea stands: on the line to it, in the idea's own row.
+        let paper_spot = |x: f32, y: f32| (x - GAP.0 * zoom / 2. - paper_w / 2., y + (node_h - paper_h) / 2.);
+
+        // The lines, under everything: from an idea to the paper it was read in, and on to the idea that opened.
+        let mut lines: Vec<(Point<Pixels>, Point<Pixels>, bool, Hsla)> = vec![];
+        for idea in &self.run.ideas {
+            let (Some(parent), Some((x, y))) = (idea.parent, spot(idea.id)) else { continue };
+            let Some((from_x, from_y)) = spot(parent) else { continue };
+            let color = if self.run.is_cut(idea.id) { Theme::line() } else if idea.far { Theme::accent() } else { Theme::line_strong() };
+            let (from, to) = (point(px(from_x + node_w), px(from_y + node_h / 2.)), point(px(x), px(y + node_h / 2.)));
+            match idea.paper {
+                Some(_) => {
+                    let (paper_x, _) = paper_spot(x, y);
+                    lines.push((from, point(px(paper_x), to.y), true, color));
+                    lines.push((point(px(paper_x + paper_w), to.y), to, false, color));
+                }
+                None => lines.push((from, to, true, color)),
+            }
+        }
+        let links = canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            for (from, to, curved, color) in &lines {
+                let (from, to) = (bounds.origin + *from, bounds.origin + *to);
+                let mut path = PathBuilder::stroke(px(1.25 * zoom.max(0.6)));
+                path.move_to(from);
+                if *curved {
+                    let middle = (from.x + to.x) / 2.;
+                    path.cubic_bezier_to(to, point(middle, from.y), point(middle, to.y));
+                } else {
+                    path.line_to(to);
+                }
+                if let Ok(path) = path.build() { window.paint_path(path, *color) }
+            }
+        }).absolute().size_full();
+
+        let mut nodes: Vec<AnyElement> = vec![];
+        for idea in &self.run.ideas {
+            let Some((x, y)) = spot(idea.id) else { continue };
+            let (id, cut) = (idea.id, self.run.is_cut(idea.id));
+            let chosen = self.chosen == Some(Pick::Idea(id));
+            let seed = idea.parent.is_none();
+            let ink = if cut { Theme::text_tertiary() } else { Theme::text() };
+            let title = ui::one_line(&idea.title);
+            let mark = if idea.state == State::Working && !cut {
+                Some(ui::spinner(("explore-working", id), 12. * zoom, Theme::accent()).into_any_element())
+            } else if idea.starred {
+                Some(ui::icon("star", 12. * zoom, Theme::star()).into_any_element())
+            } else if idea.basis == Basis::Own {
+                Some(ui::icon("pen-line", 11. * zoom, Theme::text_tertiary()).into_any_element())
+            } else {
+                None
+            };
+            // The words have the node's width less its number and its mark: cut short, the whole is said on hover.
+            let room = node_w - (20. + 26. + if mark.is_some() { 18. } else { 0. }) * zoom;
+            let cut_short = ui::text_width(&title, text_px(13.) * zoom, window) > room;
+            let card = div()
+                .id(("explore-idea", id))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(node_w))
+                .h(px(node_h))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(1. * zoom))
+                .px(px(10. * zoom))
+                .rounded(px(8. * zoom))
+                .bg(if seed && !cut { Theme::accent_soft() } else { Theme::bg_body() })
+                .border_1()
+                .border_color(if chosen { Theme::accent() } else if seed && !cut && idea.state != State::Waiting { Theme::accent_soft() } else { Theme::line_strong() })
+                // Not yet set beside the literature: its edge is not yet a whole line.
+                .when(idea.state == State::Waiting && !chosen, |d| d.border_dashed())
+                .when(chosen, |d| d.shadow(vec![BoxShadow { color: Theme::accent().opacity(0.35), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5) }]))
+                .cursor_pointer()
+                .when(cut_short, |d| d.tooltip(ui::tip(title.clone())))
+                .child(
+                    div().flex().items_center().gap(px(6. * zoom)).text_size(text_px(13.) * zoom).line_height(text_px(18.) * zoom).text_color(ink)
+                        .child(div().flex_none().text_size(text_px(10.5) * zoom).text_color(Theme::text_tertiary()).child(format!("I{id}")))
+                        .child(div().flex_1().min_w_0().truncate().when(seed, |d| d.font_weight(FontWeight::MEDIUM)).when(cut, |d| d.line_through()).child(SharedString::from(title)))
+                        .children(mark.map(|mark| div().flex_none().child(mark))),
+                )
+                .child(div().truncate().text_size(text_px(10.5) * zoom).line_height(text_px(15.) * zoom).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&self.standing(idea, cut)))))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.focus);
+                }))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(MapEvent::Pick(Some(Pick::Idea(id))))));
+            // An idea comes onto the canvas from its parent's side, once: its place under this id plays no second time.
+            nodes.push(card.with_animation(("explore-in", id), Animation::new(Duration::from_millis(450)).with_easing(ease_out_quint()), move |card, shown| card.opacity(shown).left(px(x - 16. * zoom * (1. - shown)))).into_any_element());
+
+            let Some(paper) = idea.paper.filter(|paper| *paper < self.run.papers.len()) else { continue };
+            let held = &self.run.papers[paper];
+            let (paper_x, paper_y) = paper_spot(x, y);
+            let picked = self.chosen == Some(Pick::Paper(paper));
+            let basis = if idea.basis == Basis::Fulltext { idea.spark_page.map_or(t("读全文想到").to_string(), |page| tf!("读全文第 {} 页想到", "from page {} of its full text", page)) } else { t("读摘要想到").to_string() };
+            let tip = format!("{}\n{}{}", held.paper.title, basis, if idea.far { format!(" · {}", t("离开了原来的方向")) } else { String::new() });
+            let kept = self.kept.get(paper).copied().unwrap_or(false);
+            let chip = div()
+                .id(("explore-paper", id))
+                .absolute()
+                .left(px(paper_x))
+                .top(px(paper_y))
+                .w(px(paper_w))
+                .h(px(paper_h))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(4. * zoom))
+                .px(px(7. * zoom))
+                .rounded(px(paper_h / 2.))
+                .bg(if idea.basis == Basis::Fulltext && !cut { Theme::accent_soft() } else { Theme::bg_body() })
+                .border_1()
+                .border_color(if picked || (idea.far && !cut) { Theme::accent() } else { Theme::line_strong() })
+                .text_size(text_px(10.5) * zoom)
+                .text_color(if cut { Theme::text_tertiary() } else { Theme::text_secondary() })
+                .cursor_pointer()
+                .hover(|s| s.bg(Theme::hover()))
+                .tooltip(ui::tip(tip))
+                .child(ui::icon(if kept { "check" } else { "file-text" }, 10. * zoom, if kept { Theme::success() } else { Theme::text_tertiary() }))
+                .child(div().min_w_0().truncate().child(SharedString::from(explore::paper_name(&held.paper))))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.focus);
+                }))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(MapEvent::Pick(Some(Pick::Paper(paper))))));
+            nodes.push(chip.with_animation(("explore-paper-in", id), Animation::new(Duration::from_millis(450)).with_easing(ease_out_quint()), |chip, shown| chip.opacity(shown)).into_any_element());
+        }
+        // Before anything is on it, the canvas says what is coming.
+        let waiting = self.run.ideas.is_empty().then(|| {
+            div().absolute().inset_0().flex().items_center().justify_center().gap(px(8.)).text_size(text_px(13.)).text_color(Theme::text_tertiary())
+                .when(self.seeding, |d| d.child(ui::spinner("explore-seeding", 13., Theme::accent())).child(t("模型正在提出最初的几个思路…")))
+                .when(!self.seeding, |d| d.child(t("画布还是空的：写下一个自己的想法，它就是第一个节点。")))
+        });
+        let sheet = div().absolute().left(px(self.pan.0)).top(px(self.pan.1)).w(px(own.0 * zoom + 40.)).h(px(own.1 * zoom + 40.)).child(links).children(nodes);
+        let moving = self.grab.is_some_and(|(_, _, moving)| moving);
+        let weak = cx.entity().downgrade();
+        let bounds = self.view.clone();
+        let held = self.grab.is_some();
+        div()
+            .id("explore-canvas")
+            .key_context("Explore")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(Theme::bg_sunken())
+            .cursor(if moving { CursorStyle::ClosedHand } else { CursorStyle::Arrow })
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_to(this.zoom * ZOOM_STEP, None, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_to(this.zoom / ZOOM_STEP, None, cx)))
+            .on_action(cx.listener(|this, _: &ZoomFit, _, cx| { (this.follows, this.fit) = (true, true); cx.notify() }))
+            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&this.focus);
+                this.grab = Some((event.position, this.pan, false));
+            }))
+            // Where the view stands in the window, for the pointer; and while the ground is held, the pointer anywhere.
+            .child(canvas(move |bounds_now, _, _| bounds.set(bounds_now), move |_, _, window, _| {
+                if !held { return }
+                let up = weak.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.bubble() { let _ = weak.update(cx, |this, cx| this.drag(event.position, event.pressed_button == Some(MouseButton::Left), cx)); }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase.bubble() && event.button == MouseButton::Left { let _ = up.update(cx, |this, cx| this.release(cx)); }
+                });
+            }).absolute().size_full())
+            .child(sheet)
+            .children(waiting)
+            .when(moving, |d| d.child(div().id("explore-held").absolute().size_full().occlude().cursor_grabbing()))
+            .child(self.zoom_bar(cx))
+    }
+}
+
+/// What the person can do with an exploration.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    /// Something on the canvas was pointed at, or the card closed.
+    Pick(Option<Pick>),
+    /// Hand out no more ideas; those being looked for come back.
+    Stop,
+    /// Go on: with the queue, or with the first ideas when they did not come.
+    Go,
+    /// Ask more of the plan: `MORE` further ideas are asked for a new one.
+    More,
+    Cut(usize, bool),
+    Star(usize, bool),
+    /// The field for an idea of one's own: under that idea, beside the seeds (`Some(None)`), or closed.
+    Own(Option<Option<usize>>),
+    /// What the field holds goes onto the canvas.
+    AddOwn,
+    /// Take a paper of the record into the library, or all that are tied to an idea still standing.
+    Keep(Option<usize>),
+    /// Hand an idea, or the whole canvas, to the conversation: a chip at its box.
+    Hand(Option<usize>),
+    /// Hand the whole canvas over and ask for the summary.
+    Summarize,
+    /// The canvas as text, to the clipboard.
+    Copy,
+    /// The canvas beside the conversation, or closed so the conversation has the page.
+    Show(bool),
+}
+
+/// A library's exploration as the window holds it.
+pub(crate) struct Exploring {
+    pub run: Exploration,
+    pub view: Entity<ExploreView>,
+    /// Ideas handed out and not yet back.
+    pub out: usize,
+    /// The person stopped it, or it was read back with ideas waiting: nothing is handed out until they go on.
+    pub stopped: bool,
+    /// The first ideas are being asked for.
+    pub seeding: bool,
+    /// Why the first ideas did not come.
+    pub error: String,
+    pub doing: HashMap<usize, String>,
+    pub chosen: Option<Pick>,
+    /// Closed with its ×: the conversation has the page, and its header brings the canvas back.
+    pub away: bool,
+    /// The field for an idea of one's own, and where the idea would go (`Do::Own`).
+    pub own: Entity<TextInput>,
+    pub under: Option<Option<usize>>,
+    /// Something was looked for since the window has it: its end is worth saying.
+    pub ran: bool,
+    pub card_scroll: ScrollHandle,
+    _heard: Vec<Subscription>,
+}
+
+impl Exploring {
+    fn new(run: Exploration, window: &mut Window, cx: &mut Context<Workspace>) -> Exploring {
+        let view = cx.new(ExploreView::new);
+        let own = cx.new(|cx| TextInput::new("写下你的想法，回车放到画布上", cx));
+        let heard = vec![
+            cx.subscribe_in(&view, window, |this, _, event: &MapEvent, window, cx| match event {
+                MapEvent::Pick(pick) => this.run_explore(Do::Pick(*pick), window, cx),
+            }),
+            cx.subscribe_in(&own, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Submit => this.run_explore(Do::AddOwn, window, cx),
+                InputEvent::Cancel => this.run_explore(Do::Own(None), window, cx),
+                _ => {}
+            }),
+        ];
+        // Read back with ideas waiting, it waits for the person: opening a library asks nothing of a model.
+        let stopped = !run.queue().is_empty();
+        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), chosen: None, away: false, own, under: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
+    }
+
+    /// Whether it is at work: asking for the first ideas, looking for some, or about to hand the next out.
+    pub fn busy(&self) -> bool {
+        self.seeding || self.out > 0 || (!self.stopped && !self.run.queue().is_empty())
+    }
+
+    /// The ideas whose branch stands, and of those the ones that were looked for.
+    pub fn counts(&self) -> (usize, usize) {
+        let standing: Vec<&Idea> = self.run.ideas.iter().filter(|idea| !self.run.is_cut(idea.id)).collect();
+        (standing.iter().filter(|idea| matches!(idea.state, State::Checked | State::Unread)).count(), standing.len())
+    }
+
+    /// The papers tied to an idea whose branch stands, or that opened one.
+    fn tied(&self) -> Vec<usize> {
+        let mut tied: Vec<usize> = self.run.ideas.iter().filter(|idea| !self.run.is_cut(idea.id)).flat_map(|idea| idea.paper.into_iter().chain(idea.links.iter().map(|link| link.paper))).filter(|paper| *paper < self.run.papers.len()).collect();
+        tied.sort_unstable();
+        tied.dedup();
+        tied
+    }
+}
+
+/// What is being done for an idea, in the few words its node has room for.
+fn doing_words(progress: &Progress) -> String {
+    match progress {
+        Progress::Searching(query) => tf!("检索：{}", "Searching: {}", query.query),
+        Progress::Searched(ran) if !ran.error.is_empty() => t("检索没有成功").into(),
+        Progress::Searched(ran) => tf!("命中 {} 条，取前 {} 条", "{} hits, the first {} taken", ran.total.map_or("?".to_string(), |n| n.to_string()), ran.got),
+        Progress::Judging(hits) => tf!("读 {} 篇摘要…", "Reading {} abstracts…", hits),
+        Progress::Opening(_) => t("找开放全文…").into(),
+        Progress::Reading(title) => tf!("读全文：{}", "Reading the full text: {}", title),
+    }
+}
+
+impl Workspace {
+    /// Whether the canvas stands beside the library's conversation.
+    pub(crate) fn explore_on_show(&self) -> bool {
+        self.lib.as_ref().is_some_and(|lib| lib.exploring.as_ref().is_some_and(|ex| !ex.away))
+    }
+
+    /// The exploration a library just opened was last left with.
+    pub(crate) fn explore_take_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run) = self.lib.as_ref().filter(|lib| lib.exploring.is_none()).and_then(|lib| lib.store.explorations().ok()).and_then(|runs| runs.into_iter().next()) else { return };
+        let exploring = Exploring::new(run, window, cx);
+        if let Some(lib) = self.lib.as_mut() { lib.exploring = Some(exploring) }
+        self.explore_show(cx);
+    }
+
+    /// From the home page's box: a conversation is made for the keyword, with its canvas, and the first ideas are asked for.
+    pub(crate) fn explore_begin(&mut self, keyword: String, window: &mut Window, cx: &mut Context<Self>) {
+        let keyword = ui::one_line(&keyword);
+        if keyword.is_empty() { return }
+        if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
+            return self.fail(tf!("探索需要一个模型服务（{}）。在设置 › AI 里配置后再开始。", "Exploring needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
+        }
+        let info = match wisp_core::libraries::create_draft(&self.root, &keyword) {
+            Ok(info) => info,
+            Err(err) => return self.fail(format!("{err:#}"), cx),
+        };
+        self.libraries = wisp_core::libraries::list(&self.root);
+        self.open_library(&info.id, window, cx);
+        let language = if crate::i18n::is_english() { "en" } else { "zh" };
+        let exploring = Exploring::new(Exploration::new(&keyword, Plan { language: language.into(), ..Default::default() }), window, cx);
+        let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
+        lib.exploring = Some(exploring);
+        self.explore_seed(cx);
+    }
+
+    /// Ask the model for the first ideas.
+    fn explore_seed(&mut self, cx: &mut Context<Self>) {
+        let profile = self.settings.profile_for_or_default(Task::Chat);
+        let Some(lib) = self.lib.as_mut() else { return };
+        let library = lib.info.id.clone();
+        let Some(ex) = lib.exploring.as_mut() else { return };
+        (ex.seeding, ex.stopped, ex.ran) = (true, false, true);
+        ex.error.clear();
+        let (id, prompt) = (ex.run.id.clone(), ex.run.seed_prompt());
+        let work = cx.background_executor().spawn(async move { ai::talk_request(&profile, explore::SYSTEM, &[&prompt]).and_then(|request| wisp_net::complete(request, profile.protocol)) });
+        cx.spawn(async move |this, cx| {
+            let reply = work.await;
+            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(ex) = this.lib.as_mut().and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == id) else { return };
+                ex.seeding = false;
+                if let Err(error) = reply.and_then(|reply| ex.run.take_seeds(&reply)) { ex.error = error }
+                this.explore_pump(cx);
+            }));
+        }).detach();
+        self.explore_keep(cx);
+    }
+
+    /// Hand ideas to the background while the queue has some and fewer than `AT_ONCE` are out, and keep the record.
+    fn explore_pump(&mut self, cx: &mut Context<Self>) {
+        let profile = self.settings.profile_for_or_default(Task::Chat);
+        let Some(lib) = self.lib.as_mut() else { return };
+        let library = lib.info.id.clone();
+        let Some(ex) = lib.exploring.as_mut() else { return };
+        let mut jobs = vec![];
+        while !ex.stopped && !ex.seeding && ex.out + jobs.len() < AT_ONCE {
+            let Some(job) = ex.run.next_job() else { break };
+            jobs.push(job);
+        }
+        ex.out += jobs.len();
+        if !jobs.is_empty() { ex.ran = true }
+        let run = ex.run.id.clone();
+        for job in jobs {
+            let id = job.idea;
+            ex.doing.insert(id, t("开始检索…").into());
+            let (said, heard) = async_channel::unbounded::<Progress>();
+            let profile = profile.clone();
+            let work = cx.background_executor().spawn(async move {
+                let fetch = |url: &str| wisp_net::get_text(url);
+                let download = |url: &str| wisp_net::download(url);
+                let pages = |paper: &Paper| explore::open_pages(paper, &fetch, &download);
+                let ask = |system: &str, prompt: &str| ai::talk_request(&profile, system, &[prompt]).and_then(|request| wisp_net::complete(request, profile.protocol));
+                let report = |progress: Progress| { let _ = said.try_send(progress); };
+                explore::work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages }, &report)
+            });
+            // What is being done for it, as it is said: on the node while the canvas is on show, kept for it when it is not.
+            let (at, of) = (library.clone(), run.clone());
+            cx.spawn(async move |this, cx| {
+                while let Ok(progress) = heard.recv().await {
+                    if this.update(cx, |this, cx| this.explore_heard(&at, &of, id, &progress, cx)).is_err() { break }
+                }
+            }).detach();
+            let (at, of) = (library.clone(), run.clone());
+            cx.spawn(async move |this, cx| {
+                let outcome = work.await;
+                let _ = this.update(cx, |this, cx| this.in_library(&at, cx, |this, cx| this.explore_back(&of, id, outcome, cx)));
+            }).detach();
+        }
+        self.explore_keep(cx);
+    }
+
+    /// A step of the work on an idea was said, for the library on show or one left at work.
+    fn explore_heard(&mut self, library: &str, run: &str, id: usize, progress: &Progress, cx: &mut Context<Self>) {
+        let lib = self.lib.as_mut().filter(|lib| lib.info.id == library).or_else(|| self.parked.iter_mut().find(|lib| lib.info.id == library));
+        let Some(ex) = lib.and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == run) else { return };
+        if ex.run.idea(id).is_some_and(|idea| idea.state == State::Working) { ex.doing.insert(id, doing_words(progress)); }
+        let (view, shown, doing, chosen, seeding) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding);
+        view.update(cx, |view, cx| {
+            let kept = std::mem::take(&mut view.kept);
+            view.set(shown, doing, chosen, kept, seeding, cx)
+        });
+    }
+
+    /// An idea came back: what was found goes into the record, and the next ideas are handed out.
+    fn explore_back(&mut self, run: &str, id: usize, outcome: Outcome, cx: &mut Context<Self>) {
+        let Some(ex) = self.lib.as_mut().and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == run) else { return };
+        ex.out = ex.out.saturating_sub(1);
+        ex.doing.remove(&id);
+        ex.run.finish(id, outcome);
+        self.explore_pump(cx);
+    }
+
+    /// Keep the record in the library as it stands, and draw it.
+    fn explore_keep(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(ex) = lib.exploring.as_ref() else { return };
+        if let Err(err) = lib.store.save_exploration(&ex.run) { self.fail(format!("{err:#}"), cx) }
+        self.explore_show(cx);
+    }
+
+    /// Give the canvas the record as it stands.
+    pub(crate) fn explore_show(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(ex) = lib.exploring.as_ref() else { return };
+        // A paper of the record the library holds, told as an import tells it.
+        let kept: Vec<bool> = ex.run.papers.iter().map(|held| lib.store.existing_paper(&held.paper).ok().flatten().is_some()).collect();
+        let (view, shown, doing, chosen, seeding) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding);
+        view.update(cx, |view, cx| view.set(shown, doing, chosen, kept, seeding, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn run_explore(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(ex) = lib.exploring.as_mut() else { return };
+        match what {
+            Do::Pick(pick) => {
+                if ex.chosen != pick { ex.card_scroll = ScrollHandle::new() }
+                ex.chosen = pick;
+            }
+            Do::Stop => ex.stopped = true,
+            Do::Go => {
+                ex.stopped = false;
+                if ex.run.ideas.is_empty() && !ex.seeding { return self.explore_seed(cx) }
+                return self.explore_pump(cx);
+            }
+            Do::More => {
+                ex.run.extend(MORE);
+                ex.stopped = false;
+                return self.explore_pump(cx);
+            }
+            Do::Cut(id, cut) => ex.run.cut(id, cut),
+            Do::Star(id, starred) => {
+                ex.run.star(id, starred);
+                // A star on an idea that was only looked for is going on from it.
+                return self.explore_pump(cx);
+            }
+            Do::Own(under) => {
+                ex.under = under;
+                if under.is_some() { ex.own.read(cx).focus(window) } else { window.focus(&ex.view.focus_handle(cx)) }
+            }
+            Do::AddOwn => {
+                let words = ex.own.read(cx).text().trim().to_string();
+                let Some(under) = ex.under.take() else { return };
+                ex.own.update(cx, |input, cx| input.set_text("", cx));
+                let Some(id) = ex.run.add_own(under, "", &words) else { return cx.notify() };
+                ex.chosen = Some(Pick::Idea(id));
+                return self.explore_pump(cx);
+            }
+            Do::Keep(paper) => {
+                let wanted: Vec<Paper> = paper.map_or_else(|| ex.tied(), |paper| vec![paper]).into_iter().filter_map(|n| ex.run.papers.get(n).map(|held| held.paper.clone())).collect();
+                let mut said = String::new();
+                if !self.change(cx, |lib| {
+                    let taken = lib.store.import_records(wanted)?;
+                    said = match (taken.added.len(), taken.skipped.len()) {
+                        (0, _) => t("这些文献已经在这里了。").to_string(),
+                        (added, 0) => tn!("收进了 {n} 篇文献。", "{n} taken in.", added, "paper"),
+                        (added, held) => tf!("收进了 {} 篇，另有 {} 篇已经在这里。", "{} taken in; {} were here already.", added, held),
+                    };
+                    Ok(())
+                }) { return }
+                self.say(said, cx);
+                return self.explore_show(cx);
+            }
+            Do::Hand(idea) => {
+                let text = idea.map_or_else(|| ex.run.record_named(), |id| ex.run.about_named(id));
+                if text.is_empty() { return }
+                lib.library_chat.input.read(cx).focus(window);
+                return self.attach_long_pastes(crate::mention::Place::Chat(Talk::Library), vec![text], cx);
+            }
+            Do::Summarize => {
+                let text = ex.run.record_named();
+                lib.library_chat.input.update(cx, |input, cx| input.set_text(t("汇总这次探索：最值得做的几个思路（各自读过的文献做到了哪里、没做什么、第一步做什么、最可能失败在哪里），放下的思路和原因，以及哪些还没有查到。"), cx));
+                self.attach_long_pastes(crate::mention::Place::Chat(Talk::Library), vec![text], cx);
+                return self.ask_library(cx);
+            }
+            Do::Copy => {
+                cx.write_to_clipboard(ClipboardItem::new_string(ex.run.record()));
+                return self.say(t("画布已作为大纲复制。"), cx);
+            }
+            Do::Show(show) => {
+                ex.away = !show;
+                return cx.notify();
+            }
+        }
+        self.explore_keep(cx);
+    }
+
+    /// The assistant's page with the canvas beside the conversation: the conversation at the left, the canvas, which
+    /// is what is looked at, with the rest of the page; over the conversation where both do not fit side by side.
+    pub(crate) fn render_with_exploration(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let stacked = width < STACK_UNDER;
+        let chat_width = if stacked { width } else { (width * 0.36).clamp(360., 500.) };
+        let chat = self.render_chat(Talk::Library, window, cx);
+        let canvas = self.render_exploration(window, cx);
+        if stacked {
+            return div().id("explore-page").flex().flex_col().size_full()
+                .child(div().flex().flex_none().w(px(width)).h(relative(0.54)).overflow_hidden().border_b_1().border_color(Theme::line()).child(canvas))
+                .child(div().flex_1().min_h_0().w(px(width)).overflow_hidden().child(chat))
+                .into_any_element();
+        }
+        div()
+            .id("explore-page")
+            .flex()
+            .size_full()
+            // Widths in pixels for both: a conversation that shares the row is measured wider than it is drawn.
+            .child(div().flex_none().w(px(chat_width)).h_full().overflow_hidden().child(chat))
+            .child(div().relative().flex().flex_none().w(px(width - chat_width)).h_full().border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())).child(canvas))
+            .into_any_element()
+    }
+
+    /// The canvas's column: its head, the canvas, what comes next under it, and the card of what is pointed at.
+    fn render_exploration(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) else { return div() };
+        let (looked, standing) = ex.counts();
+        let busy = ex.busy();
+        let state = if ex.seeding {
+            t("正在提出思路").to_string()
+        } else if ex.stopped && ex.out > 0 {
+            t("正在停下：等正在查的做完").to_string()
+        } else if busy {
+            tf!("思路 {} · 查过 {} · 正在查 {}", "{} ideas · {} looked for · {} under way", standing, looked, ex.out)
+        } else if ex.stopped && !ex.run.queue().is_empty() {
+            tf!("思路 {} · 查过 {} · 已停下", "{} ideas · {} looked for · stopped", standing, looked)
+        } else {
+            tf!("思路 {} · 文献 {}", "{} ideas · {} papers", standing, ex.tied().len())
+        };
+        let waiting = !ex.run.queue().is_empty();
+        let unkept = ex.tied().into_iter().filter(|paper| !ex.view.read(cx).kept.get(*paper).copied().unwrap_or(false)).count();
+        // More can be asked of the plan once it is used up and something was only looked for.
+        let more = !busy && ex.run.left() == 0 && ex.run.ideas.iter().any(|idea| idea.state == State::Checked && !idea.asked && !ex.run.is_cut(idea.id));
+        let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Explore(cmd), cx));
+        let head = ui::column_head()
+            .child(ui::icon("git-branch", 15., Theme::text_secondary()))
+            .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
+                .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ex.run.keyword.clone())))
+                .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(state)))
+            .when(busy && !ex.seeding, |d| d.child(act("explore-stop", "pause", t("停下：正在查的做完，不再查下一个").into(), Do::Stop, self, cx)))
+            .when(!busy && (waiting || (ex.run.ideas.is_empty() && !ex.error.is_empty())), |d| d.child(act("explore-go", "play", t("继续").into(), Do::Go, self, cx)))
+            .child(act("explore-own", "pen-line", t("写一个自己的想法").into(), Do::Own(Some(None)), self, cx))
+            .when(unkept > 0, |d| d.child(act("explore-keep", "library", tn!("把连着思路的 {n} 篇文献收进来", "Take the {n} tied to an idea in", unkept, "paper"), Do::Keep(None), self, cx)))
+            .when(!ex.run.ideas.is_empty(), |d| d.child(act("explore-hand", "quote", t("把整张画布交给对话").into(), Do::Hand(None), self, cx)).child(act("explore-copy", "copy", t("复制为大纲").into(), Do::Copy, self, cx)))
+            .child(act("explore-close", "x", t("收起画布，只留对话").into(), Do::Show(false), self, cx));
+        // What comes next, where the canvas ends: said once the queue is through, or when the first ideas did not come.
+        let next = if !ex.error.is_empty() {
+            Some(div().child(ui::error_line(&ex.error)).child(ui::secondary_button("explore-retry", t("再试一次")).on_click(self.on(Cmd::Explore(Do::Go), cx))))
+        } else if !busy && !waiting && looked > 0 {
+            Some(div().child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("都查过了。")))
+                .child(ui::secondary_button("explore-summarize", t("让助手汇总")).on_click(self.on(Cmd::Explore(Do::Summarize), cx)))
+                .when(more, |d| d.child(ui::secondary_button("explore-more-here", tf!("再展开 {} 个", "{} more", MORE)).on_click(self.on(Cmd::Explore(Do::More), cx)))))
+        } else {
+            None
+        };
+        let next = next.map(|row| row.absolute().left(px(10.)).bottom(px(10.)).flex().items_center().gap(px(8.)).px(px(8.)).py(px(5.)).rounded(px(8.)).bg(Theme::bg_body()).border_1().border_color(Theme::line()));
+        let own = ex.under.map(|under| {
+            let under_words = match under.and_then(|id| ex.run.idea(id)) {
+                Some(idea) => tf!("接在 I{} 之下", "Under I{}", idea.id),
+                None => t("新的起点").to_string(),
+            };
+            div().flex().flex_none().items_center().gap(px(8.)).px(px(12.)).py(px(8.)).border_t_1().border_color(Theme::line()).bg(Theme::bg_body())
+                .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(under_words))
+                .child(div().flex_1().min_w_0().child(ui::field(&ex.own, window, cx)))
+                .child(ui::icon_action("explore-own-close", "x", Theme::text_tertiary(), t("不写了")).on_click(self.on(Cmd::Explore(Do::Own(None)), cx)))
+        });
+        let view = ex.view.clone();
+        let card = self.render_explore_card(cx);
+        div().flex().flex_col().size_full().bg(Theme::bg_body())
+            .child(head)
+            .child(div().relative().flex_1().min_h_0().child(view).children(next))
+            .children(own)
+            .children(card)
+    }
+
+    /// The card of what is pointed at on the canvas, under it: an idea with where it came from and what was read for
+    /// it, or a paper with the ideas it is tied to.
+    fn render_explore_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ex = self.lib.as_ref()?.exploring.as_ref()?;
+        let run = &ex.run;
+        let caption = |words: &str| ui::caption(SharedString::from(words.to_string())).pt(px(6.));
+        let body = |d: Div| d.text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text());
+        let quoted = |d: Div| d.pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary());
+        let found = |found: bool, page: Option<usize>| {
+            let words = match (found, page) {
+                (true, Some(page)) => tf!("原文第 {} 页有这句话", "found on page {}", page),
+                (true, None) => t("摘要里有这句话").to_string(),
+                (false, _) => t("这句话在原文里没有找到").to_string(),
+            };
+            div().flex().items_center().gap(px(4.)).text_size(text_px(11.)).text_color(if found { Theme::text_tertiary() } else { Theme::warning() }).child(ui::icon(if found { "check" } else { "triangle-alert" }, 11., if found { Theme::success() } else { Theme::warning() })).child(words)
+        };
+        let act = |id: SharedString, icon: &'static str, color: Hsla, tip: String, cmd: Do, cx: &mut Context<Self>| ui::icon_action(id, icon, color, tip).on_click(self.on(Cmd::Explore(cmd), cx));
+        let close = act("explore-card-close".into(), "x", Theme::text_tertiary(), t("收起").into(), Do::Pick(None), cx);
+        let mut rows: Vec<AnyElement> = vec![];
+        match ex.chosen? {
+            Pick::Idea(id) => {
+                let idea = run.idea(id)?;
+                let cut = run.is_cut(id);
+                let own_cut = idea.cut;
+                let head = div().flex().items_start().gap(px(8.))
+                    .child(div().flex_none().pt(px(2.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(format!("I{id}")))
+                    .child(self.selectable(format!("explore-title-{id}"), idea.title.clone(), cx).flex_1().min_w_0().text_size(text_px(15.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()))
+                    .child(act("explore-card-star".into(), "star", if idea.starred { Theme::star() } else { Theme::text_secondary() }, if idea.starred { t("取消星标").to_string() } else if idea.asked { t("加星：汇总时优先").to_string() } else { t("加星：排到最前，并从它继续展开").to_string() }, Do::Star(id, !idea.starred), cx))
+                    .when(!cut || own_cut, |d| d.child(act("explore-card-cut".into(), if own_cut { "undo-2" } else { "scissors" }, Theme::text_secondary(), if own_cut { t("恢复这一支").to_string() } else { t("剪掉这一支：它和由它引出的思路不再往下查").to_string() }, Do::Cut(id, !own_cut), cx)))
+                    .child(act("explore-card-own".into(), "pen-line", Theme::text_secondary(), t("在它之下写一个自己的想法").into(), Do::Own(Some(Some(id))), cx))
+                    .child(act("explore-card-hand".into(), "quote", Theme::text_secondary(), t("把这个思路交给对话").into(), Do::Hand(Some(id)), cx))
+                    .child(close);
+                rows.push(head.into_any_element());
+                if cut && !own_cut { rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("它上游的思路被剪掉了：恢复那一支，这里才会接着查。")).into_any_element()) }
+                if idea.statement != idea.title { rows.push(body(self.selectable(format!("explore-statement-{id}"), idea.statement.clone(), cx)).into_any_element()) }
+                // Where it came from.
+                if let Some(parent) = idea.parent.and_then(|parent| run.idea(parent)) {
+                    match idea.paper.and_then(|paper| run.papers.get(paper).map(|held| (paper, held))) {
+                        Some((paper, held)) => {
+                            let from = tf!("由 I{} 读 {} 的{}想到", "From I{}, reading {} ({})", parent.id, explore::paper_name(&held.paper), if idea.basis == Basis::Fulltext { t("全文") } else { t("摘要") });
+                            rows.push(caption(t("来历")).into_any_element());
+                            rows.push(div().flex().items_center().flex_wrap().gap(px(6.)).text_size(text_px(12.5)).text_color(Theme::text_secondary())
+                                .child(div().id(("explore-from", id)).cursor_pointer().hover(|s| s.text_color(Theme::accent())).child(from).on_click(self.on(Cmd::Explore(Do::Pick(Some(Pick::Paper(paper)))), cx)))
+                                .when(idea.far, |d| d.child(ui::chip(t("离开了原来的方向"), Theme::accent(), Theme::accent_soft())))
+                                .into_any_element());
+                            rows.push(quoted(self.selectable(format!("explore-spark-{id}"), idea.spark.clone(), cx)).into_any_element());
+                            rows.push(found(idea.spark_found, idea.spark_page).into_any_element());
+                        }
+                        None => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("你在 I{} 之下写的。", "Written by you under I{}.", parent.id)).into_any_element()),
+                    }
+                } else {
+                    rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if idea.basis == Basis::Own { t("你写的。") } else { t("起点：查文献之前由模型提出。") }).into_any_element());
+                }
+                // What the model made of it: a remark, not a decision.
+                match idea.state {
+                    State::Waiting => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("还在排队，没有查过文献。")).into_any_element()),
+                    State::Working => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("正在检索和阅读。")).into_any_element()),
+                    State::Unread | State::Checked => {
+                        rows.push(caption(t("读过文献之后，模型的看法")).into_any_element());
+                        rows.push(body(self.selectable(format!("explore-verdict-{id}"), idea.verdict.clone(), cx)).into_any_element());
+                    }
+                }
+                if !idea.links.is_empty() { rows.push(caption(t("连着的文献")).into_any_element()) }
+                for (n, link) in idea.links.iter().enumerate() {
+                    let Some(held) = run.papers.get(link.paper) else { continue };
+                    let paper = link.paper;
+                    rows.push(div().flex().flex_col().gap(px(3.)).py(px(4.))
+                        .child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.5))
+                            .child(ui::chip(t(role_label(link.role)), Theme::text_secondary(), Theme::bg_sunken()))
+                            .child(div().id(("explore-link", id * 100 + n)).flex_1().min_w_0().truncate().text_color(Theme::text()).cursor_pointer().hover(|s| s.text_color(Theme::accent())).child(SharedString::from(format!("P{} {} · {}", paper + 1, explore::paper_name(&held.paper), ui::one_line(&held.paper.title)))).on_click(self.on(Cmd::Explore(Do::Pick(Some(Pick::Paper(paper)))), cx))))
+                        .when(!link.note.is_empty(), |d| d.child(self.selectable(format!("explore-note-{id}-{n}"), link.note.clone(), cx).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text())))
+                        .when(!link.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("explore-quote-{id}-{n}"), link.quote.clone(), cx))).child(found(link.found, link.page)))
+                        .into_any_element());
+                }
+                if !idea.searched.is_empty() { rows.push(caption(t("查过的检索式")).into_any_element()) }
+                for (n, ran) in idea.searched.iter().enumerate() {
+                    let came = if ran.error.is_empty() { tf!("共 {} 条，读了前 {} 条", "{} hits, the first {} read", ran.total.map_or("?".to_string(), |n| n.to_string()), ran.got) } else { crate::i18n::reasons(&ran.error) };
+                    rows.push(self.selectable(format!("explore-searched-{id}-{n}"), format!("{}：{} → {came}", ran.source, ran.query), cx).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).into_any_element());
+                }
+            }
+            Pick::Paper(paper) => {
+                let held = run.papers.get(paper)?;
+                let record = &held.paper;
+                let kept = ex.view.read(cx).kept.get(paper).copied().unwrap_or(false);
+                let head = div().flex().items_start().gap(px(8.))
+                    .child(div().flex_none().pt(px(2.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(format!("P{}", paper + 1)))
+                    .child(self.selectable(format!("explore-paper-title-{paper}"), record.title.clone(), cx).flex_1().min_w_0().text_size(text_px(15.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()))
+                    .when(!kept, |d| d.child(act("explore-card-keep".into(), "library", Theme::text_secondary(), t("收进文献").into(), Do::Keep(Some(paper)), cx)))
+                    .when(kept, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).pt(px(3.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(ui::icon("check", 11., Theme::success())).child(t("已在文献里"))))
+                    .child(close);
+                rows.push(head.into_any_element());
+                let source: Vec<String> = [ui::one_line(&record.authors), record.journal.clone(), record.year.map_or(String::new(), |year| year.to_string())].into_iter().filter(|part| !part.is_empty()).collect();
+                rows.push(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(SharedString::from(source.join(" · "))).into_any_element());
+                if !record.doi.is_empty() { rows.push(self.selectable_link(format!("explore-paper-doi-{paper}"), format!("doi:{}", record.doi), format!("https://doi.org/{}", record.doi), cx).text_size(text_px(12.)).into_any_element()) }
+                if held.fulltext { rows.push(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("读过它的开放全文。")).into_any_element()) }
+                // The ideas it is tied to: what it opened, and what it means for each.
+                rows.push(caption(t("连着的思路")).into_any_element());
+                for idea in &run.ideas {
+                    let id = idea.id;
+                    let jump = |words: String, key: usize, this: &Self, cx: &mut Context<Self>| div().id(("explore-idea-link", key)).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text()).cursor_pointer().hover(|s| s.text_color(Theme::accent())).child(SharedString::from(words)).on_click(this.on(Cmd::Explore(Do::Pick(Some(Pick::Idea(id)))), cx));
+                    if idea.paper == Some(paper) { rows.push(jump(tf!("引出了 I{} {}", "Opened I{} {}", id, ui::one_line(&idea.title)), id * 1000, self, cx).into_any_element()) }
+                    for (n, link) in idea.links.iter().enumerate().filter(|(_, link)| link.paper == paper) {
+                        rows.push(div().flex().flex_col().gap(px(3.)).py(px(3.))
+                            .child(div().flex().items_center().gap(px(6.)).child(ui::chip(t(role_label(link.role)), Theme::text_secondary(), Theme::bg_sunken())).child(jump(format!("I{id} {}", ui::one_line(&idea.title)), id * 1000 + n + 1, self, cx).flex_1().min_w_0().truncate()))
+                            .when(!link.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("explore-paper-quote-{paper}-{id}-{n}"), link.quote.clone(), cx))).child(found(link.found, link.page)))
+                            .into_any_element());
+                    }
+                }
+                if !record.abstract_text.trim().is_empty() {
+                    rows.push(caption(t("摘要")).into_any_element());
+                    rows.push(self.selectable(format!("explore-paper-abstract-{paper}"), record.abstract_text.clone(), cx).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary()).into_any_element());
+                }
+            }
+        }
+        Some(div().id("explore-card").flex().flex_none().flex_col().gap(px(6.)).max_h(px(340.)).overflow_y_scroll().track_scroll(&ex.card_scroll).px(px(16.)).py(px(12.)).border_t_1().border_color(Theme::line()).bg(Theme::bg_body()).children(rows).into_any_element())
+    }
+}
+
+/// What a paper of a role is called beside an idea: a key of `locales/en.json` (`Role::label` in Chinese).
+fn role_label(role: Role) -> &'static str {
+    role.label()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{doing_words, role_label};
+    use wisp_core::explore::{Progress, Query, Role, Searched};
+
+    #[test]
+    fn what_is_being_done_is_said_in_a_few_words() {
+        assert_eq!(doing_words(&Progress::Searching(Query { source: "europepmc".into(), query: "root AND wall".into() })), "检索：root AND wall");
+        assert_eq!(doing_words(&Progress::Searched(Searched { total: Some(31), got: 8, ..Default::default() })), "命中 31 条，取前 8 条");
+        assert_eq!(doing_words(&Progress::Searched(Searched { error: "网络请求失败".into(), ..Default::default() })), "检索没有成功");
+        assert_eq!(doing_words(&Progress::Judging(12)), "读 12 篇摘要…");
+    }
+
+    #[test]
+    fn every_role_has_english() {
+        let english: std::collections::HashMap<String, String> = serde_json::from_str(include_str!("../locales/en.json")).unwrap();
+        for role in [Role::Done, Role::Partial, Role::Ground, Role::Against, Role::Gap, Role::Open, Role::Covers] { assert!(english.contains_key(role_label(role)), "{}", role_label(role)) }
+    }
+}

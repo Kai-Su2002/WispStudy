@@ -225,7 +225,7 @@ pub struct Chat {
     pub scroll: ScrollHandle,
     /// The question box's own scroll area: a long question scrolls inside it, the caret kept in sight (`TextInput::follow`).
     pub input_scroll: ScrollHandle,
-    /// The answers (by their place in `messages`) whose sources are all on show.
+    /// The answers (by their place in `messages`) whose sources are unfolded: a row for each under the line that counts them.
     pub sources_open: HashSet<usize>,
     /// Bumped by 新对话 and by stopping, so what still arrives for the old run is dropped.
     pub generation: u64,

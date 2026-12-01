@@ -114,6 +114,8 @@ pub enum Cmd {
     GoHome,
     /// The home page's assistant and the conversations not yet made libraries (`draft.rs`).
     Draft(crate::draft::Do),
+    /// 探索: the canvas beside the conversation (`explore.rs`).
+    Explore(crate::explore::Do),
     RevealFolder,
     OpenUrl(String),
     /// The home page's invitation to star the project, answered: true opens the project's page first; either way it is not made again.
@@ -916,6 +918,7 @@ impl Workspace {
                 window.focus(&self.focus);
             }
             Cmd::Draft(what) => self.run_draft(what, window, cx),
+            Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, cx),
             Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, cx),
             Cmd::ChooseMoveTarget(id) => self.choose_move_target(id),

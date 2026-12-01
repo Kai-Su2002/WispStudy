@@ -49,6 +49,7 @@ mod folds;
 mod glossary;
 mod dialogs;
 mod draft;
+mod explore;
 mod excerpts;
 mod guide;
 mod home;
