@@ -84,6 +84,10 @@ impl Workspace {
         match what {
             Do::Open => {
                 self.bell.open = false;
+                // The tutorials are a page of the home side: asked for in 设置 or from a library (新手引导's last card,
+                // 设置 › 新手引导), the window goes there, or nothing would be seen of them.
+                if self.settings_view.is_some() { self.close_settings(window, cx) }
+                if self.lib.is_some() || self.home.open { self.run(Cmd::GoHome, window, cx) }
                 if self.tutorials.is_none() { self.tutorials = Some(Tutorials::new()) }
                 window.focus(&self.focus);
             }

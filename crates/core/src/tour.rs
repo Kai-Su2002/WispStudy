@@ -61,7 +61,7 @@ pub struct Seen {
 }
 
 /// A first start begins the tour: nothing on the shelf yet, or a tour begun earlier and neither finished nor closed.
-/// Once it ended, either way, it comes back only when asked for (设置 › 关于).
+/// Once it ended, either way, it comes back only when asked for (设置 › 新手引导).
 pub fn due(settings: &Settings, libraries: usize) -> bool {
     !settings.tour_done && (settings.tour_step > 0 || libraries == 0)
 }

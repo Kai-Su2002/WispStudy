@@ -120,8 +120,12 @@ pub enum Cmd {
     OpenUrl(String),
     /// The home page's invitation to star the project, answered: true opens the project's page first; either way it is not made again.
     AnswerStar(bool),
-    /// 新手引导: begun, moved on, or closed (`tour.rs`).
+    /// 新手引导: begun, moved on, or closed, and the note in the corner that says where it is (`tour.rs`).
     Tour(crate::tour::Do),
+    /// A setting found by 设置's search, taken: its page opens and its row is marked (`settings_find.rs`).
+    SeekSetting(crate::settings_find::Entry),
+    /// 设置's search emptied by its ×: the pages come back.
+    ClearSettingsFind,
     /// 铃铛 on the home page: its list, and a row of it (`bell.rs`).
     Bell(crate::bell::Do),
     /// 教程: the book beside the bell, and the tutorials it opens (`tutorial.rs`).
@@ -1014,6 +1018,8 @@ impl Workspace {
             Cmd::NoteResolve(saved) => self.resolve_note(saved, cx),
 
             Cmd::OpenSettings(page) => self.open_settings(page, window, cx),
+            Cmd::SeekSetting(entry) => self.seek_setting(entry, window, cx),
+            Cmd::ClearSettingsFind => self.clear_find(cx),
             Cmd::CloseSettings => self.close_settings(window, cx),
             Cmd::PickDataDir => self.pick_data_dir(cx),
             Cmd::ResetDataDir => self.set_data_dir(None, cx),
@@ -2810,6 +2816,8 @@ impl Workspace {
             // 收藏 of every library has a search of its own.
             "search" if !in_settings && self.lib.is_none() && self.collected.is_some() && self.tutorials.is_none() && !self.home.open => return self.collected_search(window, cx),
             "search" if !in_settings && self.lib.is_none() && self.written.is_some() && self.tutorials.is_none() && !self.home.open => return self.written_search(window, cx),
+            // In 设置 the key goes to its search.
+            "search" if in_settings => return self.focus_find(window, cx),
             // The rest act on the open library, when it is the one in view.
             _ if in_settings || self.lib.is_none() => return,
             // The words are looked for in what is read (#328). A paper that has the window (reading mode, the one asked

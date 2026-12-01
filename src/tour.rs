@@ -4,6 +4,10 @@
 //! person does each step for real, in their own library. Which step is on
 //! show and where the card stands is `wisp_core::tour`; here are the places
 //! the steps point at, the card, and what begins and ends it.
+//!
+//! It is found again in 设置 › 新手引导, a page of its own with the steps to read and the tutorials. Once a
+//! version, a note in the window's bottom left corner says that it is there (`guide_hint_due`), until it is put
+//! away, the page is opened or the guide is walked; 不再提示 puts it away for good.
 
 use crate::app::{Cmd, Workspace};
 use crate::i18n::t;
@@ -26,19 +30,34 @@ const RADIUS: f32 = 9.;
 /// What the tour can be told.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
-    /// From its first step, or as far as the window already is: 设置 › 关于, the palette.
+    /// From its first step, or as far as the window already is: 设置 › 新手引导, the palette.
     Begin,
     /// 下一步 on the card of a step that only shows a place; on the last one, 完成.
     Next,
     /// The card's ×: over, and not begun again by itself.
     End,
+    /// The note in the corner: 去看看 opens 设置 › 新手引导.
+    HintOpen,
+    /// Its ×: not again in this version.
+    HintLater,
+    /// 不再提示: not again in any version.
+    HintNever,
+    /// 设置 › 新手引导's switch: the note comes with each new version, or never.
+    HintSwitch,
 }
+
+/// How wide the note in the corner is.
+const HINT: f32 = 340.;
+/// How far it stands from the window's edges: where the star's invitation stands on the home page.
+const HINT_GAP: f32 = 24.;
 
 /// The tour as the window holds it. How far it got is in the settings (`tour_step`, `tour_done`).
 #[derive(Default)]
 pub struct Tour {
     /// On show in this window: begun by a first start (`tour::due`) or asked for.
     pub on: bool,
+    /// The note that the guide is in 设置 is due in this window (`settings::guide_hint_due`); it waits while the tour is on.
+    pub hint: bool,
     /// Where the things a step may point at were drawn in this frame, by name (`Workspace::tour_spot`).
     spots: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
 }
@@ -97,9 +116,27 @@ impl Workspace {
 
     /// A first start begins the tour, where nothing is on the shelf yet or one begun was left unfinished. A scripted
     /// debug window begins it only by its own step (`tour`), and a settings file that could not be read begins none.
+    /// The note in the corner comes with a version not yet seen, on the same terms (a scripted window: the step `guidehint`).
     pub(crate) fn tour_start(&mut self) {
         let libraries = self.libraries.iter().filter(|info| !info.draft).count();
-        self.tour.on = wisp_core::settings::env("DEV").is_none() && self.toast.is_none() && tour::due(&self.settings, libraries);
+        let first = wisp_core::settings::env("DEV").is_none() && self.toast.is_none();
+        self.tour.on = first && tour::due(&self.settings, libraries);
+        self.tour.hint = first && wisp_core::settings::guide_hint_due(&self.settings, env!("CARGO_PKG_VERSION"));
+    }
+
+    /// The note in the corner is on show: due, and the tour itself not on (it is the guide).
+    pub(crate) fn guide_hint_shown(&self) -> bool {
+        self.tour.hint && !self.tour.on
+    }
+
+    /// The guide was found or walked in this version: the note in the corner has nothing more to say until the next.
+    pub(crate) fn guide_hint_seen(&mut self, cx: &mut Context<Self>) {
+        self.tour.hint = false;
+        let version = env!("CARGO_PKG_VERSION");
+        if self.settings.guide_hint_seen != version {
+            self.settings.guide_hint_seen = version.to_string();
+            self.save_settings(cx);
+        }
     }
 
     /// After anything changed: what the person has done since moves the tour on, and how far it got is kept, so a
@@ -125,13 +162,25 @@ impl Workspace {
             }
             Do::Next if self.tour.on => {
                 let at = tour::reached(self.settings.tour_step, self.tour_seen());
-                if at >= Step::ALL.len() { return self.tour_end(t("引导走完了。想再看一遍，在「设置 › 关于」里。"), cx) }
+                if at >= Step::ALL.len() { return self.tour_end(t("引导走完了。想再看一遍，在「设置 › 新手引导」里。"), cx) }
                 self.settings.tour_step = at + 1;
                 self.save_settings(cx);
             }
-            Do::End if self.tour.on => self.tour_end(t("引导已结束。想再看一遍，在「设置 › 关于」里。"), cx),
+            Do::End if self.tour.on => self.tour_end(t("引导已结束。想再看一遍，在「设置 › 新手引导」里。"), cx),
             Do::Next | Do::End => {}
+            Do::HintOpen => self.open_settings(SettingsPage::Guide, window, cx),
+            Do::HintLater => self.guide_hint_seen(cx),
+            Do::HintNever => {
+                self.tour.hint = false;
+                self.settings.guide_hint_off = true;
+                self.save_settings(cx);
+            }
+            Do::HintSwitch => {
+                self.settings.guide_hint_off = !self.settings.guide_hint_off;
+                self.save_settings(cx);
+            }
         }
+        cx.notify();
     }
 
     /// Over, finished or closed: it is not begun again by itself, and the last word says where it is found.
@@ -140,6 +189,8 @@ impl Workspace {
         self.settings.tour_done = true;
         self.settings.tour_step = 0;
         self.save_settings(cx);
+        // The last word says where it is found again: the note in the corner would say it twice.
+        self.guide_hint_seen(cx);
         self.say(said.to_string(), cx);
     }
 
@@ -222,6 +273,92 @@ impl Workspace {
             },
         );
         Some(layer.absolute().top_0().left_0().size_full().into_any_element())
+    }
+}
+
+impl Workspace {
+    /// The note in the window's bottom left corner that the guide is in 设置: over the page, under any dialog, and
+    /// not while 设置, a dialog, a menu or the palette has the window. On the home page it takes the star's corner,
+    /// and the star waits; in a library it stands just right of the sidebar, beside the 设置 at its foot, which it
+    /// would otherwise cover.
+    pub(crate) fn render_guide_hint(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.guide_hint_shown() || self.settings_view.is_some() || self.modal.is_some() || self.menu.is_some() || self.palette.is_some() { return None }
+        let card = div()
+            .occlude()
+            .flex()
+            .items_start()
+            .gap(px(10.))
+            .w(px(HINT))
+            .pl(px(14.))
+            .pr(px(8.))
+            .pt(px(10.))
+            .pb(px(14.))
+            .rounded(px(12.))
+            .bg(Theme::bg_body())
+            .border_1()
+            .border_color(Theme::line())
+            .shadow(theme::shadow_panel())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().flex_none().pt(px(6.)).child(ui::icon("compass", 16., Theme::accent())))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(10.))
+                    .pt(px(4.))
+                    .child(div().text_color(Theme::text_secondary()).child(t("新手引导在「设置」里：一步一步指给你看怎样建文献库、放进文献、阅读和提问，还有图文教程。")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(ui::secondary_button("guide-hint-open", t("去看看")).h(text_px(28.)).on_click(self.on(Cmd::Tour(Do::HintOpen), cx)))
+                            .child(ui::ghost_button("guide-hint-never", None, Some(t("不再提示").into())).on_click(self.on(Cmd::Tour(Do::HintNever), cx))),
+                    ),
+            )
+            .child(ui::icon_action("guide-hint-close", "x", Theme::text_tertiary(), t("知道了")).on_click(self.on(Cmd::Tour(Do::HintLater), cx)));
+        let sidebar = self.lib.as_ref().filter(|lib| !lib.reading).map_or(0., |_| self.sidebar_width(window));
+        let (left, bottom) = if sidebar > 0. { (sidebar + 12., 12.) } else { (HINT_GAP, HINT_GAP) };
+        Some(div().absolute().left(px(left)).bottom(px(bottom)).child(ui::fade_in("guide-hint", card)).into_any_element())
+    }
+
+    /// 设置 › 新手引导: the tour begun again, its steps to read without walking them, the tutorials, and the note.
+    pub(crate) fn guide_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::settings::{button, group, note, row, switch};
+        let shelf = self.libraries.iter().any(|info| !info.draft);
+        let steps: Vec<AnyElement> = Step::ALL
+            .into_iter()
+            .map(|step| {
+                let (title, body) = words(step, shelf);
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .w_full()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .child(div().flex().flex_none().items_center().justify_center().mt(px(1.)).size(text_px(20.)).rounded_full().bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent()).font_weight(FontWeight::SEMIBOLD).child(step.number().to_string()))
+                    .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.)).child(div().font_weight(FontWeight::MEDIUM).child(title)).child(div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(body)))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(24.))
+            .child(group(
+                None,
+                vec![
+                    row(t("开始引导"), Some(t("一步一步指给你看：建文献库、放进文献、阅读和提问。每一步都在你自己的文献库里做，做完一步，引导自己接着走。").into()), button("guide-begin", t("开始")).on_click(self.on(Cmd::Tour(Do::Begin), cx))).into_any_element(),
+                    row(t("图文教程"), Some(t("项目主页上的教程，一篇讲一件事，配着截图，在窗口里读。").into()), button("guide-tutorials", t("打开")).on_click(self.on(Cmd::Tutorial(crate::tutorial::Do::Open), cx))).into_any_element(),
+                ],
+            ))
+            .child(div().flex().flex_col().gap(px(8.)).child(group(Some(t("引导的几步")), steps)).child(note(t("开始引导之后，卡片站在每一步要点的东西旁边；随时可以点卡片上的 × 结束。"))))
+            .child(group(None, vec![row(t("提示新手引导在哪里"), Some(t("每次装好新版本，在窗口左下角提一次新手引导在这里。").into()), switch("guide-hint", !self.settings.guide_hint_off).on_click(self.on(Cmd::Tour(Do::HintSwitch), cx))).into_any_element()]))
+            .into_any_element()
     }
 }
 

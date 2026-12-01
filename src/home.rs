@@ -110,6 +110,8 @@ impl Render for Workspace {
             .child(page)
             // 新手引导: the step on show, over the page and under whatever is opened over it (tour.rs).
             .children(self.render_tour(cx))
+            // Once a version, until put away: where the guide is found again (tour.rs).
+            .children(self.render_guide_hint(window, cx))
             .children(self.render_modal(window, cx))
             .children(self.render_palette(cx))
             .children(self.render_menu(window, cx))
@@ -516,7 +518,8 @@ impl Workspace {
             )
             ;
         // Asked once, after days of use, where the person is between libraries; it stays until answered (`settings::star_due`).
-        let star = (self.star_ask && self.modal.is_none()).then(|| {
+        // The note that the guide is in 设置 has the corner while it is on show; the star waits for it.
+        let star = (self.star_ask && self.modal.is_none() && !self.guide_hint_shown()).then(|| {
             ui::fade_in(
                 "home-star",
                 div()
