@@ -95,6 +95,7 @@ mod tour;
 mod tutorial;
 mod collected;
 mod written;
+mod talks;
 mod tagging;
 mod templates;
 mod transfer;

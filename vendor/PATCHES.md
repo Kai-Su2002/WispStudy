@@ -52,6 +52,7 @@ diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 | 31 | `elements/div.rs` | `ScrollHandle::bottom_wanted`：`scroll_to_bottom` 设的标记还在等下一次布局时返回 true | 写作的长页面和对话只画视野里的行（`src/rows.rs`）：`scroll_to_bottom` 要到布局时才改偏移，建元素时据此按要去的底部决定画哪些行，不按要离开的位置 |
 | 32 | `window.rs` | `Window::play_frame`：做一次显示器的一帧要做的事（等下一帧的回调先跑，有东西要画就画一帧），返回画了没有 | 脚本窗口不在屏幕上，显示器不向它要帧；调试步骤 `display:` 每秒六十次替它要，数出说明文字流出、转圈的标记各要了多少帧（`docs/dev/debugging.md`） |
 | 33 | `platform.rs`、`platform/mac/platform.rs`、`platform/windows/platform.rs`、`platform/linux/platform.rs` | `PathPromptOptions.directory`：「打开」对话框从给定的文件夹开始（macOS `setDirectoryURL`，Windows `IFileOpenDialog::SetFolder`，Linux 门户的 `current_folder`）；不给或文件夹已不在时，仍由系统决定 | 每类选择（Zotero 数据库、导入、附件……）回到上次选的地方（`src/places.rs`，#459）；原来只有「保存」对话框能指定起始文件夹 |
+| 34 | `elements/div.rs` | `Div::prepaint`：先把容器自己的矩形告诉 `ScrollHandle`，再执行 `scroll_to_item` / `scroll_to_top_of_item` 要去的那一项。原来这个矩形在随后的 `Interactivity::prepaint` 里才写入，句柄第一次参与布局时还是零，要去的项就按「容器在窗口左上角」来算，滚过了头（多滚出容器顶边到窗口顶的距离） | 搜索找到的对话打开时停在说到那句话的那一轮（`Chat::goto`，`src/chat_run.rs` 的 `chat_goto`，#480）：对话换了一个新的滚动句柄，第一帧就要把那一行放到顶上 |
 
 
 ## taffy 0.9.0

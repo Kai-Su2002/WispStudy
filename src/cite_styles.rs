@@ -343,7 +343,7 @@ impl Workspace {
             input.read(cx).focus(window);
         };
         if self.lib.is_none() {
-            self.home.show();
+            self.show_assistant(cx);
             let input = self.home.input.clone();
             hold(&input, window, cx);
         } else {

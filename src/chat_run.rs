@@ -1676,6 +1676,22 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The conversation `id`, on show in one of the three places, stands at the thing said `at` (its place among the
+    /// conversation's items, which are its messages in the window): a search found the words there. In place of the
+    /// end, where a conversation taken up stands. Words found in an answer are read with what was asked: the view
+    /// begins at the question the answer was to.
+    pub(crate) fn chat_goto(&mut self, id: &str, at: usize, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut().filter(|_| !id.is_empty()) else { return };
+        let Some(talk) = [Talk::Library, Talk::Paper, Talk::Write].into_iter().find(|&talk| lib.chat(talk).id == id) else { return };
+        let chat = lib.chat_mut(talk);
+        if at >= chat.messages.len() { return }
+        let asked = (0..=at).rev().find(|k| matches!(chat.messages[*k], ChatItem::User { .. })).unwrap_or(at);
+        // A scroll of its own: the one it had may still be going to the end.
+        chat.scroll = ScrollHandle::new();
+        chat.goto = Some(asked);
+        cx.notify();
+    }
+
     /// The search over 历史 was typed into: the conversations holding every word are looked up once, here.
     pub fn history_typed(&mut self, talk: Talk, words: String, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };

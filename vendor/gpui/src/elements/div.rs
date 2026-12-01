@@ -1394,6 +1394,10 @@ impl Element for Div {
         };
 
         if let Some(scroll_handle) = self.interactivity.tracked_scroll_handle.as_ref() {
+            // quiet.md: the handle learns where its container stands before the item it was asked for is
+            // placed by that. It was told only in `Interactivity::prepaint` below, so an item asked of a
+            // handle laid out for the first time was placed as if the container stood at the window's top.
+            scroll_handle.0.borrow_mut().bounds = bounds;
             scroll_handle.scroll_to_active_item();
         }
 

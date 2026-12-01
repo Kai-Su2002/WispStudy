@@ -18,7 +18,6 @@ use gpui::{prelude::FluentBuilder, *};
 use std::path::{Path, PathBuf};
 use wisp_core::libraries;
 use wisp_core::settings::Task;
-use wisp_core::time;
 
 /// What the home page's box says while it is empty.
 pub(crate) const PLACEHOLDER: &str = "有个想法，或者一份稿子？直接说，@ 指文献库";
@@ -105,6 +104,8 @@ pub struct Home {
     pub mentions: crate::mention::Mentions,
     /// Per-conversation thinking effort override before the draft is created.
     pub effort: Option<String>,
+    /// 最近对话 beyond the home side's own conversations: the libraries' latest, and the search over the list (`talks.rs`).
+    pub talks: crate::talks::Talks,
     _heard: Subscription,
 }
 
@@ -128,7 +129,7 @@ impl Home {
             input
         });
         let heard = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| this.home_input(*event, window, cx));
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -152,6 +153,10 @@ pub enum Do {
     RemoveFile(usize),
     /// Take a conversation up again from 最近对话.
     Open(String),
+    /// A row of 最近对话 that is a library's conversation, or one a search found by what was said: gone to (`talks_go`).
+    Go(crate::talks::Goto),
+    /// The × in the search over 最近对话: the list unsearched again, the keyboard still in the field.
+    ClearFind,
     /// The dialog that names it anew.
     Rename(String),
     /// 建成文献库: the new-library dialog, set for this conversation.
@@ -183,15 +188,30 @@ impl Workspace {
     pub(crate) fn run_draft(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         match what {
             Do::Begin => {
-                self.home.show();
+                self.show_assistant(cx);
                 self.home.input.read(cx).focus(window);
             }
             Do::New => {
                 self.run(Cmd::GoHome, window, cx);
-                self.home.show();
+                self.show_assistant(cx);
                 self.home.input.read(cx).focus(window);
             }
-            Do::History => self.home.listing = !self.home.listing,
+            // The list opens unsearched and read anew, with the keyboard in its search; closed, the keyboard is the box's again.
+            Do::History => {
+                self.home.listing = !self.home.listing;
+                if self.home.listing {
+                    self.talks_fresh(cx);
+                    self.home.talks.find.read(cx).focus(window);
+                } else if let Some(lib) = self.lib.as_ref() {
+                    lib.library_chat.input.read(cx).focus(window);
+                }
+            }
+            Do::Go(go) => return self.talks_go(go, window, cx),
+            Do::ClearFind => {
+                self.home.talks.find.update(cx, |input, cx| input.set_text("", cx));
+                self.talks_typed(String::new(), cx);
+                self.home.talks.find.read(cx).focus(window);
+            }
             Do::Send => self.draft_send(window, cx),
             Do::Write => {
                 let asked = self.home.input.read(cx).text().to_string();
@@ -292,7 +312,7 @@ impl Workspace {
             self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
         }
         self.home.focus = true;
-        self.home.show();
+        self.show_assistant(cx);
         cx.notify();
     }
 
@@ -452,10 +472,14 @@ impl Workspace {
     /// the first question, the three quiet starts and 最近对话.
     pub(crate) fn render_start_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let composer = self.render_home_assistant(window, cx);
-        let rows = self.recent_rows(cx);
+        let rows = self.render_talks(cx);
         // One line over the box, where the box's own text begins.
         let greeting = self.home.greeting.and_then(|n| GREETINGS.get(n)).map(|line| div().px(px(4.)).text_size(text_px(22.)).line_height(text_px(30.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(t(line)));
-        let recent = (!rows.is_empty()).then(|| div().flex().flex_col().gap(px(2.)).child(ui::caption(t("最近对话")).pb(px(4.))).child(div().flex().flex_col().ml(px(-8.)).mr(px(-8.)).children(rows)));
+        // 最近对话: its name, at the right the search over it, and the rows; nothing of it while there is no conversation anywhere.
+        let recent = (self.talks_any() || self.talks_searching(cx)).then(|| {
+            let head = div().flex().items_center().gap(px(12.)).pb(px(4.)).child(ui::caption(t("最近对话")).flex_1()).child(self.render_talks_find(window, cx).flex_shrink().min_w(px(180.)).w(px(340.)));
+            div().flex().flex_col().gap(px(2.)).child(head).child(div().flex().flex_col().ml(px(-8.)).mr(px(-8.)).children(rows))
+        });
         let back = ui::title_strip()
             .when(!ui::custom_titlebar(), |d| d.h(text_px(28.)))
             .pl(px(10. + ui::traffic_lights_width()))
@@ -555,43 +579,10 @@ impl Workspace {
         }
     }
 
-    /// The conversations, latest first, as plain rows: the title, at the right the papers kept (when there are any) and
-    /// the date; a right click renames, makes a library or removes. On the assistant's page under 最近对话, and in a
-    /// conversation's 历史.
-    pub(crate) fn recent_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let open = self.lib.as_ref().map(|lib| lib.info.id.clone());
-        self.conversations()
-            .map(|info| {
-                let here = open.as_deref() == Some(info.id.as_str());
-                div()
-                    .id(SharedString::from(format!("conversation-{}", info.id)))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .w_full()
-                    .h(text_px(32.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .when(here, |d| d.bg(Theme::accent_soft()))
-                    .when(!here, |d| d.hover(|s| s.bg(Theme::hover())))
-                    .on_click(self.on(Cmd::Draft(Do::Open(info.id.clone())), cx))
-                    .on_mouse_down(MouseButton::Right, self.on_context(crate::app::MenuKind::Draft(info.id.clone()), cx))
-                    .child(ui::icon(if info.writing { "pen-line" } else { "message-square" }, 14., Theme::text_tertiary()))
-                    .child(div().flex_1().min_w_0().truncate().child(ui::one_line(&info.name)))
-                    // Left while it was answering, it goes on: said here until the answer is in.
-                    .children(self.off_screen_mark(&info.id))
-                    .when(info.paper_count > 0, |d| d.child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tn!("{n} 篇", "{n}", info.paper_count, "paper"))))
-                    .child(div().flex_none().w(px(84.)).text_right().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(time::date_text(&info.opened_at)))
-                    .into_any_element()
-            })
-            .collect()
-    }
-
-    /// 历史 inside a conversation: the conversations in its place, in the reading column.
-    pub(crate) fn render_draft_history(&self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.recent_rows(cx);
-        div().id("draft-history").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px(px(16.)).py(px(14.)).child(crate::chat::reading_column(div().flex().flex_col().ml(px(-8.)).mr(px(-8.)).children(rows), 0.)).into_any_element()
+    /// 历史 inside a conversation: 最近对话 in its place, in the reading column, under its search (`talks.rs`).
+    pub(crate) fn render_draft_history(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.render_talks(cx);
+        div().id("draft-history").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().px(px(16.)).py(px(14.)).child(crate::chat::reading_column(div().flex().flex_col().gap(px(8.)).child(self.render_talks_find(window, cx)).child(div().flex().flex_col().ml(px(-8.)).mr(px(-8.)).children(rows)), 0.)).into_any_element()
     }
 
     // ---- a conversation not yet made a library

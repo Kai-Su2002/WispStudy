@@ -223,6 +223,10 @@ pub struct Chat {
     /// Why the last answer ended early, if it did; while one is awaited, what it is waiting for.
     pub note: String,
     pub scroll: ScrollHandle,
+    /// The thing said this conversation is to stand at, by its place among `messages`: it was opened from a search
+    /// that found the words there (`Workspace::chat_goto`). Asked of the scroll with every frame until the
+    /// conversation was drawn at its settled width (`chat_measured`), since a change of width lays its lines out anew.
+    pub(crate) goto: Option<usize>,
     /// The question box's own scroll area: a long question scrolls inside it, the caret kept in sight (`TextInput::follow`).
     pub input_scroll: ScrollHandle,
     /// The answers (by their place in `messages`) whose sources are unfolded: a row for each under the line that counts them.
@@ -267,9 +271,10 @@ pub struct Chat {
     /// The past conversations, while their list is on show.
     pub history: Option<Vec<ConversationInfo>>,
     /// The search over that list, the place's like the box; and the conversations holding what is typed in it
-    /// (`Store::conversations_saying`), None while it is empty.
+    /// (`Store::conversations_saying`), each with where it says the words (none: by its name or its paper's title
+    /// alone), None while it is empty.
     pub history_find: Entity<TextInput>,
-    pub history_hits: Option<HashSet<String>>,
+    pub history_hits: Option<HashMap<String, Option<wisp_core::talks::SaidAt>>>,
     /// The tool calls waiting for the person's consent.
     pub pending: Option<PendingTools>,
     /// The person allowed every change for the rest of this conversation.
@@ -420,6 +425,7 @@ impl Chat {
             error: String::new(),
             note: String::new(),
             scroll: ScrollHandle::new(),
+            goto: None,
             input_scroll,
             sources_open: Default::default(),
             generation: 0,
@@ -625,6 +631,7 @@ impl Chat {
         self.slash_closed = false;
         self.mentions = Default::default();
         self.history = None;
+        self.goto = None;
         self.pending = None;
         self.allow_changes = false;
         self.running.clear();

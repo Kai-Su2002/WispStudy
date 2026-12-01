@@ -271,6 +271,13 @@ pub(crate) fn reading_pad(width: f32) -> f32 {
 }
 
 /// A file that goes, or went, with a question (a Word file, or a PowerPoint file as the reference for slides): its name, quiet.
+/// The line a search found in a conversation, under its row in a list of conversations: the words about the ones
+/// looked for on one line, those lit as a search's are (`library_find`).
+pub(crate) fn said_line(said: &wisp_core::talks::SaidAt) -> Div {
+    let lit = HighlightStyle { background_color: Some(Theme::found()), color: Some(Theme::text()), ..Default::default() };
+    div().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(StyledText::new(said.excerpt.clone()).with_highlights(said.marks.iter().map(|mark| (mark.clone(), lit))))
+}
+
 pub(crate) fn document_chip(path: &str) -> Div {
     let name = std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
     let icon = if crate::comments::is_deck(std::path::Path::new(path)) { "presentation" } else { "file-text" };
@@ -575,9 +582,22 @@ impl Workspace {
     pub(crate) fn chat_measured(&mut self, talk: Talk, width: f32, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = lib.chat_mut(talk);
-        if (chat.drawn_width - width).abs() < 0.5 { return }
-        // A conversation read at its end stays there while its lines settle to the new width.
-        let at_bottom = chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
+        if (chat.drawn_width - width).abs() < 0.5 {
+            // Drawn at its settled width, it stood at the thing said it was opened at: the scroll is the person's again.
+            // The row was put at the page's very top: it is given the margin the page's first row has (the scroll's
+            // padding), unless the page ends before the row can stand that high.
+            if chat.goto.take().is_some() {
+                let mut offset = chat.scroll.offset();
+                if offset.y > -chat.scroll.max_offset().height {
+                    offset.y = (offset.y + px(14.)).min(px(0.));
+                    chat.scroll.set_offset(offset);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        // A conversation read at its end stays there while its lines settle to the new width; one opened at a thing said stays at that.
+        let at_bottom = chat.goto.is_none() && chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
         chat.drawn_width = width;
         if at_bottom { chat.scroll.scroll_to_bottom() }
         cx.notify();
@@ -1039,7 +1059,7 @@ impl Workspace {
 
         // What was asked before can be read without a model; only asking needs one.
         let body = if draft && self.home.listing {
-            self.render_draft_history(cx)
+            self.render_draft_history(window, cx)
         } else if let Some(history) = &chat.history {
             self.render_history(talk, chat, history, window, cx)
         } else if let Some(review) = review.filter(|_| chat.review_open) {
@@ -1496,10 +1516,13 @@ impl Workspace {
         };
         let picked_in = |from: usize, to: usize| self.picked.as_ref().is_some_and(|picked| (from..to).any(|k| keyed_by(&picked.key, side, k)));
         let mut i = 0;
+        // The row of the thing said the conversation was opened at (`Chat::goto`), by its place among the page's rows.
+        let mut stand = None;
         while i < chat.messages.len() {
             // Where a compacted conversation goes on from its summary: above the first thing the model still has as it was said.
             if chat.compacted.as_ref().is_some_and(|compacted| compacted.at == i) { items.push(self.render_compacted(talk, chat, cx)) }
             let next = if matches!(chat.messages[i], ChatItem::Tool { .. }) { (i..chat.messages.len()).find(|k| !matches!(chat.messages[*k], ChatItem::Tool { .. })).unwrap_or(chat.messages.len()) } else { i + 1 };
+            if chat.goto.is_some_and(|at| (i..next).contains(&at)) { stand = Some(items.len()) }
             let (row, print) = (crate::memo::key((side, i)), item_print(i, next));
             let live = next + 2 > chat.messages.len() || picked_in(i, next) || chat.picked.is_some_and(|(at, ..)| (i..next).contains(&at)) || chat.cite_hover.as_ref().is_some_and(|hover| hover.at.answer == format!("answer-{side}-{i}"));
             if rows.stands_empty(row, print, live, &band) {
@@ -1887,6 +1910,8 @@ impl Workspace {
             ));
             i += 1;
         }
+        // That row at the top of the view, once this frame is laid out.
+        if let Some(row) = stand { chat.scroll.scroll_to_top_of_item(row) }
         // All that was said is summarised: the line stands under it.
         if chat.compacted.as_ref().is_some_and(|compacted| compacted.at >= chat.messages.len()) { items.push(self.render_compacted(talk, chat, cx)) }
         // The summary is being written: the answer waits for it.
@@ -2303,7 +2328,7 @@ impl Workspace {
         let words = chat.history_find.read(cx).text().trim().to_string();
         // The list keeps to the reading column as the conversation does: its titles start where what was said starts, the rows' hover a little outside.
         let edge = reading_pad(chat.drawn_width) - 8.;
-        let shown: Vec<&wisp_core::store::ConversationInfo> = history.iter().filter(|c| chat.history_hits.as_ref().is_none_or(|hits| hits.contains(&c.id))).collect();
+        let shown: Vec<&wisp_core::store::ConversationInfo> = history.iter().filter(|c| chat.history_hits.as_ref().is_none_or(|hits| hits.contains_key(&c.id))).collect();
         // Over the list, on one line while there is room for both, the search under the switch when not: this place's conversations or all of them, and words to find one by.
         let focused = chat.history_find.focus_handle(cx).is_focused(window);
         let find = div()
@@ -2371,6 +2396,9 @@ impl Workspace {
         // Under 今天 and 昨天 the heading has said the day.
         let at = if matches!(time::ago_today(&conversation.updated_at), time::Ago::Today | time::Ago::Yesterday) { time::clock_time(&conversation.updated_at) } else { time::short_time(&conversation.updated_at) };
         let when = tn!("{} · {n} 个问题", "{} · {n}", conversation.questions, "question", at);
+        // Found by what was said in it: that line under the row's own, and a click opens the conversation there.
+        let said = chat.history_hits.as_ref().and_then(|hits| hits.get(&conversation.id)).and_then(|said| said.as_ref());
+        let open = said.map_or_else(|| Cmd::OpenChat(talk, conversation.id.clone()), |said| Cmd::OpenChatAt(talk, conversation.id.clone(), said.item));
         div()
                     .group(group.clone())
                     .flex()
@@ -2391,7 +2419,7 @@ impl Workspace {
                             .px(px(8.))
                             .py(px(7.))
                             .cursor_pointer()
-                            .on_click(self.on(Cmd::OpenChat(talk, conversation.id.clone()), cx))
+                            .on_click(self.on(open, cx))
                             .child(div().truncate().child(ui::one_line(&self.mention_plain(Place::Chat(talk), &conversation.title))))
                             .child(
                                 div()
@@ -2403,7 +2431,8 @@ impl Workspace {
                                     .child(div().flex().min_w_0().gap(px(4.)).children(owner).when(all, |d| d.child(div().flex_none().child("·"))).child(div().flex_none().child(when)))
                                     .when(current, |d| d.child(div().flex_none().text_color(Theme::accent()).child(t("正在进行"))))
                                     .children(aside),
-                            ),
+                            )
+                            .children(said.map(said_line)),
                     )
                     .child(ui::ghost_button(SharedString::from(format!("history-remove-{side}-{}", conversation.id)), Some("bin"), None).invisible().group_hover(group, |s| s.visible()).on_click(self.on(Cmd::AskRemoveChat(talk, conversation.id.clone()), cx)))
                     .into_any_element()
