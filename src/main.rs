@@ -67,6 +67,7 @@ mod memo;
 mod mention;
 mod mindmap;
 mod notes;
+mod offer;
 mod open_file;
 mod outside;
 mod palette;

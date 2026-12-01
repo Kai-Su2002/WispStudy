@@ -268,6 +268,7 @@ impl Workspace {
             InputEvent::Changed => {
                 chat.slash_closed = false;
                 chat.slash = 0;
+                self.offer.rest();
             }
             InputEvent::Up if offered > 0 => chat.slash = (chat.slash + offered - 1) % offered,
             InputEvent::Down if offered > 0 => chat.slash = (chat.slash + 1) % offered,

@@ -29,12 +29,18 @@ pub(crate) fn offset_at(track: f32, len: f32, max: f32, top: f32) -> f32 {
     (top / (track - len).max(1.) * max).clamp(0., max)
 }
 
-/// What a bar scrolls: the rows of a `uniform_list`, or the items of a `list` (the pages of a PDF), whose
-/// heights are known only once drawn, so the ones not yet drawn count at the average (`estimated_scroll_metrics`).
+/// What a bar scrolls: the rows of a `uniform_list`, the items of a `list` (the pages of a PDF), whose
+/// heights are known only once drawn, so the ones not yet drawn count at the average (`estimated_scroll_metrics`),
+/// or what a scrolling `div` holds (a list offered at a question box).
 #[derive(Clone)]
 pub enum Scrolls {
     Rows(UniformListScrollHandle),
     Items(ListState),
+    Held(ScrollHandle),
+}
+
+impl From<ScrollHandle> for Scrolls {
+    fn from(handle: ScrollHandle) -> Self { Scrolls::Held(handle) }
 }
 
 impl From<UniformListScrollHandle> for Scrolls {
@@ -57,6 +63,7 @@ impl Scrolls {
                 let (offset, content, view) = list.estimated_scroll_metrics();
                 (f32::from(view), f32::from(content - view).max(0.), f32::from(offset))
             }
+            Scrolls::Held(handle) => (f32::from(handle.bounds().size.height), f32::from(handle.max_offset().height), -f32::from(handle.offset().y)),
         }
     }
 
@@ -69,6 +76,7 @@ impl Scrolls {
                 base.set_offset(point(x, px(-offset)));
             }
             Scrolls::Items(list) => list.scroll_to_estimated_offset(px(offset)),
+            Scrolls::Held(handle) => handle.set_offset(point(handle.offset().x, px(-offset))),
         }
     }
 }

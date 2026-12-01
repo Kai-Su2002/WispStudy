@@ -564,9 +564,11 @@ impl Workspace {
         if std::mem::take(&mut self.home.focus) { self.home.input.read(cx).focus(window) }
         // The box draws its mentions folded, given anew when its text changed; over it, what the `@` being typed can name.
         self.fold_mentions(crate::mention::Place::Home, cx);
-        let mentioning = self.render_mentions(crate::mention::Place::Home, 0., 0., window, cx);
+        let mentioning = self.render_mentions(crate::mention::Place::Home, 0., 4., 0., window, cx);
         let input = &self.home.input;
         let focused = input.focus_handle(cx).is_focused(window);
+        // With no list at the box, the next one opens at its top.
+        if focused && mentioning.is_none() { self.offer.rest() }
         let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty();
         let profile = self.chat_profile(crate::mention::Place::Home);
         let model = profile.title();
@@ -633,8 +635,8 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .when_some(mentioning, |d, popup| d.child(popup))
-            .child(card)
+            // The list stands by the box itself: near the top of its page it opens under the box, over the lines that follow.
+            .child(div().relative().child(card).children(mentioning))
             .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
