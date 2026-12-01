@@ -750,22 +750,39 @@ fn page_scale(zoom: Zoom, page: (f32, f32), view: (f32, f32)) -> f32 {
     }
 }
 
-/// Device pixels per point a page is rendered at to be shown at `wanted`:
-/// the next of a few steps, so that a small change of zoom keeps the
-/// picture, within what one picture may take.
+/// Device pixels per point a page is rendered at to be shown at `wanted`: the very scale it is shown at, so that
+/// its picture is drawn a pixel of it to a pixel of the screen, within what one picture may take. The GPU
+/// samples a picture of another size between its pixels, and text blurs: a picture 2 % larger (rendered at 4 and
+/// shown at 3.92) lost a tenth of its edge contrast, one half again larger (4 at 2.67) as much as one made at 3.
 fn render_scale(page: (f32, f32), wanted: f32) -> f32 {
-    let step = [2., 3., 4., 6., 8., 12., 16.].into_iter().find(|step| *step >= wanted - 0.01).unwrap_or(16.);
     // Pixmaps are at most 65535 px a side; huge posters render smaller.
-    step.min((MAX_PAGE_PIXELS / (page.0 * page.1).max(1.)).sqrt()).min(8000. / page.0.max(page.1).max(1.))
+    wanted.max(0.1).min((MAX_PAGE_PIXELS / (page.0 * page.1).max(1.)).sqrt()).min(8000. / page.0.max(page.1).max(1.))
 }
 
-/// Whether a picture rendered at `at` device pixels per point still serves
-/// a page that wants `wanted` (its `render_scale`) and is shown at `shown`:
-/// never softer, and up to half again sharper, so that a viewer made a
-/// little narrower (a panel dragged, the window resized) does not render
-/// its pages again, while one zoomed far out lets the large pictures go.
-fn picture_serves(at: f32, wanted: f32, shown: f32) -> bool {
-    at >= wanted - 0.01 && at <= wanted.max(shown * 1.5) + 0.01
+/// Whether a picture rendered at `at` device pixels per point serves a page that wants `wanted` (its
+/// `render_scale`): only one made at that scale, since any other is drawn stretched, and soft. One made for
+/// another size is shown meanwhile, until its own comes.
+fn picture_serves(at: f32, wanted: f32) -> bool {
+    (at - wanted).abs() <= wanted * 1e-4
+}
+
+/// The size a picture `pixels` wide and high is painted at for each of its pixels to fall on one of a screen
+/// with `device` pixels to the logical one. GPUI rounds a picture's size up to whole device pixels: a hundredth
+/// short of its own size keeps a size that comes out a hair over it (`n / 1.75 * 1.75`) from being stretched
+/// by a whole pixel.
+fn pixel_size(pixels: Size<DevicePixels>, device: f32) -> Size<Pixels> {
+    size(px((pixels.width.0 as f32 - 0.01) / device), px((pixels.height.0 as f32 - 0.01) / device))
+}
+
+/// A page's picture on a sheet `width` by `height`: at its own pixels when it was made for this size (`exact`),
+/// stretched over the sheet when it was made for another and stands in for the one asked for.
+fn sheet_picture(image: Arc<RenderImage>, width: f32, height: f32, exact: bool) -> impl IntoElement {
+    canvas(|_, _, _| (), move |bounds, _, window, _| {
+        let bounds = if exact { Bounds::new(bounds.origin, pixel_size(image.size(0), window.scale_factor())) } else { bounds };
+        let _ = window.paint_image(bounds, Corners::default(), image, 0, false);
+    })
+    .w(px(width))
+    .h(px(height))
 }
 
 /// The next size up or down from this one, in percent.
@@ -2812,7 +2829,7 @@ impl PdfView {
         // The picture this size wants. One made for another size is shown, stretched, until its own arrives.
         let wanted = render_scale((w, h), scale * self.device_scale);
         let image = self.images.get(&index).map(|(image, at, _)| (image.clone(), *at));
-        let stale = image.as_ref().is_none_or(|(_, at)| !picture_serves(*at, wanted, scale * self.device_scale));
+        let stale = image.as_ref().is_none_or(|(_, at)| !picture_serves(*at, wanted));
         if image.is_some() { self.touch(index) }
         if stale && !self.broken.contains(&index) && self.pending.insert(index) {
             // A page not drawn yet comes quickly and coarse first, then at the size it is shown at.
@@ -2961,13 +2978,13 @@ impl PdfView {
                 }
             });
             let sheet = match image {
-                Some((image, _)) => sheet.child(img(image).w(px(width)).h(px(height))).children(pieces),
+                Some((image, _)) => sheet.child(sheet_picture(image, width, height, !stale)).children(pieces),
                 None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(tf!("第 {} 页", "Page {}", index + 1)),
             };
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
         }
         let sheet = match image {
-            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(img(image).w(px(width)).h(px(height))).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing),
+            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, !stale)).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing),
             None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(if self.broken.contains(&index) { tf!("第 {} 页无法渲染", "Cannot render page {}", index + 1) } else { tf!("第 {} 页", "Page {}", index + 1) }),
         };
         // Draw over the image without changing its size or covering the text.
@@ -4789,7 +4806,8 @@ fn same_place(a: [f32; 4], b: [f32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, render_scale, search_words, zoom_step};
+    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, pixel_size, render_scale, search_words, zoom_step};
+    use gpui::{size, DevicePixels};
 
     #[test]
     fn a_sentence_not_found_is_looked_for_by_its_words() {
@@ -5036,8 +5054,8 @@ mod tests {
     #[test]
     fn pictures_within_bounds() {
         let a4 = (595., 842.);
-        // Reading width on a dense display, and a little more of the same: one picture serves both.
-        assert_eq!((render_scale(a4, 2.6), render_scale(a4, 2.9), render_scale(a4, 1.3)), (3., 3., 2.));
+        // A page is rendered at the scale it is shown at, on a plain display (1.33 at 100 %) as on a dense one.
+        assert_eq!((render_scale(a4, 2.6), render_scale(a4, 3.924), render_scale(a4, 4. / 3.)), (2.6, 3.924, 4. / 3.));
         // Enlarged five times on a dense display a page would be 400 MB: it is held to what a picture may take.
         let capped = render_scale(a4, 13.3);
         assert!(capped < 7. && capped * capped * 595. * 842. <= 24_000_001.);
@@ -5060,16 +5078,27 @@ mod tests {
     }
 
     #[test]
-    fn a_narrower_viewer_keeps_its_pictures() {
+    fn a_picture_serves_only_its_own_size() {
         let a4 = (595., 842.);
-        // A page shown at 3.2 device pixels a point wants a picture at 4; at 2.9 it would want 3, and the 4 serves.
+        // A viewer a little narrower or wider wants a picture of its own: the old one is shown stretched until it comes.
         let (wide, narrow) = (render_scale(a4, 3.2), render_scale(a4, 2.9));
-        assert_eq!((wide, narrow), (4., 3.));
-        assert!(picture_serves(wide, narrow, 2.9));
-        // Wider again, a softer picture does not.
-        assert!(!picture_serves(narrow, wide, 3.2));
-        // Zoomed far out, a large picture is let go of.
-        assert!(!picture_serves(12., render_scale(a4, 2.), 2.));
-        assert!(picture_serves(3., 3., 2.6));
+        assert!(!picture_serves(wide, narrow) && !picture_serves(narrow, wide));
+        // Zoomed far out, a large picture is let go of; the same scale worked out again serves.
+        assert!(!picture_serves(12., render_scale(a4, 2.)));
+        assert!(picture_serves(render_scale(a4, 1.3 * 2.), render_scale(a4, 1.3 * 2.)));
+        // Enlarged past what a picture may take, the capped one serves, and is stretched.
+        assert!(picture_serves(render_scale(a4, 13.3), render_scale(a4, 14.)));
+    }
+
+    #[test]
+    fn a_picture_falls_on_whole_pixels() {
+        // GPUI takes a picture's size to device pixels and rounds it up: it must come out at the picture's own,
+        // on every usual display scale (1.75 is the one where a size divided and multiplied comes out a hair over).
+        for device in [1., 1.25, 1.5, 1.75, 2., 2.25, 2.5, 3.] {
+            for pixels in (1..6000).step_by(7) {
+                let shown = pixel_size(size(DevicePixels(pixels), DevicePixels(pixels + 1)), device);
+                assert_eq!(((f32::from(shown.width) * device).ceil() as i32, (f32::from(shown.height) * device).ceil() as i32), (pixels, pixels + 1), "{pixels} px at {device}");
+            }
+        }
     }
 }
