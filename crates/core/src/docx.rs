@@ -1461,7 +1461,9 @@ pub struct Marks {
     pub fields: Vec<Field>,
     /// The raised words of each of `Read::paragraphs`, in bytes of its text.
     pub raised: Vec<Vec<Range<usize>>>,
-    /// The citation fields that stand where none of this reads: in the cells of tables, and in footnotes and endnotes.
+    /// The citation fields that stand where none of this reads, in the cells of tables and in footnotes and endnotes,
+    /// counted by their codes as the XML has them. `asides` reads them; what it does not find of them (one in a
+    /// text box, in a revision that took it out) is the difference.
     pub tabled: usize,
     pub noted: usize,
 }
@@ -1474,6 +1476,33 @@ fn citation_fields(xml: &str) -> usize {
 fn field_mark(xml: &str) -> Option<String> {
     if !xml.starts_with("<w:fldChar") { return None }
     attr(open_tag(xml), "w:fldCharType")
+}
+
+/// What a paragraph is made of, in order, as far as fields and raised words go: each piece of its text (`true`, and
+/// whether it is raised) and everything else as written.
+fn walk<'a>(items: &'a [Item], f: &mut dyn FnMut(&'a str, bool, bool)) {
+    for item in items {
+        match item {
+            Item::Raw(xml) => f(xml, false, false),
+            Item::Wrap { items, .. } => walk(items, f),
+            Item::Run(run) => {
+                // Raised by its setting, or (as LibreOffice writes it) lifted off the line.
+                let raised = val_of(&run.rpr, "w:vertAlign").as_deref() == Some("superscript") || val_of(&run.rpr, "w:position").and_then(|lift| lift.parse::<i32>().ok()).is_some_and(|lift| lift > 0);
+                for part in &run.parts {
+                    match part {
+                        Part::Text(text) => f(text, true, raised),
+                        Part::Shown(_, shown) => f(shown, true, raised),
+                        Part::Raw(xml) => f(xml, false, false),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a field's opening mark carries beside the code (`w:fldData`), as written there.
+fn field_data(mark: &str) -> String {
+    mark.split_once("<w:fldData").and_then(|(_, rest)| rest.split_once('>')).and_then(|(_, rest)| rest.split_once("</w:fldData>")).map(|(data, _)| data.to_string()).unwrap_or_default()
 }
 
 /// The fields and raised words of a file's body.
@@ -1504,25 +1533,6 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
         data: String,
         shown: Option<(usize, usize)>,
     }
-    fn walk<'a>(items: &'a [Item], f: &mut dyn FnMut(&'a str, bool, bool)) {
-        for item in items {
-            match item {
-                Item::Raw(xml) => f(xml, false, false),
-                Item::Wrap { items, .. } => walk(items, f),
-                Item::Run(run) => {
-                    // Raised by its setting, or (as LibreOffice writes it) lifted off the line.
-                    let raised = val_of(&run.rpr, "w:vertAlign").as_deref() == Some("superscript") || val_of(&run.rpr, "w:position").and_then(|lift| lift.parse::<i32>().ok()).is_some_and(|lift| lift > 0);
-                    for part in &run.parts {
-                        match part {
-                            Part::Text(text) => f(text, true, raised),
-                            Part::Shown(_, shown) => f(shown, true, raised),
-                            Part::Raw(xml) => f(xml, false, false),
-                        }
-                    }
-                }
-            }
-        }
-    }
     let tabled = doc.blocks.iter().map(|block| match block { Block::Other(xml) if xml.starts_with("<w:tbl") => citation_fields(xml), _ => 0 }).sum();
     let noted = ["word/footnotes.xml", "word/endnotes.xml"].iter().map(|part| zip.text(part).map_or(0, |xml| citation_fields(&xml))).sum();
     let mut marks = Marks { fields: vec![], raised: vec![vec![]; readable.len()], tabled, noted };
@@ -1551,8 +1561,7 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
             }
             match field_mark(piece).as_deref() {
                 Some("begin") => {
-                    let data = piece.split_once("<w:fldData").and_then(|(_, rest)| rest.split_once('>')).and_then(|(_, rest)| rest.split_once("</w:fldData>")).map(|(data, _)| data.to_string()).unwrap_or_default();
-                    open.push((marks.fields.len(), Open { code: String::new(), data, shown: None }));
+                    open.push((marks.fields.len(), Open { code: String::new(), data: field_data(piece), shown: None }));
                     marks.fields.push(Field::default());
                 }
                 Some("separate") => {
@@ -1576,6 +1585,56 @@ pub fn marks(bytes: &[u8]) -> Result<Marks> {
     Ok(marks)
 }
 
+/// Fields being taken out of the paragraphs they stand in: which go (by their number among the fields gone past),
+/// and how far the taking is.
+struct Strip<'a> {
+    wanted: &'a [usize],
+    whole: &'a [bool],
+    next: usize,
+    /// Whether each field not ended yet goes.
+    open: Vec<bool>,
+    gone: usize,
+}
+
+impl Strip<'_> {
+    fn keeps(&mut self, xml: &str) -> bool {
+        let inside_one = self.open.last().copied().unwrap_or(false);
+        let keep = if xml.starts_with("<w:instrText") {
+            !inside_one
+        } else {
+            match field_mark(xml).as_deref() {
+                Some("begin") => {
+                    let goes = inside_one || (self.wanted.contains(&self.next) && self.whole.get(self.next) == Some(&true));
+                    self.next += 1;
+                    self.open.push(goes);
+                    !goes
+                }
+                Some("separate") => !inside_one,
+                Some("end") => !self.open.pop().unwrap_or(false),
+                _ => true,
+            }
+        };
+        if !keep { self.gone += 1 }
+        keep
+    }
+}
+
+/// Take the fields that go out of these items: their marks and codes, and those of the fields inside them.
+fn strip(items: &mut Vec<Item>, state: &mut Strip) {
+    for item in items.iter_mut() {
+        match item {
+            Item::Raw(xml) => {
+                // A mark outside any run is not what Word writes; it is counted so the fields keep their places.
+                if field_mark(xml).as_deref() == Some("begin") { state.next += 1; state.open.push(false) } else if field_mark(xml).as_deref() == Some("end") { state.open.pop(); }
+            }
+            Item::Wrap { items, .. } => strip(items, state),
+            Item::Run(run) => run.parts.retain(|part| !matches!(part, Part::Raw(xml) if !state.keeps(xml))),
+        }
+    }
+    // A run that held nothing but a mark goes with it.
+    items.retain(|item| !matches!(item, Item::Run(run) if run.parts.is_empty()));
+}
+
 /// The file with these fields (by their place in `Marks::fields`) no fields any more: the words they show stay as
 /// ordinary text, their codes and marks go, and with them those of the fields inside them. A citation of Zotero's or
 /// EndNote's that is written anew must not stay a field of theirs, which would write the old words back.
@@ -1586,50 +1645,6 @@ pub fn unfielded(bytes: &[u8], fields: &[usize]) -> Result<Vec<u8>> {
     let main = zip.main()?;
     let xml = zip.text(&main)?;
     let doc = Document::parse(&xml)?;
-    struct Strip<'a> {
-        wanted: &'a [usize],
-        whole: &'a [bool],
-        next: usize,
-        /// Whether each field not ended yet goes.
-        open: Vec<bool>,
-        gone: usize,
-    }
-    impl Strip<'_> {
-        fn keeps(&mut self, xml: &str) -> bool {
-            let inside_one = self.open.last().copied().unwrap_or(false);
-            let keep = if xml.starts_with("<w:instrText") {
-                !inside_one
-            } else {
-                match field_mark(xml).as_deref() {
-                    Some("begin") => {
-                        let goes = inside_one || (self.wanted.contains(&self.next) && self.whole.get(self.next) == Some(&true));
-                        self.next += 1;
-                        self.open.push(goes);
-                        !goes
-                    }
-                    Some("separate") => !inside_one,
-                    Some("end") => !self.open.pop().unwrap_or(false),
-                    _ => true,
-                }
-            };
-            if !keep { self.gone += 1 }
-            keep
-        }
-    }
-    fn strip(items: &mut Vec<Item>, state: &mut Strip) {
-        for item in items.iter_mut() {
-            match item {
-                Item::Raw(xml) => {
-                    // A mark outside any run is not what Word writes; it is counted so the fields keep their places.
-                    if field_mark(xml).as_deref() == Some("begin") { state.next += 1; state.open.push(false) } else if field_mark(xml).as_deref() == Some("end") { state.open.pop(); }
-                }
-                Item::Wrap { items, .. } => strip(items, state),
-                Item::Run(run) => run.parts.retain(|part| !matches!(part, Part::Raw(xml) if !state.keeps(xml))),
-            }
-        }
-        // A run that held nothing but a mark goes with it.
-        items.retain(|item| !matches!(item, Item::Run(run) if run.parts.is_empty()));
-    }
     let mut state = Strip { wanted: fields, whole: &whole, next: 0, open: vec![], gone: 0 };
     let mut body = String::with_capacity(xml.len());
     for block in &doc.blocks {
@@ -1644,6 +1659,355 @@ pub fn unfielded(bytes: &[u8], fields: &[usize]) -> Result<Vec<u8>> {
         }
     }
     zip.set(&main, format!("{}{body}{}", doc.head, doc.tail).as_bytes());
+    Ok(zip.write())
+}
+
+// ---- fields aside of the body's paragraphs
+
+/// A field that stands aside of the body's paragraphs: in the cell of a table, or in a footnote or an endnote.
+/// `rewrite` leaves those places as they are, so a citation there is read and written by itself (`asides`,
+/// `asides_anew`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aside {
+    /// As `Field::code` and `Field::data`.
+    pub code: String,
+    pub data: String,
+    /// `table`, `footnote` or `endnote`.
+    pub place: &'static str,
+    /// The text of the paragraph it begins in, as the file has it (with the spaces around it), and where the words it
+    /// shows begin and end in that text, in bytes.
+    pub text: String,
+    pub start: usize,
+    pub end: usize,
+    /// A number its paragraph has among those that stand aside: two fields of one paragraph have the same.
+    pub within: usize,
+    /// Where it stands in the order of the document: before what follows byte `at` of this one of
+    /// `Read::paragraphs`. A table stands before the first paragraph after it, a note where its reference mark does
+    /// (in the body, or in a table); `paragraph` is the count of the paragraphs when none follows.
+    pub paragraph: usize,
+    pub at: usize,
+    /// Some of the words it shows are raised.
+    pub raised: bool,
+    /// It begins and ends in one paragraph and shows words there, so `asides_anew` can write it anew.
+    pub whole: bool,
+    /// It stands inside another field: in its code (EndNote's `EN.CITE.DATA`) or among the words it shows.
+    pub inner: bool,
+}
+
+/// What stands aside of the body's paragraphs, as far as citations go.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asides {
+    /// The fields in the cells of the body's tables (tables inside them too) and in the footnotes and endnotes, in
+    /// the order of the document: a table's by its rows and cells, a note's where the note is referred to, the notes
+    /// nothing refers to last.
+    pub fields: Vec<Aside>,
+    /// The footnotes and endnotes a person wrote: not the lines that part them from the text.
+    pub notes: usize,
+}
+
+/// What a field that stands aside is made into.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Anew {
+    /// The field, by its place in `Asides::fields`.
+    pub field: usize,
+    /// The words that go, in bytes of the field's paragraph (`Aside::text`): those it shows, some of them, or more
+    /// before them.
+    pub range: Range<usize>,
+    /// What stands there now, and how it is set.
+    pub text: String,
+    pub looks: Vec<(Range<usize>, Look)>,
+    /// The new words stand on the line, whatever raised the old ones.
+    pub level: bool,
+}
+
+/// Where a piece that holds paragraphs aside of the body's is kept: a block of the body, or a note of a notes part
+/// (footnotes 0, endnotes 1) by its place among that part's notes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Home {
+    Block(usize),
+    Note(usize, usize),
+}
+
+/// What such a piece holds, in order: a field, or the mark that refers to a note.
+enum Sight {
+    Field(Aside),
+    Note(usize, String),
+}
+
+/// The paragraphs of a piece of XML that stand in no other paragraph (a text box's are part of the paragraph that
+/// holds the box): where each begins and ends.
+fn paragraphs_in(xml: &str) -> Vec<Range<usize>> {
+    let (mut out, mut at) = (vec![], 0);
+    while let Some((piece, end)) = node(xml, at) {
+        let end = if matches!(piece, Node::Open("w:p", _)) { element_end(xml, at) } else { end };
+        if matches!(piece, Node::Open("w:p", _) | Node::Empty("w:p", _)) { out.push(at..end) }
+        at = end;
+    }
+    out
+}
+
+/// The mark in a paragraph that refers to a note: which part the note is in.
+fn note_reference(xml: &str) -> Option<usize> {
+    ["<w:footnoteReference", "<w:endnoteReference"].iter().position(|open| xml.starts_with(open))
+}
+
+/// The notes of a notes part that a person wrote (`name` is `w:footnote` or `w:endnote`), each by its `w:id` with
+/// where it stands in the part. The lines that part the notes from the text are notes of other types.
+fn notes_in(xml: &str, name: &str) -> Vec<(String, Range<usize>)> {
+    let open = format!("<{name}");
+    let (mut out, mut at) = (vec![], 0);
+    while let Some(found) = xml[at..].find(&open) {
+        let start = at + found;
+        at = start + open.len();
+        // `w:footnotes`, `w:footnotePr` and `w:footnoteRef` begin so too.
+        if !xml[at..].starts_with(|c: char| c.is_whitespace() || c == '>') { continue }
+        let tag = open_tag(&xml[start..]);
+        at = element_end(xml, start).max(at);
+        if let (None | Some("normal"), Some(id)) = (attr(tag, "w:type").as_deref(), attr(tag, "w:id")) { out.push((id, start..at)) }
+    }
+    out
+}
+
+/// The parts that hold a document's footnotes and its endnotes: each by its name, with its text (empty without one).
+fn notes_parts(zip: &Zip, main: &str) -> Result<[(String, String); 2]> {
+    let rels = relationships(&zip.text(&rels_of(main))?);
+    let part = |kind: &str| -> Result<(String, String)> {
+        let name = rels.iter().find(|(known, _)| known.ends_with(&format!("/{kind}"))).map(|(_, target)| beside(main, target)).unwrap_or_else(|| beside(main, &format!("{kind}.xml")));
+        let text = zip.text(&name)?;
+        Ok((name, text))
+    };
+    Ok([part("footnotes")?, part("endnotes")?])
+}
+
+/// The fields and note references of one piece (a table, a note), in order. A field's number among the fields of
+/// its piece is the one `Strip` knows it by; `within` counts the paragraphs gone past, here and in the pieces before.
+fn sights(xml: &str, place: &'static str, within: &mut usize) -> Vec<Sight> {
+    /// A field not ended yet: its place in `out`, the paragraph it began in, and where its shown words begin.
+    struct Open {
+        index: usize,
+        para: usize,
+        shown: Option<(usize, usize)>,
+    }
+    let mut out: Vec<Sight> = vec![];
+    let mut open: Vec<Open> = vec![];
+    for range in paragraphs_in(xml) {
+        let para = Para::parse(&xml[range]);
+        let (n, first) = (*within, out.len());
+        *within += 1;
+        let mut text = String::new();
+        walk(&para.items, &mut |piece, said, raised| {
+            if said {
+                text.push_str(piece);
+                if raised && !piece.trim().is_empty() {
+                    for field in open.iter().filter(|field| field.shown.is_some()) {
+                        if let Sight::Field(aside) = &mut out[field.index] { aside.raised = true }
+                    }
+                }
+                return;
+            }
+            if piece.starts_with("<w:instrText") {
+                if let Some(Sight::Field(aside)) = open.last().filter(|field| field.shown.is_none()).map(|field| &mut out[field.index]) { aside.code.push_str(&unescape(inside(piece))) }
+                return;
+            }
+            if let (Some(part), Some(id)) = (note_reference(piece), id_of(piece)) {
+                out.push(Sight::Note(part, id));
+                return;
+            }
+            match field_mark(piece).as_deref() {
+                Some("begin") => {
+                    open.push(Open { index: out.len(), para: n, shown: None });
+                    out.push(Sight::Field(Aside { data: field_data(piece), place, within: n, inner: open.len() > 1, ..Default::default() }));
+                }
+                Some("separate") => {
+                    if let Some(field) = open.last_mut() { field.shown = Some((n, text.len())) }
+                }
+                Some("end") => {
+                    let Some(field) = open.pop() else { return };
+                    let (Sight::Field(aside), Some((_, start))) = (&mut out[field.index], field.shown.filter(|(shown, _)| *shown == n && field.para == n)) else { return };
+                    (aside.start, aside.end, aside.whole) = (start, text.len(), text.len() > start);
+                }
+                _ => {}
+            }
+        });
+        for sight in &mut out[first..] {
+            if let Sight::Field(aside) = sight { aside.text = text.clone() }
+        }
+    }
+    out
+}
+
+/// Every field that stands aside, in the order of the document, with where it is kept and its number among the
+/// fields of its piece; and how many notes a person wrote.
+fn aside_fields(doc: &Document, styles: &Styles, parts: &[(String, String); 2]) -> (Vec<(Home, usize, Aside)>, usize) {
+    let readable = doc.readable(styles);
+    // A place in the file as a place in the paragraphs read, as `marks` has it.
+    let begins = |block: usize, at: usize| match readable.iter().position(|known| *known >= block) {
+        Some(n) if readable[n] == block => {
+            let text = doc.para(block).text();
+            (n, at.saturating_sub(text.len() - text.trim_start().len()).min(text.trim().len()))
+        }
+        Some(n) => (n, 0),
+        None => (readable.len(), 0),
+    };
+    let notes = [notes_in(&parts[0].1, "w:footnote"), notes_in(&parts[1].1, "w:endnote")];
+    let mut taken = [vec![false; notes[0].len()], vec![false; notes[1].len()]];
+    let (mut out, mut within) = (vec![], 0);
+    // A note's fields stand where the note is first referred to.
+    let mut note = |part: usize, index: usize, paragraph: usize, at: usize, out: &mut Vec<(Home, usize, Aside)>, within: &mut usize| {
+        if std::mem::replace(&mut taken[part][index], true) { return }
+        let fields = sights(&parts[part].1[notes[part][index].1.clone()], if part == 0 { "footnote" } else { "endnote" }, within).into_iter().filter_map(|sight| match sight {
+            Sight::Field(aside) => Some(aside),
+            Sight::Note(..) => None,
+        });
+        out.extend(fields.enumerate().map(|(ordinal, aside)| (Home::Note(part, index), ordinal, Aside { paragraph, at, ..aside })));
+    };
+    let known = |part: usize, id: &str| notes[part].iter().position(|(known, _)| known == id);
+    for (n, block) in doc.blocks.iter().enumerate() {
+        match block {
+            Block::Para(_, para) => {
+                let (mut at, mut referred) = (0, vec![]);
+                leaves(&para.items, &mut |leaf| match leaf {
+                    Leaf::Text(text) => at += text.len(),
+                    Leaf::Raw(xml) => {
+                        if let Some(index) = note_reference(xml).zip(id_of(xml)).and_then(|(part, id)| Some((part, known(part, &id)?))) { referred.push((index, at)) }
+                    }
+                });
+                for ((part, index), at) in referred {
+                    let (paragraph, at) = begins(n, at);
+                    note(part, index, paragraph, at, &mut out, &mut within);
+                }
+            }
+            Block::Other(xml) if is_table(xml) => {
+                let (paragraph, at) = begins(n, 0);
+                let mut ordinal = 0;
+                for sight in sights(xml, "table", &mut within) {
+                    match sight {
+                        Sight::Field(aside) => {
+                            out.push((Home::Block(n), ordinal, Aside { paragraph, at, ..aside }));
+                            ordinal += 1;
+                        }
+                        Sight::Note(part, id) => {
+                            if let Some(index) = known(part, &id) { note(part, index, paragraph, at, &mut out, &mut within) }
+                        }
+                    }
+                }
+            }
+            Block::Other(_) => {}
+        }
+    }
+    // The notes nothing refers to come last.
+    for (part, written) in notes.iter().enumerate() {
+        for index in 0..written.len() { note(part, index, readable.len(), 0, &mut out, &mut within) }
+    }
+    (out, notes[0].len() + notes[1].len())
+}
+
+/// The fields of a file that stand aside of its body's paragraphs: in the cells of its tables and in its notes.
+pub fn asides(bytes: &[u8]) -> Result<Asides> {
+    let zip = Zip::read(bytes)?;
+    let main = zip.main()?;
+    let doc = Document::parse(&zip.text(&main)?)?;
+    let (fields, notes) = aside_fields(&doc, &styles_of(&zip, &main)?, &notes_parts(&zip, &main)?);
+    Ok(Asides { fields: fields.into_iter().map(|(_, _, aside)| aside).collect(), notes })
+}
+
+/// One piece (a table, a note) with some of its fields written anew, each by its number among the piece's fields:
+/// their marks and codes taken out (`strip`), the words changed as a paragraph of the body's are (`Para::changed`),
+/// then set (`restyle`). A paragraph none of them stands in is the XML it was.
+fn piece_anew(xml: &str, chosen: &[(usize, &Anew)], mut track: Option<&mut Track>) -> String {
+    let wanted: Vec<usize> = chosen.iter().map(|(ordinal, _)| *ordinal).collect();
+    let whole = vec![true; wanted.iter().max().map_or(0, |most| most + 1)];
+    let mut state = Strip { wanted: &wanted, whole: &whole, next: 0, open: vec![], gone: 0 };
+    let (mut out, mut last) = (String::with_capacity(xml.len()), 0);
+    for range in paragraphs_in(xml) {
+        out.push_str(&xml[last..range.start]);
+        last = range.end;
+        let mut para = Para::parse(&xml[range.clone()]);
+        let (first, gone) = (state.next, state.gone);
+        strip(&mut para.items, &mut state);
+        // Those that began in this paragraph: each one's words are in it.
+        let here: Vec<&Anew> = chosen.iter().filter(|(ordinal, _)| (first..state.next).contains(ordinal)).map(|(_, anew)| *anew).collect();
+        if state.gone == gone && here.is_empty() {
+            out.push_str(&xml[range]);
+            continue;
+        }
+        let ops: Vec<Op> = here.iter().map(|anew| Op { at: anew.range.start, del: anew.range.len(), ins: anew.text.clone() }).collect();
+        let written = para.changed(&ops, track.as_deref_mut());
+        if here.iter().all(|anew| !anew.level && anew.looks.is_empty()) {
+            out.push_str(&written);
+            continue;
+        }
+        // Where each stands in the paragraph as it reads now.
+        let mut para = Para::parse(&written);
+        let mut moved = 0isize;
+        for anew in here {
+            let start = anew.range.start.saturating_add_signed(moved);
+            moved += anew.text.len() as isize - anew.range.len() as isize;
+            if anew.level { restyle(&mut para.items, &mut 0, &(start..start + anew.text.len()), &lowered) }
+            for (range, look) in &anew.looks {
+                let (from, to) = (start + range.start.min(anew.text.len()), start + range.end.min(anew.text.len()));
+                if to > from { restyle(&mut para.items, &mut 0, &(from..to), &|rpr| with_look(rpr, *look)) }
+            }
+        }
+        out.push_str(&para.xml());
+    }
+    out.push_str(&xml[last..]);
+    out
+}
+
+/// The file with these fields that stand aside written anew where they stand: no fields any more (their marks and
+/// codes go, as `unfielded` takes a field of the body out), the words of `Anew::range` replaced and set as words
+/// changed in a paragraph of the body are, as revisions with `Options::track`. Everything else of a table or a note
+/// is as it was, to the byte. One that cannot be written (not `Aside::whole`, a range that is not in its paragraph
+/// or that begins before the end of the one before it) is left as it is.
+pub fn asides_anew(bytes: &[u8], anew: &[Anew], options: &Options) -> Result<Vec<u8>> {
+    if anew.is_empty() { return Ok(bytes.to_vec()) }
+    let mut zip = Zip::read(bytes)?;
+    let main = zip.main()?;
+    let xml = zip.text(&main)?;
+    let doc = Document::parse(&xml)?;
+    let mut parts = notes_parts(&zip, &main)?;
+    let (fields, _) = aside_fields(&doc, &styles_of(&zip, &main)?, &parts);
+    let mut order: Vec<&Anew> = anew.iter().collect();
+    order.sort_by_key(|anew| anew.field);
+    // How far each paragraph is written.
+    let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut chosen: Vec<(Home, usize, &Anew)> = vec![];
+    for anew in order {
+        let Some((home, ordinal, aside)) = fields.get(anew.field) else { continue };
+        let fits = aside.whole && anew.range.start <= anew.range.end && anew.range.end <= aside.text.len() && aside.text.is_char_boundary(anew.range.start) && aside.text.is_char_boundary(anew.range.end);
+        if !fits || ends.get(&aside.within).is_some_and(|end| anew.range.start < *end) || chosen.iter().any(|(known, number, _)| known == home && number == ordinal) { continue }
+        ends.insert(aside.within, anew.range.end);
+        chosen.push((*home, *ordinal, anew));
+    }
+    if chosen.is_empty() { return Ok(bytes.to_vec()) }
+    // The revisions take the numbers after the largest of the three parts, the notes' before the tables': the
+    // document then holds the largest of them, and `rewrite` numbers the body's after it.
+    let largest = [&xml, &parts[0].1, &parts[1].1].into_iter().map(|part| largest_id(part, &[])).max().unwrap_or(0);
+    let mut track = options.track.then(|| Track { author: options.author.clone(), date: options.date.clone(), next: largest + 1 });
+    let of = |home: Home| -> Vec<(usize, &Anew)> { chosen.iter().filter(|(known, ..)| *known == home).map(|(_, ordinal, anew)| (*ordinal, *anew)).collect() };
+    for (part, (name, text)) in parts.iter_mut().enumerate() {
+        if !chosen.iter().any(|(home, ..)| matches!(home, Home::Note(known, _) if *known == part)) { continue }
+        let (mut out, mut last) = (String::with_capacity(text.len()), 0);
+        for (index, (_, range)) in notes_in(text, if part == 0 { "w:footnote" } else { "w:endnote" }).into_iter().enumerate() {
+            out.push_str(&text[last..range.start]);
+            last = range.end;
+            let here = of(Home::Note(part, index));
+            if here.is_empty() { out.push_str(&text[range]) } else { out.push_str(&piece_anew(&text[range], &here, track.as_mut())) }
+        }
+        out.push_str(&text[last..]);
+        zip.set(name, out.as_bytes());
+    }
+    if chosen.iter().any(|(home, ..)| matches!(home, Home::Block(_))) {
+        let mut body = String::with_capacity(xml.len());
+        for (n, block) in doc.blocks.iter().enumerate() {
+            match block {
+                Block::Other(xml) if !of(Home::Block(n)).is_empty() => body.push_str(&piece_anew(xml, &of(Home::Block(n)), track.as_mut())),
+                Block::Para(xml, _) | Block::Other(xml) => body.push_str(xml),
+            }
+        }
+        zip.set(&main, format!("{}{body}{}", doc.head, doc.tail).as_bytes());
+    }
     Ok(zip.write())
 }
 
@@ -2528,6 +2892,15 @@ pub(crate) mod tests {
         zip.write()
     }
 
+    /// A file with these footnotes and endnotes after the lines that part a page's notes from its text, as Word keeps them.
+    pub(crate) fn with_notes(source: &[u8], footnotes: &str, endnotes: &str) -> Vec<u8> {
+        let mut zip = Zip::read(source).unwrap();
+        for (name, notes) in [("footnote", footnotes), ("endnote", endnotes)] {
+            zip.set(&format!("word/{name}s.xml"), format!("<?xml version=\"1.0\"?><w:{name}s {W}><w:{name} w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:{name}><w:{name} w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:{name}>{notes}</w:{name}s>").as_bytes());
+        }
+        zip.write()
+    }
+
     pub(crate) fn body_of(bytes: &[u8]) -> String {
         let xml = Zip::read(bytes).unwrap().text("word/document.xml").unwrap();
         let start = xml.find("<w:body>").unwrap() + 8;
@@ -2916,6 +3289,71 @@ pub(crate) mod tests {
         assert_eq!(body_of(&bare).matches("<w:fldChar ").count(), 5);
         assert!(!body_of(&bare).contains("ZOTERO") && body_of(&bare).contains("<w:p><w:r><w:t xml:space=\"preserve\">2. Second.</w:t></w:r></w:p>"));
         assert_eq!(unfielded(&source, &[]).unwrap(), source);
+    }
+
+    #[test]
+    fn fields_in_tables_and_notes_are_read_where_they_stand_and_written_anew() {
+        let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+        let para = |text: &str| format!("<w:p>{}</w:p>", run(text));
+        let raised = "<w:r><w:rPr><w:b/><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>2</w:t></w:r>";
+        // A table with a note referred to in its first cell; in its second two fields in one paragraph, then a table of its own.
+        let first = "<w:tc><w:tcPr><w:tcW w:w=\"4153\" w:type=\"dxa\"/></w:tcPr><w:p w:rsidR=\"00A1\"><w:r><w:t>Cell</w:t></w:r><w:r><w:endnoteReference w:id=\"1\"/></w:r></w:p></w:tc>";
+        let inner = format!("<w:tbl><w:tr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>", field(" ADDIN ZOTERO_ITEM C ", &run("[3]")));
+        let table = format!("<w:tbl><w:tblPr/><w:tr>{first}<w:tc><w:p w:rsidR=\"00B2\">{}{}{}{}</w:p>{inner}<w:p/></w:tc></w:tr></w:tbl>", run("Cited "), field(" ADDIN ZOTERO_ITEM A ", &run("(A, 2020)")), run(" and"), field(" ADDIN ZOTERO_ITEM B ", raised));
+        let noted = format!("<w:p>{}<w:r><w:footnoteReference w:id=\"2\"/></w:r>{}</w:p>", run(" Noted"), run(" here."));
+        let body = format!("{}{noted}{table}{}", para("Before."), para("After."));
+        // A footnote whose field keeps its data in a field inside it, as EndNote's long ones do; an endnote whose field runs over two paragraphs.
+        let long = format!("<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">QUJD</w:fldData></w:fldChar></w:r><w:r><w:instrText> ADDIN EN.CITE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData>QUJD</w:fldData></w:fldChar></w:r><w:r><w:instrText> ADDIN EN.CITE.DATA </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", "<w:r><w:rPr><w:noProof/></w:rPr><w:t>(D, 2021)</w:t></w:r>");
+        let footnote = format!("<w:footnote w:id=\"2\"><w:p><w:pPr><w:pStyle w:val=\"a5\"/></w:pPr><w:r><w:footnoteRef/></w:r>{}{long}{}</w:p></w:footnote>", run(" See "), run("."));
+        let endnote = "<w:endnote w:id=\"1\"><w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM E </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>(E,</w:t></w:r></w:p><w:p><w:r><w:t>2022)</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p></w:endnote>";
+        let source = with_notes(&file(&body, ""), &footnote, endnote);
+        let found = asides(&source).unwrap();
+        // In the order of the document: the footnote where it is referred to, the endnote where the table's first cell refers to it, then the cells.
+        assert_eq!(found.fields.iter().map(|aside| (aside.code.trim(), aside.place, aside.text.get(aside.start..aside.end).unwrap_or("?"), (aside.paragraph, aside.at), aside.whole, aside.raised, aside.inner)).collect::<Vec<_>>(), [
+            ("ADDIN EN.CITE", "footnote", "(D, 2021)", (1, 5), true, false, false),
+            ("ADDIN EN.CITE.DATA", "footnote", "", (1, 5), false, false, true),
+            ("ADDIN ZOTERO_ITEM E", "endnote", "", (2, 0), false, false, false),
+            ("ADDIN ZOTERO_ITEM A", "table", "(A, 2020)", (2, 0), true, false, false),
+            ("ADDIN ZOTERO_ITEM B", "table", "2", (2, 0), true, true, false),
+            ("ADDIN ZOTERO_ITEM C", "table", "[3]", (2, 0), true, false, false),
+        ]);
+        assert_eq!((found.notes, found.fields[0].data.as_str(), found.fields[0].text.as_str(), found.fields[3].text.as_str()), (2, "QUJD", " See (D, 2021).", "Cited (A, 2020) and2"));
+        assert!(found.fields[3].within == found.fields[4].within && found.fields[4].within != found.fields[5].within);
+        // The body's own fields are as they were read before: none of these is among them.
+        assert!(marks(&source).unwrap().fields.is_empty());
+
+        let sup = Look { sup: true, ..Default::default() };
+        let anew = [
+            Anew { field: 0, range: 5..14, text: "(D 2021)".into(), looks: vec![(1..2, Look { italic: true, ..Default::default() })], level: false },
+            // Not whole, no such field, and words that are not in its paragraph: left as they are.
+            Anew { field: 2, range: 0..3, text: "x".into(), ..Default::default() },
+            Anew { field: 9, range: 0..3, text: "x".into(), ..Default::default() },
+            Anew { field: 5, range: 0..30, text: "x".into(), ..Default::default() },
+            // A number against the word before it, and words where a raised number stood.
+            Anew { field: 3, range: 5..15, text: "1".into(), looks: vec![(0..1, sup)], level: false },
+            Anew { field: 4, range: 19..20, text: " (B, 2021)".into(), looks: vec![], level: true },
+        ];
+        let done = asides_anew(&source, &anew, &Options::default()).unwrap();
+        let body = body_of(&done);
+        // The cell reads the new words, set like the words that stood there; the marks and codes are gone, nothing else is touched.
+        let cell = "<w:p w:rsidR=\"00B2\"><w:r><w:t xml:space=\"preserve\">Cited</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t xml:space=\"preserve\">1</w:t></w:r><w:r><w:t xml:space=\"preserve\"> and</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\"> (B, 2021)</w:t></w:r></w:p>";
+        assert_eq!(body, format!("{}{noted}<w:tbl><w:tblPr/><w:tr>{first}<w:tc>{cell}{inner}<w:p/></w:tc></w:tr></w:tbl>{}", para("Before."), para("After.")));
+        let zip = Zip::read(&done).unwrap();
+        let notes = zip.text("word/footnotes.xml").unwrap();
+        assert!(notes.contains("<w:footnote w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote><w:footnote w:id=\"2\"><w:p><w:pPr><w:pStyle w:val=\"a5\"/></w:pPr><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space=\"preserve\"> See </w:t></w:r><w:r><w:rPr><w:noProof/></w:rPr><w:t xml:space=\"preserve\">(</w:t></w:r><w:r><w:rPr><w:i/><w:noProof/></w:rPr><w:t xml:space=\"preserve\">D</w:t></w:r><w:r><w:rPr><w:noProof/></w:rPr><w:t xml:space=\"preserve\"> 2021)</w:t></w:r><w:r><w:t xml:space=\"preserve\">.</w:t></w:r></w:p></w:footnote></w:footnotes>"), "{notes}");
+        assert_eq!(zip.text("word/endnotes.xml").unwrap(), Zip::read(&source).unwrap().text("word/endnotes.xml").unwrap());
+        assert_eq!(asides(&done).unwrap().fields.iter().map(|aside| aside.code.trim().to_string()).collect::<Vec<_>>(), ["ADDIN ZOTERO_ITEM E", "ADDIN ZOTERO_ITEM C"]);
+        // Nothing to write: the file as it was.
+        assert_eq!(asides_anew(&source, &anew[1..4], &Options::default()).unwrap(), source);
+        assert_eq!(asides_anew(&source, &[], &Options::default()).unwrap(), source);
+
+        // As revisions: the old words struck, the new ones put in, numbered after the file's largest, the note's before the table's.
+        let tracked = asides_anew(&source, &anew, &Options { track: true, author: "Wisp".into(), date: "2026-11-30T00:00:00Z".into(), ..Default::default() }).unwrap();
+        let body = body_of(&tracked);
+        assert!(body.contains("<w:del w:id=\"5\" w:author=\"Wisp\" w:date=\"2026-11-30T00:00:00Z\"><w:r><w:delText xml:space=\"preserve\"> </w:delText></w:r></w:del><w:del w:id=\"6\" w:author=\"Wisp\" w:date=\"2026-11-30T00:00:00Z\"><w:r><w:delText xml:space=\"preserve\">(A, 2020)</w:delText></w:r></w:del><w:ins w:id=\"7\" w:author=\"Wisp\" w:date=\"2026-11-30T00:00:00Z\"><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t xml:space=\"preserve\">1</w:t></w:r></w:ins>"), "{body}");
+        assert!(Zip::read(&tracked).unwrap().text("word/footnotes.xml").unwrap().contains("<w:delText xml:space=\"preserve\">(D, 2021)</w:delText>"));
+        assert_eq!(asides(&tracked).unwrap().fields.len(), 2);
+        assert_eq!(texts(&tracked), texts(&source));
     }
 
     #[test]

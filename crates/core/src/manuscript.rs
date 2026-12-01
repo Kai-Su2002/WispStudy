@@ -1016,7 +1016,8 @@ pub fn word_cites(bytes: &[u8]) -> Option<WordCites> {
     // Each entry's place among the works, once it is one.
     let mut placed: std::collections::HashMap<&str, Option<usize>> = Default::default();
     for found in &inspected.citations {
-        let plain = found.kind == "field" && found.problem.is_empty() && !found.cites.is_empty() && found.cites.iter().all(|cite| cite.locator.trim().is_empty() && !cite.narrative);
+        // One in a table or a note stands in no paragraph a manuscript reads (`restyle::Found::place`).
+        let plain = found.kind == "field" && found.place.is_empty() && found.problem.is_empty() && !found.cites.is_empty() && found.cites.iter().all(|cite| cite.locator.trim().is_empty() && !cite.narrative);
         let works: Option<Vec<usize>> = if plain {
             found.cites.iter().map(|cite| *placed.entry(cite.id.as_str()).or_insert_with(|| {
                 let entry = inspected.entries.iter().find(|entry| entry.id == cite.id)?;
@@ -1039,9 +1040,10 @@ pub fn word_cites(bytes: &[u8]) -> Option<WordCites> {
         }
     }
     if out.cites.is_empty() { return None }
+    // And the fields aside that were not read at all (in a text box, without a record).
     let marks = docx::marks(bytes).ok()?;
-    out.left += marks.tabled + marks.noted;
-    out.numeric = inspected.citations.iter().filter(|found| found.problem.is_empty()).all(|found| found.raised() || found.text.trim_start_matches(['[', '(', '（', '［']).starts_with(|c: char| c.is_ascii_digit()));
+    out.left += (marks.tabled + marks.noted).saturating_sub(inspected.citations.iter().filter(|found| !found.place.is_empty()).count());
+    out.numeric = inspected.citations.iter().filter(|found| found.problem.is_empty() && found.place.is_empty()).all(|found| found.raised() || found.text.trim_start_matches(['[', '(', '（', '［']).starts_with(|c: char| c.is_ascii_digit()));
     // The file's list is the manuscript's to write: its paragraphs go, and the heading over them.
     if let Some(list) = inspected.list.clone() {
         let headed = list.start > 0 && inspected.paragraphs.get(list.start - 1).is_some_and(|para| headings::opens_references(&para.text));
@@ -3281,16 +3283,16 @@ mod tests {
         // The list's field opens before its first entry and closes after its last, the heading outside it.
         let (heading, opened, closed) = (xml.find(">References<").unwrap(), xml.find("ADDIN ZOTERO_BIBL").unwrap(), xml.rfind("w:fldCharType=\"end\"").unwrap());
         assert!(heading < opened && opened < xml.find("Single-cell atlas of roots. ").unwrap() && xml.rfind("植物学报").unwrap() < closed, "{xml}");
-        // Read back as a file of Zotero's (`restyle`): two works, each once though one is cited twice, with what the library knows of them.
+        // Read back as a file of Zotero's (`restyle`): two works, each once though both are cited more than once, with what the library knows of them.
         let read = crate::restyle::inspect(&out.bytes, &[], &[], None).unwrap();
-        assert_eq!((read.source, read.entries.len(), read.citations.len()), ("zotero", 2, 2), "{:?}", read.notes);
+        assert_eq!((read.source, read.entries.len(), read.citations.len()), ("zotero", 2, 3), "{:?}", read.notes);
         assert!(read.citations.iter().all(|found| found.kind == "field" && found.problem.is_empty()), "{:?}", read.citations);
-        assert_eq!(read.citations.iter().map(|found| (found.text.as_str(), found.cites.len())).collect::<Vec<_>>(), [("1,2", 2), ("1", 1)]);
+        assert_eq!(read.citations.iter().map(|found| (found.text.as_str(), found.cites.len())).collect::<Vec<_>>(), [("1,2", 2), ("1", 1), ("2", 1)]);
         let record = |n: usize| read.entries[n].record.clone().unwrap();
         assert_eq!((record(0)["DOI"].as_str(), record(0)["author"][2]["family"].as_str(), record(1)["title"].as_str(), record(1)["issued"]["date-parts"][0][0].as_i64()), (Some("10.1038/s41477-024-00001-1"), Some("Wang"), Some("根毛的吸水"), Some(2023)));
         assert_eq!(read.list.clone().map(|list| list.len()), Some(2));
-        // The cell's citation is a field too: `restyle` counts what it does not read.
-        assert!(read.notes.iter().any(|note| note.contains("表格里有 1 处")), "{:?}", read.notes);
+        // The cell's citation is a field too: `restyle` reads it where it stands, after the paragraph before the table.
+        assert!(read.citations[2].place == "table" && read.notes.iter().any(|note| note.contains("表格、脚注和尾注里的 1 处引用也读到了")), "{:?}", read.notes);
         // The document names the style, which is one of Zotero's own: as custom properties, with their relationship and their type.
         let custom = zip.text("docProps/custom.xml").unwrap();
         assert!(custom.contains("pid=\"2\" name=\"ZOTERO_PREF_1\"><vt:lpwstr>&lt;data data-version=&quot;3&quot;") && custom.contains("http://www.zotero.org/styles/nature"), "{custom}");
