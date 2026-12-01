@@ -1,15 +1,16 @@
 //! Readers of reference files: what reference managers, databases and publisher sites hand out for a paper or
 //! a list of them. A file is told by what it holds, not by its name (`parse_references`): BibTeX, RIS, EndNote's
-//! tagged text and its XML, PubMed's `.nbib`, Web of Science's tagged text, RefWorks, NoteExpress and CSL JSON.
+//! tagged text and its XML, PubMed's `.nbib`, Web of Science's tagged text, RefWorks, NoteExpress and CSL JSON;
+//! and EndNote's library itself (`.enl`), a database, by its first bytes (`parse_reference_file`).
 
 use crate::model::{Paper, clean_pages, clean_strings, normalize_doi, normalize_pmid, split_list, valid_doi};
 
 /// The kinds of file read, as a sentence names them to a person.
-pub const FORMATS: &str = "BibTeX、RIS、EndNote（.enw 和 XML）、PubMed（.nbib）、Web of Science、RefWorks、NoteExpress、CSL JSON";
+pub const FORMATS: &str = "BibTeX、RIS、EndNote（.enl 文库、.enw 和 XML）、PubMed（.nbib）、Web of Science、RefWorks、NoteExpress、CSL JSON";
 
 /// What the names of such files end in, for a dialog that offers files to choose: a file dropped or named is read
 /// whatever its name.
-pub const EXTENSIONS: [&str; 9] = ["bib", "ris", "enw", "nbib", "ciw", "xml", "net", "json", "txt"];
+pub const EXTENSIONS: [&str; 10] = ["bib", "ris", "enw", "enl", "nbib", "ciw", "xml", "net", "json", "txt"];
 
 /// A file's bytes as text: UTF-16 when it begins with that mark, else UTF-8.
 pub fn decode(bytes: &[u8]) -> String {
@@ -19,6 +20,18 @@ pub fn decode(bytes: &[u8]) -> String {
         [0xFE, 0xFF, ..] => wide(true),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
+}
+
+/// Read a reference file's bytes: an EndNote library by the mark a SQLite database begins with, any other as
+/// text (`decode`, `parse_references`).
+pub fn parse_reference_file(bytes: &[u8], source: &str) -> Result<Vec<Paper>, String> {
+    if !bytes.starts_with(SQLITE) { return parse_references(&decode(bytes), source) }
+    let mut papers = parse_endnote_library(bytes)?;
+    if papers.is_empty() { return Err("这个 EndNote 文库里没有文献条目。".into()) }
+    for paper in &mut papers {
+        paper.source = source.to_string();
+    }
+    Ok(papers)
 }
 
 /// Read a file by its content. The marks are looked for from the most telling to the least: XML and JSON by
@@ -618,6 +631,7 @@ pub(crate) fn endnote_record(record: &str) -> Option<Paper> {
     // The authors, not the editors beside them (`<secondary-authors>`).
     let authors: Vec<String> = inside_all(record, "authors").first().map(|authors| inside_all(authors, "author").into_iter().map(xml_text).collect()).unwrap_or_default();
     let (doi, page) = doi_field(&one("electronic-resource-num"));
+    let pmid = accession(&one("accession-num"));
     // The record's pages on the web; the PDFs EndNote keeps for it (`<pdf-urls>`) are addresses inside its own library.
     let link = inside_all(record, "related-urls").first().and_then(|urls| inside_all(urls, "url").first().map(|url| xml_text(url))).unwrap_or_default();
     finished(Paper {
@@ -629,10 +643,10 @@ pub(crate) fn endnote_record(record: &str) -> Option<Paper> {
         pages: clean_pages(&one("pages")),
         year: first_year(&one("year")),
         doi,
-        pmid: accession(&one("accession-num")),
+        tags: authors_keywords(inside_all(record, "keyword").into_iter().map(xml_text).collect(), &pmid),
+        pmid,
         url: [link, page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
         abstract_text: one("abstract"),
-        tags: clean_strings(inside_all(record, "keyword").into_iter().map(xml_text)),
         notes: [one("notes"), one("research-notes")].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
         publication_status: status_of(kind).into(),
         ..Default::default()
@@ -668,6 +682,82 @@ pub(crate) fn xml_text(inside: &str) -> String {
     }
     text.push_str(rest);
     crate::docx::unescape(&text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+// ---- EndNote library
+
+/// How every SQLite database begins.
+const SQLITE: &[u8] = b"SQLite format 3\0";
+
+/// The records of an EndNote library (`.enl`): since EndNote X8 a SQLite database, one row of `enl_refs` a
+/// record, the fields its columns and the values of a list (authors, keywords, links) one to a line, lines
+/// ended by `\r`. A record in EndNote's trash is left out. The PDFs stand beside it in `<name>.Data/PDF` and
+/// are not taken. The columns read are the ones EndNote's XML export of the same record fills (`endnote_record`),
+/// so the two give the same papers.
+pub fn parse_endnote_library(bytes: &[u8]) -> Result<Vec<Paper>, String> {
+    let read = || -> rusqlite::Result<Option<Vec<Paper>>> {
+        let mut db = rusqlite::Connection::open_in_memory()?;
+        db.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), true)?;
+        let known: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'enl_refs')", [], |row| row.get(0))?;
+        if !known { return Ok(None) }
+        let mut query = db.prepare("SELECT reference_type, title, author, secondary_title, alternate_title, publisher, volume, number, pages, year, date, electronic_resource_number, accession_number, url, abstract, keywords, notes, research_notes FROM enl_refs WHERE trash_state = 0 ORDER BY id")?;
+        let rows = query.query_map([], |row| {
+            let text = |at: usize| -> rusqlite::Result<String> { Ok(row.get::<_, Option<String>>(at)?.unwrap_or_default().replace("\r\n", "\n").replace('\r', "\n").trim().to_string()) };
+            let lines = |at: usize| -> rusqlite::Result<Vec<String>> { Ok(text(at)?.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect()) };
+            let (doi, page) = doi_field(&text(11)?);
+            let pmid = accession(&text(12)?);
+            Ok(finished(Paper {
+                tags: authors_keywords(lines(15)?, &pmid),
+                title: text(1)?.split_whitespace().collect::<Vec<_>>().join(" "),
+                authors: names(&lines(2)?),
+                journal: [text(3)?, text(4)?, text(5)?].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+                volume: text(6)?,
+                issue: text(7)?,
+                pages: clean_pages(&text(8)?),
+                year: first_year(&text(9)?).or(first_year(&text(10)?)),
+                doi,
+                pmid,
+                url: [lines(13)?.into_iter().next().unwrap_or_default(), page].into_iter().find(|v| !v.is_empty()).unwrap_or_default(),
+                abstract_text: text(14)?,
+                notes: [text(16)?, text(17)?].into_iter().filter(|v| !v.is_empty()).collect::<Vec<_>>().join("\n\n"),
+                publication_status: status_of(endnote_kind(row.get::<_, Option<i64>>(0)?.unwrap_or(0))).into(),
+                ..Default::default()
+            }))
+        })?;
+        Ok(Some(rows.filter_map(|row| row.transpose()).collect::<rusqlite::Result<_>>()?))
+    };
+    match read() {
+        Ok(Some(papers)) => Ok(papers),
+        Ok(None) => Err("这个 SQLite 数据库不是 EndNote 文库（.enl）。".into()),
+        Err(err) => Err(format!("无法读取 EndNote 文库：{err}")),
+    }
+}
+
+/// The name of one of EndNote's kinds of record by the number its library keeps for it, for those that say
+/// whether the work was published (`status_of`); the rest are none.
+fn endnote_kind(number: i64) -> &'static str {
+    match number {
+        0 => "Journal Article",
+        1 => "Book",
+        3 => "Conference Proceedings",
+        7 => "Book Section",
+        9 => "Edited Book",
+        34 => "Unpublished Work",
+        _ => "",
+    }
+}
+
+/// The keywords of an EndNote record that are tags. A record EndNote took from PubMed holds its MeSH headings
+/// first and the authors' keywords after, all as keywords; MeSH headings are not tags, as in `parse_medline`
+/// (a dozen a paper, most of them `Humans` or `Animals`: 187 records of a library came to 1224 tags). The
+/// headings are told by a mark only MeSH writes, a major topic starred (`*Regeneration`) or a qualifier in lower
+/// case (`Arabidopsis/genetics/growth & development`); they run to the last heading so marked and the
+/// inverted ones right after it (`Genome, Plant`), and the keywords after those are the authors'. A record with no PMID came from
+/// elsewhere and keeps every keyword: an author's `Cytokinin oxidase/dehydrogenase` is no heading.
+fn authors_keywords(keywords: Vec<String>, pmid: &str) -> Vec<String> {
+    let heading = |keyword: &str| keyword.starts_with('*') || keyword.split_once('/').is_some_and(|(_, qualifiers)| qualifiers.split('/').all(|q| { let q = q.trim().trim_start_matches('*'); q.starts_with(|c: char| c.is_ascii_lowercase()) && q.chars().all(|c| c.is_ascii_lowercase() || c == ' ' || c == '&') }));
+    let start = if pmid.is_empty() { 0 } else { keywords.iter().rposition(|k| heading(k)).map_or(0, |last| keywords[..=last].len() + keywords[last + 1..].iter().take_while(|k| k.contains(", ")).count()) };
+    clean_strings(keywords.into_iter().skip(start))
 }
 
 // ---- CSL JSON
@@ -866,6 +956,39 @@ PT J\nAU Li, N\nTI An article with a number for its pages\nSO PLOS ONE\nPY 2019\
         let back = parse_references(&crate::export::endnote_xml(&[&mine]), "").unwrap();
         let b = &back[0];
         assert_eq!((back.len(), &b.title, &b.authors, &b.journal, b.year, &b.volume, &b.issue, &b.pages, &b.doi, &b.pmid, &b.abstract_text, &b.tags), (1, &mine.title, &mine.authors, &mine.journal, mine.year, &mine.volume, &mine.issue, &mine.pages, &mine.doi, &mine.pmid, &mine.abstract_text, &mine.tags));
+    }
+
+    #[test]
+    fn endnote_library_records() {
+        // The table as EndNote 20 writes it into a library.
+        const TABLE: &str = "CREATE TABLE enl_refs(id INTEGER PRIMARY KEY AUTOINCREMENT,trash_state INTEGER NOT NULL DEFAULT 0,text_styles TEXT NOT NULL DEFAULT \"\",reference_type INTEGER NOT NULL DEFAULT 0,author TEXT NOT NULL DEFAULT \"\",year TEXT NOT NULL DEFAULT \"\",title TEXT NOT NULL DEFAULT \"\",pages TEXT NOT NULL DEFAULT \"\",secondary_title TEXT NOT NULL DEFAULT \"\",volume TEXT NOT NULL DEFAULT \"\",number TEXT NOT NULL DEFAULT \"\",number_of_volumes TEXT NOT NULL DEFAULT \"\",secondary_author TEXT NOT NULL DEFAULT \"\",place_published TEXT NOT NULL DEFAULT \"\",publisher TEXT NOT NULL DEFAULT \"\",subsidiary_author TEXT NOT NULL DEFAULT \"\",edition TEXT NOT NULL DEFAULT \"\",keywords TEXT NOT NULL DEFAULT \"\",type_of_work TEXT NOT NULL DEFAULT \"\",date TEXT NOT NULL DEFAULT \"\",abstract TEXT NOT NULL DEFAULT \"\",label TEXT NOT NULL DEFAULT \"\",url TEXT NOT NULL DEFAULT \"\",tertiary_title TEXT NOT NULL DEFAULT \"\",tertiary_author TEXT NOT NULL DEFAULT \"\",notes TEXT NOT NULL DEFAULT \"\",isbn TEXT NOT NULL DEFAULT \"\",custom_1 TEXT NOT NULL DEFAULT \"\",custom_2 TEXT NOT NULL DEFAULT \"\",custom_3 TEXT NOT NULL DEFAULT \"\",custom_4 TEXT NOT NULL DEFAULT \"\",alternate_title TEXT NOT NULL DEFAULT \"\",accession_number TEXT NOT NULL DEFAULT \"\",call_number TEXT NOT NULL DEFAULT \"\",short_title TEXT NOT NULL DEFAULT \"\",custom_5 TEXT NOT NULL DEFAULT \"\",custom_6 TEXT NOT NULL DEFAULT \"\",section TEXT NOT NULL DEFAULT \"\",original_publication TEXT NOT NULL DEFAULT \"\",reprint_edition TEXT NOT NULL DEFAULT \"\",reviewed_item TEXT NOT NULL DEFAULT \"\",author_address TEXT NOT NULL DEFAULT \"\",caption TEXT NOT NULL DEFAULT \"\",custom_7 TEXT NOT NULL DEFAULT \"\",electronic_resource_number TEXT NOT NULL DEFAULT \"\",translated_author TEXT NOT NULL DEFAULT \"\",translated_title TEXT NOT NULL DEFAULT \"\",name_of_database TEXT NOT NULL DEFAULT \"\",database_provider TEXT NOT NULL DEFAULT \"\",research_notes TEXT NOT NULL DEFAULT \"\",language TEXT NOT NULL DEFAULT \"\",access_date TEXT NOT NULL DEFAULT \"\",last_modified_date TEXT NOT NULL DEFAULT \"\",record_properties TEXT NOT NULL DEFAULT \"\",added_to_library INTEGER NOT NULL DEFAULT 0,record_last_updated INTEGER NOT NULL DEFAULT 0,reserved3 INTEGER NOT NULL DEFAULT 0,fulltext_downloads TEXT NOT NULL DEFAULT \"\",read_status TEXT NOT NULL DEFAULT \"\",rating TEXT NOT NULL DEFAULT \"\",reserved7 TEXT NOT NULL DEFAULT \"\",reserved8 TEXT NOT NULL DEFAULT \"\",reserved9 TEXT NOT NULL DEFAULT \"\",reserved10 TEXT NOT NULL DEFAULT \"\")";
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(TABLE).unwrap();
+        let add = "INSERT INTO enl_refs (trash_state, reference_type, author, year, title, pages, secondary_title, volume, number, keywords, date, url, electronic_resource_number, accession_number, abstract, notes, research_notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)";
+        // A record from PubMed as EndNote keeps it: every list a line each, ended by `\r`, the MeSH headings before the authors' keywords.
+        db.execute(add, rusqlite::params![0, 0, "Bely, A. E.\rNyberg, K. G.", "2010", "Evolution of animal regeneration: re-emergence of a field", "161-70", "Trends Ecol Evol", "25", "3", "Animals\r*Regeneration/physiology\rGenome, Plant\rplanarian\rstem cells", "Mar", "https://www.ncbi.nlm.nih.gov/pubmed/19800144\rhttps://example.org/second", "10.1016/j.tree.2009.08.005", "19800144", "Regeneration is widespread.\rIt is old.", "read twice", "for the review"]).unwrap();
+        // A book section with a single-word author as EndNote writes one (`Madhu,`) and no volume; a web page with only a link; one in EndNote's trash.
+        db.execute(add, rusqlite::params![0, 7, "Madhu,\rKaur, Amandeep", "2023", "Role of somatic embryogenesis receptor-like kinase family in plants", "149-166", "Plant Receptor-Like Kinases", "", "", "Cytokinin oxidase/dehydrogenase\rSERK", "2023/01/01/", "", "10.1016/b978-0-323-90594-7.00015-6", "", "", "", ""]).unwrap();
+        db.execute(add, rusqlite::params![0, 16, "Smit, A. F. A.", "2013-2015", "RepeatMasker Open-4.0", "", "", "", "", "", "", "http://www.repeatmasker.org", "", "", "", "", ""]).unwrap();
+        db.execute(add, rusqlite::params![1, 0, "Gone, A.", "2020", "Thrown away", "", "", "", "", "", "", "", "", "", "", "", ""]).unwrap();
+        db.execute(add, rusqlite::params![0, 0, "", "2020", "", "", "", "", "", "", "", "", "", "", "", "", ""]).unwrap();
+        let bytes = db.serialize(rusqlite::MAIN_DB).unwrap().to_vec();
+
+        let papers = parse_reference_file(&bytes, "导入 · a.enl").unwrap();
+        assert_eq!(papers.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["Evolution of animal regeneration: re-emergence of a field", "Role of somatic embryogenesis receptor-like kinase family in plants", "RepeatMasker Open-4.0"]);
+        let p = &papers[0];
+        assert_eq!((p.authors.as_str(), p.journal.as_str(), p.volume.as_str(), p.issue.as_str(), p.pages.as_str(), p.year, p.doi.as_str(), p.pmid.as_str(), p.publication_status.as_str(), p.source.as_str()), ("Bely, A. E.; Nyberg, K. G.", "Trends Ecol Evol", "25", "3", "161-170", Some(2010), "10.1016/j.tree.2009.08.005", "19800144", "published", "导入 · a.enl"));
+        assert_eq!((p.url.as_str(), p.abstract_text.as_str(), p.notes.as_str(), &p.tags), ("https://www.ncbi.nlm.nih.gov/pubmed/19800144", "Regeneration is widespread.\nIt is old.", "read twice\n\nfor the review", &vec!["planarian".to_string(), "stem cells".to_string()]));
+        assert_eq!((papers[1].authors.as_str(), papers[1].journal.as_str(), papers[1].year, papers[1].publication_status.as_str()), ("Madhu; Kaur, Amandeep", "Plant Receptor-Like Kinases", Some(2023), "published"));
+        // MeSH headings are left out of the tags only where PubMed put them: this record has no PMID.
+        assert_eq!(papers[1].tags, ["Cytokinin oxidase/dehydrogenase", "SERK"]);
+        assert_eq!((papers[2].url.as_str(), papers[2].year, papers[2].publication_status.as_str()), ("http://www.repeatmasker.org", Some(2013), ""));
+
+        // Another SQLite database is not taken for one, and a text file is read as text still.
+        let other = rusqlite::Connection::open_in_memory().unwrap();
+        other.execute_batch("CREATE TABLE items (id INTEGER)").unwrap();
+        assert!(parse_reference_file(&other.serialize(rusqlite::MAIN_DB).unwrap(), "").unwrap_err().contains("不是 EndNote 文库"));
+        assert_eq!(parse_reference_file(b"TY  - JOUR\nTI  - Plain\nER  -\n", "").unwrap()[0].title, "Plain");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 `wisp` 是不开窗口的入口，读写和应用同一个数据目录，应用开着时也能用。它提供的每个工具既是一个子命令，也是一个 MCP 工具，应用内的助手用的也是同一张工具表。
 
-供外部智能体使用的完整操作说明见 [SKILL.md](../SKILL.md)，包括能力边界、PowerShell 示例、导入结果核对和 MCP 配置。
+供外部智能体使用的完整操作说明见 [SKILL.md](../SKILL.md)，包括能力边界、PowerShell 示例、导入结果核对和 MCP 配置。给 Wisp Study 写扩展（浏览器入库工具等独立程序）时，可以依赖的约定和版本见 [写扩展](EXTENSIONS.md)。
 
 ## 建库与导入
 
@@ -25,11 +25,11 @@ wisp import_zotero -l L-实际ID --path /path/to/Zotero/zotero.sqlite --zotero-c
 
 `import_pdf` 支持递归导入文件夹，子文件夹名称转为标签；`--paper-id` 可将单个 PDF 附到已有文献。离线提取 DOI 和全文，未补全的题目用文件名，不自动联网查询元数据。已有记录保留，回收站条目跳过，相同条目的相同附件内容只保存一次；内容完全相同的文件换了名字再导入，算作已持有它的那篇文献，不新建记录。
 
-`import_references` 按内容识别题录文件的格式（BibTeX、RIS、EndNote 的 `.enw` 和 XML、PubMed 的 `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON），不自动携带 PDF。`import_zotero` 复用桌面的只读迁移流程，复制可访问的本地 PDF；默认导入个人库和所有群组库，`--zotero-library` 只导入其中一个（「我的文库」、群组名称，或 `list_zotero_libraries` 列出的 `id`；名称对不上时报错并列出有哪些），`--zotero-collections` 只导入其中几个分类（分类路径如 `植物/根`、名称或分类 `id`，几个时写 JSON 数组；每个含其子分类）。建议先退出 Zotero，详见 [Zotero 导入](ZOTERO.md)。这些本地导入不联网、不移动源文件。
+`import_references` 按内容识别题录文件的格式（BibTeX、RIS、EndNote 的文库 `.enl`、`.enw` 和 XML、PubMed 的 `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON），不自动携带 PDF。`import_zotero` 复用桌面的只读迁移流程，复制可访问的本地 PDF；默认导入个人库和所有群组库，`--zotero-library` 只导入其中一个（「我的文库」、群组名称，或 `list_zotero_libraries` 列出的 `id`；名称对不上时报错并列出有哪些），`--zotero-collections` 只导入其中几个分类（分类路径如 `植物/根`、名称或分类 `id`，几个时写 JSON 数组；每个含其子分类）。建议先退出 Zotero，详见 [Zotero 导入](ZOTERO.md)。这些本地导入不联网、不移动源文件。
 
 PDF / Zotero 的 JSON 含新增、跳过、附件数量和逐项 `results`。必须检查 `failed` 和 `results[].problems`：有些记录已入库，但附件可能缺失，部分失败仍可能退出 0。PDF 的 `textless` / `textError` 表示文件已保存但未提取出文字。Zotero 附件的文本在阅读时提取。本地导入不生成在线检索的批次号，不能用 `undo_import` 撤销。
 
-`--data-dir` 只选择数据根目录，建库用 `create_library`；`save_search --name` 命名的是检索式。直接按 DOI / PMID 添加条目仍使用桌面入口。旧发布包缺少新命令时需更新或从源码构建。
+`--data-dir` 只选择数据根目录，建库用 `create_library`；`save_search --name` 命名的是检索式。按 DOI / PMID 建一条文献用 `add_paper`，把本机文件挂到一篇文献上用 `add_files`（见[写扩展](EXTENSIONS.md)）。旧发布包缺少新命令时需更新或从源码构建。
 
 ## 命令行
 
@@ -64,6 +64,7 @@ Notion 首次保存创建子页面，同一文献及父页面的后续保存只�
 cargo build --release -p wisp_cli       # 生成 target/release/wisp
 
 wisp help                               # 命令一览
+wisp version                            # 应用版本和对外约定的版本
 wisp list_libraries
 wisp list_papers -l 大语言模型 --query attention --limit 10
 wisp get_paper <文献 ID>
@@ -79,7 +80,10 @@ wisp search_fulltext --help             # 一个工具的参数
 
 | 工具 | 用途 |
 |---|---|
-| `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问 |
+| `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null） |
+| `find_paper` | 按 `--doi`、`--pmid` 或 `--title` 找一篇文献，文献列表、「筛选」里等待判断的（`inInbox`）和回收站里的（`inTrash`）都算，附带它已有的附件；没有时 `paper` 为 null（只读） |
+| `add_paper` | 按 DOI / PMID 建一条文献，可带页面上的题录（`--title`、`--authors`、`--journal`、`--year`、`--abstract`、`--url`）：联网查到的优先，页面题录只填空白，离线时用页面题录；已有时原样返回，回收站里的只报告；新条目直接进文献列表（会改动文献库） |
+| `add_files` | 把本机的一个或多个文件挂到一篇文献上：`--paper-id`，`--files` 是 JSON 数组（`path`、`kind`，可选 `name`、`note`、`url`、`source`），一次写完；同内容的文件跳过，所有 PDF 抽逐页文字，不改变筛选状态（会改动文献库） |
 | `list_pdf_annotations` | 只读查询 PDF 下划线、高亮、方框、便签、截图标记（`cut`）及笔记；可按 `--paper-id`、`--resource-id`、`--page`、`--kind`、`--query` 筛选，用 `--limit`、`--offset` 分页。返回 `quote`（原文）、`note`（用户笔记）、1-based 页码、页面左上角起的点坐标 `boxes`、附件 ID 和时间；`get_paper` 的 `pdfAnnotationCount` 给出总数。内置助手与只读 MCP 也可使用 |
 | `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选，返回新库 ID（会创建文件和数据库） |
 | `export_library` | 把整个文献库导出为 `.wispstudy` 文件，`--path` 必填，已有文件不覆盖；`--attachments false` 不带 PDF 等附件 |

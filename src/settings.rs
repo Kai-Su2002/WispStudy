@@ -138,6 +138,8 @@ pub struct SettingsView {
     pub(crate) author: Entity<TextInput>,
     /// 写作's list of citation styles (cite_styles.rs).
     pub(crate) styles: crate::cite_styles::StyleBrowser,
+    /// 写作模板: the fields of the person's own template on show (templates.rs).
+    pub(crate) template: Option<crate::templates::Fields>,
     translation_prompt: Entity<TextInput>,
     font_search: Entity<TextInput>,
     font_names: Vec<String>,
@@ -639,8 +641,9 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
+                self.tend_template_fields(cx);
             }
         }
         // 存储空间 is measured anew each time it is opened: files come and go while it is closed.

@@ -130,6 +130,8 @@ pub enum Cmd {
     Collected(crate::collected::Do),
     /// 写作 from the home page: the pen beside the star, the manuscripts it lists, and binding one to a library (`written.rs`).
     Written(crate::written::Do),
+    /// 写作模板: 设置 › 写作's list and 新建稿件's dialog (`templates.rs`).
+    Template(crate::templates::Do),
     /// The line that offers a contact email where a search starts (`Workspace::contact_hint`), closed for good.
     DismissContactHint,
     NoteOpen(Option<Talk>, bool),
@@ -997,6 +999,7 @@ impl Workspace {
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
+            Cmd::Template(what) => self.template_do(what, window, cx),
             Cmd::DismissContactHint => {
                 self.settings.contact_hint_dismissed = true;
                 self.save_settings(cx);

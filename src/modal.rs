@@ -158,6 +158,9 @@ pub enum Modal {
     MoveTo { papers: Vec<String>, to: Option<String>, copy: bool, held: Vec<String> },
     /// 绑定到文献库: the conversation of the home page whose manuscripts are bound, and the library chosen (`written.rs`).
     Bind { from: String, to: Option<String> },
+    /// 新建稿件: which template it starts from (`templates.rs`), by the key of the one looked at, and whether that is the
+    /// default from now on, not asked again.
+    Template { chosen: String, remember: bool },
     /// 归入已有文献: the papers whose files go under another, what narrows the papers offered, and the one chosen (`filing.rs`).
     FileInto { papers: Vec<String>, query: Entity<TextInput>, to: Option<String> },
 }
@@ -514,6 +517,7 @@ impl Workspace {
         match modal {
             Modal::ExportNote(_) => {}
             Modal::CiteStyle { .. } => self.submit_cite_style(cx),
+            Modal::Template { .. } => self.submit_template(window, cx),
             Modal::Confirm { cmd, .. } => {
                 let cmd = cmd.clone();
                 self.run(cmd, window, cx);

@@ -223,6 +223,14 @@ impl Workspace {
                     }
                     None
                 }
+                // What the window does when it comes to the front (`outside.rs`): the papers of the library on show before and after.
+                "outside" => {
+                    let count = |this: &Self| this.lib.as_ref().map_or(0, |lib| lib.papers.len() + lib.inbox.len());
+                    let before = count(self);
+                    self.catch_up_outside(cx);
+                    eprintln!("outside: {before} -> {} papers", count(self));
+                    None
+                }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
                 "page" => Some(Cmd::SetPage(Page::from_key(arg))),
@@ -245,6 +253,9 @@ impl Workspace {
                 // `section` / `section:<id>` is the dialog for a new section / one's name and kind;
                 // `reading` shows the whole manuscript, `versions` the section's history.
                 "manuscript" if arg == "new" => Some(Cmd::NewManuscript),
+                // `template:<n>` / `template:new` / `template:remember` / `template:ask` / `template:name;<text>` /
+                // `template:outline;<line>;<line>`: 写作模板 (`Workspace::template_step`).
+                "template" => self.template_step(arg, cx),
                 // `manuscript:open;<n>` writes the n-th of the library's manuscripts, from 0.
                 "manuscript" if arg.starts_with("open;") => self.lib.as_ref().and_then(|lib| lib.writing.manuscripts.get(arg[5..].parse::<usize>().ok()?)).map(|m| Cmd::WriteManuscript(m.id.clone())),
                 "manuscript" => {
@@ -777,6 +788,7 @@ impl Workspace {
                     "titles" => Cmd::ScreenMode(ScreenMode::Titles),
                     "tickall" => Cmd::Titles(crate::screen_titles::Do::TickAll(true)),
                     "include" => Cmd::Titles(crate::screen_titles::Do::Decide("included".into())),
+                    "exclude" => Cmd::Titles(crate::screen_titles::Do::Decide("irrelevant".into())),
                     "confirm" => Cmd::ScreenMode(ScreenMode::Confirm),
                     "batch" => Cmd::ScreenMode(ScreenMode::Batch),
                     "learn" => Cmd::ScreenMode(ScreenMode::Learn),
@@ -784,6 +796,13 @@ impl Workspace {
                     "criteria" => Cmd::Learn(crate::screen_learn::Do::UseCriteria),
                     "next" => Cmd::ScreenNextRound,
                     order if order.starts_with("order;") => Cmd::ScreenOrder(order[6..].to_string()),
+                    // `screen:proposed;<n>` or `screen:proposed;<words>`: the n-th group, or the first whose words hold these.
+                    proposed if proposed.starts_with("proposed;") => {
+                        let want = &proposed[9..];
+                        let at = want.parse().ok().or_else(|| self.lib.as_ref().and_then(|lib| lib.screen.learn.proposed.iter().position(|(_, signal)| signal.label.to_lowercase().contains(&want.to_lowercase()))));
+                        let Some(at) = at else { eprintln!("screen:proposed: no group holds {want}"); return };
+                        Cmd::Learn(crate::screen_learn::Do::OpenProposed(at))
+                    }
                     only if only.starts_with("only;") => {
                         let mut parts = only[5..].splitn(2, ';');
                         Cmd::Learn(crate::screen_learn::Do::Open(parts.next().unwrap_or("authors").to_string(), parts.next().and_then(|n| n.parse().ok()).unwrap_or(0)))

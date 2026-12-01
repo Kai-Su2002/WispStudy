@@ -738,7 +738,8 @@ impl Workspace {
         )
     }
 
-    /// 设置 › 写作: default writing & translation languages, whose name a Word file's comments carry, and citation styles.
+    /// 设置 › 写作: default writing & translation languages, whose name a Word file's comments carry, the templates a new
+    /// manuscript starts from (templates.rs), and citation styles.
     pub(crate) fn writing_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::i18n::label;
         use crate::menus::MenuKind;
@@ -807,6 +808,7 @@ impl Workspace {
                     .into_any_element(),
                 ],
             ))
+            .child(self.template_group(column, window, cx))
             .child(
                 div()
                     .flex()
