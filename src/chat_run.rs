@@ -645,7 +645,8 @@ impl Workspace {
             let ranked = if named.is_empty() { prompt.clone() } else { format!("{prompt}\n{}", named.join("\n")) };
             // What waits in 筛选 is off the list: a conversation about the library is told how much (`ai::build_context_with`).
             let waiting = if matches!(scope, Scope::Library) && !draft { lib.inbox.len() } else { 0 };
-            let mut ctx = ai::build_context_with(&lib.info.name, &lib.info.topic, &papers, &lib.fields, &fulltext, &attachments, &scope, &ranked, &chat.known, waiting);
+            // How much of them the model is handed follows its window: the documents go with every request and are never compacted.
+            let mut ctx = ai::build_context_with(&lib.info.name, &lib.info.topic, &papers, &lib.fields, &fulltext, &attachments, &scope, &ranked, &chat.known, waiting, &compact::budget(&profile));
             // Its tables kept as files (副表) are named, not handed over: `read_table` reads what a question needs of them.
             if let Scope::Paper(id) = &scope { ctx.add_tables(id, &lib.files) }
             // The tools reach every paper of the library, so every paper can be cited.

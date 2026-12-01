@@ -226,12 +226,34 @@ impl Context {
     }
 }
 
-/// Room for paper records, for full-text pages, and for the bare title list, in bytes.
-const RECORD_BUDGET: usize = 400_000;
-const PAGE_BUDGET: usize = 240_000;
-const TITLE_BUDGET: usize = 120_000;
-/// Room for one paper read in full.
-const PAPER_BUDGET: usize = 1_200_000;
+/// Room for a context's documents, in bytes: a library's conversation has its paper records, the bare title list and
+/// the full-text pages that match the question; one paper read in full, or several side by side, has `paper`.
+/// The documents go with every request of a conversation and are never compacted, so what they take the
+/// conversation cannot have: how much a model is given follows its window (`compact::budget`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Budget {
+    pub records: usize,
+    pub titles: usize,
+    pub pages: usize,
+    pub paper: usize,
+}
+
+impl Budget {
+    /// The most any model is given, however wide its window. As measured on a library of 1,000 papers
+    /// (2026-11-30), its three parts for a library filled (208 records, 792 titles, 40 pages) are 269,000 tokens
+    /// as Claude Haiku 5.5 counts them and 166,000 as GPT-6.1 does.
+    pub const WHOLE: Budget = Budget { records: 400_000, titles: 120_000, pages: 240_000, paper: 1_200_000 };
+
+    /// The room of documents that may come to `tokens`, at the three bytes a token of `compact::text_tokens`: a
+    /// library's records, titles and pages share it as they share `WHOLE`, and no part is more than there.
+    pub fn of(tokens: usize) -> Budget {
+        let (bytes, whole) = (tokens.saturating_mul(3), Budget::WHOLE);
+        let all = (whole.records + whole.titles + whole.pages) as u64;
+        let share = |part: usize| ((bytes as u64).saturating_mul(part as u64) / all).min(part as u64) as usize;
+        Budget { records: share(whole.records), titles: share(whole.titles), pages: share(whole.pages), paper: bytes.min(whole.paper) }
+    }
+}
+
 const MAX_LIBRARY_PAGES: usize = 40;
 
 fn record(label_text: &str, p: &Paper, fields: &[FieldDef]) -> String {
@@ -389,7 +411,7 @@ pub fn manuscript_writing_note(manuscript: &crate::manuscript::Manuscript) -> St
 /// `attachments` are the PDF attachments of the paper in `Scope::Paper`, in their order (`S1`, `S2`, …), each with
 /// its pages (none when no text came of it); the library's scope reads only main texts.
 pub fn build_context(library_name: &str, topic: &str, papers: &[&Paper], fields: &[FieldDef], fulltext: &BTreeMap<String, (PaperFile, Vec<String>)>, attachments: &[(PaperFile, Vec<String>)], scope: &Scope, question: &str, known: &[Source]) -> Context {
-    build_context_with(library_name, topic, papers, fields, fulltext, attachments, scope, question, known, 0)
+    build_context_with(library_name, topic, papers, fields, fulltext, attachments, scope, question, known, 0, &Budget::WHOLE)
 }
 
 /// As `build_context`, with how many papers wait in 筛选 (`Store::inbox`): brought in by a search or by sharing,
@@ -397,7 +419,11 @@ pub fn build_context(library_name: &str, topic: &str, papers: &[&Paper], fields:
 /// is told of them, so that a question about what a search just found is not answered from the list alone, and a
 /// new library whose papers all wait there is not taken for an empty one. The count is the one of when the context
 /// is built, and stays so through the conversation: a decision does not build it again.
-pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fields: &[FieldDef], fulltext: &BTreeMap<String, (PaperFile, Vec<String>)>, attachments: &[(PaperFile, Vec<String>)], scope: &Scope, question: &str, known: &[Source], waiting: usize) -> Context {
+///
+/// `room` is how much of the documents the model asked has room for (`compact::budget`): a paper whose record does
+/// not fit is given by its title, then left out, and a paper read in full stops at the page that does not fit. The
+/// tools reach the rest.
+pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fields: &[FieldDef], fulltext: &BTreeMap<String, (PaperFile, Vec<String>)>, attachments: &[(PaperFile, Vec<String>)], scope: &Scope, question: &str, known: &[Source], waiting: usize, room: &Budget) -> Context {
     let mut ctx = Context::default();
     let words = terms(question);
     let mut next = known.iter().filter_map(|s| s.label.get(1..).and_then(|n| n.parse::<usize>().ok())).max().unwrap_or(0);
@@ -428,7 +454,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                     let mark = attachment.map(|n| format!(" S{n}")).unwrap_or_default();
                     let mut given = GivenFile { file_id: file.id.clone(), title: file.title.clone(), attachment, pages: 0, pages_omitted: 0 };
                     for (i, page) in pages.iter().enumerate() {
-                        if used + page.len() > PAPER_BUDGET {
+                        if used + page.len() > room.paper {
                             given.pages_omitted = pages.len() - i;
                             break;
                         }
@@ -457,7 +483,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
         Scope::Papers(ids) => {
             // Each paper's record and its main text, page by page. One budget, shared out evenly: the last paper is
             // read as far as the first, whatever their lengths.
-            let each = PAPER_BUDGET / ids.len().max(1);
+            let each = room.paper / ids.len().max(1);
             for id in ids {
                 let Some(p) = papers.iter().find(|p| &p.id == id) else { continue };
                 let tag = &labels[p.id.as_str()];
@@ -503,10 +529,10 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             let (mut used, mut used_titles) = (0, 0);
             for (_, i) in order {
                 let text = record(&labels[papers[i].id.as_str()], papers[i], fields);
-                if used + text.len() <= RECORD_BUDGET {
+                if used + text.len() <= room.records {
                     used += text.len();
                     full.push(i);
-                } else if used_titles + papers[i].title.len() + 24 <= TITLE_BUDGET {
+                } else if used_titles + papers[i].title.len() + 24 <= room.titles {
                     used_titles += papers[i].title.len() + 24;
                     titles.push(i);
                 } else {
@@ -547,7 +573,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             let mut used = 0;
             let mut chosen: Vec<(&str, usize, &str)> = vec![];
             for (_, id, n, page) in hits.into_iter().take(MAX_LIBRARY_PAGES) {
-                if used + page.len() > PAGE_BUDGET { continue }
+                if used + page.len() > room.pages { continue }
                 used += page.len();
                 chosen.push((id, n, page));
             }
@@ -2401,16 +2427,16 @@ mod tests {
     #[test]
     fn papers_waiting_in_screening_are_told_of() {
         // A new library whose search brought papers in: not an empty one, and they are read before the databases.
-        let first = build_context_with("L", "", &[], &[], &BTreeMap::new(), &[], &Scope::Library, "根毛", &[], 30);
+        let first = build_context_with("L", "", &[], &[], &BTreeMap::new(), &[], &Scope::Library, "根毛", &[], 30, &Budget::WHOLE);
         assert!(first.instructions.contains("30 篇都还在「筛选」里") && first.instructions.contains("pending") && !first.instructions.contains("文献库还是空的") && !first.instructions.contains("文献库里还没有文献"));
         // Beside the list, one sentence says how many more wait and where.
         let a = paper("a", "Root hairs", "Ethylene.");
-        let beside = build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[], 3);
+        let beside = build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[], 3, &Budget::WHOLE);
         assert!(beside.instructions.contains("1 篇文献的记录。另有 3 篇") && beside.instructions.contains("pending"));
         // None waiting, the context is what it was: byte for byte.
-        assert_eq!(build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[], 0), build_context("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[]));
+        assert_eq!(build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[], 0, &Budget::WHOLE), build_context("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Library, "q", &[]));
         // A paper read alone is not told of them.
-        assert!(!build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Paper("a".into()), "q", &[], 3).instructions.contains("另有 3 篇"));
+        assert!(!build_context_with("L", "", &[&a], &[], &BTreeMap::new(), &[], &Scope::Paper("a".into()), "q", &[], 3, &Budget::WHOLE).instructions.contains("另有 3 篇"));
     }
 
     #[test]
@@ -2493,7 +2519,7 @@ mod tests {
         let none = build_context("L", "", &[&a, &b], &[], &BTreeMap::new(), &[], &Scope::Papers(vec!["a".into(), "b".into()]), "q", &[]);
         assert!(none.documents.contains("P1 没有可读取的全文") && none.documents.contains("P2 没有可读取的全文"));
         // One budget shared out evenly: a long paper leaves the short one its share.
-        let long = "x".repeat(PAPER_BUDGET / 3);
+        let long = "x".repeat(Budget::WHOLE.paper / 3);
         let mut text = fulltext("a", &[&long, &long]);
         text.extend(fulltext("b", &["short"]));
         let ctx = build_context("L", "", &[&a, &b], &[], &text, &[], &Scope::Papers(vec!["a".into(), "b".into()]), "q", &[]);
@@ -2547,6 +2573,35 @@ mod tests {
         assert_eq!((ctx.full, ctx.titles_only), (2, 2));
         assert!(ctx.documents.contains("仅列出题目"));
         assert!(ctx.instructions.contains("另有 2 篇只列出题目"));
+    }
+
+    #[test]
+    fn a_narrow_window_is_given_less() {
+        // A budget is shared as the whole one is, and no part of it is more than there.
+        assert_eq!(Budget::of(1_000_000), Budget::WHOLE);
+        assert_eq!(Budget::of(usize::MAX), Budget::WHOLE);
+        assert_eq!(Budget::of(38_000), Budget { records: 60_000, titles: 18_000, pages: 36_000, paper: 114_000 });
+        assert_eq!(Budget::of(0), Budget { records: 0, titles: 0, pages: 0, paper: 0 });
+        // Sixty papers of 2,500 bytes each: all of them for a wide window; for a narrow one as many of the most
+        // relevant as its 60,000 bytes hold, and the others by their titles.
+        let about = "y".repeat(2_400);
+        let papers: Vec<Paper> = (0..60).map(|i| paper(&format!("p{i}"), &if i >= 30 { format!("Auxin {i}") } else { format!("Paper {i}") }, &about)).collect();
+        let refs: Vec<&Paper> = papers.iter().collect();
+        let page = |n: usize| "auxin ".repeat(n);
+        let text = fulltext("p40", &[&page(5_000), &page(5_000), &page(5_000)]);
+        let wide = build_context("L", "", &refs, &[], &text, &[], &Scope::Library, "auxin", &[]);
+        assert_eq!((wide.full, wide.titles_only, wide.omitted, wide.pages), (60, 0, 0, 3));
+        let narrow = build_context_with("L", "", &refs, &[], &text, &[], &Scope::Library, "auxin", &[], 0, &Budget::of(38_000));
+        assert!((20..30).contains(&narrow.full), "{}", narrow.full);
+        assert_eq!((narrow.titles_only, narrow.omitted, narrow.pages), (60 - narrow.full, 0, 1));
+        assert!(narrow.given.iter().zip(&papers).all(|(given, paper)| given.record != "full" || paper.title.starts_with("Auxin")));
+        assert!(narrow.documents.len() < 114_000 && narrow.documents.len() * 2 < wide.documents.len());
+        // One paper read in full stops at the page that does not fit, and says how many are left.
+        let one = build_context_with("L", "", &refs, &[], &text, &[], &Scope::Paper("p40".into()), "q", &[], 0, &Budget::of(20_000));
+        assert_eq!((one.pages, one.pages_omitted), (2, 1));
+        // Side by side, each paper has its share of that.
+        let both = build_context_with("L", "", &refs, &[], &text, &[], &Scope::Papers(vec!["p40".into(), "p1".into()]), "q", &[], 0, &Budget::of(20_000));
+        assert_eq!((both.pages, both.pages_omitted), (1, 2));
     }
 
     #[test]
