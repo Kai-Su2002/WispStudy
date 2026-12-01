@@ -34,11 +34,13 @@ pub(crate) enum Kind {
     Version,
     /// 批量补全: the records of papers looked up (`complete_many.rs`).
     Complete,
+    /// 探索: the ideas of a canvas set beside the literature (`explore.rs`).
+    Explore,
 }
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 8] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete];
+    pub(crate) const ALL: [Kind; 9] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore];
 
     /// The run's name, a key of `locales/en.json`.
     pub(crate) fn label(self) -> &'static str {
@@ -51,6 +53,7 @@ impl Kind {
             Kind::Search => "运行检索",
             Kind::Version => "翻译稿件",
             Kind::Complete => "补全题录",
+            Kind::Explore => "探索",
         }
     }
 
@@ -60,6 +63,7 @@ impl Kind {
             Kind::Screen | Kind::Extract | Kind::Fetch | Kind::Search | Kind::Complete => "篇",
             Kind::Translate => "条",
             Kind::Facing | Kind::Version => "段",
+            Kind::Explore => "个思路",
         }
     }
 }
@@ -121,6 +125,11 @@ impl Library {
             if let Some(run) = run { works.push(Work { kind, done: run.batch.done(), total: run.batch.total, failed: run.batch.failed, running: run.batch.running(), error: run.batch.error.clone() }) }
         }
         if let Some(batch) = self.writing.translate.run_batch() { works.push(Work { kind: Kind::Version, done: batch.done(), total: batch.total, failed: batch.failed, running: batch.running(), error: batch.error.clone() }) }
+        // The canvas's ideas looked for, once something was since the window has it.
+        if let Some(ex) = self.exploring.as_ref().filter(|ex| ex.ran || ex.busy()) {
+            let (done, total) = ex.counts();
+            works.push(Work { kind: Kind::Explore, done, total, failed: 0, running: ex.busy(), error: ex.error.clone() });
+        }
         // The searches going and those over since none was: one run.
         let searching = &self.searching;
         if !searching.going.is_empty() || searching.total > 0 {
