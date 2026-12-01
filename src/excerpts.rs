@@ -40,6 +40,11 @@ const DIALOG_THUMB: (f32, f32) = (88., 66.);
 const DIALOG_W: f32 = 620.;
 const WIDE: f32 = DIALOG_W - 40.;
 
+/// How far a passage's words are made smaller and larger than the interface's text (`leafing.rs`), and how high
+/// their fields grow with them.
+const ZOOM: (f32, f32) = (0.7, 2.6);
+const TALLEST: f32 = 2.;
+
 /// How many figures the list to link one from shows at a time: the search finds the others.
 const PICK_SHOWN: usize = 40;
 
@@ -160,6 +165,9 @@ pub struct Excerpts {
     pub links: Vec<(String, String)>,
     pub methods: Shelf,
     pub intros: Shelf,
+    /// How many times the interface's text a passage's words are drawn in its dialog: 1 until the person sizes
+    /// them. It is the reader's, not a passage's: the next passage leafed to, of either kind, is read at it too.
+    pub zoom: f32,
 }
 
 impl Excerpts {
@@ -175,7 +183,7 @@ impl Excerpts {
         };
         let methods = shelf(METHOD, cx);
         let intros = shelf(INTRO, cx);
-        Excerpts { items: vec![], links: vec![], methods, intros }
+        Excerpts { items: vec![], links: vec![], methods, intros, zoom: 1. }
     }
 
     pub fn shelf(&self, kind: &str) -> &Shelf {
@@ -203,6 +211,11 @@ impl Excerpts {
     /// The methods listed that are linked to a figure, the newest first.
     pub fn methods_of(&self, figure: &str) -> Vec<&Excerpt> {
         self.items.iter().filter(|excerpt| excerpt.kind == METHOD && self.links.iter().any(|(e, f)| *e == excerpt.id && f == figure)).collect()
+    }
+
+    /// The passages of a kind its page lists, in its order: what a passage's dialog leafs through.
+    pub(crate) fn listed(&self, kind: &str, papers: &[Paper], cx: &App) -> Vec<&str> {
+        self.shown(kind, papers, self.shelf(kind).search.read(cx).text()).into_iter().map(|at| self.items[at].id.as_str()).collect()
     }
 
     /// The passages of a kind on show, as places in `items`: those with the tag chosen that say every word searched for.
@@ -399,6 +412,16 @@ impl Workspace {
 
     pub(crate) fn submit_excerpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Modal::Excerpt(form)) = self.modal.as_ref() else { return };
+        let (fresh, method) = (form.id.is_none(), form.kind == METHOD);
+        if !self.keep_excerpt(cx) { return }
+        self.run(Cmd::CloseModal, window, cx);
+        if fresh { self.say(if method { t("已收藏到方法库，在左侧「收藏」里的「方法」下。") } else { t("已收藏到导言库，在左侧「收藏」里的「导言」下。") }, cx) }
+    }
+
+    /// Write what the passage's dialog holds into the library; the dialog stays as it is. `false` when nothing was
+    /// kept, and the dialog says why.
+    pub(crate) fn keep_excerpt(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(Modal::Excerpt(form)) = self.modal.as_ref() else { return false };
         let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
         let mut excerpt = Excerpt { id: form.id.clone().unwrap_or_default(), kind: form.kind.clone(), paper_id: form.paper_id.clone(), resource_id: form.resource_id.clone(), page: form.page, name: text(&form.name), text: text(&form.text), notes: text(&form.notes), tags: split_list(&text(&form.tags)), ..Default::default() };
         let (fresh, method) = (form.id.is_none(), form.kind == METHOD);
@@ -422,11 +445,27 @@ impl Workspace {
         });
         if !failed.is_empty() {
             self.modal_error = failed;
-            return cx.notify();
+            cx.notify();
+            return false;
         }
-        if !kept { return }
-        self.run(Cmd::CloseModal, window, cx);
-        if fresh { self.say(if method { t("已收藏到方法库，在左侧「收藏」里的「方法」下。") } else { t("已收藏到导言库，在左侧「收藏」里的「导言」下。") }, cx) }
+        kept
+    }
+
+    /// The dialog of a passage kept holds other words, or other figures, than the library does.
+    pub(crate) fn excerpt_unsaved(&self, cx: &App) -> bool {
+        let (Some(Modal::Excerpt(form)), Some(lib)) = (self.modal.as_ref(), self.lib.as_ref()) else { return false };
+        let Some(held) = form.id.as_deref().and_then(|id| lib.excerpts.excerpt(id)) else { return false };
+        let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
+        text(&form.name) != held.name.trim() || text(&form.text) != held.text.trim() || split_list(&text(&form.tags)) != held.tags || text(&form.notes) != held.notes.trim() || (form.kind == METHOD && form.figures != lib.excerpts.figures_of(&held.id))
+    }
+
+    /// The words of a passage's dialog, `by` times as large as they are; `None` puts them back to the interface's size.
+    pub(crate) fn zoom_excerpt(&mut self, by: Option<f32>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        let now = by.map_or(1., |by| crate::leafing::zoomed(lib.excerpts.zoom, by, ZOOM));
+        if now == lib.excerpts.zoom { return false }
+        lib.excerpts.zoom = now;
+        true
     }
 
     // ---- the dialog
@@ -630,9 +669,12 @@ impl Workspace {
         // A wrapping field under percentages is measured too narrow: each gets the dialog's width in pixels.
         let row = |label: &'static str, input: &Entity<TextInput>| ui::form_row(label, div().w(px(WIDE)).child(ui::field(input, window, cx)));
         // The paper's words can run to half a page: their field keeps a height and scrolls.
+        // Its words and the notes on them are what is read here: they are drawn at the size the reader set, and their
+        // fields grow with them, up to a point; the dialog keeps its width.
+        let zoom = lib.excerpts.zoom;
         let tall = |id: &'static str, input: &Entity<TextInput>, most: f32| {
             let focused = input.focus_handle(cx).is_focused(window);
-            div().child(div().id(id).w(px(WIDE)).max_h(px(most)).overflow_y_scroll().px(px(10.)).py(px(8.)).rounded(px(8.)).border_1().border_color(if focused { Theme::accent() } else { Theme::line_strong() }).bg(Theme::bg_body()).line_height(text_px(20.)).child(div().w(px(WIDE - 22.)).child(input.clone())))
+            div().child(div().id(id).w(px(WIDE)).max_h(px(most * zoom.clamp(1., TALLEST))).overflow_y_scroll().px(px(10.)).py(px(8.)).rounded(px(8.)).border_1().border_color(if focused { Theme::accent() } else { Theme::line_strong() }).bg(Theme::bg_body()).text_size(text_px(13. * zoom)).line_height(text_px(20. * zoom)).child(div().w(px(WIDE - 22.)).child(input.clone())))
         };
         let hint = match (fresh, form.paper_id.is_empty(), method) {
             (true, false, true) => Some(t("原文是在 PDF 上选中的文字，不需要的部分可以删去。起一个名称，以后按名称和标签查找，和同类的方法放在一起比较。")),
@@ -671,13 +713,17 @@ impl Workspace {
             .child(div().flex_1())
             .child(ui::secondary_button("modal-cancel", if fresh { t("取消") } else { tc("dialog.close", "关闭") }).on_click(self.on(Cmd::CloseModal, cx)))
             .child(ui::primary_button("modal-ok", if fresh { tc("action.save_figure", "收藏") } else { t("保存") }).on_click(self.on(Cmd::SubmitModal, cx)));
-        let title = ui::dialog_title(match (fresh, method) {
+        let place = self.leaf_place(cx);
+        let name = match (fresh, method) {
             (true, true) => t("收藏到方法库"),
             (true, false) => t("收藏到导言库"),
             (false, true) => t("方法"),
             (false, false) => t("导言"),
-        });
-        Some(ui::dialog(DIALOG_W).child(title).child(body).child(footer))
+        };
+        let title = self.render_leaf_title(name, Some(zoom), place.as_ref(), if method { (t("上一个（←）"), t("下一个（→）")) } else { (t("上一段（←）"), t("下一段（→）")) }, false, cx);
+        // ⌘ / Ctrl and the wheel size the words, anywhere over the dialog. A press that no field takes gives the
+        // keyboard back to the window, where ← and → leaf.
+        Some(ui::dialog(DIALOG_W).relative().child(Self::zoom_wheel(cx)).child(title).child(body).child(footer).on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| if !window.default_prevented() { window.focus(&this.focus) })))
     }
 
     /// The methods linked to a figure, for its dialog: a quiet line of their names, each opening its method.

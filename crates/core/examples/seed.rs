@@ -6,7 +6,7 @@
 //! further ones become papers of the second library, each with its PDF as
 //! full text, so 写作 has sentences to show. PDFs after `--supplement` are
 //! the first paper's attachments S1, S2, … The first paper of the second
-//! library gets a figure, methods (one linked to it) and introductions.
+//! library gets three figures, methods (one linked to the first of them) and introductions.
 //! `--screening` adds a third library halfway through its screening.
 
 use wisp_core::annotation::{Kind, TextStyle};
@@ -98,6 +98,11 @@ fn main() -> anyhow::Result<()> {
     if let Some(paper) = store.list_papers()?.into_iter().next_back() {
         let mut blot = Figure { paper_id: paper.id.clone(), page: 6, label: "Fig. 3".into(), legend: "Western blot of WOX5-GFP in root tips after auxin treatment; actin as the loading control.".into(), tags: vec!["western blot".into()], ..Default::default() };
         store.add_figure(&mut blot, &blot_picture()?)?;
+        // Two more of other shapes, so that 图片库 has a list to leaf through: a wide chart and a tall one.
+        for (label, page, legend, tag, size) in [("Fig. 1", 3, "Number of cells in each cluster of the root atlas, ordered by developmental stage.", "柱状图", (900, 300)), ("Fig. 5", 8, "Expression of marker genes along the pseudotime of the epidermal lineage.", "柱状图", (320, 760))] {
+            let mut chart = Figure { paper_id: paper.id.clone(), page, label: label.into(), legend: legend.into(), tags: vec![tag.into()], ..Default::default() };
+            store.add_figure(&mut chart, &bars_picture(size)?)?;
+        }
         let methods = [
             ("Western blot", 9, "Total proteins were extracted from 5-day-old root tips, separated by 10% SDS-PAGE and transferred to PVDF membranes (90 min, 100 V). Membranes were blocked in 5% milk and incubated with anti-GFP (1:2000) overnight at 4 °C.", "转膜我们改成 60 min，条带一样清楚；一抗 1:5000 也够。", vec!["蛋白", "western blot"], true),
             ("根尖原生质体分离", 4, "Root tips (0.5 cm) were digested in 1.5% cellulase R10 and 0.4% macerozyme R10 for 2 h at 22 °C with gentle shaking, filtered through a 40 μm strainer and washed twice.", "酶解超过 2 h 细胞活力下降，单细胞测序前控制在 1.5 h。", vec!["单细胞", "原生质体"], false),
@@ -186,6 +191,19 @@ fn blot_picture() -> anyhow::Result<Vec<u8>> {
         let ink = (band(80., strength) + band(170., 0.7)).min(1.);
         let grey = (245. - ink * 215.) as u8;
         image::Rgb([grey, grey, grey])
+    });
+    let mut bytes = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(&picture)?;
+    Ok(bytes)
+}
+
+/// A picture like a chart of bars of a width and a height: bars that rise from a base line, one after another.
+fn bars_picture((width, height): (u32, u32)) -> anyhow::Result<Vec<u8>> {
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        let (bar, within) = ((x.saturating_sub(30)) / 40, (x.saturating_sub(30)) % 40);
+        let top = height as f32 * (0.75 - 0.6 * ((bar as f32 * 0.9).sin() * 0.5 + 0.5));
+        let base = height - 30;
+        if x < 30 || y > base || within > 26 || (y as f32) < top { image::Rgb([250, 250, 248]) } else { image::Rgb([70, 110 + (bar % 3) as u8 * 30, 160]) }
     });
     let mut bytes = vec![];
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(&picture)?;
