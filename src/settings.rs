@@ -49,24 +49,32 @@ pub enum SettingsPage {
     Customize,
     Network,
     Storage,
+    /// 新手引导: the tour begun again, its steps to read, the tutorials (`tour.rs`).
+    Guide,
     About,
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [SettingsPage; 9] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Storage, SettingsPage::About];
+    pub(crate) const ALL: [SettingsPage; 10] = [SettingsPage::General, SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Ai, SettingsPage::Writing, SettingsPage::Customize, SettingsPage::Network, SettingsPage::Storage, SettingsPage::Guide, SettingsPage::About];
+
+    /// Its name as given to `t`.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            SettingsPage::General => "通用",
+            SettingsPage::Appearance => "外观",
+            SettingsPage::Shortcuts => "快捷键",
+            SettingsPage::Ai => "AI",
+            SettingsPage::Writing => "写作",
+            SettingsPage::Customize => "自定义",
+            SettingsPage::Network => "网络",
+            SettingsPage::Storage => "存储空间",
+            SettingsPage::Guide => "新手引导",
+            SettingsPage::About => "关于",
+        }
+    }
 
     pub(crate) fn title(self) -> &'static str {
-        match self {
-            SettingsPage::General => t("通用"),
-            SettingsPage::Appearance => t("外观"),
-            SettingsPage::Shortcuts => t("快捷键"),
-            SettingsPage::Ai => "AI",
-            SettingsPage::Writing => t("写作"),
-            SettingsPage::Customize => t("自定义"),
-            SettingsPage::Network => t("网络"),
-            SettingsPage::Storage => t("存储空间"),
-            SettingsPage::About => t("关于"),
-        }
+        t(self.key())
     }
 
     pub(crate) fn icon(self) -> &'static str {
@@ -79,6 +87,7 @@ impl SettingsPage {
             SettingsPage::Customize => "plug",
             SettingsPage::Network => "globe",
             SettingsPage::Storage => "hard-drive",
+            SettingsPage::Guide => "compass",
             SettingsPage::About => "info",
         }
     }
@@ -107,7 +116,7 @@ pub struct SettingsView {
     pub page: SettingsPage,
     pub ai_tab: AiTab,
     pub(crate) custom_tab: crate::custom::Tab,
-    scroll: ScrollHandle,
+    pub(crate) scroll: ScrollHandle,
     /// The provider 模型 shows at the right, as an index into `Settings::providers`.
     provider: usize,
     protocol: Protocol,
@@ -163,6 +172,8 @@ pub struct SettingsView {
     /// replaced for the same model is not wanted.
     trials: Vec<Trial>,
     trial_runs: usize,
+    /// The search at the top of the sidebar, and the setting it found (`settings_find.rs`).
+    pub(crate) find: crate::settings_find::Find,
     /// What 存储空间 last measured, and of which data folder.
     storage: Option<(PathBuf, storage::Space)>,
     /// 存储空间 is measuring the data folder.
@@ -394,7 +405,7 @@ pub(crate) fn group(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
         .flex_col()
         .w_full()
         .gap(px(8.))
-        .children(title.map(|t| div().px(px(4.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(t)))
+        .children(title.map(|t| crate::settings_find::marked(div().px(px(4.)).rounded(px(6.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()), t).child(t)))
         .child(div().flex().flex_col().w_full().rounded(px(12.)).border_1().border_color(Theme::line()).overflow_hidden().children(rows.into_iter().enumerate().map(move |(i, row)| div().flex().flex_col().w_full().when(i + 1 < count, |d| d.border_b_1().border_color(Theme::line())).child(row))))
 }
 
@@ -406,7 +417,8 @@ pub(crate) fn row(title: impl Into<SharedString>, detail: Option<SharedString>, 
 /// A row whose line under the name says how things stand, in the colour of that: what is wrong in
 /// `Theme::danger()`, so that it is not read past as one more explanation.
 pub(crate) fn row_said(title: impl Into<SharedString>, detail: Option<(SharedString, Hsla)>, control: impl IntoElement) -> Div {
-    div()
+    let title = title.into();
+    crate::settings_find::marked(div(), &title)
         .flex()
         .flex_wrap()
         .items_center()
@@ -416,7 +428,7 @@ pub(crate) fn row_said(title: impl Into<SharedString>, detail: Option<(SharedStr
         .min_h(px(48.))
         .px(px(16.))
         .py(px(10.))
-        .child(div().flex().flex_col().flex_1().min_w(px(120.)).gap(px(2.)).child(div().child(title.into())).children(detail.map(|(said, color)| div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(said))))
+        .child(div().flex().flex_col().flex_1().min_w(px(120.)).gap(px(2.)).child(div().child(title)).children(detail.map(|(said, color)| div().text_size(text_px(12.)).line_height(text_px(17.)).text_color(color).child(said))))
         .child(div().flex().flex_none().max_w_full().items_center().gap(px(8.)).child(control))
 }
 
@@ -523,7 +535,10 @@ impl Workspace {
         if page == SettingsPage::Customize { self.load_skills() }
         match self.settings_view.as_mut() {
             Some(view) => {
-                if view.page != page { view.scroll = ScrollHandle::new() }
+                if view.page != page {
+                    view.scroll = ScrollHandle::new();
+                    view.find.sought = None;
+                }
                 view.page = page;
                 view.shortcut_error = None;
             }
@@ -639,15 +654,19 @@ impl Workspace {
                 }
                 let (styles, heard) = self.style_browser_new(window, cx);
                 subscriptions.push(heard);
+                let (find, heard) = crate::settings_find::Find::new(window, cx);
+                subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
         }
         // 存储空间 is measured anew each time it is opened: files come and go while it is closed.
         if page == SettingsPage::Storage { self.measure_storage(cx) }
+        // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
+        if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
         window.focus(&self.focus);
         cx.notify();
     }
@@ -1530,7 +1549,10 @@ impl Workspace {
                 .child(ui::icon(icon, 16., if active { Theme::text() } else { Theme::text_secondary() }))
                 .child(label)
         };
-        let pages: Vec<AnyElement> = SettingsPage::ALL.into_iter().map(|p| nav(p.icon(), p.icon(), p.title(), p == page, Cmd::OpenSettings(p), self, cx).into_any_element()).collect();
+        // While something is typed in the search, what it found stands in place of the pages (settings_find.rs).
+        let found = self.find_list(cx);
+        let pages: Vec<AnyElement> = if found.is_some() { vec![] } else { SettingsPage::ALL.into_iter().map(|p| nav(p.icon(), p.icon(), p.title(), p == page, Cmd::OpenSettings(p), self, cx).into_any_element()).collect() };
+        let find = self.find_box(window, cx);
         let sidebar = div()
             .flex()
             .flex_col()
@@ -1549,8 +1571,12 @@ impl Workspace {
                     .child(ui::ghost_button("settings-back", Some("arrow-left"), Some(t("返回").into())).occlude().on_click(self.on(Cmd::CloseSettings, cx))),
             )
             .child(div().px(px(8.)).pt(px(10.)).pb(px(8.)).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(t("设置")))
+            .child(find)
+            .children(found)
             .children(pages);
 
+        // The setting found by the search is marked by its row as the page is drawn.
+        crate::settings_find::marking(self.mark_of());
         let body = match page {
             SettingsPage::General => self.general_page(cx),
             SettingsPage::Appearance => self.appearance_page(window, cx),
@@ -1560,8 +1586,10 @@ impl Workspace {
             SettingsPage::Customize => self.customize_page(window, cx),
             SettingsPage::Network => self.network_page(window, cx),
             SettingsPage::Storage => self.storage_page(cx),
+            SettingsPage::Guide => self.guide_page(cx),
             SettingsPage::About => self.about_page(cx),
         };
+        crate::settings_find::marking(None);
         // The page's column in pixels, not as a share under a `max_w`: Taffy measures wrapped text at the
         // frame's full width but draws it at the narrower column, so the page came out taller than measured
         // and its last rows could not be scrolled to.
@@ -1783,7 +1811,7 @@ impl Workspace {
                 .when(!key.is_empty() && !recording, |d| d.child(link_button(SharedString::from(format!("clear-{id}")), t("移除")).invisible().group_hover("shortcut-row", |s| s.visible()).on_click(self.on(Cmd::ClearShortcut(id.into()), cx))))
                 .child(keycap(SharedString::from(format!("key-{id}")), &key, recording).on_click(self.on(Cmd::RecordShortcut(id.into()), cx)));
             groups[shortcut.group].push(
-                div()
+                crate::settings_find::marked(div(), t(shortcut.label))
                     .group("shortcut-row")
                     .flex()
                     .flex_col()
@@ -2188,7 +2216,7 @@ impl Workspace {
         };
         // A task: its mark, its name and what uses it, and the model it is done with.
         let head = |n: usize, task: Task, icon: &'static str, about: &'static str, this: &Self, cx: &mut Context<Self>| {
-            div()
+            crate::settings_find::marked(div(), t(task.label()))
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -2208,7 +2236,7 @@ impl Workspace {
         let sub = |row: Div| row.pl(px(64.)).border_t_1().border_color(Theme::line()).into_any_element();
         // In pixels, less the card's border and padding: the instructions wrap.
         let wide = self.column_width(window) - 34.;
-        let prompt = div()
+        let prompt = crate::settings_find::marked(div(), t("提示词"))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -2460,7 +2488,7 @@ impl Workspace {
                 .into_any_element()
         };
         let head = |icon: &'static str, title: &'static str, about: &'static str, hint: Option<&'static str>, id: &'static str, on: bool, toggle: Cmd, this: &Self, cx: &mut Context<Self>| {
-            div()
+            crate::settings_find::marked(div(), t(title))
                 .flex()
                 .items_center()
                 .gap(px(14.))
@@ -2735,8 +2763,6 @@ impl Workspace {
             .child(group(
                 None,
                 vec![
-                    // Begun by itself only at a first start; from here whenever it is wanted again (tour.rs).
-                    row(t("新手引导"), Some(t("一步一步指给你看：建文献库、放进文献、阅读和提问。").into()), button("about-tour", t("开始")).on_click(self.on(Cmd::Tour(crate::tour::Do::Begin), cx))).into_any_element(),
                     row(t("项目主页"), Some(format!("github.com/xuzhougeng/WispStudy · {}", t("用得顺手的话，欢迎在 GitHub 上点个 star")).into()), open("about-project", t("打开"), update::PROJECT_URL.to_string(), self, cx)).into_any_element(),
                     row(t("开源许可"), Some(t("Wisp Study 以 MIT 协议发布；随附的第三方组件见 THIRD_PARTY.md。").into()), open("about-license", t("查看"), format!("{}/blob/main/THIRD_PARTY.md", update::PROJECT_URL), self, cx)).into_any_element(),
                 ],

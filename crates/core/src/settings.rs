@@ -242,8 +242,13 @@ pub struct Settings {
     pub home_list: bool,
     /// 新手引导: the step it has got to, from 1; 0 before it ever began (`tour::reached`).
     pub tour_step: usize,
-    /// It was finished or closed: it begins again only when asked for in 设置 › 关于 (`tour::due`).
+    /// It was finished or closed: it begins again only when asked for in 设置 › 新手引导 (`tour::due`).
     pub tour_done: bool,
+    /// The version in which the note in the window's corner that 新手引导 is in 设置 was put away, or the guide
+    /// was found or walked: the note comes again with the next version installed (`guide_hint_due`).
+    pub guide_hint_seen: String,
+    /// 不再提示 on that note: it does not come again, whatever version is installed.
+    pub guide_hint_off: bool,
     /// The file or folder last chosen in the system's panel, by what it was chosen for (`zotero`, `export`, …: the
     /// window's `Pick::key`), as a whole path: a panel of that kind opens in the folder it lies in (`place_folder`),
     /// and 从 Zotero 导入 offers the database again (`place`).
@@ -254,7 +259,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -576,6 +581,11 @@ pub fn note_use(settings: &mut Settings, today: &str) -> bool {
 /// The invitation to star the project is due: used on enough days, and not answered yet.
 pub fn star_due(settings: &Settings) -> bool {
     !settings.star_answered && settings.days_used >= STAR_AFTER_DAYS
+}
+
+/// The note that 新手引导 is in 设置 is due in this version: neither put away in it nor turned off for good.
+pub fn guide_hint_due(settings: &Settings, version: &str) -> bool {
+    !settings.guide_hint_off && settings.guide_hint_seen != version
 }
 
 /// A library's group server and this person's token for it.
@@ -1510,6 +1520,21 @@ mod tests {
         assert!(!note_use(&mut settings, "2026-11-23"));
         settings.days_used = 50;
         assert!(!star_due(&settings));
+    }
+
+    #[test]
+    fn the_note_of_the_guide_comes_once_a_version_until_turned_off() {
+        let mut settings = Settings::default();
+        // A first start, and an old settings file, have never put it away.
+        assert!(guide_hint_due(&settings, "0.9.0"));
+        settings.guide_hint_seen = "0.9.0".into();
+        assert!(!guide_hint_due(&settings, "0.9.0"));
+        // The next version installed brings it again.
+        assert!(guide_hint_due(&settings, "0.9.1"));
+        // 不再提示 holds for every version after.
+        settings.guide_hint_off = true;
+        assert!(!guide_hint_due(&settings, "0.9.1"));
+        assert!(!guide_hint_due(&settings, "1.0.0"));
     }
 
     #[test]
