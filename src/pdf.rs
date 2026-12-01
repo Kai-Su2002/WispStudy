@@ -381,16 +381,8 @@ const FIGURE_CUT_SCALE: f32 = 2.5;
 /// For a file no viewer need have open; `None` when a page cannot be drawn.
 pub(crate) fn figure_picture(path: &Path, pieces: &[(usize, [f32; 4])]) -> Option<Vec<u8>> {
     let mut cut: Vec<image::RgbImage> = vec![];
-    for &(page, [x0, y0, x1, y1]) in pieces {
-        let (width, height, bytes) = page_picture(path, page, FIGURE_CUT_SCALE)?;
-        let edge = |at: f32, most: u32| ((at * FIGURE_CUT_SCALE).round().max(0.) as u32).min(most);
-        let (left, right, top, bottom) = (edge(x0.min(x1), width), edge(x0.max(x1), width), edge(y0.min(y1), height), edge(y0.max(y1), height));
-        if right <= left || bottom <= top { continue }
-        // The page is drawn as BGRA.
-        cut.push(image::RgbImage::from_fn(right - left, bottom - top, |x, y| {
-            let at = (((top + y) * width + left + x) * 4) as usize;
-            image::Rgb([bytes[at + 2], bytes[at + 1], bytes[at]])
-        }));
+    for &(page, rect) in pieces {
+        cut.extend(cut_from(&page_picture(path, page, FIGURE_CUT_SCALE)?, rect));
     }
     if cut.is_empty() { return None }
     let (width, height) = (cut.iter().map(|piece| piece.width()).max()?, cut.iter().map(|piece| piece.height()).sum::<u32>());
@@ -400,8 +392,33 @@ pub(crate) fn figure_picture(path: &Path, pieces: &[(usize, [f32; 4])]) -> Optio
         image::imageops::replace(&mut whole, piece, 0, down as i64);
         down += piece.height();
     }
+    png_of(whole)
+}
+
+/// Pieces of one 0-based page of a file, each a PNG as `figure_picture` cuts it, the page drawn once: the figures
+/// of a page 一键提取 keeps (`all_figures.rs`). `None` for a piece that comes to nothing, all of them when the page
+/// cannot be drawn.
+pub(crate) fn page_pieces(path: &Path, page: usize, rects: &[[f32; 4]]) -> Vec<Option<Vec<u8>>> {
+    let Some(drawn) = page_picture(path, page, FIGURE_CUT_SCALE) else { return vec![None; rects.len()] };
+    rects.iter().map(|rect| cut_from(&drawn, *rect).and_then(png_of)).collect()
+}
+
+/// A box of a page drawn by `page_picture` at `FIGURE_CUT_SCALE` (its size in pixels and its BGRA bytes), as RGB.
+fn cut_from((width, height, bytes): &(u32, u32, Vec<u8>), [x0, y0, x1, y1]: [f32; 4]) -> Option<image::RgbImage> {
+    let (width, height) = (*width, *height);
+    let edge = |at: f32, most: u32| ((at * FIGURE_CUT_SCALE).round().max(0.) as u32).min(most);
+    let (left, right, top, bottom) = (edge(x0.min(x1), width), edge(x0.max(x1), width), edge(y0.min(y1), height), edge(y0.max(y1), height));
+    if right <= left || bottom <= top { return None }
+    // The page is drawn as BGRA.
+    Some(image::RgbImage::from_fn(right - left, bottom - top, |x, y| {
+        let at = (((top + y) * width + left + x) * 4) as usize;
+        image::Rgb([bytes[at + 2], bytes[at + 1], bytes[at]])
+    }))
+}
+
+fn png_of(picture: image::RgbImage) -> Option<Vec<u8>> {
     let mut png = vec![];
-    image::DynamicImage::ImageRgb8(whole).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    image::DynamicImage::ImageRgb8(picture).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
     Some(png)
 }
 
@@ -1402,6 +1419,8 @@ pub struct PdfView {
     /// Where the file shows its figures (#229), read in the background once its first page is drawn.
     figure_places: figref::Index,
     figures_asked: bool,
+    /// The file has been read through for `figure_places`, and they are settled.
+    figures_settled: bool,
     /// Where the file's text speaks of figures, each mention with its paragraph: read with `figure_places`.
     figure_spoken: Vec<figref::Spoken>,
     /// Where each page's text speaks of a figure, with one box per line of the words: kept as `marks` is.
@@ -1569,6 +1588,7 @@ impl PdfView {
             frame_drag: None,
             figure_places: figref::Index::default(),
             figures_asked: false,
+            figures_settled: false,
             figure_spoken: vec![],
             mentions: HashMap::new(),
             pressed_figure: None,
@@ -2753,6 +2773,16 @@ impl PdfView {
         &self.resource_id
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Where the file shows its figures, with its pages' sizes in points, once it has been read through for them
+    /// (`PdfEvent::FiguresRead`); `None` while it is read.
+    pub fn figures_read(&self) -> Option<(&figref::Index, &[(f32, f32)])> {
+        self.figures_settled.then_some((&self.figure_places, self.sizes.as_slice()))
+    }
+
     /// Bring a mark taken back or done again into the view (`rect` on a 1-based page, in its points), unless it is there already.
     pub fn reveal(&mut self, page: usize, rect: [f32; 4], cx: &mut Context<Self>) {
         if page == 0 || self.in_view(page - 1, &[rect]) { return }
@@ -2876,6 +2906,7 @@ impl PdfView {
                     // for whoever else asks for this file's figures, and the owner hears it (`@` offers them).
                     None => {
                         self.figure_places.settle();
+                        self.figures_settled = true;
                         keep_file_figures(&self.path, Arc::new(figref::Read { index: self.figure_places.clone(), spoken: self.figure_spoken.clone(), sizes: self.sizes.clone() }));
                         cx.emit(PdfEvent::FiguresRead);
                     }

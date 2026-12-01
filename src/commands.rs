@@ -419,6 +419,8 @@ pub enum Cmd {
     Layout(wisp_core::panes::Mode),
     /// Cut a piece out of a page as a picture for a question, or stop doing so.
     PdfCut,
+    /// 一键提取: every figure of the PDF on show into 图片库, after the person has looked the list over (`all_figures.rs`).
+    AllFigures(crate::all_figures::Do),
     /// Read the file on show aloud from the page in view; while it is read, pause or go on.
     ReadAloud,
     /// 播客: the podcast of the paper on show. While it plays, pause or go on; else the one kept (from
@@ -1721,6 +1723,7 @@ impl Workspace {
             Cmd::PdfCut => {
                 if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.toggle_cutting(cx)) }
             }
+            Cmd::AllFigures(what) => self.run_all_figures(what, cx),
             Cmd::StopReading => {
                 if let Some(lib) = self.lib.as_mut() { lib.stop_reading(cx) }
                 cx.notify();

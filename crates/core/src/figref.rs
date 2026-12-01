@@ -351,6 +351,52 @@ impl Place {
     }
 }
 
+/// A figure of a file as 图片库 keeps it (一键提取, `to_keep`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keep {
+    /// The 1-based page the figure itself stands on (not its legend's, when that is another), and its box
+    /// there in points from the top left, with `PAD` around it: never its caption.
+    pub page: usize,
+    pub bbox: [f32; 4],
+    /// Its number as the page writes it ("Fig. 3") and its legend; both empty for a piece no caption takes.
+    pub label: String,
+    pub legend: String,
+    /// The library holds this piece already (`figure::holding`).
+    pub held: bool,
+}
+
+/// Every figure a file shows, as 图片库 would keep it, in reading order: each caption's figure, on the
+/// caption's page or, its legend standing apart, on the page next to it; and the large pieces no caption
+/// takes (a graphical abstract), without a number. Tables are left out: their boxes were never measured
+/// against a person's. A piece two captions take is kept once, with the surer (`Shown::weight`), and one a
+/// table's caption takes is no figure. `size` is a 0-based page's size in points, `kept` the library's
+/// figures, to say which of this file's (`resource_id`) it holds already.
+pub fn to_keep(index: &Index, size: impl Fn(usize) -> (f32, f32), resource_id: &str, kept: &[figure::Figure]) -> Vec<Keep> {
+    // Each piece with how surely it is its caption's (a piece no caption takes: 0), whether that is a table's, its
+    // 0-based page and its box, its number and its legend.
+    let mut found: Vec<(u8, bool, usize, [f32; 4], &str, &str)> = vec![];
+    for place in &index.places {
+        let Some((page, piece)) = place.apart.or(place.shown.figure.map(|figure| (place.page, figure))) else { continue };
+        found.push((place.shown.weight, place.shown.key.kind == Kind::Table, page, piece, &place.shown.label, &place.shown.legend));
+    }
+    let taken: Vec<(usize, [f32; 4])> = index.places.iter().filter_map(|place| place.apart).collect();
+    for &(page, piece) in &index.loose {
+        if !taken.contains(&(page, piece)) { found.push((0, false, page, piece, "", "")) }
+    }
+    found.sort_by_key(|one| std::cmp::Reverse(one.0));
+    let mut chosen: Vec<(u8, bool, usize, [f32; 4], &str, &str)> = vec![];
+    for one in found {
+        if !chosen.iter().any(|other| other.2 == one.2 && figure::same_piece(other.3, one.3)) { chosen.push(one) }
+    }
+    chosen.retain(|(_, table, ..)| !table);
+    chosen.sort_by(|a, b| a.2.cmp(&b.2).then(a.3[1].total_cmp(&b.3[1])).then(a.3[0].total_cmp(&b.3[0])));
+    chosen.into_iter().map(|(_, _, page, [x0, y0, x1, y1], label, legend)| {
+        let (width, height) = size(page);
+        let bbox = [(x0 - PAD).max(0.), (y0 - PAD).max(0.), (x1 + PAD).min(width), (y1 + PAD).min(height)];
+        Keep { page: page + 1, bbox, label: label.to_string(), legend: legend.to_string(), held: figure::holding(kept, resource_id, page + 1, bbox).is_some() }
+    }).collect()
+}
+
 /// A PDF of a paper, for finding a figure named in another: where it shows its figures, and whether it
 /// is the paper's main text (else an attachment: a supplement).
 #[derive(Clone, Copy)]
@@ -881,5 +927,30 @@ mod tests {
         assert_eq!(found.iter().map(|mention| own(&marks, mention, 3, place)).collect::<Vec<_>>(), vec![true, false]);
         // The same words on another page lead to it.
         assert!(!own(&marks, &found[0], 0, place));
+    }
+
+    #[test]
+    fn every_figure_is_kept_once_by_its_own_piece_and_no_table() {
+        let size = |_| (595., 842.);
+        let mut index = Index::default();
+        // Page 0: Fig. 1 under its caption, a line of running text that takes the same piece, and a table.
+        let table = Shown { key: Key { kind: Kind::Table, series: Series::Main, number: 1 }, label: "Table 1".into(), ..caption(1, 600., Some([60., 620., 500., 800.])) };
+        index.add(0, vec![caption(1, 400., Some([60., 60., 500., 390.])), Shown { weight: 3, ..caption(9, 395., Some([60., 60., 500., 390.])) }, table], vec![], 842.);
+        // Fig. 2 on page 1, its legend alone on page 2; a graphical abstract on page 3 no caption takes.
+        index.add(1, vec![], vec![[50., 50., 540., 600.]], 842.);
+        index.add(2, vec![caption(2, 60., None)], vec![], 842.);
+        index.add(3, vec![], vec![[100., 300., 495., 560.]], 842.);
+        index.settle();
+        let kept = to_keep(&index, size, "R1", &[]);
+        assert_eq!(kept.iter().map(|keep| (keep.page, keep.label.as_str())).collect::<Vec<_>>(), vec![(1, "Fig. 1"), (2, "Fig. 2"), (4, "")]);
+        // The figure's own piece with room around it, on the page the figure stands on: never its caption.
+        assert_eq!(kept[0].bbox, [54., 54., 506., 396.]);
+        assert_eq!(kept[1].bbox, [44., 44., 546., 606.]);
+        assert_eq!((kept[1].legend.as_str(), kept[2].legend.as_str()), ("A legend.", ""));
+        assert!(kept.iter().all(|keep| !keep.held));
+        // Kept before from this file, nearly where it is found: held. From another file, or a panel of it: not.
+        let held = |resource: &str, page: usize, bbox: [f32; 4]| figure::Figure { resource_id: resource.into(), page, bbox: Some(bbox), ..Default::default() };
+        let library = [held("R1", 1, [60., 60., 500., 390.]), held("R2", 2, [44., 44., 546., 606.]), held("R1", 4, [100., 300., 300., 430.])];
+        assert_eq!(to_keep(&index, size, "R1", &library).iter().map(|keep| keep.held).collect::<Vec<_>>(), vec![true, false, false]);
     }
 }
