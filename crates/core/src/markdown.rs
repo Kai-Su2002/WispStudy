@@ -1106,8 +1106,8 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
             i += end + 2;
             continue;
         }
-        // `~words~`: lowered, right after a letter or a bracket (`H~2~O`, `log~2~FC`). A `~` between numbers is a range (`10~20`).
-        if c == '~' && prev.is_some_and(|p| p.is_alphabetic() || p == ')' || p == ']') && let Some(end) = lowered_close(&rest[1..]) {
+        // `~words~`: lowered, right after a letter, a bracket or the end of other marks (`H~2~O`, `log~2~FC`, `*CO*~2~`). A `~` between numbers is a range (`10~20`).
+        if c == '~' && prev.is_some_and(|p| p.is_alphabetic() || ")]*}^".contains(p)) && let Some(end) = lowered_close(&rest[1..]) {
             let inside = Marks { sub: true, ..marks.clone() };
             syntax(out, i..i + 1);
             read.nests.push(Nest { whole: base + i..base + i + end + 2, inner: base + i + 1..base + i + 1 + end, bracketed: false, tint: false });

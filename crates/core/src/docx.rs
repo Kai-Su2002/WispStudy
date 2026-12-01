@@ -749,6 +749,25 @@ impl Para {
         out
     }
 
+    /// `ReadPara::set`.
+    fn set(&self) -> Vec<(Range<usize>, Set)> {
+        let text = self.text();
+        let (lead, length) = (text.len() - text.trim_start().len(), text.trim().len());
+        let place = |at: usize| at.saturating_sub(lead).min(length);
+        let (mut out, mut at): (Vec<(Range<usize>, Set)>, usize) = (vec![], 0);
+        for run in self.runs() {
+            let (start, end) = (place(at), place(at + run.len()));
+            at += run.len();
+            let set = Set::of(&run.rpr);
+            if end <= start || set == Set::default() { continue }
+            match out.last_mut() {
+                Some((last, same)) if last.end == start && *same == set => last.end = end,
+                _ => out.push((start..end, set)),
+            }
+        }
+        out
+    }
+
     /// The runs with words in them, in order.
     fn runs(&self) -> Vec<&Run> {
         fn runs<'a>(items: &'a [Item], out: &mut Vec<&'a Run>) {
@@ -1490,6 +1509,36 @@ pub fn rejected(bytes: &[u8]) -> Result<Vec<u8>> {
 
 // ---- reading
 
+/// How a run's words are set apart from plain ones, as its own properties say (not its style's).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Set {
+    pub raised: bool,
+    pub lowered: bool,
+    pub struck: bool,
+    pub italic: bool,
+    pub bold: bool,
+    pub underline: bool,
+    /// The words' colour, `0xRRGGBB`; none for the colour the text has anyway (`auto`).
+    pub color: Option<u32>,
+    /// Word's highlighter, by the name Word gives the colour (`yellow`, `cyan` …).
+    pub highlight: Option<String>,
+}
+
+impl Set {
+    fn of(rpr: &str) -> Set {
+        Set {
+            raised: is_raised(rpr),
+            lowered: is_lowered(rpr),
+            struck: is_struck(rpr),
+            italic: switched_on(rpr, "w:i"),
+            bold: switched_on(rpr, "w:b"),
+            underline: val_of(rpr, "w:u").is_some_and(|line| line != "none"),
+            color: val_of(rpr, "w:color").filter(|color| color.len() == 6).and_then(|color| u32::from_str_radix(&color, 16).ok()),
+            highlight: val_of(rpr, "w:highlight").filter(|name| name != "none"),
+        }
+    }
+}
+
 /// A paragraph of a Word file that says something.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadPara {
@@ -1500,6 +1549,9 @@ pub struct ReadPara {
     /// Its lowered words (the `2` of H₂O), and those struck through by hand, which Word still shows and counts.
     pub lowered: Vec<Range<usize>>,
     pub struck: Vec<Range<usize>>,
+    /// How its words are set where they are set apart at all, run by run in bytes of `text`, runs set alike as one:
+    /// what a manuscript made of the file shows of it (`manuscript::kept_set`).
+    pub set: Vec<(Range<usize>, Set)>,
     /// The level of the heading it is, from 1.
     pub level: Option<u8>,
     /// It is the document's title.
@@ -1563,7 +1615,7 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
         .map(|&block| {
             let para = doc.para(block);
             let style = para.style();
-            ReadPara { text: para.text().trim().to_string(), raised: para.set_so(&is_raised), lowered: para.set_so(&is_lowered), struck: para.set_so(&is_struck), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
+            ReadPara { text: para.text().trim().to_string(), raised: para.set_so(&is_raised), lowered: para.set_so(&is_lowered), struck: para.set_so(&is_struck), set: para.set(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
         })
         .collect();
     // Where each comment's range starts and ends: the words between, as far as they are in the paragraph it starts in.
@@ -2696,9 +2748,23 @@ fn worn(items: &[Item], pos: &mut usize, range: &Range<usize>, look: Look) -> bo
         Item::Run(run) => {
             let from = *pos;
             *pos += run.len();
-            !(from < range.end && range.start < *pos) || with_look(&run.rpr, look) == run.rpr
+            !(from < range.end && range.start < *pos) || wears(&run.rpr, look)
         }
     })
+}
+
+/// Whether a run's own properties show a look already, however they are written: in another order, with a theme's
+/// colour named beside the colour, struck twice where once is asked.
+fn wears(rpr: &str, look: Look) -> bool {
+    // Code's font is the one thing only the same words say.
+    if look.mono { return with_look(rpr, look) == rpr }
+    let set = Set::of(rpr);
+    let shade = || children(inside(rpr)).into_iter().find(|(name, _)| *name == "w:shd").and_then(|(_, shd)| attr(open_tag(shd), "w:fill")).and_then(|fill| u32::from_str_radix(&fill, 16).ok());
+    (!look.italic || set.italic) && (!look.bold || set.bold) && (!look.strike || set.struck) && (!look.sup || set.raised) && (!look.sub || set.lowered) && (!look.underline || set.underline)
+        && (!look.small_caps || switched_on(rpr, "w:smallCaps"))
+        && look.color.is_none_or(|rgb| set.color == Some(rgb))
+        && look.highlight.is_none_or(|name| set.highlight.as_deref() == Some(name))
+        && look.shade.is_none_or(|rgb| !rpr.is_empty() && shade() == Some(rgb))
 }
 
 /// How far a run's words are lifted off the line by `w:position`, as LibreOffice raises and lowers them: under the line below 0.
@@ -3271,7 +3337,7 @@ pub(crate) mod tests {
         let seen = ["dose of 5 μg at 37 °C, α-tubulin", "shown too next", "In a control.", "n = 1215 of H2O"];
         assert_eq!(texts(&source), seen);
         let last = &read(&source).unwrap().paragraphs[3];
-        assert_eq!((last.struck.as_slice(), last.lowered.as_slice(), last.raised.is_empty()), ([4..6].as_slice(), [13..14].as_slice(), true));
+        assert_eq!((last.struck.first(), last.struck.len(), last.lowered.first(), last.lowered.len(), last.raised.is_empty()), (Some(&(4..6)), 1, Some(&(13..14)), 1, true));
         // The first reading is still there for a manuscript made by it: the letters as written, hidden words read, nothing of a symbol put in, a page break or a control's paragraph.
         {
             let _first = reading(1);

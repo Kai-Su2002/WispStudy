@@ -693,6 +693,8 @@ fn line_rich(body: &str, line: &markdown::Line, cites: Option<&Cites>) -> cite::
     let (mut words, mut look) = (String::new(), docx::Look::default());
     for piece in &line.pieces {
         let (said, looks) = match piece.part {
+            // An address the file has in its words is no link somebody made here: it is not underlined for reading as one.
+            markdown::Part::Text if piece.marks.link.as_deref() == Some(&body[piece.range.clone()]) => (&body[piece.range.clone()], docx::Look::of(&markdown::Marks { link: None, ..piece.marks.clone() })),
             markdown::Part::Text => (&body[piece.range.clone()], docx::Look::of(&piece.marks)),
             markdown::Part::Bullet => ("•", docx::Look::default()),
             markdown::Part::Syntax if line.code && !line.rule => (&body[piece.range.clone()], docx::Look::default()),
@@ -1212,43 +1214,92 @@ pub fn from_word_file(bytes: &[u8], read: &docx::Read, file_name: &str, chosen: 
     from_word_cited(read, file_name, chosen, word_cites(bytes))
 }
 
-/// A stretch of a Word file's paragraph as a section keeps it (`escape_markdown`), with what the file sets apart and
-/// the words alone do not say: raised words as `^72^` (`MYB28/29` with a raised `72` after it reads `MYB28/2972`
-/// otherwise), lowered ones as `~2~`, and words struck through by hand as `~~12~~` (`n = 1215` otherwise, with `12`
-/// struck). `words` begins at byte `at` of the paragraph's text. Raised and lowered words with a space in them are
-/// marked word by word, as Markdown reads them; what it would not read so stays as it is, and the stretch never says
-/// other words than the file's.
+/// A stretch of a Word file's paragraph as a section keeps it (`escape_markdown`), with what the file sets apart:
+/// raised words as `^72^` (`MYB28/29` with a raised `72` after it reads `MYB28/2972` otherwise), lowered ones as
+/// `~2~`, words struck through by hand as `~~12~~` (`n = 1215` otherwise, with `12` struck), italics, bold, an
+/// underline, the words' colour and the highlighter's as Markdown and its spans write them (`tint`), so the page
+/// shows a gene's name in italics and a reviewer's red as the file does. `words` begins at byte `at` of the
+/// paragraph's text.
+///
+/// Nothing is marked that does not read back as marked (`markdown::inline`): each run is written with all the file
+/// sets of it, and where the text so far then reads otherwise (two marks that run together), with what cannot be
+/// left out (raised, lowered, struck), and failing that as its words alone. So the stretch never says other words
+/// than the file's, and never shows a setting the file has not.
 fn kept_set(words: &str, at: usize, para: &docx::ReadPara) -> String {
-    let plain = escape_markdown(words);
-    let mut set: Vec<(&Range<usize>, &str)> = para.raised.iter().map(|range| (range, "^")).chain(para.lowered.iter().map(|range| (range, "~"))).chain(para.struck.iter().map(|range| (range, "~~"))).collect();
-    set.sort_by_key(|(range, _)| range.start);
-    let (mut out, mut done) = (String::new(), 0);
-    for (range, mark) in set {
+    let marks = |set: &docx::Set, all: bool| markdown::Marks {
+        sup: set.raised,
+        sub: set.lowered,
+        strike: set.struck,
+        italic: all && set.italic,
+        // A paragraph all in bold is a heading made by hand, or a line set off whole: its bold is the paragraph's own, as a heading's is, and the person may make it one (设为标题).
+        bold: all && set.bold && !para.bold,
+        underline: all && set.underline,
+        color: set.color.filter(|_| all).filter(|rgb| [rgb >> 16, rgb >> 8 & 0xFF, rgb & 0xFF].iter().any(|part| *part > 0x60)).map(|rgb| format!("#{rgb:06x}")),
+        background: set.highlight.as_deref().filter(|_| all).and_then(|name| ["yellow", "green", "blue", "pink", "gray"].into_iter().find(|key| crate::tint::word_highlight(key) == Some(name))).map(str::to_string),
+        ..Default::default()
+    };
+    // Words with their marks as a section writes them.
+    let written = |words: &str, marks: &markdown::Marks| -> String {
+        let mut out = escape_markdown(words);
+        if marks.sup { out = format!("^{out}^") }
+        if marks.sub { out = format!("~{out}~") }
+        if marks.strike { out = format!("~~{out}~~") }
+        let stars = match (marks.bold, marks.italic) {
+            (true, true) => "***",
+            (true, false) => "**",
+            (false, true) => "*",
+            (false, false) => "",
+        };
+        out = format!("{stars}{out}{stars}");
+        let dress = crate::tint::Dress { color: marks.color.clone(), background: marks.background.clone(), underline: marks.underline };
+        if dress.is_empty() { out } else { format!("[{out}]{}", dress.written()) }
+    };
+    // What is written so far, and what it is to read as.
+    let (mut out, mut read) = (String::new(), markdown::Rich::default());
+    let reads = |out: &str, read: &markdown::Rich| {
+        let found = markdown::inline(out);
+        let mut plain = markdown::Rich::default();
+        // An address in the words is a link to itself, which is no setting of the file's.
+        for (range, marks) in found.spans() { plain.push(&found.text[range], markdown::Marks { link: None, ..marks.clone() }) }
+        plain == *read
+    };
+    let mut put = |words: &str, set: Option<&docx::Set>| {
+        if words.is_empty() { return }
+        let tries: Vec<markdown::Marks> = set.map(|set| vec![marks(set, true), marks(set, false)]).unwrap_or_default().into_iter().chain([markdown::Marks::default()]).collect();
+        for marks in tries {
+            let (mut tried, mut meant) = (out.clone(), read.clone());
+            // Raised and lowered words are marked word by word, as Markdown reads them; any others whole, the spaces around them outside the marks.
+            let apart = marks.sup || marks.sub;
+            let mut rest = words;
+            while !rest.is_empty() {
+                let space = rest.len() - rest.trim_start().len();
+                let word = if apart { rest[space..].find(char::is_whitespace).map_or(rest.len(), |n| space + n) } else { rest.trim_end().len().max(space) };
+                let after = if apart { word } else { rest.len() };
+                tried.push_str(&escape_markdown(&rest[..space]));
+                meant.push(&rest[..space], markdown::Marks::default());
+                if word > space { tried.push_str(&written(&rest[space..word], &marks)) }
+                meant.push(&rest[space..word], marks.clone());
+                tried.push_str(&escape_markdown(&rest[word..after]));
+                meant.push(&rest[word..after], markdown::Marks::default());
+                rest = &rest[after..];
+            }
+            if reads(&tried, &meant) || marks == markdown::Marks::default() {
+                (out, read) = (tried, meant);
+                return;
+            }
+        }
+    };
+    let mut done = 0;
+    for (range, set) in &para.set {
         let (start, end) = (range.start.max(at + done).saturating_sub(at), range.end.saturating_sub(at).min(words.len()));
         if start >= end || !words.is_char_boundary(start) || !words.is_char_boundary(end) { continue }
-        out.push_str(&escape_markdown(&words[done..start]));
-        let mut rest = &words[start..end];
-        while !rest.is_empty() {
-            let space = rest.len() - rest.trim_start().len();
-            // Struck words are struck together; raised and lowered ones word by word.
-            let word = if mark == "~~" { rest.trim_end().len().max(space) } else { rest[space..].find(char::is_whitespace).map_or(rest.len(), |n| space + n) };
-            out.push_str(&rest[..space]);
-            if word > space {
-                let kept = escape_markdown(&rest[space..word]);
-                let marked = format!("{mark}{kept}{mark}");
-                // Read where it stands: lowered words are read so only after a letter.
-                let before: String = out.chars().next_back().filter(|c| c.is_alphanumeric() || *c == ')').map(String::from).unwrap_or_default();
-                let reads = markdown::plain(&format!("{before}{marked}")) == format!("{before}{}", markdown::plain(&kept));
-                out.push_str(if reads { &marked } else { &kept });
-            }
-            let after = if mark == "~~" { rest.len() } else { word };
-            out.push_str(&rest[word..after]);
-            rest = &rest[after..];
-        }
+        put(&words[done..start], None);
+        put(&words[start..end], Some(set));
         done = end;
     }
+    let plain = escape_markdown(words);
     if done == 0 { return plain }
-    out.push_str(&escape_markdown(&words[done..]));
+    put(&words[done..], None);
     // Never other words than the file's.
     if markdown::plain(&out) == markdown::plain(&plain) { out } else { plain }
 }
@@ -3328,7 +3379,7 @@ mod tests {
         let read = docx::read(&bytes).unwrap();
         assert_eq!(read.paragraphs[1].raised, [23..25, 49..55, 72..73]);
         let draft = from_word_file(&bytes, &read, "roots.docx", None);
-        let kept = r"The regulators MYB28/29^72^; the myrosinases TGG4/5^83,^ ^84^. Cells of 10 µm^2^ and a\^b\^c.";
+        let kept = r"The regulators *MYB28/29*^72^; the myrosinases *TGG4/5*^83,^ ^84^. Cells of 10 µm^2^ and a\^b\^c.";
         assert_eq!(draft.sections[0].paragraphs, [kept]);
         assert_eq!(markdown::plain(kept), read.paragraphs[1].text);
         // Nothing changed: the file is as it was, to the byte of its paragraphs.
@@ -3382,6 +3433,38 @@ mod tests {
     }
 
     #[test]
+    fn a_word_files_italics_and_colours_show_in_the_manuscript_and_go_back_untouched() {
+        let dir = std::env::temp_dir().join(new_id("wisp-looks"));
+        let mut store = Store::in_memory(&dir).unwrap();
+        let run = |set: &str, words: &str| format!("<w:r>{}<w:t xml:space=\"preserve\">{words}</w:t></w:r>", if set.is_empty() { String::new() } else { format!("<w:rPr>{set}</w:rPr>") });
+        let red = "<w:color w:val=\"EE0000\" w:themeColor=\"accent2\"/>";
+        let body = [
+            "<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Results</w:t></w:r></w:p>".to_string(),
+            // A name in italics and red, a raised number in red on yellow, an underline, a colour that is black to a reader, a highlighter's colour the page has none for.
+            format!("<w:p>{}{}{}{}{}{}{}{}{}</w:p>", run("", "Expression of "), run(&format!("<w:i/>{red}"), "BnCYP79B3"), run("", " by Wang et al."), run(&format!("{red}<w:highlight w:val=\"yellow\"/><w:vertAlign w:val=\"superscript\"/>"), "14"), run("", " was "), run("<w:u w:val=\"single\"/>", "not"), run("<w:color w:val=\"212121\"/>", " seen in "), run("<w:highlight w:val=\"darkRed\"/>", "roots"), run("", ", see https://example.org/data.")),
+            // Italics and bold that touch: written so only because it reads back as the two (`kept_set` reads each run back).
+            format!("<w:p>{}{}{}</w:p>", run("<w:i/>", "Arabidopsis"), run("<w:b/>", "thaliana"), run("", " grows.")),
+            // A paragraph all in bold is a line set off whole, as a heading made by hand is.
+            format!("<w:p>{}</w:p>", run("<w:b/>", "A heading made by hand")),
+        ].concat();
+        let bytes = docx::tests::file(&body, "");
+        let draft = from_word_file(&bytes, &docx::read(&bytes).unwrap(), "roots.docx", None);
+        assert_eq!(draft.sections[0].paragraphs, ["Expression of [*BnCYP79B3*]{color=#ee0000} by Wang et al.[^14^]{color=#ee0000 bg=yellow} was [not]{.underline} seen in roots, see https://example.org/data.", "*Arabidopsis***thaliana** grows.", "A heading made by hand"]);
+        // What is shown reads as the file's words, and written back with nothing changed the file is the bytes it was:
+        // a colour named with its theme's is worn, and an address in the words is not underlined for being one.
+        assert_eq!(markdown::plain(&draft.sections[0].paragraphs[0]), "Expression of BnCYP79B3 by Wang et al.14 was not seen in roots, see https://example.org/data.");
+        let made = store.import_manuscript(&draft, "docx", "roots.docx", Some(&bytes)).unwrap();
+        let word = |store: &Store| store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], false, "Xu", cite::Style::Numeric).unwrap().0;
+        let same = word(&store);
+        assert_eq!((same.kept, same.changed, docx::tests::body_of(&same.bytes)), (4, 0, body.clone()));
+        // Words changed beside it: the name keeps its run, italics and red, and what the person sets in italics here is.
+        store.save_section_body(&made.sections[0].id, &made.sections[0].body.replace(" was ", " was *clearly* ")).unwrap();
+        let changed = docx::tests::body_of(&word(&store).bytes);
+        assert!(changed.contains(&run(&format!("<w:i/>{red}"), "BnCYP79B3")) && changed.contains("<w:r><w:rPr><w:i/></w:rPr><w:t xml:space=\"preserve\">clearly</w:t></w:r>"), "{changed}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn a_section_is_read_in_its_word_files_own_xml() {
         let dir = std::env::temp_dir().join(new_id("wisp-wordxml"));
         let mut store = Store::in_memory(&dir).unwrap();
@@ -3395,7 +3478,7 @@ mod tests {
         let results = "<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Results</w:t></w:r></w:p>\n<w:p><w:r><w:rPr><w:color w:val=\"EE0000\"/></w:rPr><w:t>Roots were shorter.</w:t></w:r></w:p>";
         // The table under a section's last paragraph is the section's, which its text does not hold at all.
         assert_eq!(read(&store), [(made.sections[0].id.clone(), methods.to_string()), (made.sections[1].id.clone(), results.to_string())]);
-        assert_eq!(made.sections[0].body, "The gene MYB28 is listed below.");
+        assert_eq!(made.sections[0].body, "The gene *MYB28* is listed below.");
         // The text changed since, and a paragraph written under it: the section is still read where the file has it.
         store.save_section_body(&made.sections[0].id, "The gene MYB28 is one of those listed below.\n\nA paragraph the file has not got.").unwrap();
         assert_eq!(read(&store)[0].1, methods);
@@ -3544,7 +3627,7 @@ mod tests {
         ];
         let bytes = docx::tests::file(&format!("{}{}{}{theirs}{}{}{}", paras[0], paras[1], paras[2], paras[3], paras[4], paras[5]), "");
         let made = store.import_manuscript(&from_word(&docx::read(&bytes).unwrap(), "Roots.docx"), "docx", "Roots.docx", Some(&bytes)).unwrap();
-        assert_eq!(made.sections.iter().map(|s| s.body.as_str()).collect::<Vec<_>>(), ["Roots grow down.\n\nThey take up water.", "We grew plants."]);
+        assert_eq!(made.sections.iter().map(|s| s.body.as_str()).collect::<Vec<_>>(), ["Roots grow **down**.\n\nThey take up water.", "We grew plants."]);
         // A table written after the first paragraph, another at the end of the last section, and a comment on a cell's words.
         store.save_section_body(&made.sections[0].id, "Roots grow down.\n\n| Depth | Share |\n|---|--:|\n| *deep* soil | 12 |\n\nThey take up water.").unwrap();
         store.save_section_body(&made.sections[1].id, "We grew plants.\n| Pot | Plants |\n|---|---|\n| 1 | 4 |").unwrap();
@@ -3576,7 +3659,7 @@ mod tests {
         assert!(body.contains("<w:ins w:id=\"7\" w:author=\"Xu\"") && body.contains(&paras[2]) && body.contains(theirs) && docx::read(&tracked.bytes).unwrap().tracked, "{body}");
         // The manuscript taken in again from the file written has its tables in the file, not in its text.
         let again = from_word(&docx::read(&out.bytes).unwrap(), "Roots.docx");
-        assert_eq!(again.sections.iter().map(|s| s.paragraphs.join("\n\n")).collect::<Vec<_>>(), ["Roots grow down.\n\nThey take up water.", "We grew plants."]);
+        assert_eq!(again.sections.iter().map(|s| s.paragraphs.join("\n\n")).collect::<Vec<_>>(), ["Roots grow **down**.\n\nThey take up water.", "We grew plants."]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
