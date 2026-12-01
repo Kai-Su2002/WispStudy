@@ -11,10 +11,12 @@ use crate::i18n::t;
 use crate::app::{Chat, ChatImage, ChatItem, Cmd, Consent, MenuKind, Place, ScopeDo, Talk, Workspace};
 use crate::input::TextInput;
 use crate::mascot::Activity;
+use crate::reflect::Then;
 use crate::settings::SettingsPage;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
+use std::rc::Rc;
 use wisp_core::{ai, time};
 
 /// The sources shown under an answer before the rest is asked for.
@@ -309,30 +311,79 @@ fn working(chat: &Chat) -> (Activity, Option<&'static str>, Option<String>) {
     }
 }
 
-/// The researcher's face, standing on the box the person writes in: the strip over the box is where it lives. It is
-/// there before the first question and between two (idling: a blink, a look aside), and while the assistant works it
-/// says beside itself what it is doing and for how long. On the box and not at the end of the conversation, because
-/// the end of the conversation moves: with every run of calls that folds into a line and every piece of text, a face
-/// there went down the page and came back. The strip is always as tall, so nothing moves when work begins or ends.
-fn face_on_box(side: &str, chat: &Chat) -> Div {
-    let (activity, words, time) = working(chat);
-    // The strip is the face's height less the gap that follows it, and the face hangs from its lower edge by that gap:
-    // its feet are on the box's border. Past the box's round corner at the left.
-    div().relative().flex_none().h(px(22.)).child(
-        div()
-            .absolute()
-            .left(px(14.))
-            .right_0()
-            .bottom(px(-5.))
-            .h(px(27.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_color(Theme::text_tertiary())
-            .child(crate::mascot::inline_large(format!("working-{side}"), activity))
-            .children(words.map(|words| div().min_w_0().truncate().child(words)))
-            .children(time.map(|time| div().flex_none().text_size(text_px(12.)).child(time))),
-    )
+impl Workspace {
+    /// The researcher's face, standing on the box the person writes in: the strip over the box is where it lives.
+    /// While the assistant works it says beside itself what it is doing and for how long. Before the first question
+    /// and between two the strip is its own (`mascot::idler`): it rolls along the box and back, jumps, walks, sleeps,
+    /// and says a line that looks back and names what could come next (`reflect.rs`), unless the person is writing
+    /// (`writing`). On the box and not at the end of the conversation, because the end of the conversation moves: with
+    /// every run of calls that folds into a line and every piece of text, a face there went down the page and came
+    /// back. The strip is always as tall, so nothing moves when work begins or ends.
+    fn face_on_box(&self, talk: Talk, chat: &Chat, writing: bool, cx: &mut Context<Self>) -> Div {
+        let side = talk.side();
+        let (activity, words, time) = working(chat);
+        // The strip is the face's height less the gap that follows it, and the face hangs from its lower edge by that gap:
+        // its feet are on the box's border. Past the box's round corner at the left.
+        let strip = div().absolute().left(px(14.)).right_0().bottom(px(-5.)).h(px(27.)).flex().items_center().gap(px(8.)).text_color(Theme::text_tertiary());
+        if activity != Activity::Idle {
+            return div().relative().flex_none().h(px(22.)).child(
+                strip
+                    .child(crate::mascot::inline_large(format!("working-{side}"), activity))
+                    .children(words.map(|words| div().min_w_0().truncate().child(words)))
+                    .children(time.map(|time| div().flex_none().text_size(text_px(12.)).child(time))),
+            );
+        }
+        let lines = if writing { vec![] } else { self.pet_lines(talk, chat) };
+        // What a click on each line does, made here: the line itself is built when its tick is drawn.
+        let clicks: Vec<Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>> = lines
+            .iter()
+            .map(|line| line.then.clone().map(|then| Rc::new(self.on(match then { Then::Ask(question) => Cmd::Suggest(talk, question), Then::Go(page) => Cmd::SetPage(page) }, cx)) as Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>))
+            .collect();
+        let (count, speaks, turn) = (lines.len(), chat.pet.speaks(), chat.pet.turn);
+        let says = move |on: bool| {
+            let n = speaks(on, count)?;
+            let line = &lines[n];
+            // In the library's soft colour, beside the face that is filled with the strong one: the line is its own.
+            let said = div().id(SharedString::from(format!("pet-line-{side}"))).flex().items_center().min_w_0().h(px(22.)).px(px(9.)).rounded(px(8.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(div().min_w_0().truncate().child(line.text.clone()));
+            // Resting on a line that asks shows what a click will ask; on any other, the line whole, which a narrow column cuts short.
+            let about = match &line.then { Some(Then::Ask(question)) => tf!("点一下，问助手：{question}", "Click to ask: {question}"), _ => line.text.clone() };
+            let said = said.tooltip(ui::tip(about));
+            let said = match &clicks[n] {
+                Some(click) => {
+                    let click = click.clone();
+                    said.cursor_pointer().hover(|s| s.text_color(Theme::text())).on_click(move |event, window, cx| click(event, window, cx))
+                }
+                None => said,
+            };
+            Some(ui::fade_in(SharedString::from(format!("pet-said-{side}-{turn}-{n}")), div().flex().min_w_0().child(said)).into_any_element())
+        };
+        // The face's own place answers a click, wherever on the box it is just then: its next line.
+        let home = div().id(SharedString::from(format!("pet-{side}"))).absolute().left_0().top_0().w(px(36.)).h(px(27.));
+        let home = if count > 0 { home.cursor_pointer().on_click(self.on(Cmd::Pet(talk), cx)).tooltip(ui::tip(t("点一下，听它说下一句"))) } else { home };
+        div().relative().flex_none().h(px(22.)).child(strip.child(crate::mascot::idler(format!("working-{side}-{turn}"), 3., chat.pet.calls(count), says)).child(home))
+    }
+
+    /// What the researcher on a conversation's box has to say while nothing is asked of it (`reflect.rs`); nothing with
+    /// 设置 › 外观 › 小人说话 off.
+    fn pet_lines(&self, talk: Talk, chat: &Chat) -> Vec<crate::reflect::Line> {
+        use crate::reflect;
+        let Some(lib) = self.lib.as_ref().filter(|_| self.settings.pet_talk) else { return vec![] };
+        let just = chat.pet.just;
+        match talk {
+            Talk::Library => reflect::of_library(&lib.facts, just, lib.info.draft),
+            Talk::Paper => {
+                let papers = lib.talk_papers();
+                papers.first().and_then(|id| lib.paper(id)).map_or(vec![], |paper| reflect::of_paper(paper, papers.len(), just))
+            }
+            Talk::Write => lib.writing.current().map_or(vec![], |manuscript| reflect::of_manuscript(crate::i18n::manuscript_title(manuscript), manuscript.sections.len(), manuscript.sections.iter().filter(|section| section.body.trim().is_empty()).count(), just)),
+        }
+    }
+
+    /// A click on the researcher: it says its next line now.
+    pub(crate) fn poke_pet(&mut self, talk: Talk) {
+        let lines = self.lib.as_ref().map_or(0, |lib| self.pet_lines(talk, lib.chat(talk)).len());
+        if let Some(lib) = self.lib.as_mut() { chat_of!(lib, talk).pet.poke(lines) }
+    }
 }
 
 /// Whether a text's key (`Workspace::selectable`) is of the message `at` of a conversation on `side`: `<name>-<side>-<at>`,
@@ -2340,7 +2391,8 @@ impl Workspace {
             .px(px(16.))
             .pb(px(10.))
             .pt(px(6.))
-            .when(theme::work_animation(), |d| d.child(face_on_box(side, chat)))
+            // It keeps its lines to itself while a question is being written under it.
+            .when(theme::work_animation(), |d| d.child(self.face_on_box(talk, chat, ready, cx)))
             // What the `@` being typed can name, in the place of the commands: one list over the box at a time.
             .when_some(mentioning, |d, popup| d.child(popup))
             .when(mentioning_none && !commands.is_empty(), |d| {

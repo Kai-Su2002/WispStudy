@@ -111,6 +111,9 @@ pub struct Settings {
     pub high_contrast: bool,
     /// Show the pixel researcher animation while the assistant works.
     pub work_animation: bool,
+    /// While nothing is asked of it, the researcher on the box of a conversation says a line now and then: what was
+    /// done and what could be done next. It needs the animation.
+    pub pet_talk: bool,
     /// A long abstract and long notes in a paper's 信息 start folded to their first lines (#413); false shows them whole.
     pub fold_long: bool,
     /// The interface language; independent of manuscript and translation languages.
@@ -237,7 +240,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
         settings.tidy();
         settings
     }
@@ -676,6 +679,7 @@ impl Settings {
         self.appearance.clear();
         self.high_contrast = false;
         self.work_animation = true;
+        self.pet_talk = true;
         self.fold_long = true;
         self.density.clear();
         self.font_family.clear();
@@ -1463,13 +1467,14 @@ mod tests {
         let path = dir.join("settings.json");
         std::fs::write(&path, r#"{"dataDir": ""}"#).unwrap();
         let mut settings = Settings::load(&path).unwrap();
-        assert!(settings.work_animation);
+        assert!(settings.work_animation && settings.pet_talk);
         settings.work_animation = false;
+        settings.pet_talk = false;
         settings.save(&path).unwrap();
         let reloaded = Settings::load(&path).unwrap();
-        assert!(!reloaded.work_animation);
+        assert!(!reloaded.work_animation && !reloaded.pet_talk);
         settings.reset_appearance();
-        assert!(settings.work_animation);
+        assert!(settings.work_animation && settings.pet_talk);
         std::fs::remove_dir_all(&dir).ok();
     }
 

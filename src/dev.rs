@@ -1442,6 +1442,9 @@ impl Workspace {
                     Some(Cmd::AnswerTools(waits, match arg { "always" => Consent::Always, "deny" => Consent::Deny, _ => Consent::Once }))
                 }
                 // `stopchat` presses 停止 in the library's conversation, `stopchat:paper` / `stopchat:write` in a paper's / the one that writes.
+                // `pet` is a click on the researcher on the box of the library's conversation, `pet:paper` / `pet:write` on a paper's /
+                // the one that writes: it says its next line now.
+                "pet" => Some(Cmd::Pet(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
                 "stopchat" => Some(Cmd::StopChat(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
                 // `connector:0` opens the first connector on 设置 › 自定义 (after `settings:customize`).
                 "connector" => Some(Cmd::Custom(crate::custom::Do::SelectConnector(arg.parse().unwrap_or(0)))),

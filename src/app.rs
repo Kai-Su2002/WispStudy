@@ -296,6 +296,8 @@ pub struct Library {
     /// Every tag of the library and how many papers have it (those judged irrelevant apart, as the sidebar counts),
     /// the most used first: what `@` offers in the library's conversation (`mention.rs`). Made by `reload`.
     pub tags: Vec<(String, usize)>,
+    /// What the library holds, as the researcher on a conversation's box speaks of it (`reflect.rs`). Made by `reload`.
+    pub(crate) facts: crate::reflect::Facts,
     /// The tags as the sidebar draws them: a tree read off their names (`filter::tag_tree`), made anew with `tags`.
     pub tag_tree: Vec<filter::TagNode>,
     /// The branches of that tree that are unfolded, each as `filter::branch_key` knows it; kept from one run to the
@@ -846,6 +848,8 @@ impl Library {
         self.keys = keys;
         self.tags = filter::tag_counts(&self.papers);
         self.tag_tree = filter::tag_tree(&self.papers);
+        // Those that wait are counted as the sidebar counts them beside 筛选.
+        self.facts = crate::reflect::Facts::of(&self.papers, self.screenable().filter(|p| p.screening == "pending").count(), time::now_millis());
         // A pinned paper taken away, or its file, goes from its pane.
         let (papers, files) = (&self.papers, &self.files);
         let order = self.pane_order();
@@ -1272,6 +1276,7 @@ impl Workspace {
             trash: vec![],
             keys: Default::default(),
             tags: vec![],
+            facts: Default::default(),
             tag_tree: vec![],
             tags_open,
             figure_lists: HashMap::new(),

@@ -193,6 +193,10 @@ pub enum Cmd {
     ResetReadingAppearance,
     ToggleHighContrast,
     ToggleWorkAnimation,
+    /// 设置 › 外观 › 小人说话: whether the researcher on a conversation's box says a line while nothing is asked.
+    TogglePetTalk,
+    /// A click on the researcher on a conversation's box: its next line now (`reflect::Pet::poke`).
+    Pet(Talk),
     /// 设置 › 外观: long abstracts and notes in 信息 start folded, or whole (`Settings::fold_long`).
     ToggleFoldLong,
     ResetAppearance,
@@ -1078,6 +1082,11 @@ impl Workspace {
                 self.save_settings(cx);
                 self.apply_appearance(window);
             }
+            Cmd::TogglePetTalk => {
+                self.settings.pet_talk = !self.settings.pet_talk;
+                self.save_settings(cx);
+            }
+            Cmd::Pet(talk) => self.poke_pet(talk),
             Cmd::ToggleFoldLong => self.toggle_fold_long(cx),
             Cmd::ResetAppearance => {
                 self.settings.reset_appearance();
