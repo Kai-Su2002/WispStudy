@@ -131,7 +131,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `search_text_file` | 在本地文本文件（例如对话中粘贴超长内容生成的 `pasted/...txt`，或 `.txt`、`.md`、`.log` 等纯文本文件）中按关键词或正则表达式检索（类似 grep：`--path`、`--query`、`--regex`、`--case-sensitive`、`--context`、`--limit`、`--from`），返回命中行号和合并后的上下文片段；只读 |
 | `read_text_file` | 按行分段读取本地文本文件（`--path`、`--from`、`--lines`），单行超长时支持 `--char-offset`、`--max-chars` 按字符切片；只读 |
 | `list_manuscripts` | 列出写作页的稿件：题目、语言、各节的名称和字数 |
-| `read_manuscript` | 读取一份稿件的正文，可以只读一节；只读 |
+| `read_manuscript` | 读取一份稿件的正文，可以只读一节；从 Word 导入的稿件，每节附着原文件在这一节里还有什么（`inWord`），加 `--word` 返回这一节在原文件里的 XML；只读 |
 | `share_folder` | 让文献库和一个共享文件夹保持同步，`--folder` 必填：空文件夹新建共享（`--name` 是它的名字），已有的共享则加入；随后同步一次（会改动文献库，并写入那个文件夹） |
 | `sync_shared_folder` | 和共享文件夹同步一次：发出这里的新改动，收进别人的；返回发出、收到、等待中（别的文件还没同步到）的记录数和修改建议数。这两个工具不给窗口里的助手 |
 | `export_manuscript_package` | 把一份稿件导出为稿件往返包（`.wispms`），`--path` 必填，已有文件不覆盖；`--pdfs true` 带上所引文献的 PDF；`--manuscript` 只有一份稿件时可省略 |

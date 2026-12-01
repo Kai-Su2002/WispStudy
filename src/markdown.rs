@@ -528,9 +528,9 @@ fn rich(rich: &Rich, draw: &mut Draw) -> AnyElement {
         if marks.strike { style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None }) }
         // A manuscript's spans of colour, as the editor draws them.
         if let Some(ink) = &marks.color { style.color = Some(Theme::written_ink(ink)) }
-        // Raised words (`10^5^`) cannot be drawn off the line here, and their characters stay the text's own, since
+        // Raised and lowered words (`10^5^`, `H~2~O`) cannot be drawn off the line here, and their characters stay the text's own, since
         // what is selected and marked is found by them: they are set back a little, so `10` and `5` do not read `105`.
-        if marks.sup && style.color.is_none() { style.color = Some(Theme::text_secondary()) }
+        if (marks.sup || marks.sub) && style.color.is_none() { style.color = Some(Theme::text_secondary()) }
         if let Some(marker) = &marks.background { style.background_color = Some(Theme::written_marker(marker)) }
         if marks.underline { style.underline = Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }) }
         if marks.code { style.background_color = Some(Theme::groove()) }

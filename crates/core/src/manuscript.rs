@@ -1212,28 +1212,38 @@ pub fn from_word_file(bytes: &[u8], read: &docx::Read, file_name: &str, chosen: 
     from_word_cited(read, file_name, chosen, word_cites(bytes))
 }
 
-/// A stretch of a Word file's paragraph as a section keeps it (`escape_markdown`), its raised words written as raised:
-/// `MYB28/29` with a raised `72` after it is `MYB28/29^72^`, where the words alone say `MYB28/2972`. `words` begins
-/// at byte `at` of the paragraph's text, `raised` are the paragraph's (`docx::ReadPara::raised`). Raised words with a
-/// space in them are raised word by word, as Markdown reads them; those it would not read as raised stay as they are.
-fn kept_raised(words: &str, at: usize, raised: &[Range<usize>]) -> String {
+/// A stretch of a Word file's paragraph as a section keeps it (`escape_markdown`), with what the file sets apart and
+/// the words alone do not say: raised words as `^72^` (`MYB28/29` with a raised `72` after it reads `MYB28/2972`
+/// otherwise), lowered ones as `~2~`, and words struck through by hand as `~~12~~` (`n = 1215` otherwise, with `12`
+/// struck). `words` begins at byte `at` of the paragraph's text. Raised and lowered words with a space in them are
+/// marked word by word, as Markdown reads them; what it would not read so stays as it is, and the stretch never says
+/// other words than the file's.
+fn kept_set(words: &str, at: usize, para: &docx::ReadPara) -> String {
     let plain = escape_markdown(words);
+    let mut set: Vec<(&Range<usize>, &str)> = para.raised.iter().map(|range| (range, "^")).chain(para.lowered.iter().map(|range| (range, "~"))).chain(para.struck.iter().map(|range| (range, "~~"))).collect();
+    set.sort_by_key(|(range, _)| range.start);
     let (mut out, mut done) = (String::new(), 0);
-    for range in raised {
+    for (range, mark) in set {
         let (start, end) = (range.start.max(at + done).saturating_sub(at), range.end.saturating_sub(at).min(words.len()));
         if start >= end || !words.is_char_boundary(start) || !words.is_char_boundary(end) { continue }
         out.push_str(&escape_markdown(&words[done..start]));
         let mut rest = &words[start..end];
         while !rest.is_empty() {
             let space = rest.len() - rest.trim_start().len();
-            let word = rest[space..].find(char::is_whitespace).map_or(rest.len(), |n| space + n);
+            // Struck words are struck together; raised and lowered ones word by word.
+            let word = if mark == "~~" { rest.trim_end().len().max(space) } else { rest[space..].find(char::is_whitespace).map_or(rest.len(), |n| space + n) };
             out.push_str(&rest[..space]);
             if word > space {
                 let kept = escape_markdown(&rest[space..word]);
-                let lifted = format!("^{kept}^");
-                out.push_str(if markdown::plain(&lifted) == markdown::plain(&kept) { &lifted } else { &kept });
+                let marked = format!("{mark}{kept}{mark}");
+                // Read where it stands: lowered words are read so only after a letter.
+                let before: String = out.chars().next_back().filter(|c| c.is_alphanumeric() || *c == ')').map(String::from).unwrap_or_default();
+                let reads = markdown::plain(&format!("{before}{marked}")) == format!("{before}{}", markdown::plain(&kept));
+                out.push_str(if reads { &marked } else { &kept });
             }
-            rest = &rest[word..];
+            let after = if mark == "~~" { rest.len() } else { word };
+            out.push_str(&rest[word..after]);
+            rest = &rest[after..];
         }
         done = end;
     }
@@ -1254,7 +1264,7 @@ fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>,
             if para.text.get(cite.range.clone()).is_none() { continue }
             // What a paragraph says is its words: Markdown's characters in it stay characters (`escape_markdown`).
             text.push_str(before);
-            kept.push_str(&kept_raised(before, at, &para.raised));
+            kept.push_str(&kept_set(before, at, para));
             let apart = if cite.raised && before.ends_with(|c: char| c.is_alphanumeric()) { " " } else { "" };
             for out in [&mut text, &mut kept] {
                 out.push_str(apart);
@@ -1264,7 +1274,7 @@ fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>,
         }
         let rest = &para.text[at..];
         text.push_str(rest);
-        kept.push_str(&kept_raised(rest, at, &para.raised));
+        kept.push_str(&kept_set(rest, at, para));
         (text, kept)
     };
     let listed = |n: usize| cites.as_ref().and_then(|cites| cites.list.as_ref()).is_some_and(|list| list.contains(&n));
@@ -1509,6 +1519,9 @@ pub struct Source {
     pub path: String,
     pub titled: bool,
     pub imported_at: String,
+    /// The reading the manuscript was made by (`docx::READING`), which its file is read by when it is written back:
+    /// 1 for a manuscript of an earlier build.
+    pub reading: u8,
     /// What the manuscript took over of the citations a Word file kept as a reference manager's fields
     /// (`WordCites`): whose they were, the fields its own citations and list stand for, whether the file's
     /// list had no heading, and how many citation fields stay as the file has them.
@@ -1575,6 +1588,11 @@ impl Cites<'_> {
 /// (`docx::Wanted::table`, `word_table`), which neither file has yet: it
 /// is put in after the paragraph before it.
 pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Picture>) -> Vec<docx::Wanted> {
+    wanted_placed(manuscript, source, comments, cites, pictures).0
+}
+
+/// `wanted`, and where each section's paragraphs are among them: by the section's id, its heading and its lines.
+fn wanted_placed(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comment], cites: Option<&Cites>, pictures: &dyn Fn(&str) -> Option<docx::Picture>) -> (Vec<docx::Wanted>, Vec<(String, Option<usize>, Range<usize>)>) {
     let mut out: Vec<docx::Wanted> = vec![];
     // Where each section's paragraphs are in `out`: its heading, and its lines.
     let mut places: Vec<(&str, Option<usize>, Range<usize>)> = vec![];
@@ -1679,7 +1697,8 @@ pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comm
             if let Some(last) = out.last_mut() { last.closes = true }
         }
     }
-    out
+    let places = places.into_iter().map(|(id, heading, lines)| (id.to_string(), heading, lines)).collect();
+    (out, places)
 }
 
 impl Store {
@@ -1718,7 +1737,7 @@ impl Store {
             let made = Comment { id: new_id("C"), manuscript_id: id.clone(), section_id: section.clone(), quote: theirs.quote.trim().to_string(), body: theirs.body.trim().to_string(), author: theirs.author.trim().to_string(), origin: comment::FILE.into(), state: comment::OPEN.into(), created_at: if theirs.date.is_empty() { format!("{now}{n:04}") } else { theirs.date.clone() }, ..Default::default() };
             comment::insert_comment(&tx, &made)?;
         }
-        tx.execute("INSERT INTO manuscript_sources(manuscript_id, kind, name, path, titled, imported_at, cited) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![id, kind, file_name, path, draft.titled, now, cited])?;
+        tx.execute("INSERT INTO manuscript_sources(manuscript_id, kind, name, path, titled, imported_at, cited, reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![id, kind, file_name, path, draft.titled, now, cited, docx::READING])?;
         if let Some(bytes) = bytes {
             std::fs::create_dir_all(&folder).with_context(|| format!("无法创建稿件文件夹 {}", folder.display()))?;
             std::fs::write(&file, bytes).with_context(|| format!("无法保存 {}", file.display()))?;
@@ -1871,10 +1890,35 @@ impl Store {
 
     /// The file a manuscript was started from, when it was.
     pub fn manuscript_source(&self, manuscript_id: &str) -> Result<Option<Source>> {
-        Ok(self.db.query_row("SELECT kind, name, path, titled, imported_at, cited FROM manuscript_sources WHERE manuscript_id = ?1", [manuscript_id], |r| Ok(Source { kind: r.get(0)?, name: r.get(1)?, path: r.get(2)?, titled: r.get(3)?, imported_at: r.get(4)?, cited: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default() })).optional()?)
+        Ok(self.db.query_row("SELECT kind, name, path, titled, imported_at, cited, reading FROM manuscript_sources WHERE manuscript_id = ?1", [manuscript_id], |r| Ok(Source { kind: r.get(0)?, name: r.get(1)?, path: r.get(2)?, titled: r.get(3)?, imported_at: r.get(4)?, reading: r.get(6)?, cited: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default() })).optional()?)
     }
 
     /// Where the copy of a manuscript's Word file is.
+    /// What the Word file a manuscript was made of says where each of its sections stands, as the file's own XML
+    /// (`wordxml::lean`), by the section's id: for an agent, which reads in it what a section's text does not say
+    /// (a table, a footnote, an equation, what is red or in italics). A section's blocks are those from the first
+    /// paragraph of the file its own are taken for (as the export matches them, `docx::placed`) to the next
+    /// section's first, so a table under its last paragraph is its own. Nothing for a manuscript of no Word file,
+    /// and for a section the file has no paragraph of.
+    pub fn word_xml(&self, manuscript: &Manuscript) -> Result<Vec<(String, String)>> {
+        let Some(source) = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty()) else { return Ok(vec![]) };
+        let Ok(bytes) = std::fs::read(self.source_file(&source)) else { return Ok(vec![]) };
+        let _reading = docx::reading(source.reading);
+        let lean = crate::wordxml::lean(&bytes)?;
+        let (wanted, places) = wanted_placed(manuscript, Some(&source), &[], None, &|_| None);
+        // The paragraphs asked for, without the tables among them, and where each is among those.
+        let flow: Vec<usize> = (0..wanted.len()).filter(|&n| wanted[n].table.is_none()).collect();
+        let texts: Vec<&str> = flow.iter().map(|&n| wanted[n].text.as_str()).collect();
+        let taken = docx::placed(&bytes, &texts)?;
+        let block = |n: usize| flow.iter().position(|&asked| asked == n).and_then(|at| taken[at]).and_then(|paragraph| lean.paragraphs.get(paragraph).copied());
+        let firsts: Vec<(String, usize)> = places.into_iter().filter_map(|(id, heading, lines)| Some((id, heading.into_iter().chain(lines).filter_map(block).min()?))).collect();
+        Ok(firsts.iter().enumerate().filter_map(|(n, (id, first))| {
+            let end = firsts[n + 1..].iter().map(|(_, next)| *next).find(|next| next > first).unwrap_or(lean.blocks.len());
+            let xml = lean.blocks.get(*first..end)?.iter().filter(|block| !block.is_empty()).map(String::as_str).collect::<Vec<_>>().join("\n");
+            (!xml.is_empty()).then(|| (id.clone(), xml))
+        }).collect())
+    }
+
     pub fn source_file(&self, source: &Source) -> PathBuf {
         self.root().join(source.path.replace('/', std::path::MAIN_SEPARATOR_STR))
     }
@@ -1949,6 +1993,8 @@ impl Store {
         let zotero = manager == Manager::Zotero;
         let cites = Cites { format: &format, index: &index, zotero, endnote: known.as_ref() };
         let source = self.manuscript_source(&manuscript.id)?.filter(|source| source.kind == "docx" && !source.path.is_empty());
+        // The file says what it said when the manuscript was made of it: read the way that build read it.
+        let _reading = source.as_ref().map(|source| docx::reading(source.reading));
         // The file as it is written from: the citations the manuscript took over are its own now, so the fields the
         // file showed them by go first, their words left for the paragraph to be changed from (`docx::unfielded`);
         // a field left would write the old words back.
@@ -3309,6 +3355,53 @@ mod tests {
         let nature = cite::Style::Csl(std::sync::Arc::new(crate::csl::load("csl:nature", std::path::Path::new("/nowhere")).unwrap()));
         let lifted = docx::tests::body_of(&word(&store, nature).bytes);
         assert!(lifted.contains(&format!("<w:r>{slanted}<w:t xml:space=\"preserve\">MYB28/29</w:t></w:r>")) && lifted.contains(&format!("<w:r>{raised}<w:t xml:space=\"preserve\">1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>")), "{lifted}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_manuscript_says_what_a_reader_of_its_word_file_sees_and_an_older_one_keeps_its_file() {
+        let dir = std::env::temp_dir().join(new_id("wisp-seen"));
+        let mut store = Store::in_memory(&dir).unwrap();
+        let written = format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Methods</w:t></w:r></w:p>{}", docx::tests::seen_body());
+        let bytes = docx::tests::file(&written, "");
+        let draft = from_word_file(&bytes, &docx::read(&bytes).unwrap(), "seen.docx", None);
+        assert_eq!(draft.sections[0].paragraphs, ["dose of 5 μg at 37 °C, α-tubulin", "shown too next", "In a control.", "n = ~~12~~15 of H~2~O"]);
+        let made = store.import_manuscript(&draft, "docx", "seen.docx", Some(&bytes)).unwrap();
+        assert_eq!(store.manuscript_source(&made.id).unwrap().unwrap().reading, docx::READING);
+        let word = |store: &Store| store.manuscript_word(&store.manuscript(&made.id).unwrap().unwrap(), &[], false, "Xu", cite::Style::Numeric).unwrap().0;
+        let same = word(&store);
+        assert_eq!((same.kept, same.changed, docx::tests::body_of(&same.bytes)), (5, 0, written.clone()));
+        // A manuscript of a build before this one says what that build read, and its file is read that way: written
+        // back, nothing of the file changes, where today's reading would write `mg` for the Symbol font's `m` and
+        // put the hidden note into the text.
+        store.db.execute("UPDATE manuscript_sources SET reading = 1", []).unwrap();
+        store.save_section_body(&made.sections[0].id, "dose of 5 mg at 37 C, \u{f061}-tubulin\n\nshown a hidden note toonext\n\nn = 1215 of H2O").unwrap();
+        let older = word(&store);
+        assert_eq!((older.kept, older.changed, older.added, older.removed, docx::tests::body_of(&older.bytes)), (4, 0, 0, 0, written));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_section_is_read_in_its_word_files_own_xml() {
+        let dir = std::env::temp_dir().join(new_id("wisp-wordxml"));
+        let mut store = Store::in_memory(&dir).unwrap();
+        let heading = |name: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>{name}</w:t></w:r></w:p>");
+        let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Gene</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let body = format!("{}<w:p><w:r><w:t xml:space=\"preserve\">The gene </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>MYB28</w:t></w:r><w:r><w:t xml:space=\"preserve\"> is listed below.</w:t></w:r></w:p>{table}{}<w:p><w:r><w:rPr><w:color w:val=\"EE0000\"/></w:rPr><w:t>Roots were shorter.</w:t></w:r></w:p>", heading("Methods"), heading("Results"));
+        let bytes = docx::tests::file(&body, "");
+        let made = store.import_manuscript(&from_word_file(&bytes, &docx::read(&bytes).unwrap(), "roots.docx", None), "docx", "roots.docx", Some(&bytes)).unwrap();
+        let read = |store: &Store| store.word_xml(&store.manuscript(&made.id).unwrap().unwrap()).unwrap();
+        let methods = "<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Methods</w:t></w:r></w:p>\n<w:p><w:r><w:t>The gene </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>MYB28</w:t></w:r><w:r><w:t> is listed below.</w:t></w:r></w:p>\n<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Gene</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let results = "<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Results</w:t></w:r></w:p>\n<w:p><w:r><w:rPr><w:color w:val=\"EE0000\"/></w:rPr><w:t>Roots were shorter.</w:t></w:r></w:p>";
+        // The table under a section's last paragraph is the section's, which its text does not hold at all.
+        assert_eq!(read(&store), [(made.sections[0].id.clone(), methods.to_string()), (made.sections[1].id.clone(), results.to_string())]);
+        assert_eq!(made.sections[0].body, "The gene MYB28 is listed below.");
+        // The text changed since, and a paragraph written under it: the section is still read where the file has it.
+        store.save_section_body(&made.sections[0].id, "The gene MYB28 is one of those listed below.\n\nA paragraph the file has not got.").unwrap();
+        assert_eq!(read(&store)[0].1, methods);
+        // A manuscript of no Word file has none.
+        let typed = store.create_manuscript("Typed", "en").unwrap();
+        assert!(store.word_xml(&typed).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

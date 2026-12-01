@@ -435,15 +435,104 @@ fn is_content(xml: &str) -> bool {
     ["<w:drawing", "<w:pict", "<w:object", "<w:footnoteReference", "<w:endnoteReference", "<w:sym", "<mc:AlternateContent"].iter().any(|open| xml.starts_with(open))
 }
 
+// ---- how a file is read
+
+/// The reading a manuscript taken in now is made by, kept with it (`manuscript::Source::reading`). The first one
+/// (1) read a run's words as written whatever its font (a letter set in Symbol, which shows μ, as `m`), read hidden
+/// words, and read nothing of a symbol put in, of a page break, or of the paragraphs in a content control around
+/// them. What a file's paragraphs say is what a manuscript is compared with when it is written back, so a
+/// manuscript of the first reading has its file read that way for good (`reading`).
+pub const READING: u8 = 2;
+
+thread_local! {
+    static FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it is held, this thread reads files as the reading `version` did.
+pub struct ReadAs(bool);
+
+pub fn reading(version: u8) -> ReadAs {
+    ReadAs(FIRST.with(|first| first.replace(version == 1)))
+}
+
+impl Drop for ReadAs {
+    fn drop(&mut self) {
+        FIRST.with(|first| first.set(self.0));
+    }
+}
+
+fn first_reading() -> bool {
+    FIRST.with(|first| first.get())
+}
+
+/// What Word shows for a character of the Symbol font, by its code there (Adobe's Symbol encoding, as Unicode
+/// publishes it: `MAPPINGS/VENDORS/ADOBE/symbol.txt`); the codes that show the character they are (digits, brackets)
+/// and the pieces large brackets are built of are not among them. Where the table names two (`6D`: micro sign or mu)
+/// the Greek letter is taken.
+const SYMBOLS: [(u8, &str); 133] = [(0x22, "∀"), (0x24, "∃"), (0x27, "∋"), (0x2A, "∗"), (0x2D, "−"), (0x40, "≅"), (0x41, "Α"), (0x42, "Β"), (0x43, "Χ"), (0x44, "Δ"), (0x45, "Ε"), (0x46, "Φ"), (0x47, "Γ"), (0x48, "Η"), (0x49, "Ι"), (0x4A, "ϑ"), (0x4B, "Κ"), (0x4C, "Λ"), (0x4D, "Μ"), (0x4E, "Ν"), (0x4F, "Ο"), (0x50, "Π"), (0x51, "Θ"), (0x52, "Ρ"), (0x53, "Σ"), (0x54, "Τ"), (0x55, "Υ"), (0x56, "ς"), (0x57, "Ω"), (0x58, "Ξ"), (0x59, "Ψ"), (0x5A, "Ζ"), (0x5C, "∴"), (0x5E, "⊥"), (0x61, "α"), (0x62, "β"), (0x63, "χ"), (0x64, "δ"), (0x65, "ε"), (0x66, "φ"), (0x67, "γ"), (0x68, "η"), (0x69, "ι"), (0x6A, "ϕ"), (0x6B, "κ"), (0x6C, "λ"), (0x6D, "μ"), (0x6E, "ν"), (0x6F, "ο"), (0x70, "π"), (0x71, "θ"), (0x72, "ρ"), (0x73, "σ"), (0x74, "τ"), (0x75, "υ"), (0x76, "ϖ"), (0x77, "ω"), (0x78, "ξ"), (0x79, "ψ"), (0x7A, "ζ"), (0x7E, "∼"), (0xA0, "€"), (0xA1, "ϒ"), (0xA2, "′"), (0xA3, "≤"), (0xA4, "⁄"), (0xA5, "∞"), (0xA6, "ƒ"), (0xA7, "♣"), (0xA8, "♦"), (0xA9, "♥"), (0xAA, "♠"), (0xAB, "↔"), (0xAC, "←"), (0xAD, "↑"), (0xAE, "→"), (0xAF, "↓"), (0xB0, "°"), (0xB1, "±"), (0xB2, "″"), (0xB3, "≥"), (0xB4, "×"), (0xB5, "∝"), (0xB6, "∂"), (0xB7, "•"), (0xB8, "÷"), (0xB9, "≠"), (0xBA, "≡"), (0xBB, "≈"), (0xBC, "…"), (0xBF, "↵"), (0xC0, "ℵ"), (0xC1, "ℑ"), (0xC2, "ℜ"), (0xC3, "℘"), (0xC4, "⊗"), (0xC5, "⊕"), (0xC6, "∅"), (0xC7, "∩"), (0xC8, "∪"), (0xC9, "⊃"), (0xCA, "⊇"), (0xCB, "⊄"), (0xCC, "⊂"), (0xCD, "⊆"), (0xCE, "∈"), (0xCF, "∉"), (0xD0, "∠"), (0xD1, "∇"), (0xD2, "®"), (0xD3, "©"), (0xD4, "™"), (0xD5, "∏"), (0xD6, "√"), (0xD7, "⋅"), (0xD8, "¬"), (0xD9, "∧"), (0xDA, "∨"), (0xDB, "⇔"), (0xDC, "⇐"), (0xDD, "⇑"), (0xDE, "⇒"), (0xDF, "⇓"), (0xE0, "◊"), (0xE1, "〈"), (0xE2, "®"), (0xE3, "©"), (0xE4, "™"), (0xE5, "∑"), (0xF1, "〉"), (0xF2, "∫"), (0xF3, "⌠"), (0xF5, "⌡")];
+
+fn symbol(code: u32) -> Option<&'static str> {
+    // Word keeps such a character as its code, or as the code in the private-use row `F0xx`.
+    let code = match code {
+        0xF020..=0xF0FF => code - 0xF000,
+        0x20..=0xFF => code,
+        _ => return None,
+    };
+    SYMBOLS.iter().find(|(known, _)| *known as u32 == code).map(|(_, shown)| *shown)
+}
+
+/// Whether a run is set in the Symbol font, where a letter shows another character.
+fn symbol_font(rpr: &str) -> bool {
+    if rpr.is_empty() { return false }
+    children(inside(rpr)).into_iter().find(|(name, _)| *name == "w:rFonts").is_some_and(|(_, fonts)| ["w:ascii", "w:hAnsi"].iter().any(|name| attr(open_tag(fonts), name).is_some_and(|font| font.eq_ignore_ascii_case("Symbol"))))
+}
+
+/// A content control around paragraphs: where its content begins and ends in it. Not a table of contents, which
+/// Word keeps in one.
+fn sdt_blocks(xml: &str) -> Option<(usize, usize)> {
+    let (_, content) = children(inside(xml)).into_iter().find(|(name, piece)| *name == "w:sdtContent" && has_content(piece))?;
+    let start = content.as_ptr() as usize - xml.as_ptr() as usize;
+    let (opened, closed) = (start + open_tag(content).len(), start + content.len() - "</w:sdtContent>".len());
+    (content.ends_with("</w:sdtContent>") && closed >= opened && !xml[..opened].contains("Table of Contents")).then_some((opened, closed))
+}
+
 fn parse_run(xml: &str) -> Run {
     let mut run = Run { open: open_tag(xml).to_string(), rpr: String::new(), parts: vec![] };
+    let first = first_reading();
+    let (mut hidden, mut symbols) = (false, false);
     for (name, piece) in children(inside(xml)) {
         match name {
-            "w:rPr" if run.rpr.is_empty() && run.parts.is_empty() => run.rpr = piece.to_string(),
+            "w:rPr" if run.rpr.is_empty() && run.parts.is_empty() => {
+                run.rpr = piece.to_string();
+                (hidden, symbols) = (!first && switched_on(&run.rpr, "w:vanish"), !first && symbol_font(&run.rpr));
+            }
+            // Hidden words are no words to a reader: they stay where they are, and nothing reads them.
+            _ if hidden => run.parts.push(Part::Raw(piece.to_string())),
+            // In the Symbol font each character is read as what it shows, and kept as it is written.
+            "w:t" if has_content(piece) && symbols => {
+                let mut plain = String::new();
+                for c in unescape(inside(piece)).chars() {
+                    let Some(shown) = symbol(c as u32) else {
+                        plain.push(c);
+                        continue;
+                    };
+                    if !plain.is_empty() { run.parts.push(Part::Text(std::mem::take(&mut plain))) }
+                    run.parts.push(Part::Shown(text_xml("w:t", &c.to_string()), shown));
+                }
+                if !plain.is_empty() { run.parts.push(Part::Text(plain)) }
+            }
             "w:t" if has_content(piece) => run.parts.push(Part::Text(unescape(inside(piece)))),
             "w:tab" | "w:cr" => run.parts.push(Part::Shown(piece.to_string(), " ")),
-            "w:br" if matches!(attr(open_tag(piece), "w:type").as_deref(), None | Some("textWrapping")) => run.parts.push(Part::Shown(piece.to_string(), " ")),
+            // A break to a new page or column parts two words as a break of the line does.
+            "w:br" if !first || matches!(attr(open_tag(piece), "w:type").as_deref(), None | Some("textWrapping")) => run.parts.push(Part::Shown(piece.to_string(), " ")),
             "w:noBreakHyphen" => run.parts.push(Part::Shown(piece.to_string(), "-")),
+            // A symbol put in from the Symbol font (`w:sym`): the character it shows.
+            "w:sym" if !first && attr(open_tag(piece), "w:font").is_some_and(|font| font.eq_ignore_ascii_case("Symbol")) => {
+                match attr(open_tag(piece), "w:char").and_then(|code| u32::from_str_radix(&code, 16).ok()).and_then(symbol) {
+                    Some(shown) => run.parts.push(Part::Shown(piece.to_string(), shown)),
+                    None => run.parts.push(Part::Raw(piece.to_string())),
+                }
+            }
             _ => run.parts.push(Part::Raw(piece.to_string())),
         }
     }
@@ -641,29 +730,27 @@ impl Para {
         out
     }
 
-    /// The raised words, in bytes of the text without the spaces around it (`ReadPara::raised`).
-    fn raised(&self) -> Vec<Range<usize>> {
+    /// The words whose run is set a way (`set`, of a run's properties), in bytes of the text without the spaces around it.
+    fn set_so(&self, set: &dyn Fn(&str) -> bool) -> Vec<Range<usize>> {
         let text = self.text();
         let (lead, length) = (text.len() - text.trim_start().len(), text.trim().len());
         let place = |at: usize| at.saturating_sub(lead).min(length);
         let (mut out, mut at): (Vec<Range<usize>>, usize) = (vec![], 0);
-        walk(&self.items, &mut |piece, said, raised| {
-            if !said { return }
-            let (start, end) = (place(at), place(at + piece.len()));
-            at += piece.len();
-            if !raised { return }
+        for run in self.runs() {
+            let (start, end) = (place(at), place(at + run.len()));
+            at += run.len();
+            if !set(&run.rpr) { continue }
             match out.last_mut() {
                 Some(last) if last.end == start => last.end = end,
                 _ if end > start => out.push(start..end),
                 _ => {}
             }
-        });
+        }
         out
     }
 
-    /// Where in the text the words turn to another setting a reader sees: raised or lowered, italics, bold. A word
-    /// of the comparison (`ops`) may run across one, `29` of a gene's name in italics and the raised `72` after it.
-    fn seams(&self) -> Vec<usize> {
+    /// The runs with words in them, in order.
+    fn runs(&self) -> Vec<&Run> {
         fn runs<'a>(items: &'a [Item], out: &mut Vec<&'a Run>) {
             for item in items {
                 match item {
@@ -673,9 +760,16 @@ impl Para {
                 }
             }
         }
-        let set = |run: &Run| (val_of(&run.rpr, "w:vertAlign"), val_of(&run.rpr, "w:position").and_then(|lift| lift.parse::<i32>().ok()).map_or(0, i32::signum), switched_on(&run.rpr, "w:i"), switched_on(&run.rpr, "w:b"));
         let mut found = vec![];
         runs(&self.items, &mut found);
+        found
+    }
+
+    /// Where in the text the words turn to another setting a reader sees: raised or lowered, italics, bold, the Symbol font. A word
+    /// of the comparison (`ops`) may run across one, `29` of a gene's name in italics and the raised `72` after it.
+    fn seams(&self) -> Vec<usize> {
+        let set = |run: &Run| (val_of(&run.rpr, "w:vertAlign"), lift(&run.rpr).signum(), switched_on(&run.rpr, "w:i"), switched_on(&run.rpr, "w:b"), symbol_font(&run.rpr));
+        let found = self.runs();
         let (mut out, mut at) = (vec![], 0);
         for pair in found.windows(2) {
             at += pair[0].len();
@@ -1091,13 +1185,15 @@ impl Editor<'_, '_> {
 
     fn run(&mut self, run: &Run, in_ins: bool, out: &mut String) {
         let tracked = self.track.is_some();
+        // What comes into a run of the Symbol font is not set in it, where an `m` would show μ: it stays a run of its own.
+        let symbols = !first_reading() && symbol_font(&run.rpr);
         // What the run becomes, in order: stretches that stay, go or come, each made of text and of things written as they were.
         let mut pieces: Vec<(Kind, Vec<Result<String, String>>)> = vec![];
         let mut push = |kind: Kind, piece: Result<String, String>| {
             // Not tracked, what goes is gone and what comes is text like the rest; so is text put into another's insertion.
             let kind = match kind {
                 Kind::Del if !tracked => return,
-                Kind::Ins if !tracked || in_ins => Kind::Keep,
+                Kind::Ins if (!tracked || in_ins) && !symbols => Kind::Keep,
                 kind => kind,
             };
             if pieces.last().is_none_or(|(last, _)| *last != kind) { pieces.push((kind, vec![])) }
@@ -1126,10 +1222,11 @@ impl Editor<'_, '_> {
                 Ok(text) => text_xml(if kind == Kind::Del { "w:delText" } else { "w:t" }, &text),
                 Err(xml) => xml,
             }).collect();
-            let run = format!("{}{}{inner}</w:r>", run.open, run.rpr);
+            let rpr = if kind == Kind::Ins && symbols { without(&run.rpr, "w:rFonts") } else { run.rpr.clone() };
+            let run = format!("{}{rpr}{inner}</w:r>", run.open);
             match (kind, self.track.as_mut()) {
                 (Kind::Del, Some(track)) => out.push_str(&format!("<w:del{}>{run}</w:del>", track.attrs())),
-                (Kind::Ins, Some(track)) => out.push_str(&format!("<w:ins{}>{run}</w:ins>", track.attrs())),
+                (Kind::Ins, Some(track)) if !in_ins => out.push_str(&format!("<w:ins{}>{run}</w:ins>", track.attrs())),
                 _ => out.push_str(&run),
             }
         }
@@ -1274,7 +1371,22 @@ impl Document {
         let body = xml.find("<w:body").ok_or_else(unreadable)?;
         let Some((Node::Open(..), start)) = node(xml, body) else { return Err(unreadable()) };
         let end = xml.rfind("</w:body>").filter(|end| *end >= start).ok_or_else(unreadable)?;
-        let blocks = children(&xml[start..end]).into_iter().map(|(name, piece)| if name == "w:p" { Block::Para(piece.to_string(), Para::parse(piece)) } else { Block::Other(piece.to_string()) }).collect();
+        // The paragraphs in a content control around them are paragraphs of the body, between the control's two ends.
+        fn blocks_of(xml: &str, out: &mut Vec<Block>) {
+            for (name, piece) in children(xml) {
+                match (name, sdt_blocks(piece).filter(|_| name == "w:sdt" && !first_reading())) {
+                    ("w:p", _) => out.push(Block::Para(piece.to_string(), Para::parse(piece))),
+                    (_, Some((opened, closed))) => {
+                        out.push(Block::Other(piece[..opened].to_string()));
+                        blocks_of(&piece[opened..closed], out);
+                        out.push(Block::Other(piece[closed..].to_string()));
+                    }
+                    _ => out.push(Block::Other(piece.to_string())),
+                }
+            }
+        }
+        let mut blocks = vec![];
+        blocks_of(&xml[start..end], &mut blocks);
         Ok(Document { head: xml[..start].to_string(), blocks, tail: xml[end..].to_string() })
     }
 
@@ -1385,6 +1497,9 @@ pub struct ReadPara {
     /// Its raised words, in bytes of `text`: the numbers it cites by, an exponent. A manuscript made of the file
     /// writes them as raised (`^72^`), since the words alone run a gene's `29` and the `72` after it together.
     pub raised: Vec<Range<usize>>,
+    /// Its lowered words (the `2` of H₂O), and those struck through by hand, which Word still shows and counts.
+    pub lowered: Vec<Range<usize>>,
+    pub struck: Vec<Range<usize>>,
     /// The level of the heading it is, from 1.
     pub level: Option<u8>,
     /// It is the document's title.
@@ -1448,7 +1563,7 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
         .map(|&block| {
             let para = doc.para(block);
             let style = para.style();
-            ReadPara { text: para.text().trim().to_string(), raised: para.raised(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
+            ReadPara { text: para.text().trim().to_string(), raised: para.set_so(&is_raised), lowered: para.set_so(&is_lowered), struck: para.set_so(&is_struck), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
         })
         .collect();
     // Where each comment's range starts and ends: the words between, as far as they are in the paragraph it starts in.
@@ -1555,7 +1670,7 @@ fn walk<'a>(items: &'a [Item], f: &mut dyn FnMut(&'a str, bool, bool)) {
             Item::Wrap { items, .. } => walk(items, f),
             Item::Run(run) => {
                 // Raised by its setting, or (as LibreOffice writes it) lifted off the line.
-                let raised = val_of(&run.rpr, "w:vertAlign").as_deref() == Some("superscript") || val_of(&run.rpr, "w:position").and_then(|lift| lift.parse::<i32>().ok()).is_some_and(|lift| lift > 0);
+                let raised = is_raised(&run.rpr);
                 for part in &run.parts {
                     match part {
                         Part::Text(text) => f(text, true, raised),
@@ -1571,6 +1686,42 @@ fn walk<'a>(items: &'a [Item], f: &mut dyn FnMut(&'a str, bool, bool)) {
 /// What a field's opening mark carries beside the code (`w:fldData`), as written there.
 fn field_data(mark: &str) -> String {
     mark.split_once("<w:fldData").and_then(|(_, rest)| rest.split_once('>')).and_then(|(_, rest)| rest.split_once("</w:fldData>")).map(|(data, _)| data.to_string()).unwrap_or_default()
+}
+
+/// A file's body as written, for whoever reads its own XML (`wordxml`): each block (a paragraph, a table, anything
+/// else; the two ends of a content control around paragraphs are blocks of their own), the block each of
+/// `Read::paragraphs` is, and what the document keeps beside itself: its notes and where its links lead.
+pub(crate) struct Body {
+    pub blocks: Vec<String>,
+    pub paragraphs: Vec<usize>,
+    pub footnotes: String,
+    pub endnotes: String,
+    pub rels: String,
+}
+
+pub(crate) fn body(bytes: &[u8]) -> Result<Body> {
+    let zip = Zip::read(bytes)?;
+    let main = zip.main()?;
+    let doc = Document::parse(&zip.text(&main)?)?;
+    let paragraphs = doc.readable(&styles_of(&zip, &main)?);
+    let blocks = doc.blocks.iter().map(|block| match block { Block::Para(xml, _) | Block::Other(xml) => xml.clone() }).collect();
+    let beside = |name: &str| zip.text(name).unwrap_or_default();
+    let rels = match main.rsplit_once('/') {
+        Some((folder, file)) => format!("{folder}/_rels/{file}.rels"),
+        None => format!("_rels/{main}.rels"),
+    };
+    Ok(Body { blocks, paragraphs, footnotes: beside("word/footnotes.xml"), endnotes: beside("word/endnotes.xml"), rels: beside(&rels) })
+}
+
+/// The paragraph of the file (its place in `Read::paragraphs`) each of `texts` is taken for when the file is written
+/// to say them, as `rewrite` matches them: the same one, or one changed. None for a text the file has no paragraph for.
+pub fn placed(source: &[u8], texts: &[&str]) -> Result<Vec<Option<usize>>> {
+    let old: Vec<String> = read(source)?.paragraphs.into_iter().map(|para| para.text).collect();
+    let mut out = vec![None; texts.len()];
+    for step in align(&old.iter().map(String::as_str).collect::<Vec<_>>(), &texts.iter().map(|text| text.trim()).collect::<Vec<_>>()) {
+        if let Step::Same(o, w) | Step::Changed(o, w) = step { out[w] = Some(o) }
+    }
+    Ok(out)
 }
 
 /// The fields and raised words of a file's body.
@@ -2126,6 +2277,7 @@ impl Look {
             highlight,
             shade: background.filter(|_| highlight.is_none()).and_then(crate::tint::marker),
             sup: marks.sup,
+            sub: marks.sub,
             ..Look::default()
         }
     }
@@ -2489,7 +2641,7 @@ fn with_look(rpr: &str, look: Look) -> String {
     let rank = |name: &str| RPR_ORDER.iter().chain(&RPR_LATE).position(|known| *known == name).unwrap_or(usize::MAX);
     let mut kids: Vec<(String, String)> = children(inside(rpr)).into_iter().map(|(name, piece)| (name.to_string(), piece.to_string())).collect();
     let align = if look.sup { Some("superscript") } else if look.sub { Some("subscript") } else { None };
-    let add = [(look.mono, "w:rFonts", format!("<w:rFonts w:ascii=\"{MONO}\" w:hAnsi=\"{MONO}\"/>")), (look.bold, "w:b", "<w:b/>".to_string()), (look.italic, "w:i", "<w:i/>".to_string()), (look.small_caps, "w:smallCaps", "<w:smallCaps/>".to_string()), (look.strike, "w:strike", "<w:strike/>".to_string()), (look.underline, "w:u", "<w:u w:val=\"single\"/>".to_string()), (align.is_some(), "w:vertAlign", format!("<w:vertAlign w:val=\"{}\"/>", align.unwrap_or_default()))];
+    let add = [(look.mono, "w:rFonts", format!("<w:rFonts w:ascii=\"{MONO}\" w:hAnsi=\"{MONO}\"/>")), (look.bold, "w:b", "<w:b/>".to_string()), (look.italic, "w:i", "<w:i/>".to_string()), (look.small_caps, "w:smallCaps", "<w:smallCaps/>".to_string()), (look.strike && !switched_on(rpr, "w:dstrike"), "w:strike", "<w:strike/>".to_string()), (look.underline, "w:u", "<w:u w:val=\"single\"/>".to_string()), (align.is_some(), "w:vertAlign", format!("<w:vertAlign w:val=\"{}\"/>", align.unwrap_or_default()))];
     let painted = [
         (look.color.is_some(), "w:color", format!("<w:color w:val=\"{:06X}\"/>", look.color.unwrap_or_default())),
         (look.highlight.is_some(), "w:highlight", format!("<w:highlight w:val=\"{}\"/>", look.highlight.unwrap_or_default())),
@@ -2547,6 +2699,25 @@ fn worn(items: &[Item], pos: &mut usize, range: &Range<usize>, look: Look) -> bo
             !(from < range.end && range.start < *pos) || with_look(&run.rpr, look) == run.rpr
         }
     })
+}
+
+/// How far a run's words are lifted off the line by `w:position`, as LibreOffice raises and lowers them: under the line below 0.
+fn lift(rpr: &str) -> i32 {
+    val_of(rpr, "w:position").and_then(|lift| lift.parse::<i32>().ok()).unwrap_or(0)
+}
+
+/// Raised by its setting, or lifted off the line.
+fn is_raised(rpr: &str) -> bool {
+    val_of(rpr, "w:vertAlign").as_deref() == Some("superscript") || lift(rpr) > 0
+}
+
+fn is_lowered(rpr: &str) -> bool {
+    val_of(rpr, "w:vertAlign").as_deref() == Some("subscript") || lift(rpr) < 0
+}
+
+/// Struck through by hand, with one line or two: no revision, the words are the paragraph's still.
+fn is_struck(rpr: &str) -> bool {
+    switched_on(rpr, "w:strike") || switched_on(rpr, "w:dstrike")
 }
 
 /// A run's properties without what raised it: the setting, or the lift off the line and the smaller size that goes with it.
@@ -3079,6 +3250,50 @@ pub(crate) mod tests {
         assert_eq!(texts(&done.bytes)[2], "Roots grow steadily down into the wet soil.");
         // The table and the empty paragraph are where they were, and the other paragraphs as written.
         assert!(out.contains("<w:p/><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Sub\"/></w:pPr><w:r><w:t>Hairs</w:t></w:r></w:p>"));
+    }
+
+    /// A body with what a reader sees and the words alone do not say: a letter and a put-in symbol of the Symbol font,
+    /// hidden words, a page break between two words, a paragraph in a content control, a table of contents in
+    /// another, words struck by hand and a lowered number.
+    pub(crate) fn seen_body() -> String {
+        let symbol = "<w:rPr><w:rFonts w:ascii=\"Symbol\" w:hAnsi=\"Symbol\"/></w:rPr>";
+        format!("<w:p><w:r><w:t xml:space=\"preserve\">dose of 5 </w:t></w:r><w:r>{symbol}<w:t>m</w:t></w:r><w:r><w:t xml:space=\"preserve\">g at 37 </w:t><w:sym w:font=\"Symbol\" w:char=\"F0B0\"/><w:t xml:space=\"preserve\">C, </w:t></w:r><w:r>{symbol}<w:t>\u{f061}</w:t></w:r><w:r><w:t>-tubulin</w:t></w:r></w:p>\
+<w:p><w:r><w:t xml:space=\"preserve\">shown </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space=\"preserve\">a hidden note </w:t></w:r><w:r><w:t>too</w:t><w:br w:type=\"page\"/><w:t>next</w:t></w:r></w:p>\
+<w:sdt><w:sdtPr><w:alias w:val=\"Abstract\"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>In a control.</w:t></w:r></w:p></w:sdtContent></w:sdt>\
+<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Contents</w:t></w:r></w:p></w:sdtContent></w:sdt>\
+<w:p><w:r><w:t xml:space=\"preserve\">n = </w:t></w:r><w:r><w:rPr><w:strike/></w:rPr><w:t>12</w:t></w:r><w:r><w:t>15 of H</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"subscript\"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t>O</w:t></w:r></w:p>")
+    }
+
+    #[test]
+    fn a_file_is_read_as_its_reader_sees_it() {
+        let written = seen_body();
+        let source = file(&written, "");
+        let seen = ["dose of 5 μg at 37 °C, α-tubulin", "shown too next", "In a control.", "n = 1215 of H2O"];
+        assert_eq!(texts(&source), seen);
+        let last = &read(&source).unwrap().paragraphs[3];
+        assert_eq!((last.struck.as_slice(), last.lowered.as_slice(), last.raised.is_empty()), ([4..6].as_slice(), [13..14].as_slice(), true));
+        // The first reading is still there for a manuscript made by it: the letters as written, hidden words read, nothing of a symbol put in, a page break or a control's paragraph.
+        {
+            let _first = reading(1);
+            assert_eq!(texts(&source), ["dose of 5 mg at 37 C, \u{f061}-tubulin", "shown a hidden note toonext", "n = 1215 of H2O"]);
+        }
+        assert_eq!(texts(&source), seen);
+        // Written back with nothing changed, the body is the bytes it was.
+        let mut wanted: Vec<Wanted> = seen.iter().map(|text| body(text)).collect();
+        assert_eq!(body_of(&rewrite(&source, &wanted, &Options::default()).unwrap().bytes), written);
+        // Changed: `m` stays the Symbol font's, the letter that comes for α is not set in that font (`b` would show β,
+        // and `β` nothing), the hidden words stay where they were, and the control's paragraph is changed inside it.
+        wanted[0].text = "dose of 5 μg at 37 °C, β-tubulin".into();
+        wanted[1].text = "shown as well next".into();
+        wanted[2].text = "Within a control.".into();
+        let done = rewrite(&source, &wanted, &Options::default()).unwrap();
+        let out = body_of(&done.bytes);
+        assert_eq!((done.kept, done.changed, texts(&done.bytes)), (1, 3, vec!["dose of 5 μg at 37 °C, β-tubulin".to_string(), "shown as well next".into(), "Within a control.".into(), "n = 1215 of H2O".into()]));
+        let symbol = "<w:rPr><w:rFonts w:ascii=\"Symbol\" w:hAnsi=\"Symbol\"/></w:rPr>";
+        assert!(out.contains(&format!("<w:r>{symbol}<w:t xml:space=\"preserve\">m</w:t></w:r>")) && out.contains("<w:sym w:font=\"Symbol\" w:char=\"F0B0\"/>"), "{out}");
+        assert!(out.contains("<w:r><w:rPr></w:rPr><w:t xml:space=\"preserve\">β</w:t></w:r>") && !out.contains('\u{f061}'), "{out}");
+        assert!(out.contains("<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space=\"preserve\">a hidden note </w:t></w:r>") && out.contains("<w:br w:type=\"page\"/>"), "{out}");
+        assert!(out.contains("<w:sdtContent><w:p><w:r><w:t xml:space=\"preserve\">Within a control.</w:t></w:r></w:p></w:sdtContent></w:sdt>") && out.contains("<w:t>Contents</w:t>"), "{out}");
     }
 
     #[test]
