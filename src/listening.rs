@@ -2,7 +2,7 @@
 //! through the pages, and a podcast made, kept with the paper's files, played again and saved. The thread
 //! that speaks is `read_aloud.rs`, the card is `player.rs`.
 
-use crate::app::{Cmd, Library, Workspace};
+use crate::app::{Cmd, Library, Pick, Workspace};
 use crate::modal::Modal;
 use crate::i18n::t;
 use gpui::*;
@@ -251,7 +251,7 @@ impl Workspace {
         let Some(file) = (if audio { kept.0 } else { kept.1 }) else { return self.fail(t("这篇还没有存下的播客：播完一次（全部生成）后才会存为附件。"), cx) };
         let (source, name) = (lib.store.file_path(file), file.title.clone());
         let directory = dirs::download_dir().or_else(dirs::document_dir).or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = self.pick_new_path(Pick::Podcast, &directory, &name, cx);
         let extension = if audio { "wav" } else { "md" };
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(mut path))) = picked.await else { return };

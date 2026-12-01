@@ -13,7 +13,7 @@
 //! write as a figure (`manuscript::picture_lines`). A figure cut from a
 //! paper cites that paper in its caption.
 
-use crate::app::{Cmd, Modal, Workspace};
+use crate::app::{Choose, Cmd, Modal, Pick, Workspace};
 use crate::figures::Thumb;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
@@ -198,7 +198,7 @@ impl Workspace {
         match what {
             Do::Open => self.write_figures_open(cx),
             Do::Upload => {
-                let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("上传").into()), extensions: Some(PICTURE_KINDS.iter().map(|kind| (*kind).into()).collect()) });
+                let picked = self.pick_paths(Pick::Picture, Choose::Files, t("上传"), Some(PICTURE_KINDS.iter().map(|kind| (*kind).into()).collect()), cx);
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await { this.update(cx, |this, cx| this.write_figures_add(paths, false, cx)).ok(); }
                 })

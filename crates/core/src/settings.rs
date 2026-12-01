@@ -244,12 +244,17 @@ pub struct Settings {
     pub tour_step: usize,
     /// It was finished or closed: it begins again only when asked for in 设置 › 关于 (`tour::due`).
     pub tour_done: bool,
+    /// The file or folder last chosen in the system's panel, by what it was chosen for (`zotero`, `export`, …: the
+    /// window's `Pick::key`), as a whole path: a panel of that kind opens in the folder it lies in (`place_folder`),
+    /// and 从 Zotero 导入 offers the database again (`place`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -678,6 +683,28 @@ impl Settings {
         Ok(())
     }
 
+    /// What was last chosen for `kind`, while it is still there: a file moved away or a drive taken out is not offered.
+    pub fn place(&self, kind: &str) -> Option<PathBuf> {
+        self.places.get(kind).map(PathBuf::from).filter(|path| path.exists())
+    }
+
+    /// The folder a panel for `kind` opens in: the one its last choice lies in, while that is still a folder. The
+    /// choice itself may be gone (a file exported and since moved): the folder is what is come back to.
+    pub fn place_folder(&self, kind: &str) -> Option<PathBuf> {
+        let chosen = self.places.get(kind).map(PathBuf::from)?;
+        chosen.parent().filter(|folder| folder.is_dir()).map(Path::to_path_buf)
+    }
+
+    /// `path` was chosen for `kind`. Whether that is news: the settings are written only then. A path that is not
+    /// a whole one (a scripted run's) says nothing of where a panel should open.
+    pub fn remember_place(&mut self, kind: &str, path: &Path) -> bool {
+        if !path.is_absolute() { return false }
+        let path = path.to_string_lossy().to_string();
+        if self.places.get(kind) == Some(&path) { return false }
+        self.places.insert(kind.to_string(), path);
+        true
+    }
+
     /// The first MCP is the built-in Notion template; it can be disabled, not removed.
     pub fn connector_is_template(&self, index: usize) -> bool {
         index == 0 && self.connectors.first().is_some_and(|connector| connector.target.trim() == crate::connector::NOTION_MCP)
@@ -947,6 +974,38 @@ fn migrate(legacy: Vec<Profile>, defaults: Vec<Provider>) -> Vec<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_is_remembered_by_what_it_was_chosen_for() {
+        let dir = std::env::temp_dir().join(format!("wisp-places-{}", crate::model::new_id("T")));
+        let zotero = dir.join("Zotero");
+        std::fs::create_dir_all(&zotero).unwrap();
+        let database = zotero.join("zotero.sqlite");
+        std::fs::write(&database, b"").unwrap();
+        let mut settings = Settings::default();
+        assert_eq!(settings.place("zotero"), None);
+        assert_eq!(settings.place_folder("zotero"), None);
+        assert!(settings.remember_place("zotero", &database));
+        // The same choice again is no news: nothing to write.
+        assert!(!settings.remember_place("zotero", &database));
+        // A path that is not whole says nothing of where a panel should open.
+        assert!(!settings.remember_place("export", Path::new("papers.bib")));
+        assert_eq!(settings.place("zotero"), Some(database.clone()));
+        assert_eq!(settings.place_folder("zotero"), Some(zotero.clone()));
+        // Each kind has its own place.
+        assert_eq!(settings.place_folder("export"), None);
+        // Kept in the file, and nothing of it in the file of someone who chose nothing.
+        let path = dir.join("settings.json");
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap().places, settings.places);
+        assert!(!serde_json::to_string(&Settings::default()).unwrap().contains("places"));
+        // The file gone, its folder is still where the panel opens; the folder gone, nothing is.
+        std::fs::remove_file(&database).unwrap();
+        assert_eq!(settings.place("zotero"), None);
+        assert_eq!(settings.place_folder("zotero"), Some(zotero.clone()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(settings.place_folder("zotero"), None);
+    }
 
     #[test]
     fn the_device_id_stays_with_the_installation_not_the_settings() {

@@ -3,7 +3,7 @@
 //! compacting a conversation that has outgrown the model's window, and keeping it (`save_chat`). A
 //! conversation set aside while it answers goes on through `in_chat`.
 
-use crate::app::{Cmd, ScopeDo, Talk, Workspace};
+use crate::app::{Cmd, Pick, ScopeDo, Talk, Workspace};
 use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
@@ -1366,7 +1366,8 @@ impl Workspace {
             (name, source.parent().filter(|folder| folder.is_dir()).map(std::path::Path::to_path_buf).or_else(dirs::document_dir).or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone()), "docx")
         };
         // A scripted run has nobody at a dialog: the file goes beside the one given.
-        let picked = (!scripted).then(|| cx.prompt_for_new_path(&directory, Some(&name)));
+        // Slides go where the last ones went; a Word file cited anew goes beside the one given, wherever the last went.
+        let picked = (!scripted).then(|| if ending == "pptx" { self.pick_new_path(Pick::Slides, &directory, &name, cx) } else { self.pick_new_path_in(&directory, &name, cx) });
         cx.spawn(async move |this, cx| {
             let chosen = match picked {
                 Some(picked) => picked.await.ok().and_then(Result::ok).flatten(),

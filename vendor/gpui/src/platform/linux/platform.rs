@@ -309,6 +309,8 @@ impl<P: LinuxClient + 'static> Platform for P {
                     "Open File"
                 };
 
+                // quiet.md: open where the caller says, when that folder is there.
+                let folder = options.directory.clone().filter(|d| d.is_dir());
                 let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
                     .identifier(identifier.await)
                     .modal(true)
@@ -316,9 +318,15 @@ impl<P: LinuxClient + 'static> Platform for P {
                     .accept_label(options.prompt.as_ref().map(crate::SharedString::as_str))
                     .multiple(options.multiple)
                     .directory(options.directories)
-                    .send()
-                    .await
+                    .current_folder::<PathBuf>(folder)
                 {
+                    Ok(request) => request,
+                    Err(err) => {
+                        let _ = done_tx.send(Err(err.into()));
+                        return;
+                    }
+                };
+                let request = match request.send().await {
                     Ok(request) => request,
                     Err(err) => {
                         let result = match err {

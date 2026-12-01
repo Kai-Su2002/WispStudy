@@ -12,7 +12,7 @@
 //! and says 「原文已改」 with the words that differ, until they choose 重译, 只带改动 (a comparison to take or
 //! leave) or 已核对. Nothing in a version ever flows back into the primary.
 
-use crate::app::{Cmd, MenuItem, MenuKind, Modal, Workspace};
+use crate::app::{Cmd, MenuItem, MenuKind, Modal, Pick, Workspace};
 use crate::i18n::{label, t};
 use crate::input::{InputEvent, TextInput};
 use crate::manuscripts::{ManuscriptExport, READ_SIZE};
@@ -1870,7 +1870,7 @@ impl Workspace {
     fn save_exported_bytes(&self, bytes: Vec<u8>, extension: &'static str, stem: &str, pictures: Vec<(String, std::path::PathBuf)>, note: String, cx: &mut Context<Self>) {
         let name = format!("{stem}.{extension}");
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }

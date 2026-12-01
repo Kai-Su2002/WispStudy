@@ -8,7 +8,7 @@
 //! export to Word shows its reader. The rules are `wisp_core::comment`'s,
 //! the Word file's reading and writing `wisp_core::docx`'s.
 
-use crate::app::{Cmd, Modal, Side, Workspace};
+use crate::app::{Choose, Cmd, Modal, Pick, Side, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::settings::SettingsPage;
@@ -567,7 +567,7 @@ impl Workspace {
     // ---- a manuscript from a file, or from what the assistant wrote
 
     fn pick_manuscript_file(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("导入").into()), extensions: Some(vec!["docx".into(), "md".into(), "markdown".into(), "txt".into()]) });
+        let picked = self.pick_paths(Pick::Manuscript, Choose::Files, t("导入"), Some(vec!["docx".into(), "md".into(), "markdown".into(), "txt".into()]), cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 this.update(cx, |this, cx| this.import_manuscript_files(paths, cx)).ok();

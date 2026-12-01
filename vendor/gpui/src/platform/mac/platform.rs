@@ -757,6 +757,12 @@ impl Platform for MacPlatform {
                         let types: Vec<id> = exts.iter().map(|e| ns_string(e)).collect();
                         let _: () = msg_send![panel, setAllowedFileTypes: NSArray::arrayWithObjects(nil, &types)];
                     }
+                    // quiet.md: open where the caller says, when that folder is there.
+                    if let Some(directory) = options.directory.as_ref().filter(|d| d.is_dir()) {
+                        let path = ns_string(directory.to_string_lossy().as_ref());
+                        let url = NSURL::fileURLWithPath_isDirectory_(nil, path, true.to_objc());
+                        panel.setDirectoryURL(url);
+                    }
 
                     let _: () = msg_send![panel, beginWithCompletionHandler: block];
                 }

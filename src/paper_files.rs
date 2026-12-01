@@ -2,7 +2,7 @@
 //! a PDF made smaller, saved with its marks written in, read again, and the full texts that gave no text read
 //! anew (`extract_missing`).
 
-use crate::app::Workspace;
+use crate::app::{Choose, Pick, Workspace};
 use crate::i18n::t;
 use gpui::*;
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ impl Workspace {
     /// Files picked for a paper: as `kind` (`fulltext` or `supplement`), or, without one, the first PDF its main text
     /// when it has none yet and the rest attachments.
     pub(crate) fn pick_attachment(&mut self, paper_id: String, kind: Option<&'static str>, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("添加").into()), extensions: None });
+        let picked = self.pick_paths(Pick::Attachment, Choose::Files, t("添加"), None, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await {
                 this.update(cx, |this, cx| {
@@ -56,7 +56,7 @@ impl Workspace {
     /// 换成另一个文件… (#359): a file picked to take this one's place (`swap_file`).
     pub(crate) fn pick_swap(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("替换").into()), extensions: None });
+        let picked = self.pick_paths(Pick::Attachment, Choose::File, t("替换"), None, cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -155,7 +155,7 @@ impl Workspace {
         let stem = wisp_core::archive::file_stem(&title, "paper");
         let name = tf!("{stem}（带标注）.pdf", "{stem} (annotated).pdf");
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = to.is_none().then(|| cx.prompt_for_new_path(&directory, Some(&name)));
+        let picked = to.is_none().then(|| self.pick_new_path(Pick::AnnotatedPdf, &directory, &name, cx));
         cx.spawn(async move |this, cx| {
             let mut path = match (picked, to) {
                 (Some(picked), _) => match picked.await { Ok(Ok(Some(path))) => path, _ => return },

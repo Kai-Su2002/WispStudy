@@ -9,7 +9,7 @@
 //! is the draft's manuscript, at the right of the conversation with its comments (审稿); the assistant leaves
 //! its remarks there with the tool `comment_manuscript`.
 
-use crate::app::{Cmd, Modal, Side, Talk, Workspace};
+use crate::app::{Choose, Cmd, Modal, Pick, Side, Talk, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{self, Theme, text_px};
@@ -297,7 +297,7 @@ impl Workspace {
     }
 
     fn draft_pick(&mut self, words: Option<&'static str>, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("选择 Word 文件、PDF 或 PowerPoint 文件").into()), extensions: Some(vec!["docx".into(), "pdf".into(), "pptx".into(), "potx".into()]) });
+        let picked = self.pick_paths(Pick::ChatFile, Choose::Files, t("选择 Word 文件、PDF 或 PowerPoint 文件"), Some(vec!["docx".into(), "pdf".into(), "pptx".into(), "potx".into()]), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             this.update(cx, |this, cx| {

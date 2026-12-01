@@ -24,7 +24,7 @@
 | 共享文件夹的连接（它在这台电脑上的路径）、各设备的记录已同步到哪里、别处同一篇文献在这里对应的编号 | 文献库的 `wisp-paper.sqlite` 中 `share_link`、`share_sent`、`share_aliases` 表；每篇文献上次记录下的共享部分在 `paper_views` 表 |
 | 小组服务器：服务器上记录的统一顺序、每台设备属于哪位成员；成员这边连着哪个服务器、已收到第几条 | 文献库的 `wisp-paper.sqlite` 中 `serve_log`、`serve_devices`（服务器）和 `serve_link`（成员）表；收发的文件按内容存在文献库的 `.serve-files/` 里（导出文献库时不带） |
 | 服务器发出的令牌（只存散列）| `settings.json` 旁边的 `serve-tokens.json`；不进文献库、改动记录、日志和任何导出的文件 |
-| 设置 | 系统配置目录下的 `WispStudy/settings.json`；其中 `servers` 是你连的小组服务器的地址和你的令牌（和 API Key 一样明文存放），`member`、`memberColor` 是你作为署名人的编号和颜色，第一次启动时生成；这台电脑的设备编号不写在这里，在旁边的 `this-device.json`（把设置拷到另一台电脑，两台是同一位署名人、不同的设备；早先版本写在 `settings.json` 里的 `device` 第一次启动时搬过去，编号不变）；某个文献库发现别的副本也用这个编号写过时，这个库改用的编号记在它的 `device_renewals` 表 |
+| 设置 | 系统配置目录下的 `WispStudy/settings.json`；其中 `servers` 是你连的小组服务器的地址和你的令牌（和 API Key 一样明文存放），`member`、`memberColor` 是你作为署名人的编号和颜色，第一次启动时生成；`places` 是各类选文件、存文件的窗口上次选的文件或文件夹的完整路径（Zotero 数据库、导入、导出……），下次从那里打开，只在本机读，不随文献库或导出的文件走；这台电脑的设备编号不写在这里，在旁边的 `this-device.json`（把设置拷到另一台电脑，两台是同一位署名人、不同的设备；早先版本写在 `settings.json` 里的 `device` 第一次启动时搬过去，编号不变）；某个文献库发现别的副本也用这个编号写过时，这个库改用的编号记在它的 `device_renewals` 表 |
 | 告诉扩展 `wisp` 命令在哪里（`wisp` 的绝对路径，找不到时为 null；应用版本；约定版本） | `settings.json` 旁边的 `cli.json`，应用每次启动时写；内容没变就不重写。字段见[写扩展](EXTENSIONS.md) |
 | 上次的界面（打开的文献库、页面、选中的文献） | `settings.json` 旁边的 `session.json`；在「设置 › 通用 › 启动」关闭后即删除 |
 

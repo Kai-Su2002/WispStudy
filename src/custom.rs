@@ -8,7 +8,7 @@
 //! asked for by the person goes on to the sign-in by itself, a connection at
 //! start only says it is wanted.
 
-use crate::app::{Cmd, Modal, Workspace};
+use crate::app::{Choose, Cmd, Modal, Pick, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::settings::{button, group, note, row, switch};
@@ -524,7 +524,7 @@ impl Workspace {
                 cx.notify();
             }
             Do::ImportSkill { folder } => {
-                let picked = cx.prompt_for_paths(PathPromptOptions { files: !folder, directories: folder, multiple: true, prompt: Some(t("导入").into()), extensions: (!folder).then(|| vec!["md".into()]) });
+                let picked = self.pick_paths(Pick::Skill, if folder { Choose::Folders } else { Choose::Files }, t("导入"), (!folder).then(|| vec!["md".into()]), cx);
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(paths))) = picked.await else { return };
                     this.update(cx, |this, cx| {

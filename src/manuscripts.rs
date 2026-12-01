@@ -5,7 +5,7 @@
 //! what an export looks like) are `wisp_core::manuscript`'s.
 
 use crate::i18n::{label, t};
-use crate::app::{Cmd, ExportKind, MenuItem, MenuKind, Modal, Page, Workspace, Writing};
+use crate::app::{Cmd, ExportKind, MenuItem, MenuKind, Modal, Page, Pick, Workspace, Writing};
 use crate::input::TextInput;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
@@ -734,7 +734,7 @@ impl Workspace {
         let name = format!("{}.{extension}", file_name(crate::i18n::manuscript_title(&manuscript)));
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
         let pictures = if kind == ManuscriptExport::Markdown { self.markdown_pictures(&manuscript) } else { vec![] };
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }

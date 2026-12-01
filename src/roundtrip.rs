@@ -2,7 +2,7 @@
 //! (`wisp_core::roundtrip`). Both run off the main thread on a connection of their own; what came back is in the
 //! manuscript as proposals in 批注, each signed by whose it is.
 
-use crate::app::{Side, Workspace};
+use crate::app::{Choose, Pick, Side, Workspace};
 use crate::i18n::t;
 use gpui::*;
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ impl Workspace {
         let Some(manuscript) = self.lib.as_ref().and_then(|lib| lib.writing.current()) else { return };
         let name = format!("{}.{EXTENSION}", crate::manuscripts::file_name(crate::i18n::manuscript_title(manuscript)));
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
-        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let picked = self.pick_new_path(Pick::Package, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(EXTENSION); }
@@ -46,7 +46,7 @@ impl Workspace {
 
     /// 收回稿件往返包…: which file, then taken in.
     pub(crate) fn package_in(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("收回").into()), extensions: Some(vec![EXTENSION.into()]) });
+        let picked = self.pick_paths(Pick::Package, Choose::File, t("收回"), Some(vec![EXTENSION.into()]), cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = picked.await && let Some(path) = paths.into_iter().next() {
                 this.update(cx, |this, cx| this.package_in_from(path, cx)).ok();
