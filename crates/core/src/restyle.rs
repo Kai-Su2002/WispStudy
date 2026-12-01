@@ -18,6 +18,12 @@
 //! file again with `docx::rewrite`: each citation replaced where it stands
 //! (a field of Zotero's or EndNote's first made plain text, whole), the old
 //! list replaced by the new one. Nothing else of the file changes.
+//!
+//! The citation fields in the cells of tables and in footnotes and endnotes
+//! (`docx::asides`) are read with those of the body, numbered where they
+//! stand in the document, and written anew there (`docx::asides_anew`), so
+//! a number in a table agrees with the new list. A file read as text is
+//! read in the body's paragraphs alone, which `inspect` says.
 
 use crate::cite::Rich;
 use crate::csl::{self, Cite, Record};
@@ -61,6 +67,9 @@ pub struct Entry {
     pub record: Option<Record>,
     /// What went wrong on the way, for the report.
     pub note: String,
+    /// For a work a field of EndNote's carries: the library it is of there (`db-id`), its number in it, and what
+    /// stands inside its `<record>` in the field, for whoever writes EndNote's fields again (`endnote`).
+    pub endnote: Option<(String, String, String)>,
     /// What a field names it by.
     key: String,
     /// The letter its year carries in the file: `a` of `2024a`.
@@ -80,9 +89,16 @@ pub struct Found {
     pub cites: Vec<Cite>,
     /// Why it stays as written; empty for one that is written anew.
     pub problem: String,
+    /// Where it stands when not in a paragraph of the body: `table`, `footnote` or `endnote`; empty in the body.
+    /// `paragraph` is then the body's paragraph it is counted before (a table's citations before those of the first
+    /// paragraph after the table, a note's where the note is referred to), and `range` is in bytes of the text of
+    /// its own paragraph, in the cell or the note.
+    pub place: &'static str,
     /// The fields of the file its words are shown by.
     fields: Vec<usize>,
     raised: bool,
+    /// The field aside of the body's paragraphs it is, by its place in `Inspected::asides`.
+    aside: Option<usize>,
 }
 
 /// What a file cites.
@@ -99,6 +115,8 @@ pub struct Inspected {
     pub list: Option<Range<usize>>,
     pub notes: Vec<String>,
     list_fields: Vec<usize>,
+    /// The file's fields in the cells of tables and in notes (`docx::asides`), when its citations are fields.
+    asides: Vec<docx::Aside>,
 }
 
 /// What the assistant is told with a question that came with Word files: where they are and what it can do with them.
@@ -620,11 +638,11 @@ fn text_of(value: &Value) -> String {
 
 /// The XML a citation field of EndNote's carries: in its code when short, else in the data of its opening mark, in
 /// base 64. The field `EN.CITE.DATA` inside such a one holds the same once more and is not read.
-fn endnote_citation(field: &docx::Field) -> Option<String> {
-    let rest = field.code.trim_start().strip_prefix("ADDIN EN.CITE")?;
+fn endnote_citation(code: &str, data: &str) -> Option<String> {
+    let rest = code.trim_start().strip_prefix("ADDIN EN.CITE")?;
     if rest.starts_with('.') { return None }
     if let Some(at) = rest.find("<EndNote>") { return Some(rest[at..].to_string()) }
-    let xml = String::from_utf8(crate::imagegen::unbase64(&field.data)?).ok()?;
+    let xml = String::from_utf8(crate::imagegen::unbase64(data)?).ok()?;
     xml.contains("<EndNote>").then_some(xml)
 }
 
@@ -691,7 +709,8 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
         // The words EndNote wrote for the whole field stand with its first work.
         let meant = one(inside, "DisplayText");
         if std::mem::take(&mut first) && !meant.is_empty() && !found.text.is_empty() && bare(&meant) != bare(&found.text) { problems.push("显示的文字和 EndNote 写下的不一样，多半手工改过".into()) }
-        let Some(record) = inside_all(inside, "record").first().and_then(|record| endnote_record(record)) else {
+        let carried = inside_all(inside, "record").first().copied().unwrap_or_default();
+        let Some(record) = endnote_record(carried) else {
             problems.push("域里没有随文件保存这篇文献的信息".into());
             continue;
         };
@@ -702,7 +721,7 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
             Some(entry) => entry.id.clone(),
             None => {
                 let id = format!("r{}", entries.len() + 1);
-                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), key, ..Default::default() });
+                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), endnote: (!number.is_empty()).then(|| (library.to_string(), number.clone(), carried.to_string())), key, ..Default::default() });
                 id
             }
         };
@@ -727,10 +746,23 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
 }
 
 /// The citations of a file that Zotero, Mendeley or EndNote keeps: every field with its works, and the works once each.
-fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], entries: &mut Vec<Entry>, citations: &mut Vec<Found>) {
+/// The fields aside of the body's paragraphs (in the cells of tables, in footnotes and endnotes) are taken where they
+/// stand in the order of the document, each before the first field of the body that follows it: the works are known,
+/// and the citations numbered, in the order a reader meets them.
+fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], asides: &[docx::Aside], entries: &mut Vec<Entry>, citations: &mut Vec<Found>) {
+    // One inside another field goes or stays with that one.
+    let mut aside = asides.iter().enumerate().filter(|(_, aside)| !aside.inner).peekable();
+    let stands = |(k, aside): (usize, &docx::Aside), entries: &mut Vec<Entry>, citations: &mut Vec<Found>| {
+        let mut found = Found { paragraph: aside.paragraph, range: aside.start..aside.end, kind: "field", place: aside.place, aside: Some(k), ..Default::default() };
+        let mut problems: Vec<String> = vec![];
+        match aside.text.get(found.range.clone()).filter(|_| aside.whole) {
+            Some(shown) => (found.text, found.raised) = (shown.to_string(), aside.raised),
+            None => problems.push("这个引用域跨了段落".into()),
+        }
+        cited_by(&aside.code, &aside.data, found, problems, entries, citations);
+    };
     for (n, field) in marks.fields.iter().enumerate() {
-        let (endnote, citation) = (endnote_citation(field), csl_citation(&field.code));
-        if endnote.is_none() && citation.is_none() { continue }
+        while let Some(next) = aside.next_if(|(_, aside)| field.whole && (aside.paragraph, aside.at) <= (field.from, field.start)) { stands(next, entries, citations) }
         let mut found = Found { paragraph: field.from, range: field.start..field.end, kind: "field", fields: vec![n], ..Default::default() };
         let mut problems: Vec<String> = vec![];
         if !field.whole || field.from != field.to || field.from >= paragraphs.len() || field.end <= field.start {
@@ -739,39 +771,67 @@ fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], entries: &mut
             found.text = paragraphs[field.from].text.get(field.range()).unwrap_or("").to_string();
             found.raised = marks.raised[field.from].iter().any(|raised| raised.start < field.end && field.start < raised.end);
         }
-        if let Some(xml) = &endnote { endnote_cites(xml, &mut found, &mut problems, entries) }
-        let citation = citation.unwrap_or_default();
-        if citation["properties"]["dontUpdate"] == true { problems.push("在 Zotero 里手工改过文字".into()) }
-        for item in citation["citationItems"].as_array().into_iter().flatten() {
-            let key = [&item["uris"][0], &item["uri"][0], &item["itemData"]["id"], &item["id"]].into_iter().map(text_of).find(|key| !key.is_empty()).unwrap_or_default();
-            let Some(data) = item["itemData"].as_object() else {
-                problems.push("域里没有随文件保存这篇文献的信息".into());
-                continue;
-            };
-            let id = match entries.iter().find(|entry| !key.is_empty() && entry.key == key) {
-                Some(entry) => entry.id.clone(),
-                None => {
-                    let id = format!("r{}", entries.len() + 1);
-                    entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(data.clone(), &id)), key, ..Default::default() });
-                    id
-                }
-            };
-            if [&item["prefix"], &item["suffix"]].into_iter().any(|affix| !text_of(affix).trim().is_empty()) { problems.push("带有前缀或后缀".into()) }
-            if item["author-only"] == true { problems.push("只写作者的引用".into()) }
-            let locator = text_of(&item["locator"]);
-            if !locator.trim().is_empty() && !matches!(item["label"].as_str(), None | Some("page")) { problems.push("定位不是页码".into()) }
-            found.cites.push(Cite { id, locator, narrative: item["suppress-author"] == true });
-        }
-        if found.cites.is_empty() && problems.is_empty() { problems.push("域里没有文献".into()) }
-        problems.dedup();
-        found.problem = problems.join("；");
-        citations.push(found);
+        cited_by(&field.code, &field.data, found, problems, entries, citations);
     }
+    for next in aside { stands(next, entries, citations) }
+}
+
+/// What one field cites, when it is a citation of Zotero's, Mendeley's or EndNote's: `found` says where it stands and
+/// what it shows, `problems` what is known against writing it anew so far.
+fn cited_by(code: &str, data: &str, mut found: Found, mut problems: Vec<String>, entries: &mut Vec<Entry>, citations: &mut Vec<Found>) {
+    let (endnote, citation) = (endnote_citation(code, data), csl_citation(code));
+    if endnote.is_none() && citation.is_none() { return }
+    if let Some(xml) = &endnote { endnote_cites(xml, &mut found, &mut problems, entries) }
+    let citation = citation.unwrap_or_default();
+    if citation["properties"]["dontUpdate"] == true { problems.push("在 Zotero 里手工改过文字".into()) }
+    for item in citation["citationItems"].as_array().into_iter().flatten() {
+        let key = [&item["uris"][0], &item["uri"][0], &item["itemData"]["id"], &item["id"]].into_iter().map(text_of).find(|key| !key.is_empty()).unwrap_or_default();
+        let Some(data) = item["itemData"].as_object() else {
+            problems.push("域里没有随文件保存这篇文献的信息".into());
+            continue;
+        };
+        let id = match entries.iter().find(|entry| !key.is_empty() && entry.key == key) {
+            Some(entry) => entry.id.clone(),
+            None => {
+                let id = format!("r{}", entries.len() + 1);
+                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(data.clone(), &id)), key, ..Default::default() });
+                id
+            }
+        };
+        if [&item["prefix"], &item["suffix"]].into_iter().any(|affix| !text_of(affix).trim().is_empty()) { problems.push("带有前缀或后缀".into()) }
+        if item["author-only"] == true { problems.push("只写作者的引用".into()) }
+        let locator = text_of(&item["locator"]);
+        if !locator.trim().is_empty() && !matches!(item["label"].as_str(), None | Some("page")) { problems.push("定位不是页码".into()) }
+        found.cites.push(Cite { id, locator, narrative: item["suppress-author"] == true });
+    }
+    if found.cites.is_empty() && problems.is_empty() { problems.push("域里没有文献".into()) }
+    problems.dedup();
+    found.problem = problems.join("；");
+    citations.push(found);
 }
 
 impl docx::Field {
     fn range(&self) -> Range<usize> {
         self.start..self.end
+    }
+}
+
+impl Found {
+    /// The fields of the file its words are shown by, by their place in `docx::Marks::fields`.
+    pub fn fields(&self) -> &[usize] {
+        &self.fields
+    }
+
+    /// Its words stand raised: a number over the line.
+    pub fn raised(&self) -> bool {
+        self.raised
+    }
+}
+
+impl Inspected {
+    /// The fields around the file's own list, by their place in `docx::Marks::fields`.
+    pub fn list_fields(&self) -> &[usize] {
+        &self.list_fields
     }
 }
 
@@ -1038,29 +1098,44 @@ fn author_year(text: &str, paragraph: usize, entries: &[Entry]) -> Vec<Found> {
 pub fn inspect(bytes: &[u8], papers: &[Paper], given: &[(usize, Record)], fetch: Option<Fetch>) -> Result<Inspected> {
     let read = docx::read(bytes)?;
     let marks = docx::marks(bytes)?;
+    let asides = docx::asides(bytes)?;
     let paragraphs = read.paragraphs;
     let mut out = Inspected { source: "text", language: language(&paragraphs).to_string(), ..Default::default() };
     let coded = |open: &str| marks.fields.iter().enumerate().filter(|(_, field)| field.code.trim_start().starts_with(open)).map(|(n, _)| n).collect::<Vec<_>>();
     // A list field's paragraphs, when it stands whole in the body.
     let list_of = |fields: &[usize]| fields.iter().map(|n| &marks.fields[*n]).find(|field| field.whole && field.from <= field.to && field.to < paragraphs.len()).map(|field| field.from..field.to + 1);
 
-    // The citations nothing here reads are said: a number left in a table no longer agrees with a list written anew.
-    let aside = (marks.tabled + marks.noted > 0).then(|| format!("表格里有 {} 处、脚注和尾注里有 {} 处引用域，这里读不到：它们留着原来的写法，重排之后编号和格式可能与正文、参考文献表对不上，请在 Word 里自己核对。", marks.tabled, marks.noted));
-    from_fields(&marks, &paragraphs, &mut out.entries, &mut out.citations);
-    let by_endnote = marks.fields.iter().any(|field| field.code.trim_start().starts_with("ADDIN EN.CITE"));
+    from_fields(&marks, &paragraphs, &asides.fields, &mut out.entries, &mut out.citations);
+    let codes = || marks.fields.iter().map(|field| field.code.as_str()).chain(asides.fields.iter().map(|aside| aside.code.as_str()));
+    let by_endnote = codes().any(|code| code.trim_start().starts_with("ADDIN EN.CITE"));
     // EndNote's fields without one record among them (an old file, or one whose records were taken out) are read by the text, as below.
     if by_endnote && out.entries.is_empty() { out.citations.clear() }
     if !out.citations.is_empty() {
-        let mendeley = marks.fields.iter().any(|field| field.code.contains("Mendeley"));
+        let mendeley = codes().any(|code| code.contains("Mendeley"));
         out.source = if by_endnote { "endnote" } else if mendeley { "mendeley" } else { "zotero" };
         out.list_fields = marks.fields.iter().enumerate().filter(|(_, field)| field.code.contains("ZOTERO_BIBL") || field.code.contains("CSL_BIBLIOGRAPHY") || field.code.contains("EN.REFLIST")).map(|(n, _)| n).collect();
         out.list = list_of(&out.list_fields).or_else(|| list_by_heading(&paragraphs));
         if out.list.is_none() { out.notes.push("文件里没有参考文献表；新的参考文献表会加在文末。".into()) }
         out.notes.push(format!("引用是 {} 写的域，文献信息随文件保存，不需要猜。重排之后这些引用是普通的跳转域，不再由 {0} 管理：之后要增删引用，请在原文件里改好再重排一次。", if by_endnote { "EndNote" } else if mendeley { "Mendeley" } else { "Zotero" }));
-        out.notes.extend(aside);
+        // Those in tables and notes are said, and so is what of them could not be read (`Marks::tabled` and `noted`
+        // count them by their codes): a number left in a table no longer agrees with a list written anew.
+        let stood = out.citations.iter().filter(|cite| cite.aside.is_some()).count();
+        if stood > 0 { out.notes.push(format!("表格、脚注和尾注里的 {stood} 处引用也读到了，和正文的引用一起按在文中出现的先后编号、重排；重排之后它们是普通文字，不带跳转。")) }
+        let unread = (marks.tabled + marks.noted).saturating_sub(stood);
+        if unread > 0 { out.notes.push(format!("表格、脚注和尾注里还有 {unread} 处引用域没能读出来（在文本框里、套在别的域里、域里没有文献信息，或是已删除的修订）：它们留着原来的写法，重排之后编号和格式可能与正文、参考文献表对不上，请在 Word 里自己核对。")) }
+        out.asides = asides.fields;
         out.paragraphs = paragraphs;
         return Ok(out);
     }
+    // Read by its text, a file is read in the body's paragraphs alone: the citation fields that stand aside of them
+    // are counted, and of words that look like citations there nothing is known, which is said and not guessed.
+    let aside = if marks.tabled + marks.noted > 0 {
+        Some(format!("表格里有 {} 处、脚注和尾注里有 {} 处引用域，这里读不到：它们留着原来的写法，重排之后编号和格式可能与正文、参考文献表对不上，请在 Word 里自己核对。", marks.tabled, marks.noted))
+    } else if read.tables + asides.notes > 0 {
+        Some("这个文件的引用是按文字识别的，表格、脚注和尾注里的文字没有读：那里有没有引用、有多少处，这里不知道；有的话它们留着原来的写法，重排之后请在 Word 里自己核对编号和格式。".to_string())
+    } else {
+        None
+    };
 
     let (endnote, endnote_list) = (coded("ADDIN EN.CITE"), coded("ADDIN EN.REFLIST"));
     let (word, word_list) = (coded("CITATION "), coded("BIBLIOGRAPHY"));
@@ -1148,8 +1223,13 @@ impl Inspected {
                 out
             })
             .collect();
-        let kept: Vec<Value> = self.citations.iter().filter(|cite| !cite.problem.is_empty()).take(60).map(|cite| json!({"paragraph": cite.paragraph + 1, "text": short(&cite.text, 120), "why": cite.problem})).collect();
-        let sample: Vec<Value> = self.citations.iter().filter(|cite| cite.problem.is_empty()).take(8).map(|cite| json!({"paragraph": cite.paragraph + 1, "text": short(&cite.text, 120), "entries": cite.cites.iter().filter_map(|cited| self.entries.iter().position(|entry| entry.id == cited.id)).map(|n| n + 1).collect::<Vec<_>>()})).collect();
+        // One in a paragraph of the body is said by that paragraph, one aside of them by where it stands (`in`).
+        let stands = |cite: &Found, mut out: Value| {
+            if cite.place.is_empty() { out["paragraph"] = json!(cite.paragraph + 1) } else { out["in"] = json!(cite.place) }
+            out
+        };
+        let kept: Vec<Value> = self.citations.iter().filter(|cite| !cite.problem.is_empty()).take(60).map(|cite| stands(cite, json!({"text": short(&cite.text, 120), "why": cite.problem}))).collect();
+        let sample: Vec<Value> = self.citations.iter().filter(|cite| cite.problem.is_empty()).take(8).map(|cite| stands(cite, json!({"text": short(&cite.text, 120), "entries": cite.cites.iter().filter_map(|cited| self.entries.iter().position(|entry| entry.id == cited.id)).map(|n| n + 1).collect::<Vec<_>>()}))).collect();
         let unresolved: Vec<usize> = self.entries.iter().enumerate().filter(|(_, entry)| entry.record.is_none()).map(|(n, _)| n + 1).collect();
         let uncited: Vec<usize> = self.entries.iter().enumerate().filter(|(_, entry)| entry.record.is_some() && self.cited(&entry.id) == 0).map(|(n, _)| n + 1).collect();
         json!({
@@ -1281,23 +1361,10 @@ pub fn restyle(bytes: &[u8], inspected: &Inspected, style: &csl::Loaded, options
         }
         let mut out = Wanted { text: String::new(), role: role(para), ..Default::default() };
         let mut at = 0;
-        for (cite, rich) in active.iter().zip(&cited).filter(|(cite, _)| cite.paragraph == n) {
+        for (cite, rich) in active.iter().zip(&cited).filter(|(cite, _)| cite.aside.is_none() && cite.paragraph == n) {
             // One the style wrote nothing for, or that stands where another was just written, stays.
             if rich.text.is_empty() || cite.range.start < at || cite.range.end > para.text.len() { continue }
-            let mut rich = rich.clone();
-            let raised = all_raised(&rich);
-            // The year alone keeps the brackets it stood in: `Zhang et al. (2024)`.
-            if cite.cites.iter().all(|cited| cited.narrative) && !rich.text.starts_with(['(', '[', '（', '［']) && !raised && let (Some(open), Some(close)) = (cite.text.chars().next().filter(|c| matches!(c, '(' | '（')), cite.text.chars().last().filter(|c| matches!(c, ')' | '）'))) {
-                rich = shifted(&rich, open.len_utf8(), format!("{open}{}{close}", rich.text));
-            }
-            let mut start = cite.range.start;
-            let before = &para.text[at..start];
-            if raised && !cite.raised {
-                // A raised number stands against the word before it.
-                start -= before.len() - before.trim_end().len();
-            } else if !raised && cite.raised && para.text[..start].ends_with(|c: char| c.is_ascii() && !c.is_whitespace() && !matches!(c, '(' | '[')) {
-                rich = shifted(&rich, 1, format!(" {}", rich.text));
-            }
+            let (start, rich, raised) = placed(cite, rich, &para.text, at);
             out.text.push_str(&para.text[at..start]);
             let base = out.text.len();
             out.text.push_str(&rich.text);
@@ -1318,10 +1385,48 @@ pub fn restyle(bytes: &[u8], inspected: &Inspected, style: &csl::Loaded, options
         wanted.extend(new_list(&mut done));
     }
     if old_list.is_some() { fields.extend(&inspected.list_fields) }
+    // The citations in tables and notes, which `docx::rewrite` leaves as they are: each written where it stands, as
+    // words and no field, fitted to the words around it as one of the body is. How far each of their paragraphs is written.
+    let mut anew: Vec<docx::Anew> = vec![];
+    let mut ends: std::collections::BTreeMap<usize, usize> = Default::default();
+    for (cite, rich) in active.iter().zip(&cited) {
+        let Some((field, aside)) = cite.aside.and_then(|field| Some((field, inspected.asides.get(field)?))) else { continue };
+        let at = ends.get(&aside.within).copied().unwrap_or(0);
+        if rich.text.is_empty() || cite.range.start < at || cite.range.end > aside.text.len() { continue }
+        let (start, rich, raised) = placed(cite, rich, &aside.text, at);
+        if done.sample.len() < 5 { done.sample.push((cite.text.clone(), rich.text.trim().to_string())) }
+        anew.push(docx::Anew { field, range: start..cite.range.end, level: cite.raised && !raised, text: rich.text, looks: rich.looks });
+        ends.insert(aside.within, cite.range.end);
+        done.rewritten += 1;
+    }
     done.kept = inspected.citations.len() - done.rewritten;
-    let plain = docx::unfielded(bytes, &fields)?;
-    done.bytes = docx::rewrite(&plain, &wanted, &docx::Options { track: options.track, author: options.author.clone(), date: options.date.clone(), ..Default::default() })?.bytes;
+    let written = docx::Options { track: options.track, author: options.author.clone(), date: options.date.clone(), ..Default::default() };
+    let aside = docx::asides_anew(bytes, &anew, &written)?;
+    let plain = docx::unfielded(&aside, &fields)?;
+    done.bytes = docx::rewrite(&plain, &wanted, &written)?.bytes;
     Ok(done)
+}
+
+/// A citation's new words fitted to where the old ones stand in `text`, its paragraph's, of which everything before
+/// `at` is written already: where the change begins, the words, and whether they are a raised number. The year alone
+/// keeps the brackets it stood in, a raised number stands against the word before it, and words that take a raised
+/// number's place have a space before them.
+fn placed(cite: &Found, rich: &Rich, text: &str, at: usize) -> (usize, Rich, bool) {
+    let mut rich = rich.clone();
+    let raised = all_raised(&rich);
+    // The year alone keeps the brackets it stood in: `Zhang et al. (2024)`.
+    if cite.cites.iter().all(|cited| cited.narrative) && !rich.text.starts_with(['(', '[', '（', '［']) && !raised && let (Some(open), Some(close)) = (cite.text.chars().next().filter(|c| matches!(c, '(' | '（')), cite.text.chars().last().filter(|c| matches!(c, ')' | '）'))) {
+        rich = shifted(&rich, open.len_utf8(), format!("{open}{}{close}", rich.text));
+    }
+    let mut start = cite.range.start;
+    let before = &text[at..start];
+    if raised && !cite.raised {
+        // A raised number stands against the word before it.
+        start -= before.len() - before.trim_end().len();
+    } else if !raised && cite.raised && text[..start].ends_with(|c: char| c.is_ascii() && !c.is_whitespace() && !matches!(c, '(' | '[')) {
+        rich = shifted(&rich, 1, format!(" {}", rich.text));
+    }
+    (start, rich, raised)
 }
 
 /// A text with `lead` bytes put before its words, its ranges moved along.
@@ -1461,12 +1566,13 @@ mod tests {
             run("MacFarlane, J. (2014). Assessment sensitivity."),
             p("Thanks."),
         );
-        // A citation in the cell of a table is not read: it is said, and stays the field it was.
-        let body = format!("{body}<w:tbl><w:tr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>", endnote_field(&[("", quarterly(), "")], "(MacFarlane, 2003)", "(MacFarlane, 2003)"));
+        // A citation in the cell of a table is read where it stands, after those of the paragraphs before the table.
+        let cell = |inside: &str| format!("<w:tbl><w:tr><w:tc><w:p>{inside}</w:p></w:tc></w:tr></w:tbl>");
+        let body = format!("{body}{}", cell(&format!("{}{}", run("In a cell "), endnote_field(&[("", quarterly(), "")], "(MacFarlane, 2003)", "(MacFarlane, 2003)"))));
         let source = file(&body, "");
         let found = inspect(&source, &[], &[], None).unwrap();
-        assert_eq!((found.source, found.list.clone(), found.entries.len(), found.citations.len()), ("endnote", Some(6..8), 4, 6));
-        assert!(found.notes.iter().any(|note| note.starts_with("表格里有 1 处、脚注和尾注里有 0 处引用域")), "{:?}", found.notes);
+        assert_eq!((found.source, found.list.clone(), found.entries.len(), found.citations.len()), ("endnote", Some(6..8), 4, 7));
+        assert!(found.notes.iter().any(|note| note.starts_with("表格、脚注和尾注里的 1 处引用也读到了")) && !found.notes.iter().any(|note| note.contains("没能读出来")), "{:?}", found.notes);
         assert!(found.entries.iter().all(|entry| entry.origin == FIELD && entry.sure == SURE) && found.notes.iter().any(|note| note.starts_with("引用是 EndNote 写的域，文献信息随文件保存")));
         assert_eq!(found.citations.iter().map(|cite| (cite.text.as_str(), cite.cites.len(), cite.problem.as_str())).collect::<Vec<_>>(), [
             ("(MacFarlane, 2003, 2009, 2014)", 3, ""),
@@ -1475,7 +1581,9 @@ mod tests {
             ("(see MacFarlane, 2009, p. 37 ch. 5)", 1, "带有前缀或后缀"),
             ("(Khalifi, 2020)", 1, ""),
             ("(MacFarlane 2009, my emphasis)", 1, "显示的文字和 EndNote 写下的不一样，多半手工改过"),
+            ("(MacFarlane, 2003)", 1, ""),
         ]);
+        assert_eq!((found.citations[6].place, found.citations[6].cites[0].id.as_str(), found.report()["entries"][1]["cited"].as_u64()), ("table", "r2", Some(3)));
         // A work cited twice is one entry; shown as Author (Year), the citation is the brackets and the name stays; a page is the citation's own.
         assert_eq!((found.citations[1].cites[0].id.as_str(), found.citations[1].cites[0].narrative, found.citations[2].cites[0].id.as_str(), found.citations[2].cites[0].locator.as_str()), ("r1", true, "r2", "120-140"));
         // A book is a book of its publisher, a DOI written as a link is a DOI, and initials typed together are said apart.
@@ -1484,7 +1592,7 @@ mod tests {
         assert_eq!((record(2)["author"][0]["given"].as_str(), record(3)["DOI"].as_str(), record(3)["container-title"].as_str()), (Some("J. G."), Some("10.1002/aic.16966"), Some("AIChE J.")));
 
         let done = restyle(&source, &found, &style("nature"), &Options::default()).unwrap();
-        assert_eq!((done.rewritten, done.kept, done.entries, done.unresolved), (4, 2, 4, 0));
+        assert_eq!((done.rewritten, done.kept, done.entries, done.unresolved), (5, 2, 4, 0));
         let said = texts(&done.bytes);
         assert_eq!(said[1], "Test citations1–3.");
         // The name stays in the sentence; in a numbered style its number stands against it.
@@ -1498,13 +1606,106 @@ mod tests {
         assert_eq!(said[10], "Thanks.");
         // The fields written anew are EndNote's no more, the data of the long one and the field inside it gone with it; those left are whole.
         let body = body_of(&done.bytes);
-        assert_eq!((body.matches("ADDIN EN.CITE &lt;").count(), body.matches("EN.CITE.DATA").count(), body.matches("<w:fldData").count(), body.matches("EN.REFLIST").count()), (3, 0, 0, 0));
+        assert_eq!((body.matches("ADDIN EN.CITE &lt;").count(), body.matches("EN.CITE.DATA").count(), body.matches("<w:fldData").count(), body.matches("EN.REFLIST").count()), (2, 0, 0, 0));
+        // The cell's citation has the number its work has in the new list, raised against the word before it, and is a field no more.
+        assert!(body.ends_with(&cell("<w:r><w:t xml:space=\"preserve\">In a cell</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t xml:space=\"preserve\">2</w:t></w:r>")), "{body}");
 
         // Fields of EndNote's with no record in them are read by the text, as before they could be read at all.
         let bare = format!("{}<w:p>{}{}</w:p>{}{}", p("Test"), run("Roots grow "), field(" ADDIN EN.CITE ", &run("[1]")), p("References"), p("[1] Zhang, W., Li, Q., &amp; Wang, F. (2024). Single-cell atlas of roots. Nature Plants, 10(3), 45–67."));
         let found = inspect(&file(&bare, ""), &[], &[], None).unwrap();
         assert_eq!((found.source, found.entries.len(), found.citations.len(), found.entries[0].origin), ("endnote", 1, 1, TEXT));
         assert!(found.notes.iter().any(|note| note.contains("域里没有随文件保存文献信息")));
+        // Read by the text, a file is read in its body's paragraphs alone: such a field in a cell is counted and said,
+        // and of a cell's words nothing is claimed.
+        let found = inspect(&file(&format!("{bare}{}", cell("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> ADDIN EN.CITE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>[1]</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>")), ""), &[], &[], None).unwrap();
+        assert!(found.citations.len() == 1 && found.notes.iter().any(|note| note.starts_with("表格里有 1 处、脚注和尾注里有 0 处引用域，这里读不到")), "{:?}", found.notes);
+        let worded = format!("{}{}{}{}", p("Roots grow [1]."), cell(&run("As shown before [1].")), p("References"), p("[1] Zhang, W., Li, Q., &amp; Wang, F. (2024). Single-cell atlas of roots. Nature Plants, 10(3), 45–67."));
+        let found = inspect(&file(&worded, ""), &[], &[], None).unwrap();
+        assert!(found.citations.len() == 1 && found.notes.iter().any(|note| note.contains("表格、脚注和尾注里的文字没有读") && note.contains("这里不知道")), "{:?}", found.notes);
+        let done = restyle(&file(&worded, ""), &found, &style("apa"), &Options::default()).unwrap();
+        assert!(body_of(&done.bytes).contains(&cell(&run("As shown before [1]."))) && texts(&done.bytes)[0] == "Roots grow (Zhang et al., 2024).");
+    }
+
+    const ZOTERO_D: &str = r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"d4","properties":{"noteIndex":0},"citationItems":[{"id":21,"uris":["http://zotero.org/users/1/items/DDDD"],"itemData":{"id":21,"type":"article-journal","title":"Lateral roots branch out","container-title":"Nature","volume":"570","page":"1-5","author":[{"family":"Wang","given":"Fang"}],"issued":{"date-parts":[[2001]]}}}]} "#;
+    const ZOTERO_E: &str = r#" ADDIN ZOTERO_ITEM CSL_CITATION {"citationID":"e5","properties":{"noteIndex":0},"citationItems":[{"id":15,"uris":["http://zotero.org/users/1/items/BBBB"],"itemData":{"id":15,"type":"article-journal","title":"Roots & shoots","container-title":"Cell","volume":"1","page":"1-9","author":[{"family":"Smith","given":"John"}],"issued":{"date-parts":[[2019]]}}}]} "#;
+
+    #[test]
+    fn citations_in_tables_and_notes_are_numbered_where_they_stand_and_written_there() {
+        let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+        // A code as Word keeps a short one: in one run.
+        let cited = |code: &str, shown: &str| format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{shown}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>", code.replace('&', "&amp;").replace('<', "&lt;"));
+        let noted = |shown: &str| format!("<w:r><w:rPr><w:noProof/></w:rPr><w:t>{shown}</w:t></w:r>");
+        // A table between two paragraphs: a work nothing else cites, a citation that was a raised number, one with a
+        // prefix, and a cell that refers to an endnote. The first paragraph refers to a footnote before its own citation.
+        let cells = [
+            format!("<w:tc><w:p>{}{}</w:p></w:tc>", run("Branching "), cited(ZOTERO_D, &noted("(Wang, 2001)"))),
+            format!("<w:tc><w:p>{}{}<w:r><w:endnoteReference w:id=\"1\"/></w:r></w:p></w:tc>", run("Hairs"), cited(ZOTERO_E, &sup("2"))),
+            format!("<w:tc><w:p>{}</w:p></w:tc>", cited(ZOTERO_C, &run("(see Smith, 2019)"))),
+        ];
+        let table = format!("<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr><w:tr>{}</w:tr><w:tr><w:tc><w:p><w:r><w:t>Untouched</w:t></w:r></w:p></w:tc></w:tr></w:tbl>", cells.concat());
+        let body = format!(
+            "{}<w:p>{}<w:r><w:footnoteReference w:id=\"1\"/></w:r>{}{}{}</w:p>{table}<w:p>{}{}{}</w:p>{}{}{}",
+            p("Roots"),
+            run("Roots grow down"),
+            run(" "),
+            field(ZOTERO_A, &run("(Zhang et al., 2024)")),
+            run("."),
+            run("Shoots grow up "),
+            field(ZOTERO_E, &run("(Smith, 2019)")),
+            run("."),
+            p("References"),
+            p("Smith, J. (2019). Roots &amp; shoots. Cell, 1, 1–9."),
+            p("Zhang, W., Li, Q., &amp; Wang, F. (2024). Single-cell atlas of roots. Nature Plants, 10(3), 45–67."),
+        );
+        let footnote = format!("<w:footnote w:id=\"1\"><w:p><w:pPr><w:pStyle w:val=\"a5\"/></w:pPr><w:r><w:footnoteRef/></w:r>{}{}{}</w:p></w:footnote>", run(" First said by "), cited(ZOTERO_E, &noted("(Smith, 2019)")), run("."));
+        let endnote = format!("<w:endnote w:id=\"1\"><w:p><w:r><w:endnoteRef/></w:r>{}{}</w:p></w:endnote>", run(" Compare "), cited(ZOTERO_A, &noted("(Zhang et al., 2024)")));
+        let source = crate::docx::tests::with_notes(&file(&body, ""), &footnote, &endnote);
+        let found = inspect(&source, &[], &[], None).unwrap();
+        // In the order a reader meets them: the footnote where the first paragraph refers to it, that paragraph's
+        // own, the table's by its cells with the endnote where a cell refers to it, then the paragraph after the table.
+        assert_eq!(found.citations.iter().map(|cite| (cite.place, cite.text.as_str(), cite.cites.iter().map(|cited| cited.id.as_str()).collect::<Vec<_>>().join(","), cite.problem.as_str())).collect::<Vec<_>>(), [
+            ("footnote", "(Smith, 2019)", "r1".to_string(), ""),
+            ("", "(Zhang et al., 2024)", "r2".into(), ""),
+            ("table", "(Wang, 2001)", "r3".into(), ""),
+            ("table", "2", "r1".into(), ""),
+            ("endnote", "(Zhang et al., 2024)", "r2".into(), ""),
+            ("table", "(see Smith, 2019)", "r1".into(), "带有前缀或后缀"),
+            ("", "(Smith, 2019)", "r1".into(), ""),
+        ]);
+        assert_eq!((found.source, found.entries.len(), found.list.clone()), ("zotero", 3, Some(4..6)));
+        assert!(found.notes.iter().any(|note| note.starts_with("表格、脚注和尾注里的 5 处引用也读到了")) && !found.notes.iter().any(|note| note.contains("没能读出来")), "{:?}", found.notes);
+        // A work cited in a table alone is one of the file's works, and every citation is counted where it stands.
+        let report = found.report();
+        assert_eq!((report["citations"]["found"].as_u64(), report["citations"]["rewritten"].as_u64(), report["citations"]["keptAsWritten"][0]["in"].as_str(), report["citations"]["sample"][0]["in"].as_str(), report["citations"]["sample"][1]["paragraph"].as_u64(), report["uncited"].clone()), (Some(7), Some(6), Some("table"), Some("footnote"), Some(2), json!([])));
+        assert_eq!(works(&found, None, &[]).iter().map(|work| (work.paper.as_ref().map(|paper| paper.title.as_str()), work.cited)).collect::<Vec<_>>(), [(Some("Roots & shoots"), 3), (Some("Single-cell atlas of roots"), 2), (Some("Lateral roots branch out"), 1)]);
+
+        let done = restyle(&source, &found, &style("nature"), &Options::default()).unwrap();
+        assert_eq!((done.rewritten, done.kept, done.entries), (6, 1, 3));
+        let said = texts(&done.bytes);
+        assert_eq!((said[1].as_str(), said[2].as_str()), ("Roots grow down2.", "Shoots grow up1."));
+        assert!(said[4].starts_with("1. Smith, J.") && said[5].starts_with("2. Zhang, W.") && said[6].starts_with("3. Wang, F. Lateral roots branch out. Nature 570, 1–5 (2001)"), "{said:?}");
+        // The table's numbers are those of the new list: raised against the word before them, the fields gone; the
+        // one with a prefix is the field it was, and a cell without a citation is the XML it was.
+        let body = body_of(&done.bytes);
+        let raised = |number: &str, like: &str| format!("<w:r><w:rPr>{like}<w:vertAlign w:val=\"superscript\"/></w:rPr><w:t xml:space=\"preserve\">{number}</w:t></w:r>");
+        assert!(body.contains(&format!("<w:tc><w:p>{}{}</w:p></w:tc><w:tc><w:p>{}{}<w:r><w:endnoteReference w:id=\"1\"/></w:r></w:p></w:tc>{}</w:tr><w:tr><w:tc><w:p><w:r><w:t>Untouched</w:t></w:r></w:p></w:tc></w:tr></w:tbl>", run("Branching"), raised("3", "<w:noProof/>"), run("Hairs"), raised("1", ""), cells[2])), "{body}");
+        let zip = docx::Zip::read(&done.bytes).unwrap();
+        let (footnotes, endnotes) = (zip.text("word/footnotes.xml").unwrap(), zip.text("word/endnotes.xml").unwrap());
+        assert!(footnotes.contains(&format!("<w:r><w:footnoteRef/></w:r>{}{}{}</w:p>", run(" First said by"), raised("1", "<w:noProof/>"), run("."))) && footnotes.contains("<w:footnote w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"), "{footnotes}");
+        assert!(endnotes.contains(&format!("{}{}</w:p>", run(" Compare"), raised("2", "<w:noProof/>"))) && !footnotes.contains("ZOTERO") && !endnotes.contains("ZOTERO"), "{endnotes}");
+        assert_eq!(body.matches("ZOTERO_ITEM").count(), 1);
+
+        // An author-date style: the words stand where the old ones stood, set like them; what was a raised number is
+        // on the line with a space before it. Tracked, the old words are struck and the new ones put in.
+        let done = restyle(&source, &found, &style("apa"), &Options::default()).unwrap();
+        let body = body_of(&done.bytes);
+        assert!(body.contains(&format!("<w:tc><w:p>{}{}</w:p></w:tc><w:tc><w:p>{}{}<w:r><w:endnoteReference", run("Branching "), noted("(Wang, 2001)").replace("<w:t>", "<w:t xml:space=\"preserve\">"), run("Hairs"), "<w:r><w:rPr></w:rPr><w:t xml:space=\"preserve\"> (Smith, 2019)</w:t></w:r>")), "{body}");
+        let tracked = restyle(&source, &found, &style("nature"), &Options { track: true, author: "Wisp".into(), date: "2026-11-30T00:00:00Z".into(), ..Default::default() }).unwrap();
+        let (body, footnotes) = (body_of(&tracked.bytes), docx::Zip::read(&tracked.bytes).unwrap().text("word/footnotes.xml").unwrap());
+        assert!(body.contains("<w:delText xml:space=\"preserve\">(Wang, 2001)</w:delText>") && footnotes.contains("<w:delText xml:space=\"preserve\">(Smith, 2019)</w:delText>") && footnotes.contains("<w:ins "), "{body}\n{footnotes}");
+        // No revision of the document has the number of another.
+        let ids: Vec<&str> = body.match_indices("<w:ins w:id=\"").chain(body.match_indices("<w:del w:id=\"")).map(|(at, open)| body[at + open.len()..].split('"').next().unwrap()).collect();
+        assert!(ids.len() > 6 && ids.iter().all(|id| ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
     }
 
     #[test]

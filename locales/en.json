@@ -1426,6 +1426,8 @@
   "Word（.docx），带批注": "Word (.docx), with comments",
   "Word（.docx）：引用交给 Zotero": "Word (.docx): citations handed to Zotero",
   "稿件里没有引用，没有可交给 Zotero 的": "the manuscript cites nothing, so there is nothing to hand to Zotero",
+  "Word（.docx）：引用交给 EndNote，附文库（.enl）": "Word (.docx): citations handed to EndNote, with a library (.enl)",
+  "稿件里没有引用，没有可交给 EndNote 的": "the manuscript cites nothing, so there is nothing to hand to EndNote",
   "Zotero 第一次用时会让你选引用样式": "Zotero asks for a citation style the first time it is used on the file",
   "署名": "Author name",
   "常见章节名": "Common section name",

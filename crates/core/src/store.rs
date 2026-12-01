@@ -618,6 +618,8 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("version_blocks", "assisted", "INTEGER NOT NULL DEFAULT 0"),
     // The pages of a PDF the reader turned (旋转, #460), as `page:quarter turns` by commas (`Store::page_turns`).
     ("reading_places", "turns", "TEXT NOT NULL DEFAULT ''"),
+    // What a manuscript took over of the citations its Word file kept as a reference manager's fields (`manuscript::Cited`, as JSON).
+    ("manuscript_sources", "cited", "TEXT NOT NULL DEFAULT ''"),
 ];
 
 /// The turns kept for a file's pages (`Store::page_turns`): what does not read is left out.
@@ -711,6 +713,7 @@ impl Store {
         check_schema_version(version, SCHEMA_VERSION)?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::manuscript::SCHEMA)?;
+        db.execute_batch(crate::endnote::SCHEMA)?;
         db.execute_batch(crate::tracking::SCHEMA)?;
         db.execute_batch(crate::follow::SCHEMA)?;
         db.execute_batch(crate::comment::SCHEMA)?;

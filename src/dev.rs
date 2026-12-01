@@ -434,9 +434,10 @@ impl Workspace {
                     None
                 }
                 "exportdoc" => {
-                    let (kind, path) = match (arg.strip_prefix("track;"), arg.strip_prefix("zotero;")) {
-                        (Some(path), _) => (ManuscriptExport::DocxTracked, path),
-                        (_, Some(path)) => (ManuscriptExport::DocxZotero, path),
+                    let (kind, path) = match (arg.strip_prefix("track;"), arg.strip_prefix("zotero;"), arg.strip_prefix("endnote;")) {
+                        (Some(path), _, _) => (ManuscriptExport::DocxTracked, path),
+                        (_, Some(path), _) => (ManuscriptExport::DocxZotero, path),
+                        (_, _, Some(path)) => (ManuscriptExport::DocxEndNote, path),
                         _ => (ManuscriptExport::Docx, arg),
                     };
                     self.write_word_to(PathBuf::from(path), kind, cx);

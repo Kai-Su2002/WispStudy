@@ -22,8 +22,22 @@ pub enum ManuscriptExport {
     DocxTracked,
     /// A Word file whose citations and reference list are Zotero's fields, for whoever goes on in Word with Zotero.
     DocxZotero,
+    /// One whose citations and list are EndNote's fields, with the cited works as an EndNote library (`.enl`) beside it.
+    DocxEndNote,
     /// The whole text to the clipboard.
     Copy,
+}
+
+/// The cited works written as an EndNote library beside the Word file at `path`, under the file's name (with a
+/// number after it when that name is taken: nothing is written over), and what the toast says of it.
+fn library_beside(path: &std::path::Path, records: &[(i64, String)]) -> String {
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+    let Some(beside) = (1..100).map(|n| path.with_file_name(if n == 1 { format!("{stem}.enl") } else { format!("{stem}-{n}.enl") })).find(|beside| !beside.exists()) else { return String::new() };
+    let name = beside.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+    match wisp_core::endnote::library(&beside, records) {
+        Ok(()) => tf!("。所引的 {} 篇文献在旁边的 EndNote 文库 {name} 里", ". The {} cited papers are in the EndNote library {name} beside it", records.len()),
+        Err(err) => tf!("。旁边的 EndNote 文库没有写成：{err:#}", ". The EndNote library beside it was not written: {err:#}"),
+    }
 }
 
 impl Writing {
@@ -723,7 +737,7 @@ impl Workspace {
                 return self.say(t("已复制整份稿件。"), cx);
             }
             ManuscriptExport::Markdown => (manuscript::markdown(&manuscript).into_bytes(), "md"),
-            ManuscriptExport::Docx | ManuscriptExport::DocxTracked | ManuscriptExport::DocxZotero => match self.manuscript_word(&manuscript, kind) {
+            ManuscriptExport::Docx | ManuscriptExport::DocxTracked | ManuscriptExport::DocxZotero | ManuscriptExport::DocxEndNote => match self.manuscript_word(&manuscript, kind) {
                 Ok((bytes, said)) => {
                     note = said;
                     (bytes, "docx")
@@ -734,12 +748,15 @@ impl Workspace {
         let name = format!("{}.{extension}", file_name(crate::i18n::manuscript_title(&manuscript)));
         let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
         let pictures = if kind == ManuscriptExport::Markdown { self.markdown_pictures(&manuscript) } else { vec![] };
+        // For EndNote, the works the file cites go beside it as a library of EndNote's.
+        let records = if kind == ManuscriptExport::DocxEndNote { self.manuscript_endnote_records(&manuscript) } else { vec![] };
         let picked = self.pick_new_path(Pick::Manuscript, &directory, &name, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut path))) = picked.await {
                 if path.extension().is_none() { path.set_extension(extension); }
                 let result = std::fs::write(&path, bytes);
                 let note = if result.is_ok() && !pictures.is_empty() { pictures_beside(&path, &pictures) } else { note };
+                let note = if result.is_ok() && !records.is_empty() { format!("{note}{}", library_beside(&path, &records)) } else { note };
                 this.update(cx, |this, cx| match result {
                     Ok(()) => this.say(tf!("已导出到 {}{note}", "Exported to {}{note}", path.display()), cx),
                     Err(err) => this.fail(tf!("无法写入 {}：{err}", "Cannot write {}: {err}", path.display()), cx),
@@ -751,9 +768,9 @@ impl Workspace {
     }
 
     /// The manuscript as a Word file with its comments, and what was done in words: one that came from a Word file is that file written again.
-    /// `kind` is which Word file: plain, with its changes as revisions, or with its citations as Zotero's fields.
+    /// `kind` is which Word file: plain, with its changes as revisions, or with its citations as Zotero's or EndNote's fields.
     pub(crate) fn manuscript_word(&self, manuscript: &Manuscript, kind: ManuscriptExport) -> Result<(Vec<u8>, String), String> {
-        let (track, zotero) = (kind == ManuscriptExport::DocxTracked, kind == ManuscriptExport::DocxZotero);
+        let (track, zotero, endnote) = (kind == ManuscriptExport::DocxTracked, kind == ManuscriptExport::DocxZotero, kind == ManuscriptExport::DocxEndNote);
         let Some(lib) = self.lib.as_ref() else { return Err(String::new()) };
         let mut comments = lib.store.comments(&manuscript.id).map_err(|err| format!("{err:#}"))?;
         // The assistant's comments are known by where they are from, not by its name: the file names it in the interface's language.
@@ -761,12 +778,27 @@ impl Workspace {
         let style = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root()).map_err(|err| tf!("没有导出，引用样式读不了：{err:#}", "Not exported, the citation style cannot be read: {err:#}"))?;
         // Zotero is told the style only when it can know it by its id; any other it asks for when first used on the file.
         let style_named = zotero && wisp_core::citefields::preferences(&style, &manuscript.language).is_some();
-        let written = if zotero { lib.store.manuscript_word_for_zotero(manuscript, &comments, &self.settings.author_name(), style) } else { lib.store.manuscript_word(manuscript, &comments, track, &self.settings.author_name(), style) };
+        let written = if zotero {
+            lib.store.manuscript_word_for_zotero(manuscript, &comments, &self.settings.author_name(), style)
+        } else if endnote {
+            lib.store.manuscript_word_for_endnote(manuscript, &comments, &self.settings.author_name(), style)
+        } else {
+            lib.store.manuscript_word(manuscript, &comments, track, &self.settings.author_name(), style)
+        };
         let (done, from_file) = written.map_err(|err| tf!("没有导出：{err:#}", "Not exported: {err:#}"))?;
         let mut said = vec![];
         if zotero && done.fields == 0 { said.push(t("稿件里没有引用，没有可交给 Zotero 的").to_string()) }
-        if done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 Zotero 的域，在 Word 里点 Zotero 的 Refresh 接手", "{} citations and the reference list are Zotero fields: press Refresh on Zotero's tab in Word to take over", done.fields)) }
-        if done.fields > 0 && !style_named { said.push(t("Zotero 第一次用时会让你选引用样式").to_string()) }
+        if endnote && done.fields == 0 { said.push(t("稿件里没有引用，没有可交给 EndNote 的").to_string()) }
+        if zotero && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 Zotero 的域，在 Word 里点 Zotero 的 Refresh 接手", "{} citations and the reference list are Zotero fields: press Refresh on Zotero's tab in Word to take over", done.fields)) }
+        if zotero && done.fields > 0 && !style_named { said.push(t("Zotero 第一次用时会让你选引用样式").to_string()) }
+        if endnote && done.fields > 0 { said.push(tf!("{} 处引用和参考文献表是 EndNote 的域，在 Word 的 EndNote 选项卡里点 Update Citations and Bibliography 接手", "{} citations and the reference list are EndNote fields: press Update Citations and Bibliography on EndNote's tab in Word to take over", done.fields)) }
+        // Citations the file keeps as its reference manager's fields which the manuscript did not take over (in a table or a
+        // footnote, with a page or a prefix): only that program writes them and the list to agree again. Handed to
+        // EndNote, the file is updated there anyway, which the line above says.
+        let left = lib.store.manuscript_source(&manuscript.id).ok().flatten().filter(|_| from_file && !(endnote && done.fields > 0)).map(|source| source.cited).filter(|cited| cited.left > 0);
+        if let Some(cited) = left {
+            said.push(tf!("文件里另有 {} 处 {} 的引用域留着原样（表格、脚注里的，或带页码、前缀的），要在 Word 里用 {1} 更新一次，它们的写法和参考文献表才对得上", "{} more citation fields of {}'s stay as the file had them (in tables or footnotes, or with a page or a prefix): update the file with {1} in Word so that they and the reference list agree", cited.left, cited.manager));
+        }
         if from_file {
             if done.changed + done.added + done.removed == 0 { said.push(t("文字与原文件相同").to_string()) }
             if done.changed > 0 { said.push(tf!("改动 {} 段", "{} paragraphs changed", done.changed)) }
@@ -808,10 +840,22 @@ impl Workspace {
     /// Write the manuscript on show as a Word file at `path`, without asking where: a scripted run's export.
     pub(crate) fn write_word_to(&mut self, path: std::path::PathBuf, kind: ManuscriptExport, cx: &mut Context<Self>) {
         let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
+        let records = if kind == ManuscriptExport::DocxEndNote { self.manuscript_endnote_records(&manuscript) } else { vec![] };
         match self.manuscript_word(&manuscript, kind).and_then(|(bytes, said)| std::fs::write(&path, bytes).map(|_| said).map_err(|err| err.to_string())) {
-            Ok(said) => self.say(tf!("已导出到 {}{said}", "Exported to {}{said}", path.display()), cx),
+            Ok(said) => {
+                let beside = if records.is_empty() { String::new() } else { library_beside(&path, &records) };
+                self.say(tf!("已导出到 {}{said}{beside}", "Exported to {}{said}{beside}", path.display()), cx)
+            }
             Err(error) => self.fail(error, cx),
         }
+    }
+
+    /// The works a manuscript cites as the records of an EndNote library, each under the number the Word file
+    /// written for EndNote names it by (`Store::manuscript_endnote_records`); none when it cites nothing.
+    fn manuscript_endnote_records(&self, manuscript: &Manuscript) -> Vec<(i64, String)> {
+        let Some(lib) = self.lib.as_ref() else { return vec![] };
+        let Ok(style) = wisp_core::csl::style(if manuscript.cite_style.is_empty() { &self.settings.cite_style } else { &manuscript.cite_style }, &self.data_root()) else { return vec![] };
+        lib.store.manuscript_endnote_records(manuscript, style).unwrap_or_default()
     }
 
     /// The folder that holds the libraries, and the citation styles the person added (`csl::FOLDER`).
@@ -890,6 +934,8 @@ impl Workspace {
                 }
                 // For whoever goes on in Word with Zotero: its plug-in takes the citations and the list over (`citefields`).
                 items.push(item(t("Word（.docx）：引用交给 Zotero").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxZotero)));
+                // And with EndNote: its fields, and the cited works as a library of EndNote's beside the file (`endnote`).
+                items.push(item(t("Word（.docx）：引用交给 EndNote，附文库（.enl）").into(), false, Cmd::ExportManuscript(ManuscriptExport::DocxEndNote)));
                 items.push(item(t("复制全文").into(), false, Cmd::ExportManuscript(ManuscriptExport::Copy)));
                 // What it cites, as a file of its own for a reference manager: the .bib beside the Markdown for Pandoc, or EndNote's.
                 breaks.push(items.len());
