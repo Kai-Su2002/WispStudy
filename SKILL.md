@@ -20,7 +20,7 @@ Wisp Study 是本地优先的文献管理软件。每个文献库是独立文件
 | 搜索网页（文献数据库之外的信息） | 支持；需要 DeepSeek、Jina 或 You.com 的 Key | `web_search` |
 | 按 DOI / PMID 直接添加条目，挂上本机文件 | 支持 | `find_paper` 先查是否已有；`add_paper`（已有时原样返回，新条目直接进文献列表）；`add_files` 一次挂几个本机文件。详见 [写扩展](docs/EXTENSIONS.md) |
 | 导入本地 PDF、PDF 文件夹 | 支持 | `import_pdf`；可用 `--paper-id` 将单文件附到已有条目 |
-| 导入题录文件（BibTeX、RIS、EndNote `.enw` / XML、PubMed `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON） | 支持 | `import_references`，按内容自动识别格式 |
+| 导入题录文件（BibTeX、RIS、EndNote `.enl` 文库 / `.enw` / XML、PubMed `.nbib`、Web of Science、RefWorks、NoteExpress、CSL JSON） | 支持 | `import_references`，按内容自动识别格式 |
 | 从 Zotero 本地数据库迁移 | 支持 | `import_zotero`；`list_zotero_libraries` 列出个人库、群组库和分类，`--zotero-library` 只导入其中一个文献库，`--zotero-collections` 只导入几个分类 |
 | 为已有条目下载开放获取 PDF | 支持 | `find_pdf` |
 | 全文检索、按页阅读、候选引用与句子 | 支持 | `search_fulltext`、`read_fulltext`、`find_citations`、`find_sentences` |

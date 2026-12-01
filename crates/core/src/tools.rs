@@ -128,7 +128,7 @@ pub fn catalog() -> Vec<ToolDef> {
             "path": {"type": "string", "description": "本机 PDF 或文件夹路径，建议使用绝对路径。"},
             "paperId": {"type": "string", "description": "把单个 PDF 附到这篇已有文献；不能与文件夹一起使用。"},
         }), &["path"]),
-        scoped("import_references", "导入题录文件", "读取本地的题录文件，按内容自动识别格式并导入参考文献记录：BibTeX、RIS、EndNote（.enw 和 XML）、PubMed（.nbib）、Web of Science、RefWorks、NoteExpress、CSL JSON。按 DOI、PMID、题目去重，回收站条目也会跳过；不自动导入 PDF，不联网。返回新增和跳过的数量及文献 ID。", json!({
+        scoped("import_references", "导入题录文件", "读取本地的题录文件，按内容自动识别格式并导入参考文献记录：BibTeX、RIS、EndNote（.enl 文库、.enw 和 XML）、PubMed（.nbib）、Web of Science、RefWorks、NoteExpress、CSL JSON。按 DOI、PMID、题目去重，回收站条目也会跳过；不自动导入 PDF，不联网。返回新增和跳过的数量及文献 ID。", json!({
             "path": {"type": "string", "description": "本机题录文件的路径，建议使用绝对路径。"},
         }), &["path"]),
         scoped("import_zotero", "导入 Zotero", "从本机 Zotero 6 / 7 的 zotero.sqlite 导入文献、标签、笔记及可访问的本地 PDF：默认是个人库（我的文库）和所有群组库，zoteroLibrary 只导入其中一个，zoteroCollections 只导入其中几个分类（先用 list_zotero_libraries 看有哪些）。只读源数据库、复制附件；已有文献保留原记录并补 PDF，回收站条目跳过。不联网。建议先退出 Zotero；返回逐项结果，必须检查 failed 和 results 中的 problems。", json!({
