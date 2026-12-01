@@ -484,6 +484,19 @@
           </ul>
         </div>
       </details>
+      <details id="faq-copy">
+        <summary><span class="q">Q6</span><h3>Does copying a paper to another library take the PDF's disk space a second time?</h3></summary>
+        <div class="a">
+          <p>No. The PDFs, attachments and figures that “Copy to library…” and “Move to library…” bring along share one copy of their data on the disk with the originals: each library's folder has a file of its own, and the data is stored once (a clone on macOS, a hard link on Windows). This needs both libraries on the same disk, which is the default; only where the disk cannot do it (another disk, an exFAT external drive, some network drives) is the file copied whole, as before.</p>
+          <p>Deleting either side leaves the other as it is. After a paper is copied from library A to library B, deleting library A altogether, or deleting that paper for good from A's trash, leaves the PDF in B; the data is freed from the disk only when the last library that uses it lets it go.</p>
+          <ul>
+            <li>Settings › Storage counts each library by itself, so a shared file is counted once in each. The libraries can add up to more than the disk really holds, and deleting one of them frees less than its line says.</li>
+            <li>A library folder copied to another disk, exported as a <code>.wispstudy</code> file or synchronised by a cloud drive takes whole files along; nothing is missing.</li>
+            <li>On Windows, the two files of a hard link are one file: another program that rewrites and saves a PDF inside a library folder changes it in both libraries. Wisp Study itself never rewrites a stored file; annotations are kept in the database.</li>
+            <li>Earlier versions copied the whole file, and the two copies they left are not merged afterwards.</li>
+          </ul>
+        </div>
+      </details>
     </div>
   </div>
 </section>

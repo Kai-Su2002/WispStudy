@@ -2039,6 +2039,59 @@ pub(crate) fn copy_hashed(source: &Path, target: &Path) -> Result<(u64, String)>
     Ok((size, hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
+/// How a file came to stand in another library (`copy_shared`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Copied {
+    /// A file of its own on the same blocks: they are written a second time only where one of the two changes.
+    Cloned,
+    /// A second name of the same file: its bytes stay for as long as one name does.
+    Linked,
+    /// Its bytes written again: another disk, or one that can neither clone nor link.
+    Written,
+}
+
+/// A stored file given to another library (复制到文献库, 移到文献库) without its bytes on the disk a second time,
+/// where the disk can: a clone (APFS, Btrfs, XFS), else a second name of the same file (a hard link: NTFS, ext4),
+/// else a copy as before. Each library has the file in its own folder under its own name either way, so removing
+/// one library, or a paper from its trash, takes that library's name away and the other keeps the file; a folder
+/// copied elsewhere takes the whole file along. A name of the same file is safe because a stored file is never
+/// written where it stands (`replace_file` and `reframe_figure` write another and move the old one aside);
+/// only a program outside that saves into it would change it in both libraries, which is why a clone is tried
+/// first. `target` is a name nothing has yet.
+pub(crate) fn copy_shared(source: &Path, target: &Path) -> std::io::Result<Copied> {
+    // A link in `papers/` put there by hand is copied as what it points to, not given a second name.
+    if std::fs::symlink_metadata(source).is_ok_and(|meta| meta.is_file()) {
+        if clone_file(source, target).is_ok() { return Ok(Copied::Cloned) }
+        if std::fs::hard_link(source, target).is_ok() { return Ok(Copied::Linked) }
+    }
+    std::fs::copy(source, target).map(|_| Copied::Written)
+}
+
+/// `clonefile`: a new file on the blocks of `source`.
+#[cfg(target_os = "macos")]
+fn clone_file(source: &Path, target: &Path) -> std::io::Result<()> {
+    let from = std::fs::File::open(source)?;
+    Ok(rustix::fs::fclonefileat(&from, rustix::fs::CWD, target, rustix::fs::CloneFlags::empty())?)
+}
+
+/// `FICLONE`: a new file given the blocks of `source`; one that could not be is taken away again, so that the
+/// name is free for a link.
+#[cfg(target_os = "linux")]
+fn clone_file(source: &Path, target: &Path) -> std::io::Result<()> {
+    let from = std::fs::File::open(source)?;
+    let to = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+    let cloned = rustix::fs::ioctl_ficlone(&to, &from);
+    drop(to);
+    if cloned.is_err() { let _ = std::fs::remove_file(target); }
+    Ok(cloned?)
+}
+
+/// Windows clones by itself where it can (a copy on ReFS, a Dev Drive), so there is nothing to ask for here.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn clone_file(_source: &Path, _target: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2135,6 +2188,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wisp-test-{name}-{}", new_id("T")));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_file_shared_stays_when_the_other_name_goes() {
+        let dir = temp_dir("shared");
+        let (there, here) = (dir.join("there"), dir.join("here"));
+        std::fs::create_dir_all(&there).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        let (source, target) = (there.join("R-1.pdf"), here.join("R-2.pdf"));
+        std::fs::write(&source, b"%PDF-1.4 shared").unwrap();
+        // The test's folder is on a disk that can clone or link, as the disks the app runs on are.
+        assert_ne!(copy_shared(&source, &target).unwrap(), Copied::Written);
+        assert_eq!(std::fs::read(&target).unwrap(), b"%PDF-1.4 shared");
+        // Another file put where the first stood, as the store replaces one, is not this one changed.
+        let fresh = there.join("R-1.smaller");
+        std::fs::write(&fresh, b"%PDF-1.4 smaller").unwrap();
+        std::fs::rename(&fresh, &source).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"%PDF-1.4 shared");
+        // The folder it came from gone, the file is still here.
+        std::fs::remove_dir_all(&there).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"%PDF-1.4 shared");
+        // A file that is not there is an error, and leaves no empty file under the name.
+        assert!(copy_shared(&there.join("R-1.pdf"), &here.join("R-3.pdf")).is_err());
+        assert!(!here.join("R-3.pdf").exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     fn paper(title: &str, doi: &str) -> Paper {

@@ -1,5 +1,6 @@
 //! 移到文献库 and 复制到文献库: a paper taken from one library (or a conversation, a draft) into another, with what is
-//! its own there: its files (copied, each once by its bytes), their text, parts and the place they were read to, the
+//! its own there: its files (each once by its bytes, and where the disk can without those bytes written a second
+//! time: `store::copy_shared`), their text, parts and the place they were read to, the
 //! highlights, boxes, notes and pieces marked on them, its conversations, the figures cut from it and the
 //! methods and introductions kept from it, with their links to those figures. Its custom fields go to the fields of the same name
 //! and kind; the rest are named in the answer. Its screening decision does not go: it was made against the
@@ -12,7 +13,7 @@
 //! way the record keeps its id and this library's decision on it, and nothing only it had is taken away.
 
 use crate::model::*;
-use crate::store::{Store, copy_hashed, existing_paper, write_paper};
+use crate::store::{Store, copy_shared, existing_paper, write_paper};
 use anyhow::{Result, anyhow, bail};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -236,7 +237,8 @@ impl Store {
             let relative = if format.is_empty() { format!("papers/{new}") } else { format!("papers/{new}.{format}") };
             let source = from.root().join(text(&file_names, &file, "local_path").replace('/', std::path::MAIN_SEPARATOR_STR));
             std::fs::create_dir_all(self.root().join("papers"))?;
-            copy_hashed(&source, &self.root().join(&relative)).map_err(|err| anyhow!("无法复制文件「{}」：{err}", text(&file_names, &file, "title")))?;
+            // Not its bytes a second time where the disk can share them (`copy_shared`).
+            copy_shared(&source, &self.root().join(&relative)).map_err(|err| anyhow!("无法复制文件「{}」：{err}", text(&file_names, &file, "title")))?;
             let mut row = file;
             for (name, value) in file_names.iter().zip(row.iter_mut()) {
                 match name.as_str() {
@@ -259,7 +261,7 @@ impl Store {
             let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let relative = format!("figures/{}-{name}", new_id("G"));
             std::fs::create_dir_all(self.root().join("figures"))?;
-            if std::fs::copy(from.root().join(path.replace('/', std::path::MAIN_SEPARATOR_STR)), self.root().join(&relative)).is_err() { continue }
+            if copy_shared(&from.root().join(path.replace('/', std::path::MAIN_SEPARATOR_STR)), &self.root().join(&relative)).is_err() { continue }
             let mut row = figure;
             for (column, value) in figure_names.iter().zip(row.iter_mut()) {
                 if column == "local_path" { *value = Value::Text(relative.clone()) }
@@ -843,6 +845,36 @@ mod tests {
         assert_eq!((again[0].joined, again[0].files, again[0].marks), (true, 0, 0));
         assert_eq!((to.list_papers().unwrap().len(), to.paper_files(&here.id).unwrap().len(), to.list_figures().unwrap().len()), (1, 1, 1));
         assert_eq!(std::fs::read_dir(to.root().join("figures")).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_copied_file_outlives_the_library_it_came_from() {
+        let dir = temp_dir("copy-outlives");
+        let (mut from, id) = source(&dir);
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x10\x00\x00\x00\x10\x08\x02\x00\x00\x00";
+        let mut blot = crate::figure::Figure { paper_id: id.clone(), label: "Fig. 2".into(), ..Default::default() };
+        from.add_figure(&mut blot, png).unwrap();
+        let mut to = Store::open(&dir.join("to")).unwrap();
+        let mut third = Store::open(&dir.join("third")).unwrap();
+        let here = to.copy_papers(&from, std::slice::from_ref(&id), Held::Append).unwrap()[0].paper.clone();
+        let also = third.copy_papers(&from, std::slice::from_ref(&id), Held::Append).unwrap()[0].paper.clone();
+        let read = |store: &Store, paper: &str| {
+            let file = store.paper_files(paper).unwrap().remove(0);
+            (std::fs::read(store.root().join(&file.local_path)).ok(), std::fs::read(store.root().join(&store.list_figures().unwrap()[0].local_path)).ok())
+        };
+        let whole = (Some(b"%PDF-1.4 root hairs".to_vec()), Some(png.to_vec()));
+        // The paper leaves one library's trash for good, its files unlinked there: the other two still hold them.
+        let (file, picture) = (third.root().join(&third.paper_files(&also).unwrap()[0].local_path), third.root().join(&third.list_figures().unwrap()[0].local_path));
+        third.trash_paper(&also).unwrap();
+        third.purge_trashed(&also).unwrap();
+        assert!(!file.exists() && !picture.exists());
+        assert_eq!((read(&from, &id), read(&to, &here)), (whole.clone(), whole.clone()));
+        // The library it came from is deleted, folder and all: the copy keeps its file and its picture.
+        let gone = from.root().to_path_buf();
+        drop(from);
+        std::fs::remove_dir_all(&gone).unwrap();
+        assert_eq!(read(&to, &here), whole);
         std::fs::remove_dir_all(dir).ok();
     }
 
