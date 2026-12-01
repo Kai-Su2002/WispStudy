@@ -689,18 +689,20 @@ pub(crate) fn xml_text(inside: &str) -> String {
 /// How every SQLite database begins.
 const SQLITE: &[u8] = b"SQLite format 3\0";
 
-/// The records of an EndNote library (`.enl`): since EndNote X8 a SQLite database, one row of `enl_refs` a
-/// record, the fields its columns and the values of a list (authors, keywords, links) one to a line, lines
+/// The records of an EndNote library (`.enl`): since EndNote X8 a SQLite database, one row a record (of `refs`
+/// as EndNote 2025 writes a library, of `enl_refs` in one of an earlier build), the fields its columns and the values of a list (authors, keywords, links) one to a line, lines
 /// ended by `\r`. A record in EndNote's trash is left out. The PDFs stand beside it in `<name>.Data/PDF` and
 /// are not taken. The columns read are the ones EndNote's XML export of the same record fills (`endnote_record`),
 /// so the two give the same papers.
 pub fn parse_endnote_library(bytes: &[u8]) -> Result<Vec<Paper>, String> {
+    use rusqlite::OptionalExtension;
     let read = || -> rusqlite::Result<Option<Vec<Paper>>> {
         let mut db = rusqlite::Connection::open_in_memory()?;
         db.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), true)?;
-        let known: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'enl_refs')", [], |row| row.get(0))?;
-        if !known { return Ok(None) }
-        let mut query = db.prepare("SELECT reference_type, title, author, secondary_title, alternate_title, publisher, volume, number, pages, year, date, electronic_resource_number, accession_number, url, abstract, keywords, notes, research_notes FROM enl_refs WHERE trash_state = 0 ORDER BY id")?;
+        // `refs` in a library EndNote 2025 has saved, `enl_refs` in one of an earlier build (which EndNote 2025 opens and rewrites).
+        let table: Option<String> = db.query_row("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('refs', 'enl_refs') ORDER BY name = 'refs' DESC LIMIT 1", [], |row| row.get(0)).optional()?;
+        let Some(table) = table else { return Ok(None) };
+        let mut query = db.prepare(&format!("SELECT reference_type, title, author, secondary_title, alternate_title, publisher, volume, number, pages, year, date, electronic_resource_number, accession_number, url, abstract, keywords, notes, research_notes FROM {table} WHERE trash_state = 0 ORDER BY id"))?;
         let rows = query.query_map([], |row| {
             let text = |at: usize| -> rusqlite::Result<String> { Ok(row.get::<_, Option<String>>(at)?.unwrap_or_default().replace("\r\n", "\n").replace('\r', "\n").trim().to_string()) };
             let lines = |at: usize| -> rusqlite::Result<Vec<String>> { Ok(text(at)?.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect()) };
@@ -983,6 +985,14 @@ PT J\nAU Li, N\nTI An article with a number for its pages\nSO PLOS ONE\nPY 2019\
         // MeSH headings are left out of the tags only where PubMed put them: this record has no PMID.
         assert_eq!(papers[1].tags, ["Cytokinin oxidase/dehydrogenase", "SERK"]);
         assert_eq!((papers[2].url.as_str(), papers[2].year, papers[2].publication_status.as_str()), ("http://www.repeatmasker.org", Some(2013), ""));
+
+        // A library EndNote 2025 has saved: the same table named `refs`, beside tables whose collations and triggers only EndNote defines.
+        let current = rusqlite::Connection::open_in_memory().unwrap();
+        current.execute_batch(&TABLE.replace("enl_refs", "refs")).unwrap();
+        current.execute(&add.replace("enl_refs", "refs"), rusqlite::params![0, 0, "Reddien, P. W.", "2018", "The Cellular and Molecular Basis for Planarian Regeneration", "327-345", "Cell", "175", "2", "", "", "", "10.1016/j.cell.2018.09.021", "30290140", "", "", ""]).unwrap();
+        current.execute_batch("CREATE TABLE refs_ord(ro_id INTEGER PRIMARY KEY, ro_key_2 TEXT); CREATE TRIGGER refs__refs_ord_AI AFTER INSERT ON refs BEGIN INSERT INTO refs_ord (ro_id, ro_key_2) VALUES (new.id, EN_MAKE_SORT_KEY(new.author, 2, 12)); END;").unwrap();
+        let read = parse_reference_file(&current.serialize(rusqlite::MAIN_DB).unwrap(), "").unwrap();
+        assert_eq!((read.len(), read[0].doi.as_str(), read[0].year), (1, "10.1016/j.cell.2018.09.021", Some(2018)));
 
         // Another SQLite database is not taken for one, and a text file is read as text still.
         let other = rusqlite::Connection::open_in_memory().unwrap();
