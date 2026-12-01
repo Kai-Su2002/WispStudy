@@ -1658,16 +1658,21 @@ impl Workspace {
         let density = |value: &str| Cmd::SetDensity(value.to_string());
         let zone_index = match self.settings.journal_zone.as_str() { "xr" => 1, "jcr" => 2, _ => 0 };
         let zone = |value: &str| Cmd::SetJournalZone(value.to_string());
+        // What the researcher says is part of the animation: without one there is no row for the other.
+        let talks = self.settings.work_animation.then(|| row(t("小人说话"), Some(t("对话里没事做的时候，它偶尔说一句：做过什么、还能做什么。点那句话就照做。").into()), switch("pet-talk", self.settings.pet_talk).on_click(self.on(Cmd::TogglePetTalk, cx))).into_any_element());
         let appearance = group(
             None,
-            vec![
+            [
                 row(crate::i18n::tc("appearance.theme", "主题"), Some(t("跟随系统时，随系统的浅色 / 深色模式切换。").into()), segmented("appearance", vec![(t("跟随系统"), set("")), (t("浅色"), set("light")), (t("深色"), set("dark"))], mode, self, cx)).into_any_element(),
                 row(t("文献列表"), Some(t("紧凑显示更多文献，舒适增加行间留白。").into()), segmented("density", vec![(t("紧凑"), density("compact")), (t("标准"), density("")), (t("舒适"), density("comfortable"))], density_index, self, cx)).into_any_element(),
                 row(t("期刊分区"), Some(tf!("文献列表的「分区」列显示哪一种分区。数据随应用附带：{}。", "Which partition the list's Zone column shows. The data comes with the app: {}.", t(wisp_core::journals::EDITIONS)).into()), segmented("journal-zone", vec![(t("中科院"), zone("")), (t("新锐"), zone("xr")), (t("JCR"), zone("jcr"))], zone_index, self, cx)).into_any_element(),
                 row(t("收起长摘要和笔记"), Some(t("文献详情里只显示它们的开头三行，正文 PDF 和附件不用往下翻；点标题展开。").into()), switch("fold-long", self.settings.fold_long).on_click(self.on(Cmd::ToggleFoldLong, cx))).into_any_element(),
                 row(t("增强对比度"), Some(t("加深辅助文字和分隔线，在浅色与深色主题下都生效。").into()), switch("high-contrast", self.settings.high_contrast).on_click(self.on(Cmd::ToggleHighContrast, cx))).into_any_element(),
                 row(t("工作动画"), Some(t("等待助手阅读、检索或生成时，显示像素研究员动画。").into()), switch("work-animation", self.settings.work_animation).on_click(self.on(Cmd::ToggleWorkAnimation, cx))).into_any_element(),
-            ],
+            ]
+            .into_iter()
+            .chain(talks)
+            .collect(),
         )
         .child(note(t("标识色属于文献库：在文献库的「编辑名称与主题」里选择，打开文献库后界面随之变色。")));
         let Some(view) = &self.settings_view else { return appearance.into_any_element() };

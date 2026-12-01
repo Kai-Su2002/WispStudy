@@ -173,6 +173,9 @@ pub struct PastedContent {
 /// One conversation: with the library (the current list) or with one paper.
 pub struct Chat {
     pub input: Entity<TextInput>,
+    /// The researcher on the box, as far as it speaks while nothing is asked: what it looks back at and how much of
+    /// it was said (`reflect.rs`).
+    pub(crate) pet: crate::reflect::Pet,
     pub messages: Vec<ChatItem>,
     /// The conversation as the model's protocol carries it: questions, the
     /// model's turns as it sent them, tool results. Only ever appended to.
@@ -375,6 +378,7 @@ impl Chat {
         });
         Chat {
             input,
+            pet: Default::default(),
             messages: vec![],
             wire: vec![],
             protocol: None,
@@ -524,6 +528,9 @@ impl Chat {
         self.running.clear();
         self.drop_empty_answer();
         if self.note.is_empty() && self.error.is_empty() && !matches!(self.messages.last(), Some(ChatItem::Answer(_))) { self.note = t("模型没有返回内容。").into() }
+        // An answer that came whole is what the researcher on the box looks back at first.
+        let whole = self.note.is_empty() && self.error.is_empty();
+        self.pet.begin(crate::reflect::Just::of(&self.messages).filter(|_| whole));
     }
 
     /// The conversation as it is kept in the library: what was said, and
@@ -539,6 +546,7 @@ impl Chat {
     }
 
     pub(crate) fn reset(&mut self, cx: &mut App) {
+        self.pet.just = None;
         self.messages.clear();
         self.wire.clear();
         self.protocol = None;

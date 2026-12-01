@@ -125,14 +125,15 @@ fn inline_sized(id: impl std::fmt::Display, activity: Activity, cell: f32) -> An
     }
     let face = move |beat: usize| canvas(|_, _, _| (), move |bounds, _, window, _| paint_inline(bounds, cell, activity, beat, window)).size_full();
     let frame = move |beat: usize| div().flex_none().w(px(INLINE_W as f32 * cell)).h(px(INLINE_H as f32 * cell)).child(face(beat)).into_any_element();
-    if !activity.is_looping() {
+    // With nothing to do it stands here; what it does of itself on the box of a conversation is `idler`.
+    if !activity.is_looping() || activity == Activity::Idle {
         return frame(0);
     }
     // Keyed by what it does as well: another activity begins its loop anew.
-    let beats = Beats::new(format!("{id}-{activity:?}"), inline_beats(activity), frame);
-    // Idling and waiting it is still for most of its beats, and nothing beside it counts the time: it is drawn when
-    // its picture changes. At work a time is counted beside it, which every beat keeps right.
-    if matches!(activity, Activity::Idle | Activity::WaitingUser) { beats.resting(move |one, other| inline_frame(activity, one) == inline_frame(activity, other)).into_any_element() } else { beats.into_any_element() }
+    let beats = Beats::new(format!("{id}-{activity:?}"), INLINE_BEATS, frame);
+    // Waiting it is still for most of its beats, and nothing beside it counts the time: it is drawn when its picture
+    // changes. At work a time is counted beside it, which every beat keeps right.
+    if activity == Activity::WaitingUser { beats.resting(move |one, other| inline_frame(activity, one) == inline_frame(activity, other)).into_any_element() } else { beats.into_any_element() }
 }
 
 fn quiet_inline(id: impl std::fmt::Display, activity: Activity, size_px: f32) -> AnyElement {
@@ -249,6 +250,12 @@ impl Beats {
     /// turning mark (`ui::spinner`) is one.
     pub(crate) fn turning(id: ElementId, count: usize, every: u64, draw: impl Fn(usize) -> AnyElement + 'static) -> Self {
         Self { id, count: count.max(1), once: false, same: None, draw: Box::new(draw), every: every.max(1), together: true }
+    }
+
+    /// Beats of another length than a fifth of a second.
+    fn every(mut self, milliseconds: u64) -> Self {
+        self.every = milliseconds.max(1);
+        self
     }
 
     /// Played once: it stays in its last beat.
@@ -1338,12 +1345,6 @@ const INLINE_W: usize = 12;
 const INLINE_H: usize = 9;
 /// Beats in one loop of the face at work.
 const INLINE_BEATS: usize = 12;
-/// Beats in one loop of the face with nothing to do: eight seconds, most of them still.
-const IDLE_BEATS: usize = 40;
-
-fn inline_beats(activity: Activity) -> usize {
-    if activity == Activity::Idle { IDLE_BEATS } else { INLINE_BEATS }
-}
 
 const FACE: [&[u8; INLINE_W]; INLINE_H] = [
     b"..********..",
@@ -1388,12 +1389,15 @@ struct Pose {
     written: Option<usize>,
 }
 
-/// Four things a face of this size can be seen doing, its idling, and two it rests in. The desk has room to tell searching
+/// On its feet, looking out of the screen.
+const STANDING: Pose = Pose { eyes: Eyes::Out, squat: false, feet: [true, true], written: None };
+
+/// Four things a face of this size can be seen doing, its standing by, and two it rests in. The desk has room to tell searching
 /// from reading and drawing from writing; here they share a pose.
 fn pose(activity: Activity, beat: usize) -> Pose {
     use Eyes::{At, Glad, Out, Shut};
-    let beat = beat % inline_beats(activity);
-    let standing = Pose { eyes: Out, squat: false, feet: [true, true], written: None };
+    let beat = beat % INLINE_BEATS;
+    let standing = STANDING;
     match activity {
         // Along a line, a rest at its end, back to the start of the next; a blink after the third.
         Activity::Reading | Activity::Importing | Activity::Listening => Pose { eyes: if beat == 11 { Shut } else { At([0, 1, 2, 2][beat % 4], false) }, ..standing },
@@ -1408,9 +1412,8 @@ fn pose(activity: Activity, beat: usize) -> Pose {
         }
         // Looking at the reader, a foot tapping twice.
         Activity::WaitingUser => Pose { eyes: if beat == 9 { Shut } else { Out }, feet: [true, !matches!(beat, 2 | 4)], ..standing },
-        // Between two questions it stands and looks out: a blink, and once a loop a look to either side. Little enough
-        // not to draw the eye from what is being read.
-        Activity::Idle => Pose { eyes: match beat { 12 => Shut, 26..=28 => At(0, false), 30..=32 => At(2, false), _ => Out }, ..standing },
+        // Between two questions it stands and looks out; what it does there of itself is `idle_stance`.
+        Activity::Idle => standing,
         Activity::Done => Pose { eyes: Glad, ..standing },
         Activity::Paused => Pose { eyes: Shut, ..standing },
     }
@@ -1418,8 +1421,11 @@ fn pose(activity: Activity, beat: usize) -> Pose {
 
 /// The cells of the face in one beat: `*` the body (`+` where it rests), `w` a lens, `o` a pupil, `#` what it wrote.
 fn inline_frame(activity: Activity, beat: usize) -> [[u8; INLINE_W]; INLINE_H] {
-    let pose = pose(activity, beat);
-    let body = if activity == Activity::Paused { b'+' } else { b'*' };
+    frame_of(pose(activity, beat), if activity == Activity::Paused { b'+' } else { b'*' })
+}
+
+/// The cells of a pose, its body filled with `body`.
+fn frame_of(pose: Pose, body: u8) -> [[u8; INLINE_W]; INLINE_H] {
     let mut rows = FACE.map(|row| row.map(|cell| if cell == b'*' { body } else { cell }));
     for left in LENSES {
         let mut lens = |x: usize, y: usize, glyph: u8| rows[LENS_TOP + y][left + x] = glyph;
@@ -1469,6 +1475,287 @@ fn paint_inline(bounds: Bounds<Pixels>, cell: f32, activity: Activity, beat: usi
     paint_grid(origin, cell, &inline_frame(activity, beat), face_color, window);
 }
 
+// ---- the face with nothing to do: its rounds on the box of a conversation
+//
+// Between two questions the face has the strip over the box to itself, and it does not only stand there: every round
+// it does one thing (it tucks itself into a ball and rolls along the box and back, it jumps, it walks out and looks
+// up at what was said, it sleeps), and it may say a line (`chat.rs`, `reflect.rs`). It is still for most of a round,
+// and drawn only when its picture changes (`Beats::resting`); what it does ends within a few seconds.
+//
+// How it moves follows the twelve principles animators at Disney wrote down, as far as nine rows of cells can show
+// them. Squash and stretch: it is wider and lower where it gathers itself and where it lands, narrower and taller
+// where it leaves the ground, and as many cells either way (`Shape`). Anticipation: it looks where it is about to
+// go, then crouches and leans the other way before it does. Staging: one thing at a time, and it stands still and
+// looks at the reader while its line is on show. Pose to pose: a round is a list of poses by tick (`idle_stance`),
+// not a simulation. Follow through and overlapping action: the ball rolls a little past where it stops and rocks
+// back, a landing is a squash and a rebound, and the eyes arrive after the body. Slow in and slow out: the way
+// along the box is eased (`eased`), and a jump hangs at its top. Arcs: a jump that goes somewhere goes over a curve.
+// Secondary action: a blink once it is up, pleased eyes in the air, a bob in its walk, z's over its sleep. Timing:
+// a jump is a second, a roll two, breathing asleep one breath in two seconds. Exaggeration: a cell of squash is an
+// eighth of it. Solid drawing: the ball turns by how far it has gone, so it turns back on its way home. Appeal is
+// for whoever looks at it to say.
+
+/// How long a tick of the idling face lasts: half a beat, since it travels.
+const TICK_MS: u64 = 100;
+/// Ticks in one round: it stands, says a line if it has one, stands, does one thing, stands.
+const ROUND: usize = 320;
+/// When in a round a line is on show: nine seconds, time to read one.
+const SAYING: std::ops::Range<usize> = 14..104;
+/// When in a round it does what the round is for.
+const ACT: usize = 140;
+/// What it does, a round each.
+const ACTS: [Act; 4] = [Act::Roll, Act::Hop, Act::Stroll, Act::Nap];
+const IDLE_TICKS: usize = ROUND * ACTS.len();
+/// Its way along the box is counted in so many parts.
+const WAY: i16 = 240;
+/// How far it goes at most, in cells, and how many of them a quarter of a turn of the ball takes (its girth is 9π).
+const REACH: f32 = 80.;
+const QUARTER: f32 = 7.;
+/// The ticks a roll along the whole way takes, and one over half of it.
+const ROLL: usize = 22;
+const HALF_ROLL: usize = 14;
+/// How far a jump along the box goes, in parts, and how high each of its six ticks in the air is, in cells.
+const LEAP: i16 = 36;
+const JUMP: [u8; 6] = [1, 2, 3, 3, 2, 1];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    /// Into a ball, along the box, a look back, and home the same way.
+    Roll,
+    /// A jump where it stands, one along the box and one back.
+    Hop,
+    /// Out on foot, a look up at what was said, and home as a ball.
+    Stroll,
+    /// Sitting, eyes shut, breathing, a z or two over it.
+    Nap,
+}
+
+/// Squash and stretch: the same cells, put wider and lower or narrower and taller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    Even,
+    /// Two cells wider and a row lower: gathering itself, landing, breathing out.
+    Squashed,
+    /// Two cells narrower and a row taller: leaving the ground, coming down, getting up.
+    Stretched,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    Up(Pose, Shape),
+    /// Tucked in; how far it is turned is read off where it is (`paint_idler`), so it turns back on its way home.
+    Ball,
+}
+
+/// The idling face in one tick: its shape and where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stance {
+    form: Form,
+    /// How far along the box, in `WAY`ths of the way it has room for; a little under none where it leans back.
+    out: i16,
+    /// Cells off the ground.
+    lift: u8,
+    /// The z's over it, a bit each.
+    zs: u8,
+}
+
+/// The ball it rolls as: the two lenses in its upper half, so a turn can be seen.
+const BALL: [&[u8; BALL_SIZE]; BALL_SIZE] = [
+    b"..*****..",
+    b".*******.",
+    b"*www*www*",
+    b"*wow*wow*",
+    b"*********",
+    b"*********",
+    b"*********",
+    b".*******.",
+    b"..*****..",
+];
+const BALL_SIZE: usize = 9;
+const Z: [&[u8; 4]; 4] = [b"++++", b"..+.", b".+..", b"++++"];
+/// Where the z's stand, in cells from the face's upper left corner.
+const ZS: [(f32, f32); 2] = [(13., 3.), (17., -1.)];
+
+/// The ball after so many quarters of a turn to the right.
+fn ball(quarters: usize) -> [[u8; BALL_SIZE]; BALL_SIZE] {
+    let mut rows = BALL.map(|row| *row);
+    for _ in 0..quarters % 4 {
+        let before = rows;
+        rows = std::array::from_fn(|y| std::array::from_fn(|x| before[BALL_SIZE - 1 - x][y]));
+    }
+    rows
+}
+
+/// The cells of a pose in a shape. Squashed, the row over the lenses is gone and every row has a cell more at each
+/// side; stretched, the columns at its sides are gone and the row under the lenses is there twice. The lenses are
+/// three cells each way in all three, so the eyes are the same eyes, and so is the number of its cells: it is put
+/// another way, not made more or less of.
+fn shaped(pose: Pose, shape: Shape) -> Vec<Vec<u8>> {
+    let rows = frame_of(pose, b'*');
+    match shape {
+        Shape::Even => rows.iter().map(|row| row.to_vec()).collect(),
+        // Without feet it sits, and there is no row under it.
+        Shape::Squashed => rows.iter().enumerate().filter(|(y, row)| *y != LENS_TOP - 1 && (*y != INLINE_H - 1 || row.contains(&b'*'))).map(|(_, row)| [&row[..2], &row[1..INLINE_W - 1], &row[INLINE_W - 2..]].concat()).collect(),
+        Shape::Stretched => rows.iter().enumerate().flat_map(|(y, row)| std::iter::repeat_n(row[1..INLINE_W - 1].to_vec(), if y == LENS_TOP + 3 { 2 } else { 1 })).collect(),
+    }
+}
+
+/// How far along a way of `whole` parts it is after `k` of `n` ticks, slow at both ends (slow in and slow out).
+fn eased(k: usize, n: usize, whole: i16) -> i16 {
+    let u = k.min(n) as f32 / n as f32;
+    (f32::from(whole) * u * u * (3. - 2. * u)).round() as i16
+}
+
+/// Whether a line is on show in this tick, for a face that has one to say.
+fn saying(tick: usize) -> bool {
+    SAYING.contains(&(tick % ROUND))
+}
+
+/// What the idling face does in a tick. `calls` is whether it has a line to say this round: it jumps before it speaks.
+fn idle_stance(tick: usize, calls: bool) -> Stance {
+    use Eyes::{At, Glad, Out, Shut};
+    use Shape::{Even, Squashed, Stretched};
+    let (act, t) = (ACTS[tick / ROUND % ACTS.len()], tick % ROUND);
+    let looking = |eyes: Eyes| Pose { eyes, ..STANDING };
+    // On its feet somewhere along the box, and the ball there.
+    let at = |out: i16, eyes: Eyes, shape: Shape| Stance { form: Form::Up(looking(eyes), shape), out, lift: 0, zs: 0 };
+    let up = |eyes: Eyes| at(0, eyes, Even);
+    let rolling = |out: i16| Stance { form: Form::Ball, out, lift: 0, zs: 0 };
+    // In the air, `k` ticks into a jump: narrow on its way up and down, itself at the top, where it hangs for two.
+    let air = |k: usize, out: i16| Stance { lift: JUMP[k], ..at(out, Glad, if matches!(k, 2 | 3) { Even } else { Stretched }) };
+    // The rest of a round: on its feet at home, and a blink.
+    let rest = |a: usize| up(if matches!(a, 110 | 111) { Shut } else { Out });
+    // A small jump before it speaks, so the line is seen to be its own: down, up, and down again as the line comes.
+    if calls && (SAYING.start - 4..SAYING.start + 2).contains(&t) {
+        return match t + 4 - SAYING.start {
+            0 => at(0, Out, Squashed),
+            k @ 1..=3 => Stance { lift: [1, 2, 1][k - 1], ..at(0, Glad, if k == 2 { Even } else { Stretched }) },
+            4 => at(0, Out, Squashed),
+            _ => at(0, Out, Stretched),
+        };
+    }
+    // Until its act it stands and looks out: a blink, and a look to either side.
+    if t < ACT { return up(match t { 60 | 61 => Shut, 112..=117 => At(0, false), 122..=127 => At(2, false), _ => Out }) }
+    let a = t - ACT;
+    match act {
+        Act::Roll => match a {
+            // It looks where it will go, crouches and leans back, and goes.
+            0..=3 => up(At(2, false)),
+            4 | 5 => at(if a == 4 { -2 } else { -4 }, At(2, false), Squashed),
+            6..=27 => rolling(eased(a - 5, ROLL, WAY)),
+            // A little past where it stops, and back.
+            28 | 29 => rolling(WAY + if a == 28 { 6 } else { 3 }),
+            // Up: low, tall, itself; a blink, and a long look back at where it came from.
+            30 => at(WAY, Shut, Squashed),
+            31 => at(WAY, Out, Stretched),
+            32..=53 => at(WAY, match a { 34 | 35 => Shut, 40..=53 => At(0, false), _ => Out }, Even),
+            54 | 55 => at(WAY + if a == 54 { 2 } else { 4 }, At(0, false), Squashed),
+            56..=77 => rolling(WAY - eased(a - 55, ROLL, WAY)),
+            78 | 79 => rolling(if a == 78 { -6 } else { -3 }),
+            80 => at(0, Shut, Squashed),
+            81 => at(0, Out, Stretched),
+            _ => rest(a),
+        },
+        Act::Hop => match a {
+            // Where it stands: down, up, a hang at the top, down, and the landing gives and comes back.
+            0 | 1 | 8 | 9 => at(0, Out, Squashed),
+            2..=7 => air(a - 2, 0),
+            10 => at(0, Out, Stretched),
+            11..=13 => up(At(2, false)),
+            // Along the box, over an arc, and back over another.
+            14 | 15 => at(0, At(2, false), Squashed),
+            16..=21 => air(a - 16, LEAP * (a as i16 - 15) / 6),
+            22 | 23 | 30 | 31 => at(LEAP, if a < 30 { Out } else { At(0, false) }, Squashed),
+            24 => at(LEAP, Out, Stretched),
+            25..=29 => at(LEAP, if a < 27 { Out } else { At(0, false) }, Even),
+            32..=37 => air(a - 32, LEAP - LEAP * (a as i16 - 31) / 6),
+            38 | 39 => at(0, Shut, Squashed),
+            40 => at(0, Out, Stretched),
+            _ => rest(a),
+        },
+        Act::Stroll => match a {
+            0..=3 => up(At(2, false)),
+            // A foot down at a time and a bob with each step, looking where it goes: half of the way, slow at both ends.
+            4..=35 => {
+                let k = a - 4;
+                Stance { form: Form::Up(Pose { eyes: At(2, false), feet: [(k / 2).is_multiple_of(2), !(k / 2).is_multiple_of(2)], ..STANDING }, Even), out: eased(k + 1, 32, WAY / 2), lift: (k % 2) as u8, zs: 0 }
+            }
+            // It has stopped before its eyes have; then it looks up at what was said over it.
+            36..=58 => at(WAY / 2, match a { 36 | 37 => At(2, false), 38..=52 => At(1, true), 53 | 54 => Shut, _ => At(0, false) }, Even),
+            59 | 60 => at(WAY / 2 + if a == 59 { 2 } else { 4 }, At(0, false), Squashed),
+            61..=74 => rolling(WAY / 2 - eased(a - 60, HALF_ROLL, WAY / 2)),
+            75 | 76 => rolling(if a == 75 { -5 } else { -2 }),
+            77 => at(0, Shut, Squashed),
+            78 => at(0, Out, Stretched),
+            _ => rest(a),
+        },
+        Act::Nap => match a {
+            // Its eyes fall shut, open once more, and it sits down.
+            0 | 1 | 4..=9 => up(Shut),
+            2 | 3 => up(Out),
+            // Asleep it breathes, out and in, a breath in two seconds; a z comes, another, and they go.
+            10..=85 => {
+                let out = ((a - 10) / 10).is_multiple_of(2);
+                let sitting = Pose { eyes: Shut, squat: !out, feet: [false, false], ..STANDING };
+                Stance { form: Form::Up(sitting, if out { Squashed } else { Even }), out: 0, lift: 0, zs: [0, 1, 3, 2][(a - 10) / 8 % 4] }
+            }
+            // It wakes with a start.
+            86 => at(0, Out, Stretched),
+            88 | 89 => up(Shut),
+            _ => up(Out),
+        },
+    }
+}
+
+fn paint_idler(bounds: Bounds<Pixels>, nominal: f32, stance: Stance, window: &mut Window) {
+    let scale_factor = window.scale_factor();
+    let cell = whole_cell(nominal, scale_factor, true);
+    // Its place at the strip's left is the one the working face has (`paint_inline` in a box of `nominal` cells).
+    let home = INLINE_W as f32 * nominal;
+    // As far as there is room for, with a little kept for rolling past the end, and no further than it gets in the ticks it has.
+    let reach = (f32::from(bounds.size.width) - home - 3. * cell).clamp(0., REACH * cell);
+    let gone = reach * f32::from(stance.out) / f32::from(WAY);
+    let left = on_pixel(f32::from(bounds.origin.x) + (home - INLINE_W as f32 * cell) / 2. + gone, scale_factor);
+    let top = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - INLINE_H as f32 * cell) / 2. - f32::from(stance.lift) * cell;
+    // Whatever its shape, it stands on the same ground, in the middle of its place.
+    let within = |wide: usize, tall: usize| point(px(left + (INLINE_W as f32 - wide as f32) / 2. * cell), px(top + (INLINE_H as f32 - tall as f32) * cell));
+    match stance.form {
+        Form::Up(pose, shape) => {
+            let rows = shaped(pose, shape);
+            paint_grid(within(rows[0].len(), rows.len()), cell, &rows, face_color, window)
+        }
+        Form::Ball => paint_grid(within(BALL_SIZE, BALL_SIZE), cell, &ball((gone / (QUARTER * cell)).floor().rem_euclid(4.) as usize), face_color, window),
+    }
+    for (n, (x, y)) in ZS.iter().enumerate() {
+        if stance.zs & (1 << n) != 0 { paint_grid(point(px(left + x * cell), px(top + y * cell)), cell, &Z, face_color, window) }
+    }
+}
+
+/// The face with nothing to do, on the strip over the box of a conversation, which it has to itself: a row as wide
+/// as the strip, the face at its left (where `inline_large` stands while the assistant works) and going along it in
+/// what it does. `says` is asked in every drawing, with whether a line is on show in it, for the line: it stands
+/// beside the face's place. `calls` is whether there is a line for this round.
+pub(crate) fn idler(id: impl std::fmt::Display, cell: f32, calls: bool, says: impl Fn(bool) -> Option<AnyElement> + 'static) -> AnyElement {
+    let scene = move |tick: usize| (idle_stance(tick, calls), saying(tick));
+    let draw = move |tick: usize| {
+        let stance = idle_stance(tick, calls);
+        let face = canvas(|_, _, _| (), move |bounds, _, window, _| paint_idler(bounds, cell, stance, window)).absolute().top_0().left_0().size_full();
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .gap(px(8.))
+            .child(face)
+            .child(div().flex_none().w(px(INLINE_W as f32 * cell)))
+            .children(says(saying(tick)))
+            .into_any_element()
+    };
+    Beats::new(format!("{id}-idler"), IDLE_TICKS, draw).every(TICK_MS).resting(move |one, other| scene(one) == scene(other)).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     // Do not `use super::*;` here: `gpui::*` in the parent module brings in gpui's own `#[test]` attribute.
@@ -1478,8 +1765,8 @@ mod tests {
         DESK_IMPORT_A, DESK_IMPORT_B, DESK_IMPORT_C, DESK_LISTEN_A, DESK_LISTEN_B, DESK_LISTEN_C, DESK_PAUSED, DESK_READ_FLIP,
         DESK_READ_LEFT, DESK_READ_MID, DESK_READ_RIGHT, DESK_SEARCH_LEFT, DESK_SEARCH_MID, DESK_SEARCH_RIGHT, DESK_SPRITE_H,
         DESK_STRETCH, DESK_THINK_A, DESK_THINK_B, DESK_THINK_C, DESK_WAIT_A, DESK_WAIT_B, DESK_WIPE_BROW, DESK_WRITE_A,
-        DESK_WRITE_B, DESK_WRITE_C, Eyes, FACE, held, IDLE_BEATS, INLINE_BEATS, inline_beats, inline_frame, INLINE_H, INLINE_W, LENS_TOP, LENSES, on_pixel,
-        paper_stacks, pose, SPRITE_W, whole_cell,
+        DESK_WRITE_B, DESK_WRITE_C, Eyes, FACE, held, INLINE_BEATS, inline_frame, INLINE_H, INLINE_W, LENS_TOP, LENSES, on_pixel,
+        paper_stacks, pose, SPRITE_W, whole_cell, ACT, ACTS, Act, BALL, BALL_SIZE, Form, HALF_ROLL, IDLE_TICKS, ROLL, ROUND, SAYING, STANDING, Shape, Stance, WAY, ball, eased, frame_of, idle_stance, saying, shaped,
     };
 
     const VALID_GLYPHS: &[u8] = b". #@+-wp*sgy";
@@ -1512,6 +1799,11 @@ mod tests {
         }
     }
 
+    /// What it is doing in a tick of its idling, once the round's act has begun.
+    fn act_of(tick: usize) -> Option<Act> {
+        (tick % ROUND >= ACT).then(|| ACTS[tick / ROUND % ACTS.len()])
+    }
+
     const ALL: [Activity; 12] = [
         Activity::Idle,
         Activity::Reading, Activity::Searching, Activity::Thinking, Activity::Writing, Activity::Drawing, Activity::Compacting,
@@ -1521,7 +1813,7 @@ mod tests {
     #[test]
     fn the_face_keeps_its_shape_in_every_beat() {
         for activity in ALL {
-            for beat in 0..inline_beats(activity) {
+            for beat in 0..INLINE_BEATS {
                 let frame = inline_frame(activity, beat);
                 let body = if activity == Activity::Paused { b'+' } else { b'*' };
                 for (y, row) in frame.iter().enumerate() {
@@ -1574,24 +1866,14 @@ mod tests {
         // Waiting looks at the reader and taps one foot; the two at rest do not move.
         assert_eq!(inline_frame(Activity::WaitingUser, 0)[INLINE_H - 1], *b"..**....**..");
         assert_eq!(inline_frame(Activity::WaitingUser, 2)[INLINE_H - 1], *b"..**........");
-        // With nothing to do it is still but for a blink and two looks aside, in a loop of eight seconds.
-        let idle: Vec<_> = (0..IDLE_BEATS).map(|beat| inline_frame(Activity::Idle, beat)).collect();
-        assert_eq!(idle.iter().filter(|frame| **frame == idle[0]).count(), IDLE_BEATS - 7);
-        assert_eq!(idle[0], inline_frame(Activity::WaitingUser, 0));
-        for still in [Activity::Done, Activity::Paused] { assert!(frames(still).iter().all(|frame| *frame == inline_frame(still, 0))) }
+        // With nothing to do it stands as it does when it waits; what it does of itself there is `idle_stance`.
+        assert_eq!(inline_frame(Activity::Idle, 0), inline_frame(Activity::WaitingUser, 0));
+        for still in [Activity::Idle, Activity::Done, Activity::Paused] { assert!(frames(still).iter().all(|frame| *frame == inline_frame(still, 0))) }
     }
 
     #[test]
     fn a_drawing_in_beats_is_drawn_when_its_picture_changes() {
         let same = |activity: Activity| move |one: usize, other: usize| inline_frame(activity, one) == inline_frame(activity, other);
-        // Idling, a loop of eight seconds is drawn six times: the blink, and a look to either side.
-        let (mut beat, mut drawn) = (0, vec![]);
-        loop {
-            beat += held(beat, IDLE_BEATS, false, same(Activity::Idle)).unwrap();
-            if beat >= IDLE_BEATS { break }
-            drawn.push(beat);
-        }
-        assert_eq!(drawn, [12, 13, 26, 29, 30, 33]);
         // Waiting, the foot taps and the eyes blink: never further than the loop is long, and never at once.
         for beat in 0..INLINE_BEATS { assert!((1..INLINE_BEATS).contains(&held(beat, INLINE_BEATS, false, same(Activity::WaitingUser)).unwrap())) }
         // Told nothing about its pictures, a drawing takes every beat for one; played once, it ends in its last.
@@ -1600,6 +1882,142 @@ mod tests {
         assert_eq!(held(11, 12, true, |one, other| one == other), None);
         // A picture that never changes is never drawn again.
         assert_eq!(held(0, INLINE_BEATS, false, same(Activity::Done)), None);
+    }
+
+    #[test]
+    fn with_nothing_to_do_it_does_one_thing_a_round_and_comes_home() {
+        let home = Stance { form: Form::Up(STANDING, Shape::Even), out: 0, lift: 0, zs: 0 };
+        let round = |act: Act| ACTS.iter().position(|a| *a == act).unwrap() * ROUND;
+        for calls in [false, true] {
+            for tick in 0..IDLE_TICKS {
+                let (stance, t) = (idle_stance(tick, calls), tick % ROUND);
+                assert!((-6..=WAY + 6).contains(&stance.out) && stance.lift <= 3, "tick {tick}: {stance:?}");
+                // It goes along the box, never from one place to another: a tick of rolling at its fastest at most.
+                let next = idle_stance((tick + 1) % IDLE_TICKS, calls);
+                assert!(stance.out.abs_diff(next.out) <= 17, "tick {tick}: from {} to {}", stance.out, next.out);
+                // A round begins and ends at home, and until its act the face is there.
+                if t == 0 || t == ROUND - 1 { assert_eq!(stance, home, "tick {tick}") }
+                if t < ACT { assert!(stance.out == 0 && stance.zs == 0 && matches!(stance.form, Form::Up(..)), "tick {tick}: {stance:?}") }
+                // Staging: while a line is on show it stands beside it and looks at the reader, but for the landing the line comes with.
+                if saying(tick) && t >= SAYING.start + 2 { assert!(stance.lift == 0 && matches!(stance.form, Form::Up(pose, Shape::Even) if matches!(pose.eyes, Eyes::Out | Eyes::Shut)), "tick {tick}: {stance:?}") }
+                // The ball is on the ground, and only a face on its feet sleeps.
+                if stance.form == Form::Ball { assert!(stance.lift == 0 && stance.zs == 0, "tick {tick}: {stance:?}") }
+                // Squash and stretch: narrow in the air but at the top of a jump, never wide there; wide only on the ground.
+                if let Form::Up(_, shape) = stance.form {
+                    if stance.lift > 0 && stance.zs == 0 && act_of(tick) != Some(Act::Stroll) { assert_eq!(shape == Shape::Even, stance.lift >= 2 && (stance.lift == 3 || t < ACT), "tick {tick}: {stance:?}") }
+                    if shape == Shape::Squashed { assert_eq!(stance.lift, 0, "tick {tick}") }
+                }
+            }
+        }
+        assert_eq!((SAYING.start, SAYING.end < ACT), (14, true));
+        // It jumps before it speaks, and only then: down, up, and down again as the line comes.
+        assert_eq!([10, 11, 12, 13, 14, 15].map(|t| idle_stance(t, true).lift), [0, 1, 2, 1, 0, 0]);
+        assert_eq!([10, 14].map(|t| idle_stance(t, true).form), [Form::Up(STANDING, Shape::Squashed); 2]);
+        assert!((0..SAYING.end).all(|t| idle_stance(t, false) == Stance { form: idle_stance(t, false).form, ..home } && matches!(idle_stance(t, false).form, Form::Up(_, Shape::Even))));
+        let of = |act: Act| (ACT..ROUND).map(|t| idle_stance(round(act) + t, false)).collect::<Vec<_>>();
+        let shape = |stance: &Stance| match stance.form { Form::Up(_, shape) => Some(shape), Form::Ball => None };
+        let eyes = |stance: &Stance| match stance.form { Form::Up(pose, _) => Some(pose.eyes), Form::Ball => None };
+
+        // Rolling. Anticipation: it looks where it will go, then crouches and leans the other way.
+        let roll = of(Act::Roll);
+        assert_eq!(roll[..6].iter().map(eyes).collect::<Vec<_>>(), [Some(Eyes::At(2, false)); 6]);
+        assert_eq!(roll[4..6].iter().map(|s| (shape(s), s.out)).collect::<Vec<_>>(), [(Some(Shape::Squashed), -2), (Some(Shape::Squashed), -4)]);
+        // Slow in and slow out: the first and the last ticks of the way are the shortest, the middle ones the longest.
+        let steps: Vec<i16> = roll[5..28].windows(2).map(|pair| pair[1].out - pair[0].out).collect();
+        assert!(steps[1] < steps[5] && steps[5] < steps[10] && steps[21] < steps[16] && steps[16] < steps[11], "{steps:?}");
+        assert!(steps[1..].iter().all(|step| *step > 0) && roll[27].out == WAY);
+        // Follow through: past where it stops and back, then up through low and tall, and a blink.
+        assert_eq!(roll[27..33].iter().map(|s| (shape(s), s.out)).collect::<Vec<_>>(), [(None, WAY), (None, WAY + 6), (None, WAY + 3), (Some(Shape::Squashed), WAY), (Some(Shape::Stretched), WAY), (Some(Shape::Even), WAY)]);
+        assert_eq!(eyes(&roll[34]), Some(Eyes::Shut));
+        // And home the same way: a look, a lean, the ball, past home and back.
+        assert_eq!((eyes(&roll[50]), roll[55].out, roll[78].out, roll[79].out, roll[82]), (Some(Eyes::At(0, false)), WAY + 4, -6, -3, home));
+        assert_eq!(roll.iter().filter(|s| s.form == Form::Ball).count(), 2 * (ROLL + 2));
+
+        // Jumping: a second each, pleased in the air, a hang at the top, and the landing gives.
+        let hop = of(Act::Hop);
+        assert_eq!(hop[..12].iter().map(|s| s.lift).collect::<Vec<_>>(), [0, 0, 1, 2, 3, 3, 2, 1, 0, 0, 0, 0]);
+        assert_eq!(hop[..11].iter().map(shape).collect::<Vec<_>>(), [Shape::Squashed, Shape::Squashed, Shape::Stretched, Shape::Stretched, Shape::Even, Shape::Even, Shape::Stretched, Shape::Stretched, Shape::Squashed, Shape::Squashed, Shape::Stretched].map(Some));
+        assert!(hop.iter().all(|s| (s.lift > 0) == (eyes(s) == Some(Eyes::Glad))));
+        // Arcs: the one that goes somewhere goes evenly along and up and down a curve, and comes back over another.
+        assert_eq!(hop[15..23].iter().map(|s| (s.out, s.lift)).collect::<Vec<_>>(), [(0, 0), (6, 1), (12, 2), (18, 3), (24, 3), (30, 2), (36, 1), (36, 0)]);
+        assert_eq!(hop[31..39].iter().map(|s| (s.out, s.lift)).collect::<Vec<_>>(), [(36, 0), (30, 1), (24, 2), (18, 3), (12, 3), (6, 2), (0, 1), (0, 0)]);
+
+        // Walking: a look first, then out on one foot and the other with a bob, half of the way, slow at both ends.
+        let stroll = of(Act::Stroll);
+        let feet: Vec<([bool; 2], u8)> = stroll[4..12].iter().map(|s| match s.form { Form::Up(pose, _) => (pose.feet, s.lift), Form::Ball => ([false; 2], 9) }).collect();
+        assert_eq!(feet, [([true, false], 0), ([true, false], 1), ([false, true], 0), ([false, true], 1), ([true, false], 0), ([true, false], 1), ([false, true], 0), ([false, true], 1)]);
+        assert!(stroll[5].out - stroll[4].out < stroll[20].out - stroll[19].out && stroll[35].out == WAY / 2);
+        // Overlapping action: it has stopped while its eyes still look ahead; then they go up to what was said.
+        assert_eq!([36, 37, 38].map(|a| (stroll[a].out, eyes(&stroll[a]))), [(WAY / 2, Some(Eyes::At(2, false))), (WAY / 2, Some(Eyes::At(2, false))), (WAY / 2, Some(Eyes::At(1, true)))]);
+        assert_eq!((stroll.iter().map(|s| s.out).max(), stroll.iter().filter(|s| s.form == Form::Ball).count()), (Some(WAY / 2 + 4), HALF_ROLL + 2));
+
+        // Sleeping: sitting with its eyes shut, a breath in two seconds, a z coming and going, and awake with a start.
+        let nap = of(Act::Nap);
+        assert!(nap.iter().filter(|s| s.zs != 0).all(|s| matches!(s.form, Form::Up(pose, _) if pose.feet == [false; 2] && pose.eyes == Eyes::Shut)));
+        assert_eq!([1, 2, 3].map(|zs| nap.iter().any(|s| s.zs == zs)), [true; 3]);
+        assert_eq!([10, 19, 20, 29, 30].map(|a| shape(&nap[a])), [Shape::Squashed, Shape::Squashed, Shape::Even, Shape::Even, Shape::Squashed].map(Some));
+        assert_eq!((shape(&nap[86]), nap[90]), (Some(Shape::Stretched), home));
+    }
+
+    #[test]
+    fn squashed_and_stretched_it_is_the_same_face() {
+        let cells = |rows: &[Vec<u8>], glyphs: &[u8]| rows.iter().flatten().filter(|cell| glyphs.contains(cell)).count();
+        for pose in [STANDING, super::Pose { eyes: Eyes::Shut, ..STANDING }, super::Pose { eyes: Eyes::Glad, ..STANDING }, super::Pose { feet: [true, false], ..STANDING }] {
+            let (even, squashed, stretched) = (shaped(pose, Shape::Even), shaped(pose, Shape::Squashed), shaped(pose, Shape::Stretched));
+            assert_eq!(even, frame_of(pose, b'*').map(|row| row.to_vec()));
+            // Wider and lower, narrower and taller: two cells and a row each way.
+            assert_eq!([(squashed[0].len(), squashed.len()), (stretched[0].len(), stretched.len())], [(INLINE_W + 2, INLINE_H - 1), (INLINE_W - 2, INLINE_H + 1)]);
+            assert!(squashed.iter().all(|row| row.len() == squashed[0].len()) && stretched.iter().all(|row| row.len() == stretched[0].len()));
+            // The eyes are the same eyes, and it is as much of a face: not a cell more or less.
+            for other in [&squashed, &stretched] {
+                assert_eq!((cells(other, b"wo"), cells(other, b"*wo")), (cells(&even, b"wo"), cells(&even, b"*wo")), "{pose:?}");
+            }
+            // The feet stay under it.
+            assert_eq!(cells(&squashed[squashed.len() - 1..], b"*"), cells(&even[INLINE_H - 1..], b"*"));
+            assert_eq!(cells(&stretched[stretched.len() - 1..], b"*"), cells(&even[INLINE_H - 1..], b"*"));
+        }
+        // Asleep it sits: breathing out it is low and wide on the ground, breathing in it is itself there.
+        let sitting = super::Pose { eyes: Eyes::Shut, feet: [false; 2], ..STANDING };
+        let (out, within) = (shaped(sitting, Shape::Squashed), shaped(super::Pose { squat: true, ..sitting }, Shape::Even));
+        assert_eq!((out.len(), out[out.len() - 1].as_slice(), within[INLINE_H - 1].as_slice()), (INLINE_H - 2, b".************.".as_slice(), b".**********.".as_slice()));
+        assert_eq!(shaped(STANDING, Shape::Squashed)[0], b"...********...");
+        assert_eq!(shaped(STANDING, Shape::Stretched)[0], b".********.");
+        // Eased, a way is gone slowly at both ends and is whole at its end.
+        assert_eq!([0, 1, 11, 21, 22, 30].map(|k| eased(k, 22, WAY)), [0, 1, 120, 239, 240, 240]);
+    }
+
+    #[test]
+    fn the_ball_turns_as_it_rolls() {
+        assert_eq!(ball(0), BALL.map(|row| *row));
+        assert_eq!(ball(4), ball(0));
+        // A quarter to the right, the lenses are at its right, one over the other; half a turn, under it.
+        let lenses = |quarters: usize| {
+            let rows = ball(quarters);
+            let cells: Vec<(usize, usize)> = (0..BALL_SIZE).flat_map(|y| (0..BALL_SIZE).map(move |x| (x, y))).filter(|&(x, y)| matches!(rows[y][x], b'w' | b'o')).collect();
+            (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap(), cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap())
+        };
+        assert_eq!([lenses(0), lenses(1), lenses(2), lenses(3)], [(1, 7, 2, 3), (5, 6, 1, 7), (1, 7, 5, 6), (2, 3, 1, 7)]);
+        // It stays round: every turn has the outline of the first.
+        let outline = |rows: [[u8; BALL_SIZE]; BALL_SIZE]| rows.map(|row| row.map(|cell| cell == b'.'));
+        for quarters in 1..4 { assert_eq!(outline(ball(quarters)), outline(ball(0))) }
+    }
+
+    #[test]
+    fn the_idling_face_is_drawn_when_it_moves() {
+        // Four rounds are 128 seconds; it is still for most of them, and drawn only when its picture changes.
+        for calls in [false, true] {
+            let scene = move |tick: usize| (idle_stance(tick, calls), saying(tick));
+            let (mut tick, mut drawn) = (0, 0);
+            while tick < IDLE_TICKS {
+                tick += held(tick % IDLE_TICKS, IDLE_TICKS, false, |one, other| scene(one) == scene(other)).unwrap();
+                drawn += 1;
+            }
+            assert!((150..300).contains(&drawn), "{drawn} drawings in four rounds");
+        }
+        // A line comes and goes in a drawing of its own, whether or not the face moved with it.
+        let scene = |tick: usize| (idle_stance(tick, false), saying(tick));
+        assert_eq!(held(0, IDLE_TICKS, false, |one, other| scene(one) == scene(other)), Some(SAYING.start));
+        assert_eq!(held(62, IDLE_TICKS, false, |one, other| scene(one) == scene(other)), Some(SAYING.end - 62));
     }
 
     #[test]
