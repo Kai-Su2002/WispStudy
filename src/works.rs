@@ -36,11 +36,13 @@ pub(crate) enum Kind {
     Complete,
     /// 探索: the ideas of a canvas set beside the literature (`explore.rs`).
     Explore,
+    /// 审稿: the steps of a manuscript's review (`referee.rs`).
+    Referee,
 }
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 9] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore];
+    pub(crate) const ALL: [Kind; 10] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee];
 
     /// The run's name, a key of `locales/en.json`.
     pub(crate) fn label(self) -> &'static str {
@@ -54,6 +56,7 @@ impl Kind {
             Kind::Version => "翻译稿件",
             Kind::Complete => "补全题录",
             Kind::Explore => "探索",
+            Kind::Referee => "审稿",
         }
     }
 
@@ -64,6 +67,7 @@ impl Kind {
             Kind::Translate => "条",
             Kind::Facing | Kind::Version => "段",
             Kind::Explore => "个思路",
+            Kind::Referee => "步",
         }
     }
 }
@@ -129,6 +133,11 @@ impl Library {
         if let Some(ex) = self.exploring.as_ref().filter(|ex| ex.ran || ex.busy()) {
             let (done, total) = ex.counts();
             works.push(Work { kind: Kind::Explore, done, total, failed: 0, running: ex.busy(), error: ex.error.clone() });
+        }
+        // The steps of a review, once one was done since the window has it.
+        if let Some(rv) = self.refereeing.as_ref().filter(|rv| rv.ran || rv.busy()) {
+            let (done, total) = rv.run.progress();
+            works.push(Work { kind: Kind::Referee, done, total: total.max(1), failed: rv.run.failed().len(), running: rv.busy(), error: rv.error.clone() });
         }
         // The searches going and those over since none was: one run.
         let searching = &self.searching;

@@ -52,6 +52,7 @@ mod glossary;
 mod dialogs;
 mod draft;
 mod explore;
+mod referee;
 mod excerpts;
 mod guide;
 mod home;

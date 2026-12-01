@@ -491,6 +491,8 @@ pub struct Library {
     pub completing: Option<crate::complete_many::Run>,
     /// 探索: the canvas of ideas and papers this library keeps, when it has one (`explore.rs`).
     pub exploring: Option<crate::explore::Exploring>,
+    /// 审稿: the review of a manuscript this library keeps, when it has one (`referee.rs`).
+    pub refereeing: Option<crate::referee::Reviewing>,
     /// Where the fetched files came from, by file: (address, who listed it, version).
     pub origins: BTreeMap<String, (String, String, String)>,
     pub writing: Writing,
@@ -1384,6 +1386,7 @@ impl Workspace {
             fetching: None,
             completing: None,
             exploring: None,
+            refereeing: None,
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
             writing,
@@ -1411,6 +1414,7 @@ impl Workspace {
         window.focus(&self.focus);
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
         self.explore_take_up(window, cx);
+        self.referee_take_up(window, cx);
         self.extract_missing(cx);
     }
 

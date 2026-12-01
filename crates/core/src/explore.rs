@@ -221,7 +221,7 @@ pub struct Spent {
 }
 
 impl Spent {
-    fn add(&mut self, more: Spent) {
+    pub(crate) fn add(&mut self, more: Spent) {
         (self.requests, self.sent, self.received) = (self.requests + more.requests, self.sent + more.sent, self.received + more.received);
     }
 }
@@ -742,7 +742,7 @@ pub fn open_pages(paper: &Paper, fetch: Fetch, download: sources::Download) -> O
     candidates.iter().take(TEXTS_TRIED).find_map(|candidate| download(&candidate.url).ok().filter(|bytes| crate::openaccess::is_pdf(bytes)).and_then(|bytes| crate::pdftext::pages(bytes).ok()).filter(|pages| pages.iter().map(String::len).sum::<usize>() > 8000))
 }
 
-fn queries_note(kinds: &[String]) -> String {
+pub(crate) fn queries_note(kinds: &[String]) -> String {
     let syntax = kinds.iter().map(|kind| format!("- {kind}：{}", sources::syntax(kind))).collect::<Vec<_>>().join("\n");
     format!("每个思路配 2 条检索式（queries），用英文的专业术语：第一条查「有没有人已经做过这件事」，第二条查「相邻的工作：能用的方法、材料或数据」。检索式宁宽勿窄：2 到 3 个概念用 AND 连接，每个概念的同义词和缩写用 OR 放在括号里；不要加年份，不要限定字段，否则很容易一篇都查不到。可用的数据库和语法：\n{syntax}")
 }
@@ -854,20 +854,20 @@ fn queries_of(item: &Value, kinds: &[String]) -> Vec<Query> {
 }
 
 /// The JSON object in a model's answer, whatever stands around it.
-fn object(reply: &str) -> Result<Value, String> {
+pub(crate) fn object(reply: &str) -> Result<Value, String> {
     reply.find('{').zip(reply.rfind('}')).filter(|(start, end)| start < end).and_then(|(start, end)| serde_json::from_str::<Value>(&reply[start..=end]).ok()).filter(Value::is_object).ok_or_else(|| "模型的回答不是要求的格式。".to_string())
 }
 
-fn text(item: &Value, name: &str) -> String {
+pub(crate) fn text(item: &Value, name: &str) -> String {
     item[name].as_str().unwrap_or("").trim().to_string()
 }
 
 /// Ask and read; an answer that cannot be read is asked for once more.
-fn twice<T>(ask: impl Fn() -> Result<String, String>, read: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn twice<T>(ask: impl Fn() -> Result<String, String>, read: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
     ask().and_then(|reply| read(&reply)).or_else(|_| ask().and_then(|reply| read(&reply)))
 }
 
-fn same(a: &Paper, b: &Paper) -> bool {
+pub(crate) fn same(a: &Paper, b: &Paper) -> bool {
     if !a.doi.is_empty() && !b.doi.is_empty() { return a.doi.eq_ignore_ascii_case(&b.doi) }
     if !a.pmid.is_empty() && !b.pmid.is_empty() { return a.pmid == b.pmid }
     title_key(&a.title) == title_key(&b.title)
@@ -903,7 +903,7 @@ pub fn paper_name(paper: &Paper) -> String {
     format!("{} {}", first_author(paper), paper.year.map_or(String::new(), |year| year.to_string())).trim().to_string()
 }
 
-fn first_author(paper: &Paper) -> String {
+pub(crate) fn first_author(paper: &Paper) -> String {
     crate::model::author_names(&paper.authors).into_iter().next().map_or(String::new(), |(family, given)| if family.is_empty() { given } else { family })
 }
 
