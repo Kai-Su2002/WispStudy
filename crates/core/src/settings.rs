@@ -212,6 +212,13 @@ pub struct Settings {
     pub citation_cards_hidden: bool,
     /// 写作: the language a new manuscript starts in, a code of `manuscript::LANGUAGES`; empty uses `manuscript::DEFAULT_LANGUAGE`.
     pub write_language: String,
+    /// 写作模板 of the person's own, in the order they were made (`template::Template`).
+    pub write_templates: Vec<crate::template::Template>,
+    /// The template a new manuscript starts from, the one 新建稿件 offers first: a key of `template::BUILT_IN` or the
+    /// id of one of `write_templates`; empty is IMRaD (`template::chosen`).
+    pub write_template: String,
+    /// 新建稿件 makes a manuscript from `write_template` at once instead of asking which template (「以后都用它，不再询问」).
+    pub write_template_remembered: bool,
     /// 译文对照: the language a manuscript is read beside, a code of `manuscript::LANGUAGES`; empty leaves it to
     /// `bilingual::language` (the interface's, or the other of Chinese and English).
     pub write_facing_language: String,
@@ -242,7 +249,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, tour_step: 0, tour_done: false };
         settings.tidy();
         settings
     }
@@ -252,6 +259,11 @@ impl Settings {
     /// The language a new manuscript starts in: `write_language` when chosen, else `manuscript::DEFAULT_LANGUAGE`.
     pub fn default_write_language(&self) -> &'static str {
         crate::manuscript::LANGUAGES.iter().map(|(code, _)| *code).find(|code| *code == self.write_language).unwrap_or(crate::manuscript::DEFAULT_LANGUAGE)
+    }
+
+    /// The template a new manuscript starts from (`write_template`).
+    pub fn default_template(&self) -> crate::template::Chosen<'_> {
+        crate::template::chosen(&self.write_template, &self.write_templates)
     }
 }
 

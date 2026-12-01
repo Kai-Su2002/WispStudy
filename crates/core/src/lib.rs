@@ -145,6 +145,7 @@ pub mod slideref;
 pub mod sources;
 pub mod storage;
 pub mod table;
+pub mod template;
 pub mod store;
 pub mod structure;
 pub mod time;

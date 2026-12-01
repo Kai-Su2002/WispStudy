@@ -253,6 +253,9 @@ impl Workspace {
                 // `section` / `section:<id>` is the dialog for a new section / one's name and kind;
                 // `reading` shows the whole manuscript, `versions` the section's history.
                 "manuscript" if arg == "new" => Some(Cmd::NewManuscript),
+                // `template:<n>` / `template:new` / `template:remember` / `template:ask` / `template:name;<text>` /
+                // `template:outline;<line>;<line>`: 写作模板 (`Workspace::template_step`).
+                "template" => self.template_step(arg, cx),
                 // `manuscript:open;<n>` writes the n-th of the library's manuscripts, from 0.
                 "manuscript" if arg.starts_with("open;") => self.lib.as_ref().and_then(|lib| lib.writing.manuscripts.get(arg[5..].parse::<usize>().ok()?)).map(|m| Cmd::WriteManuscript(m.id.clone())),
                 "manuscript" => {
