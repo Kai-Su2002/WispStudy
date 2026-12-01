@@ -28,6 +28,10 @@ pub const DEFAULT_WINDOW: usize = 128_000;
 const IMAGE_TOKENS: usize = 1_500;
 /// The room Claude is asked to keep for its answer (`max_tokens` of `ai::chat_request`).
 const ANSWER_ROOM: usize = 64_000;
+/// What the instructions and the tool table of a conversation come to before any document: its 63 tools and
+/// instructions are 24,000 tokens by `tokens`, 21,900 as GPT-6.1 counts them and 34,700 as Claude Haiku 5.5 does
+/// (measured 2026-11-30).
+const FIXED_ROOM: usize = 30_000;
 /// The turns before the one being answered whose tool results are left whole by the first layer.
 pub const RECENT_TURNS: usize = 3;
 /// A tool result above this many tokens is cut, to this many characters of its head and its tail.
@@ -63,6 +67,17 @@ pub fn limit(profile: &Profile) -> usize {
         Protocol::Anthropic => limit.min(window.saturating_sub(ANSWER_ROOM)).max(window / 2),
         _ => limit,
     }
+}
+
+/// The room a model has for a context's documents (`ai::Budget`): half of what its limit leaves once the
+/// instructions and the tools are in, so that the conversation has the other half before it is compacted, and a
+/// tenth of the window at the least. The documents are sent with every request and nothing compacts them: with
+/// more than the limit holds, every question had what was said before it summarised, and a service whose window
+/// is what the settings say refused the first one. A window of a million tokens has room for all of
+/// `ai::Budget::WHOLE` in a library's conversation; one of 200,000 for a fifth to a quarter of it, one of 128,000
+/// for a seventh.
+pub fn budget(profile: &Profile) -> ai::Budget {
+    ai::Budget::of((limit(profile).saturating_sub(FIXED_ROOM) / 2).max(window(profile) / 10))
 }
 
 /// About how many tokens a text is: three letters of Latin text to one
@@ -390,6 +405,25 @@ mod tests {
         assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 1_000_000)), 800_000);
         assert_eq!(limit(&profile(Protocol::OpenAI, "local", 8_000)), 6_400);
         assert_eq!(window(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), 1_000_000);
+    }
+
+    #[test]
+    fn documents_follow_the_window() {
+        let profile = |protocol, model: &str, context| Profile { protocol, model: model.into(), context, ..Default::default() };
+        // A window of a million tokens: a library's conversation is given what it always was, a paper nearly so.
+        let wide = budget(&profile(Protocol::Anthropic, "claude-opus-5-5", 1_000_000));
+        assert_eq!(wide, ai::Budget { paper: 1_155_000, ..ai::Budget::WHOLE });
+        assert_eq!(budget(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), wide);
+        // Half of what the limit leaves beside the tools, at three bytes a token.
+        assert_eq!(budget(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), ai::Budget { records: 83_684, titles: 25_105, pages: 50_210, paper: 159_000 });
+        assert_eq!(budget(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), ai::Budget { records: 57_157, titles: 17_147, pages: 34_294, paper: 108_600 });
+        // With the documents full, the instructions and the tools, the request is under the limit as this module counts it.
+        for narrow in [profile(Protocol::Anthropic, "claude-opus-5-5", 0), profile(Protocol::OpenAI, "deepseek-v4-pro", 0), profile(Protocol::OpenAI, "kimi", 256_000)] {
+            let room = budget(&narrow);
+            assert!((room.records + room.titles + room.pages).max(room.paper) / 3 + FIXED_ROOM < limit(&narrow), "{}", narrow.model);
+        }
+        // A window the tools alone fill still has a tenth of it.
+        assert_eq!(budget(&profile(Protocol::OpenAI, "local", 8_000)).paper, 2_400);
     }
 
     #[test]

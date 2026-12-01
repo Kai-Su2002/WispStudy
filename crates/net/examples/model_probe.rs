@@ -303,7 +303,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     let protocol = profile.protocol;
     // What the window hands the conversation that writes: the whole library, and with every question where the manuscript stands.
     // And, as the window does, how many papers wait in 筛选 off the list.
-    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len());
+    let mut ctx = ai::build_context_with(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, case.ask, &[], store.inbox().map_err(said)?.len(), &wisp_core::compact::budget(&profile));
     ctx.add_sources(&papers);
     // The library's conversation is asked the question alone; the one that writes, with where the manuscript stands.
     // A manuscript with a version is asked about with the two on show side by side, as the window says it.
