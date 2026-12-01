@@ -160,6 +160,35 @@ impl PendingPaste {
     }
 }
 
+/// A question sent while an answer was on its way: what the box held then. It waits over the box (`Chat::queued`) and
+/// is asked when the answer makes room for it: once the tools of the step under way are in, or when the answer ends
+/// (`Workspace::send_queued`). Not kept with the conversation: it has not been said yet.
+pub struct Queued {
+    /// What its row is known by while it waits: its place changes as those before it go.
+    pub(crate) id: u64,
+    pub(crate) text: String,
+    pub(crate) attachments: Vec<ChatImage>,
+    pub(crate) quotes: Vec<ChatQuote>,
+    pub(crate) passages: Vec<wisp_core::quoting::Passage>,
+    pub(crate) documents: Vec<PathBuf>,
+    pub(crate) pastes: Vec<PendingPaste>,
+}
+
+impl Queued {
+    /// What came with its words, counted: pictures, passages (of a PDF or the manuscript), files (Word, slides, long pasted texts).
+    pub(crate) fn carries(&self) -> (usize, usize, usize) {
+        (self.attachments.len(), self.quotes.len() + self.passages.len(), self.documents.len() + self.pastes.len())
+    }
+}
+
+/// The question `id` goes before the others that wait, which keep their order (立刻发送). False when it no longer waits.
+pub(crate) fn put_first(queued: &mut Vec<Queued>, id: u64) -> bool {
+    let Some(at) = queued.iter().position(|queued| queued.id == id) else { return false };
+    let asked = queued.remove(at);
+    queued.insert(0, asked);
+    true
+}
+
 /// Cached content of a pasted local text file attached to a sent message (`Chat::pasted_cache`),
 /// loaded on send or when opening a conversation from 历史 so rendering never reads disk.
 #[derive(Clone, Debug)]
@@ -221,6 +250,8 @@ pub struct Chat {
     pub documents: Vec<PathBuf>,
     /// Very long texts pasted into the box, waiting to be saved as local files on send (or restored to inline text).
     pub pastes: Vec<PendingPaste>,
+    /// The questions sent while an answer was on its way, in the order they are asked (`Queued`).
+    pub queued: Vec<Queued>,
     /// Moderately long user messages (by their place in `messages`) expanded to show their full text.
     pub expanded_messages: HashSet<usize>,
     /// Sent pasted text files (`(message_index, file_index)`) expanded inline to view their full text.
@@ -403,6 +434,7 @@ impl Chat {
             attaching: 0,
             documents: vec![],
             pastes: vec![],
+            queued: vec![],
             expanded_messages: Default::default(),
             pasted_open: Default::default(),
             pasted_cache: HashMap::new(),
@@ -472,6 +504,23 @@ impl Chat {
     /// `own` are the person's commands from the settings.
     pub fn slash_list(&self, own: &[ai::Command], skills: &[wisp_core::skill::Skill], cx: &App) -> Vec<ai::Offer> {
         if self.slash_closed { vec![] } else { ai::slash_matches(self.input.read(cx).text(), own, skills) }
+    }
+
+    /// What goes with the next question beside its words (pictures, passages, files) changes places with what `queued`
+    /// holds: a question that waited is asked as the box's would be, and the box's own is back after (`Workspace::send_queued`).
+    pub(crate) fn swap_box(&mut self, queued: &mut Queued) {
+        std::mem::swap(&mut self.attachments, &mut queued.attachments);
+        std::mem::swap(&mut self.quotes, &mut queued.quotes);
+        std::mem::swap(&mut self.passages, &mut queued.passages);
+        std::mem::swap(&mut self.documents, &mut queued.documents);
+        std::mem::swap(&mut self.pastes, &mut queued.pastes);
+    }
+
+    /// The box's question joins those that wait: its words and what goes with them. The box's own text is the caller's to empty.
+    pub(crate) fn queue(&mut self, text: String) {
+        let mut queued = Queued { id: CHAT_KEYS.fetch_add(1, Ordering::Relaxed), text, attachments: vec![], quotes: vec![], passages: vec![], documents: vec![], pastes: vec![] };
+        self.swap_box(&mut queued);
+        self.queued.push(queued);
     }
 
     /// Have the context built again with the next question. The labels
@@ -568,6 +617,7 @@ impl Chat {
         self.attaching = 0;
         self.documents.clear();
         self.pastes.clear();
+        self.queued.clear();
         self.expanded_messages.clear();
         self.pasted_open.clear();
         self.pasted_cache.clear();
@@ -608,13 +658,41 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{PendingTools, PreparedCall, Unanswered, unanswered};
+    use super::{ChatQuote, PendingPaste, PendingTools, PreparedCall, Queued, Unanswered, put_first, unanswered};
     use crate::custom::Outside;
     use serde_json::Value;
     use wisp_core::connector::Connector;
 
     fn call(id: &str, writes: bool, confirm: bool, outside: Option<Outside>) -> PreparedCall {
         PreparedCall { id: id.into(), name: String::new(), args: Ok(Value::Null), writes, confirm, line: String::new(), details: vec![], outside }
+    }
+
+    fn queued(id: u64, text: &str) -> Queued {
+        Queued { id, text: text.into(), attachments: vec![], quotes: vec![], passages: vec![], documents: vec![], pastes: vec![] }
+    }
+
+    #[test]
+    fn a_question_sent_now_goes_before_the_others_that_wait() {
+        let mut waiting = vec![queued(1, "一"), queued(2, "二"), queued(3, "三")];
+        assert!(put_first(&mut waiting, 3));
+        assert_eq!(waiting.iter().map(|queued| queued.id).collect::<Vec<_>>(), [3, 1, 2], "the others keep their order");
+        // The first already: nothing moves.
+        assert!(put_first(&mut waiting, 3));
+        assert_eq!(waiting.iter().map(|queued| queued.id).collect::<Vec<_>>(), [3, 1, 2]);
+        // One that went meanwhile (its row was still drawn when the answer made room for it): nothing is sent in its place.
+        assert!(!put_first(&mut waiting, 7));
+        assert_eq!(waiting.len(), 3);
+    }
+
+    #[test]
+    fn a_waiting_question_counts_what_came_with_it() {
+        let mut asked = queued(1, "");
+        assert_eq!(asked.carries(), (0, 0, 0));
+        // Passages of a PDF and of the manuscript are both quoted passages; a Word file and a long pasted text are both files.
+        asked.quotes.push(ChatQuote { paper_id: "p".into(), file_id: "f".into(), page: 2, text: "原文".into() });
+        asked.documents.push("a.docx".into());
+        asked.pastes.push(PendingPaste::from_text("很长的一段".into(), None));
+        assert_eq!(asked.carries(), (0, 1, 2));
     }
 
     // As `outside_call` makes them: a connector's tool that is not read-only is asked about, a read-only one is not.
