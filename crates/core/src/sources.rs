@@ -78,6 +78,18 @@ thread_local! {
 /// Said of a request not made, or of work not gone on with, because the time `within` gave it was up.
 pub const TIME_UP: &str = "花的时间太长，没有再试下去";
 
+/// The words by which a failure says "not now" and not "not this": a server that was not reached or whose answer
+/// broke off (`wisp_net::network_error`, a stream cut), a model service too busy or failing (`ai::error_message`
+/// of a 429 or a 5xx), and a database that is (`wisp_net::get_text`: a 5xx, or one that holds requests back). What
+/// a run of many steps does with one: the step waits and is tried again, where any other failure is written down
+/// as what the step came to (`explore`, `referee`).
+const NOT_NOW: [&str; 7] = ["网络请求失败", "连接中断", "的返回内容：", "请求过于频繁或额度不足（HTTP", "模型服务暂时不可用（HTTP", " 返回 HTTP 5", "限制了请求频率"];
+
+/// Whether a failure is of the moment (the network, a busy service) and the same request may well come later.
+pub fn not_now(error: &str) -> bool {
+    NOT_NOW.iter().any(|said| error.contains(said))
+}
+
 /// Run `work` with a time by which the requests it makes are to be over. The limit is this thread's (a tool runs
 /// on one, its requests blocking): `wisp_net` gives a request no longer than what is left of it, and whoever
 /// goes from one request to the next asks `time_up` first. Inside another `within` the earlier end holds.
@@ -642,6 +654,12 @@ mod tests {
 <PubmedData><ArticleIdList><ArticleId IdType="pubmed">2</ArticleId><ArticleId IdType="doi">10.1101/2021.01.01.1</ArticleId></ArticleIdList></PubmedData></PubmedArticle>
 <PubmedArticle><MedlineCitation><PMID>3</PMID><Article><ArticleTitle></ArticleTitle></Article></MedlineCitation></PubmedArticle>
 </PubmedArticleSet>"#;
+
+    #[test]
+    fn a_failure_of_the_moment_is_told_from_one_of_the_request() {
+        for said in ["网络请求失败：没有连上服务器（连接超时），请检查网络和代理设置", "检索没有成功：网络请求失败：找不到服务器（域名解析失败），请检查网络和服务地址", "连接中断：unexpected end of file", "无法读取 www.ebi.ac.uk 的返回内容：timeout", "查询 Crossref 失败：网络请求失败：connection reset", "检索没有成功：www.ebi.ac.uk 返回 HTTP 503。", "api.crossref.org 限制了请求频率，请稍后再试。", &crate::ai::error_message(503, "overloaded"), &crate::ai::error_message(429, "slow down")] { assert!(not_now(said), "{said}") }
+        for said in ["模型的回答不是要求的格式。", "www.ebi.ac.uk 返回 HTTP 400。", "模型没有返回内容。", &crate::ai::error_message(401, "bad key"), &crate::ai::error_message(404, "no such model"), "检索没有命中带摘要的文献：没有读到任何东西，不等于没有人做过。"] { assert!(!not_now(said), "{said}") }
+    }
 
     #[test]
     fn who_is_asking_goes_to_the_databases_only() {

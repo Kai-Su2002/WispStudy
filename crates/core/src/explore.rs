@@ -342,6 +342,14 @@ pub struct Outcome {
     pub spent: Spent,
 }
 
+impl Outcome {
+    /// Why nothing came, when that is of the moment (`sources::not_now`: the network, a busy service) and says
+    /// nothing of the idea: the caller has it wait and tries again (`Exploration::put_back`) in place of writing it down.
+    pub fn unreached(&self) -> Option<&str> {
+        self.judged.as_ref().err().map(String::as_str).filter(|error| sources::not_now(error))
+    }
+}
+
 impl Exploration {
     pub fn new(keyword: &str, plan: Plan) -> Exploration {
         Exploration { id: crate::model::new_id("X"), keyword: keyword.trim().to_string(), created_at: crate::time::now_iso(), plan, ..Default::default() }
@@ -573,6 +581,33 @@ impl Exploration {
         self
     }
 
+    /// An idea that was handed out and could not be looked for (`Outcome::unreached`) waits again, as if it had
+    /// not been handed out: nothing is written of it but the queries composed for it, which need not be asked for twice.
+    pub fn put_back(&mut self, id: usize, outcome: Outcome) {
+        self.spent.add(outcome.spent);
+        let Some(idea) = id.checked_sub(1).and_then(|at| self.ideas.get_mut(at)).filter(|idea| idea.state == State::Working) else { return };
+        (idea.state, idea.asked) = (State::Waiting, false);
+        if idea.queries.is_empty() { idea.queries = outcome.queries }
+    }
+
+    /// The ideas whose branch stands and that were looked for without it coming to anything to read for a reason
+    /// other than an empty shelf: a search that failed, an answer that could not be read.
+    pub fn failed(&self) -> Vec<usize> {
+        self.ideas.iter().filter(|idea| idea.state == State::Unread && idea.verdict != NOTHING_READ && !self.is_cut(idea.id)).map(|idea| idea.id).collect()
+    }
+
+    /// Have every idea that did not come (`failed`) wait again. Whether there was one.
+    pub fn retry(&mut self) -> bool {
+        let failed = self.failed();
+        for id in &failed {
+            let idea = &mut self.ideas[id - 1];
+            (idea.state, idea.asked) = (State::Waiting, false);
+            idea.verdict.clear();
+            idea.searched.clear();
+        }
+        !failed.is_empty()
+    }
+
     /// Where an idea came from, for the model that is asked about it.
     fn lineage(&self, id: usize) -> String {
         let Some(idea) = self.idea(id) else { return String::new() };
@@ -728,7 +763,12 @@ pub fn work(job: &Job, outside: &Outside, report: &dyn Fn(Progress)) -> Outcome 
             let Some(pages) = (outside.pages)(paper) else { continue };
             report(Progress::Reading(paper.title.clone()));
             let prompt = if job.expand { read_prompt(job, paper, &pages) } else { check_prompt(job, paper, &pages) };
-            reading = twice(|| ask(&prompt), |reply| read_reading(reply, tie.hit, paper, &pages, job)).ok();
+            match twice(|| ask(&prompt), |reply| read_reading(reply, tie.hit, paper, &pages, job)) {
+                // The model was not reached for the text that has the last word: the idea did not come, and is not
+                // written down as judged by the abstracts alone.
+                Err(error) if sources::not_now(&error) => return Outcome { queries: composed, searched, hits, judged: Err(error), reading: None, spent: spent.get() },
+                read => reading = read.ok(),
+            }
             break;
         }
     }
@@ -1206,6 +1246,29 @@ mod tests {
         let failed = work(&job, &Outside { fetch: &offline, ask: &ask, pages: &pages }, &|_| {});
         assert_eq!(failed.judged, Err("检索没有成功：网络请求失败".to_string()));
         let empty = |_: &str| -> Result<String, String> { Ok(r#"{"hitCount":0,"resultList":{"result":[]}}"#.into()) };
-        assert_eq!(work(&job, &Outside { fetch: &empty, ask: &ask, pages: &pages }, &|_| {}).judged, Err(NOTHING_READ.to_string()));
+        let nothing = work(&job, &Outside { fetch: &empty, ask: &ask, pages: &pages }, &|_| {});
+        assert_eq!(nothing.judged, Err(NOTHING_READ.to_string()));
+
+        // The network gone is nothing said of the idea: it waits again as if it had not been handed out, where an
+        // empty shelf is what looking for it came to.
+        assert_eq!((failed.unreached(), nothing.unreached()), (Some("检索没有成功：网络请求失败"), None));
+        let id = job.idea;
+        run.put_back(id, failed.clone());
+        assert_eq!((run.ideas[id - 1].state, run.ideas[id - 1].asked, run.next_job().map(|job| job.idea)), (State::Waiting, false, Some(id)));
+        // A model that is not reached for the full text leaves the idea not looked for, not judged by half.
+        let calls = RefCell::new(0);
+        let cut_off = |_: &str, prompt: &str| -> Result<String, String> {
+            *calls.borrow_mut() += 1;
+            if prompt.contains("下面是与它有关的一篇文献的全文") { return Err("连接中断：unexpected end of file".into()) }
+            ask(SYSTEM, prompt)
+        };
+        prompts.borrow_mut().push(String::new());
+        assert_eq!(work(&job, &Outside { fetch: &fetch, ask: &cut_off, pages: &pages }, &|_| {}).unreached(), Some("连接中断：unexpected end of file"));
+        // Written down all the same (the caller had tried long enough), it is taken up again by `retry`; the empty shelf is not.
+        run.finish(id, failed);
+        assert_eq!((run.ideas[id - 1].state, run.failed(), run.done()), (State::Unread, vec![id], false));
+        let other = run.next_job().unwrap().idea;
+        run.finish(other, nothing);
+        assert_eq!((run.failed(), run.retry(), run.queue(), run.retry()), (vec![id], true, vec![id], false));
     }
 }

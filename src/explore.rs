@@ -501,6 +501,67 @@ pub enum Do {
     Show(bool),
 }
 
+/// How long what did not come for a reason of the moment (the network, a busy service) waits before it is tried
+/// again, in seconds: one wait for each time it did not come. Past the last it is written down as it came, failed,
+/// and the person's 继续 takes it up.
+const WAITS: [u64; 5] = [10, 30, 60, 120, 300];
+
+/// The steps of a run (an idea of 探索, a step of 审稿) that did not come for a reason of the moment and wait to be
+/// tried again. In the record they are still at work, so nothing that waits for one goes on without it, and a
+/// record read back has them wait (`resumed`).
+pub(crate) struct Held<O> {
+    /// Each with what came of it, which is put back with it.
+    pub waiting: Vec<(usize, O)>,
+    /// How many times each did not come.
+    tried: HashMap<usize, usize>,
+    /// Why the last of them did not.
+    pub why: String,
+    /// Counts the waits: one that ends after the person stopped or went on wakes nothing.
+    turn: usize,
+    timed: bool,
+}
+
+impl<O> Default for Held<O> {
+    fn default() -> Self {
+        Held { waiting: vec![], tried: HashMap::new(), why: String::new(), turn: 0, timed: false }
+    }
+}
+
+impl<O> Held<O> {
+    /// A step did not come. Held, it gives the wait to begin when none is under way (how long, and its turn); given
+    /// back, it was tried long enough and is to be written down.
+    pub fn hold(&mut self, step: usize, why: &str, outcome: O) -> Result<Option<(Duration, usize)>, O> {
+        let tried = self.tried.entry(step).or_insert(0);
+        if *tried >= WAITS.len() { return Err(outcome) }
+        *tried += 1;
+        let wait = Duration::from_secs(WAITS[*tried - 1]);
+        self.waiting.push((step, outcome));
+        self.why = why.to_string();
+        if self.timed { return Ok(None) }
+        (self.timed, self.turn) = (true, self.turn + 1);
+        Ok(Some((wait, self.turn)))
+    }
+
+    /// A step came: it has all its tries again.
+    pub fn came(&mut self, step: usize) {
+        self.tried.remove(&step);
+    }
+
+    /// A wait ended: what was held, to be put back, unless the wait is not the one under way.
+    pub fn wake(&mut self, turn: usize) -> Vec<(usize, O)> {
+        if turn != self.turn || !self.timed { return vec![] }
+        self.timed = false;
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// The person stopped or went on: what was held is put back now, with all its tries again when they went on.
+    pub fn let_go(&mut self, forget: bool) -> Vec<(usize, O)> {
+        (self.timed, self.turn) = (false, self.turn + 1);
+        if forget { self.tried.clear() }
+        std::mem::take(&mut self.waiting)
+    }
+}
+
 /// A library's exploration as the window holds it.
 pub(crate) struct Exploring {
     pub run: Exploration,
@@ -514,6 +575,8 @@ pub(crate) struct Exploring {
     /// Why the first ideas did not come.
     pub error: String,
     pub doing: HashMap<usize, String>,
+    /// Ideas that could not be looked for (the network) and wait to be tried again.
+    pub held: Held<Outcome>,
     pub chosen: Option<Pick>,
     /// Closed with its ×: the conversation has the page, and its header brings the canvas back.
     pub away: bool,
@@ -544,18 +607,27 @@ impl Exploring {
         ];
         // Read back with ideas waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = !run.queue().is_empty();
-        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), chosen: None, away: false, own, under: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
+        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), chosen: None, away: false, own, under: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
     }
 
-    /// Whether it is at work: asking for the first ideas, looking for some, or about to hand the next out.
+    /// Whether it is at work: asking for the first ideas, looking for some, about to hand the next out, or waiting
+    /// to try again what the network kept from coming.
     pub fn busy(&self) -> bool {
-        self.seeding || self.out > 0 || (!self.stopped && !self.run.queue().is_empty())
+        self.seeding || self.out > 0 || !self.held.waiting.is_empty() || (!self.stopped && !self.run.queue().is_empty())
     }
 
     /// The ideas whose branch stands, and of those the ones that were looked for.
     pub fn counts(&self) -> (usize, usize) {
         let standing: Vec<&Idea> = self.run.ideas.iter().filter(|idea| !self.run.is_cut(idea.id)).collect();
         (standing.iter().filter(|idea| matches!(idea.state, State::Checked | State::Unread)).count(), standing.len())
+    }
+
+    /// What was held goes back into the queue.
+    fn put_back(&mut self, held: Vec<(usize, Outcome)>) {
+        for (id, outcome) in held {
+            self.doing.remove(&id);
+            self.run.put_back(id, outcome);
+        }
     }
 
     /// The papers tied to an idea whose branch stands, or that opened one.
@@ -695,7 +767,40 @@ impl Workspace {
         let Some(ex) = self.lib.as_mut().and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == run) else { return };
         ex.out = ex.out.saturating_sub(1);
         ex.doing.remove(&id);
+        // Not looked for because the network or the service was not there: that says nothing of the idea. It waits and
+        // is tried again; stopped, it waits for the person.
+        let outcome = match outcome.unreached().map(String::from) {
+            Some(_) if ex.stopped => {
+                ex.run.put_back(id, outcome);
+                return self.explore_keep(cx);
+            }
+            Some(why) => match ex.held.hold(id, &why, outcome) {
+                Ok(wait) => {
+                    ex.doing.insert(id, t("没有查成，等一会儿再试").into());
+                    if let Some((wait, turn)) = wait {
+                        let (library, run) = (self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default(), run.to_string());
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(wait).await;
+                            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.explore_wake(&run, turn, cx)));
+                        }).detach();
+                    }
+                    return self.explore_pump(cx);
+                }
+                Err(outcome) => outcome,
+            },
+            None => outcome,
+        };
+        ex.held.came(id);
         ex.run.finish(id, outcome);
+        self.explore_pump(cx);
+    }
+
+    /// The wait for the network is over: what was held goes back into the queue and is handed out again.
+    fn explore_wake(&mut self, run: &str, turn: usize, cx: &mut Context<Self>) {
+        let Some(ex) = self.lib.as_mut().and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == run) else { return };
+        let back = ex.held.wake(turn);
+        if back.is_empty() { return }
+        ex.put_back(back);
         self.explore_pump(cx);
     }
 
@@ -726,10 +831,18 @@ impl Workspace {
                 if ex.chosen != pick { ex.card_scroll = ScrollHandle::new() }
                 ex.chosen = pick;
             }
-            Do::Stop => ex.stopped = true,
+            Do::Stop => {
+                ex.stopped = true;
+                let held = ex.held.let_go(false);
+                ex.put_back(held);
+            }
             Do::Go => {
                 ex.stopped = false;
                 if ex.run.ideas.is_empty() && !ex.seeding { return self.explore_seed(cx) }
+                // What waits for the network is tried now, and what did not come is looked for again.
+                let held = ex.held.let_go(true);
+                ex.put_back(held);
+                ex.run.retry();
                 return self.explore_pump(cx);
             }
             Do::More => {
@@ -887,6 +1000,8 @@ impl Workspace {
             t("正在提出思路").to_string()
         } else if ex.stopped && ex.out > 0 {
             t("正在停下：等正在查的做完").to_string()
+        } else if !ex.held.waiting.is_empty() {
+            tn!("{n} 个思路没有查成，等着再试", "{n} did not come and will be tried again", ex.held.waiting.len(), "idea")
         } else if busy {
             tf!("思路 {} · 查过 {} · 正在查 {}", "{} ideas · {} looked for · {} under way", standing, looked, ex.out)
         } else if ex.stopped && !ex.run.queue().is_empty() {
@@ -895,6 +1010,7 @@ impl Workspace {
             tf!("思路 {} · 文献 {}", "{} ideas · {} papers", standing, ex.tied().len())
         };
         let waiting = !ex.run.queue().is_empty();
+        let failed = ex.run.failed().len();
         let unkept = ex.tied().into_iter().filter(|paper| !ex.view.read(cx).kept.get(*paper).copied().unwrap_or(false)).count();
         // More can be asked of the plan once it is used up and something was only looked for.
         let more = !busy && ex.run.left() == 0 && ex.run.ideas.iter().any(|idea| idea.state == State::Checked && !idea.asked && !ex.run.is_cut(idea.id));
@@ -905,7 +1021,7 @@ impl Workspace {
                 .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ex.run.keyword.clone())))
                 .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(state)))
             .when(busy && !ex.seeding, |d| d.child(act("explore-stop", "pause", t("停下：正在查的做完，不再查下一个").into(), Do::Stop, self, cx)))
-            .when(!busy && (waiting || (ex.run.ideas.is_empty() && !ex.error.is_empty())), |d| d.child(act("explore-go", "play", t("继续").into(), Do::Go, self, cx)))
+            .when(!busy && (waiting || failed > 0 || (ex.run.ideas.is_empty() && !ex.error.is_empty())), |d| d.child(act("explore-go", "play", if failed > 0 && !waiting { t("把没有查成的再查一次").into() } else { t("继续").into() }, Do::Go, self, cx)))
             .child(act("explore-own", "pen-line", t("写一个自己的想法").into(), Do::Own(Some(None)), self, cx))
             .when(unkept > 0, |d| d.child(act("explore-keep", "library", tn!("把连着思路的 {n} 篇文献收进来", "Take the {n} tied to an idea in", unkept, "paper"), Do::Keep(None), self, cx)))
             .when(!ex.run.ideas.is_empty(), |d| d.child(act("explore-hand", "quote", t("把整张画布交给对话").into(), Do::Hand(None), self, cx)).child(act("explore-copy", "copy", t("复制为大纲").into(), Do::Copy, self, cx)))
@@ -913,6 +1029,13 @@ impl Workspace {
         // What comes next, where the canvas ends: said once the queue is through, or when the first ideas did not come.
         let next = if !ex.error.is_empty() {
             Some(div().child(ui::error_line(&ex.error)).child(ui::secondary_button("explore-retry", t("再试一次")).on_click(self.on(Cmd::Explore(Do::Go), cx))))
+        } else if !ex.held.waiting.is_empty() {
+            // Why it waits, and the way not to: it tries again by itself, at longer and longer waits.
+            Some(div().child(ui::error_line(&crate::i18n::reasons(&ex.held.why)).max_w(px(420.))).child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("过一会儿自动再试。"))).child(ui::secondary_button("explore-now", t("现在再试")).on_click(self.on(Cmd::Explore(Do::Go), cx))))
+        } else if !busy && !waiting && failed > 0 {
+            Some(div().child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(tn!("{n} 个思路没有查成。", "{n} could not be looked for.", failed, "idea")))
+                .child(ui::secondary_button("explore-again", t("再试一次")).on_click(self.on(Cmd::Explore(Do::Go), cx)))
+                .child(ui::secondary_button("explore-summarize", t("让助手汇总")).on_click(self.on(Cmd::Explore(Do::Summarize), cx))))
         } else if !busy && !waiting && looked > 0 {
             Some(div().child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("都查过了。")))
                 .child(ui::secondary_button("explore-summarize", t("让助手汇总")).on_click(self.on(Cmd::Explore(Do::Summarize), cx)))

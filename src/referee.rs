@@ -10,6 +10,7 @@
 //! comment or the whole record to the conversation, ask for a referee of their own.
 
 use crate::app::{Cmd, Library, Talk, Workspace};
+use crate::explore::Held;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{text_px, Theme};
@@ -92,6 +93,8 @@ pub(crate) struct Reviewing {
     doing: HashMap<usize, String>,
     /// How many entries each part of the reference list under way has looked up so far.
     looking: HashMap<usize, usize>,
+    /// Steps that did not come (the network) and wait to be tried again.
+    held: Held<Outcome>,
     shown: Option<Shown>,
     /// The comment whose sentence was gone to last: its card is marked, so the PDF beside says which one it shows.
     at: Option<usize>,
@@ -119,12 +122,21 @@ impl Reviewing {
         });
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), shown: None, at: None, reach: false, open: HashSet::new(), away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
+        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), held: Held::default(), shown: None, at: None, reach: false, open: HashSet::new(), away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
     }
 
-    /// Whether it is at work: its file being taken in, steps under way, or the next about to be handed out.
+    /// Whether it is at work: its file being taken in, steps under way, the next about to be handed out, or steps
+    /// waiting to be tried again that the network kept from coming.
     pub fn busy(&self) -> bool {
-        self.error.is_empty() && (self.pending.is_some() || self.out > 0 || (!self.stopped && !self.run.queue().is_empty()))
+        self.error.is_empty() && (self.pending.is_some() || self.out > 0 || !self.held.waiting.is_empty() || (!self.stopped && !self.run.queue().is_empty()))
+    }
+
+    /// What was held goes back into the queue.
+    fn put_back(&mut self, held: Vec<(usize, Outcome)>) {
+        for (step, outcome) in held {
+            self.doing.remove(&step);
+            self.run.put_back(step, outcome);
+        }
     }
 
     /// The part on show: the one chosen; else the first report that has something to read, and until one has, the
@@ -347,7 +359,41 @@ impl Workspace {
         rv.out = rv.out.saturating_sub(1);
         rv.doing.remove(&step);
         rv.looking.remove(&step);
+        // Not come because the network or the service was not there: that says nothing of the manuscript. The step
+        // waits and is tried again, and what waits for it (the verdict) is not written without it; stopped, it waits
+        // for the person.
+        let outcome = match outcome.unreached().map(String::from) {
+            Some(_) if rv.stopped => {
+                rv.run.put_back(step, outcome);
+                return self.referee_keep(cx);
+            }
+            Some(why) => match rv.held.hold(step, &why, outcome) {
+                Ok(wait) => {
+                    rv.doing.insert(step, t("没有做成，等一会儿再试").into());
+                    if let Some((wait, turn)) = wait {
+                        let (library, run) = (self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default(), run.to_string());
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(wait).await;
+                            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.referee_wake(&run, turn, cx)));
+                        }).detach();
+                    }
+                    return self.referee_pump(cx);
+                }
+                Err(outcome) => outcome,
+            },
+            None => outcome,
+        };
+        rv.held.came(step);
         rv.run.finish(step, outcome);
+        self.referee_pump(cx);
+    }
+
+    /// The wait for the network is over: what was held goes back into the queue and is handed out again.
+    fn referee_wake(&mut self, run: &str, turn: usize, cx: &mut Context<Self>) {
+        let Some(rv) = self.lib.as_mut().and_then(|lib| lib.refereeing.as_mut()).filter(|rv| rv.run.id == run) else { return };
+        let back = rv.held.wake(turn);
+        if back.is_empty() { return }
+        rv.put_back(back);
         self.referee_pump(cx);
     }
 
@@ -363,9 +409,16 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(rv) = lib.refereeing.as_mut() else { return };
         match what {
-            Do::Stop => rv.stopped = true,
+            Do::Stop => {
+                rv.stopped = true;
+                let held = rv.held.let_go(false);
+                rv.put_back(held);
+            }
             Do::Go => {
                 (rv.stopped, rv.error) = (false, String::new());
+                // What waits for the network is tried now, and what did not come is done again.
+                let held = rv.held.let_go(true);
+                rv.put_back(held);
                 rv.run.retry();
                 return self.referee_pump(cx);
             }
@@ -462,6 +515,8 @@ impl Workspace {
             t("没有开始").to_string()
         } else if rv.stopped && rv.out > 0 {
             t("正在停下：等正在做的做完").to_string()
+        } else if !rv.held.waiting.is_empty() {
+            tn!("{n} 步没有做成，等着再试", "{n} did not come and will be tried again", rv.held.waiting.len(), "step")
         } else if busy && !read {
             t("编辑正在通读稿件，安排审稿人").to_string()
         } else if busy && run.plan.mode == Mode::Quick {
@@ -474,7 +529,7 @@ impl Workspace {
             tf!("重要 {} · 次要 {}", "{} major · {} minor", major, minor)
         };
         let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Referee(cmd), cx));
-        let waiting = !run.queue().is_empty() || !run.failed().is_empty();
+        let waiting = !run.queue().is_empty() || run.retriable();
         let title = if run.title.is_empty() { t("审稿").to_string() } else { run.title.clone() };
         let head = ui::column_head()
             .child(ui::icon("scan-text", 15., Theme::text_secondary()))
@@ -580,6 +635,12 @@ impl Workspace {
             rows.push(ui::error_line(&rv.error).into_any_element());
             rows.push(div().flex().child(ui::secondary_button("referee-retry", t("继续")).on_click(self.on(Cmd::Referee(Do::Go), cx))).into_any_element());
             return rows;
+        }
+        // Why steps wait, and the way not to: they are tried again by themselves, at longer and longer waits.
+        if !rv.held.waiting.is_empty() {
+            rows.push(div().flex().items_center().gap(px(10.))
+                .child(ui::error_line(&format!("{}{} {}", crate::i18n::reasons(&rv.held.why).trim_end_matches(['。', '.']), tf!("。", "."), t("过一会儿自动再试。"))).flex_1().min_w_0())
+                .child(ui::secondary_button("referee-now", t("现在再试")).on_click(self.on(Cmd::Referee(Do::Go), cx))).into_any_element());
         }
         // The editor's reading: under way, failed, or the brief.
         let reading = run.step(Kind::Read, 0);

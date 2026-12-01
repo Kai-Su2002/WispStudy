@@ -514,6 +514,19 @@ pub struct Outcome {
     pub spent: Spent,
 }
 
+impl Outcome {
+    /// Why the step did not come, when that is of the moment (`sources::not_now`: the network, a busy service) and
+    /// says nothing of the manuscript: the caller has the step wait and tries again (`Refereeing::put_back`) in
+    /// place of writing it down as failed.
+    pub fn unreached(&self) -> Option<&str> {
+        match &self.came {
+            Came::Read(Err(error)) | Came::Review(Err(error)) | Came::Lens(Err(error)) | Came::Claims(Err(error)) | Came::Novelty(Err(error)) | Came::Verdict(Err(error)) => Some(error.as_str()),
+            Came::References(looked) => looked.iter().find(|entry| entry.looked == Looked::Failed).map(|entry| entry.error.as_str()),
+            _ => None,
+        }.filter(|error| sources::not_now(error))
+    }
+}
+
 impl Refereeing {
     /// A review of `script` not yet begun. For a strict one the reference list is cut here and what the text cites
     /// is set against it, which asks nothing of anybody.
@@ -630,16 +643,37 @@ impl Refereeing {
         self.steps.iter().filter(|step| step.state == State::Failed).collect()
     }
 
+    /// Whether `retry` would have something wait again: a step that did not come, or an entry of the list that could not be asked.
+    pub fn retriable(&self) -> bool {
+        !self.failed().is_empty() || self.refs.entries.iter().any(|entry| entry.looked == Looked::Failed)
+    }
+
     /// Have every step that did not come wait again. Whether there was one.
     pub fn retry(&mut self) -> bool {
         let mut any = false;
-        for step in self.steps.iter_mut().filter(|step| step.state == State::Failed) {
+        // A part of the list counts as done when some of it was asked: its entries that were not are asked again too.
+        let unasked: Vec<usize> = self.refs.entries.iter().filter(|entry| entry.looked == Looked::Failed).map(|entry| entry.n / CHUNK).collect();
+        for step in self.steps.iter_mut().filter(|step| step.state == State::Failed || (step.kind == Kind::References && step.state == State::Done && unasked.contains(&step.of))) {
             (step.state, any) = (State::Waiting, true);
             step.error.clear();
         }
         // A verdict written without what failed is written anew once that came.
         if any && let Some(verdict) = self.steps.iter_mut().find(|step| step.kind == Kind::Verdict && step.state == State::Done) { verdict.state = State::Waiting }
         any
+    }
+
+    /// A step that was handed out and did not come for a reason of the moment (`Outcome::unreached`) waits again,
+    /// and what waits for it goes on waiting. Of a part of the reference list, the entries that were looked up are kept.
+    pub fn put_back(&mut self, at: usize, outcome: Outcome) {
+        self.spent.add(outcome.spent);
+        if let Came::References(looked) = outcome.came { self.keep_looked(looked.into_iter().filter(|entry| entry.looked != Looked::Failed).collect()) }
+        if let Some(step) = self.steps.get_mut(at).filter(|step| step.state == State::Working) { step.state = State::Waiting }
+    }
+
+    fn keep_looked(&mut self, looked: Vec<Entry>) {
+        for entry in looked {
+            if let Some(kept) = self.refs.entries.get_mut(entry.n) { (kept.looked, kept.differs, kept.record, kept.error) = (entry.looked, entry.differs, entry.record, entry.error) }
+        }
     }
 
     /// A record read back after the program was closed while it worked: what was being done waits again.
@@ -711,9 +745,7 @@ impl Refereeing {
             }
             Came::References(looked) => {
                 let failed = looked.iter().find(|entry| entry.looked == Looked::Failed).map(|entry| entry.error.clone());
-                for entry in looked {
-                    if let Some(kept) = self.refs.entries.get_mut(entry.n) { (kept.looked, kept.differs, kept.record, kept.error) = (entry.looked, entry.differs, entry.record, entry.error) }
-                }
+                self.keep_looked(looked);
                 // A part none of which could be asked did not come; one entry that could not is said on its own line.
                 failed.filter(|_| self.refs.entries.iter().skip(step.of * CHUNK).take(CHUNK).all(|entry| entry.looked == Looked::Failed))
             }
@@ -1510,10 +1542,18 @@ pub fn work(job: &Job, script: &Script, outside: &Outside, report: &dyn Fn(Progr
             for (n, entry) in job.entries.iter().enumerate() {
                 report(Progress::Entry(n, job.entries.len()));
                 let mut entry = entry.clone();
-                if entry.looked == Looked::Short {
+                // A part done again asks only what was not asked; and once the network is gone the rest is not
+                // waited for one entry after another.
+                if matches!(entry.looked, Looked::Short | Looked::Found | Looked::Differs | Looked::Missing) {
                     looked.push(entry);
                     continue;
                 }
+                if let Some(gone) = looked.iter().find(|before: &&Entry| before.looked == Looked::Failed && sources::not_now(&before.error)) {
+                    (entry.looked, entry.error) = (Looked::Failed, gone.error.clone());
+                    looked.push(entry);
+                    continue;
+                }
+                entry.error.clear();
                 match reflist::known(&entry.text, outside.fetch) {
                     Ok(Some(record)) => {
                         entry.differs = differing(&entry.text, entry.partial, &record);
@@ -1704,6 +1744,54 @@ mod tests {
         assert!(run.retry() && !run.done() && run.next_job().is_some());
         // Read back while a step was at work, it waits again.
         assert_eq!(run.resumed().steps[0].state, State::Waiting);
+    }
+
+    #[test]
+    fn a_step_the_network_kept_from_coming_waits_and_nothing_goes_on_without_it() {
+        let script = script();
+        let mut run = Refereeing::new(&script, Plan { mode: Mode::Picky, ..Default::default() });
+        let down = "网络请求失败：没有连上服务器（连接超时），请检查网络和代理设置";
+        let offline = |_: &str, _: &str| Err(down.to_string());
+        let nowhere = |_: &str| Err(down.to_string());
+        // The editor's reading is not reached: it waits again, where an answer that cannot be read is a failure.
+        let read = run.next_job().unwrap();
+        let outcome = work(&read, &script, &Outside { fetch: &nowhere, ask: &offline }, &|_| {});
+        assert_eq!(outcome.unreached(), Some(down));
+        run.put_back(read.step, outcome);
+        assert_eq!((run.steps[0].state, run.failed().len(), run.queue()), (State::Waiting, 0, vec![0]));
+        let unread = |_: &str, _: &str| Ok("我不能输出 JSON".to_string());
+        assert_eq!(work(&read, &script, &Outside { fetch: &nowhere, ask: &unread }, &|_| {}).unreached(), None);
+        let read = run.next_job().unwrap();
+        run.finish(read.step, Outcome { came: Came::Read(read_brief(&brief_reply(1), &run.plan)), spent: Spent::default() });
+
+        // The list: Crossref answers for the first entry asked and is gone from the second. What was looked up is
+        // kept, the rest is not waited for one by one, and the part waits.
+        let part = std::iter::from_fn(|| run.next_job()).find(|job| job.kind == Kind::References).unwrap();
+        let asked = std::cell::RefCell::new(0);
+        let dropping = |_: &str| -> Result<String, String> {
+            *asked.borrow_mut() += 1;
+            if *asked.borrow() == 1 { Ok(json!({"message": {"items": []}}).to_string()) } else { Err(down.to_string()) }
+        };
+        let outcome = work(&part, &script, &Outside { fetch: &dropping, ask: &offline }, &|_| {});
+        assert_eq!((*asked.borrow(), outcome.unreached().is_some()), (2, true));
+        run.put_back(part.step, outcome.clone());
+        assert_eq!(run.refs.entries.iter().map(|entry| entry.looked).collect::<Vec<_>>(), vec![Looked::Missing, Looked::Waiting, Looked::Waiting, Looked::Waiting]);
+        assert_eq!(run.steps[part.step].state, State::Waiting);
+        // The sentences and the verdict wait for the list, so neither is written without it.
+        for step in run.steps.iter_mut().filter(|step| matches!(step.kind, Kind::Lens | Kind::Novelty)) { step.state = State::Done }
+        assert_eq!(run.queue(), vec![part.step]);
+        // Done again, only what was not asked is asked.
+        let part = run.next_job().unwrap();
+        *asked.borrow_mut() = 0;
+        let found = |_: &str| -> Result<String, String> {
+            *asked.borrow_mut() += 1;
+            Ok(json!({"message": {"items": []}}).to_string())
+        };
+        assert_eq!((work(&part, &script, &Outside { fetch: &found, ask: &offline }, &|_| {}).unreached(), *asked.borrow()), (None, 3));
+        // Written down after trying long enough, the part counts as done with entries not asked: `retry` takes those up too.
+        run.finish(part.step, outcome);
+        assert_eq!((run.steps[part.step].state, run.failed().len(), run.looked().4, run.retriable()), (State::Done, 0, 3, true));
+        assert!(run.retry() && run.steps[part.step].state == State::Waiting && !run.retry());
     }
 
     #[test]
