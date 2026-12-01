@@ -55,6 +55,40 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
     with_clipboard(read_all_formats).flatten()
 }
 
+// Quiet.md: what a word processor copied, as HTML (`HTML Format`, which Word, a
+// browser and others put beside the plain text). The data is UTF-8 with a few
+// lines before it that say where the copied part begins and ends, in bytes.
+static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
+
+pub(crate) fn read_html_from_clipboard() -> Option<String> {
+    let bytes = with_clipboard(|| {
+        with_clipboard_data(*CLIPBOARD_HTML_FORMAT, |data_ptr, size| unsafe {
+            std::slice::from_raw_parts(data_ptr as *const u8, size).to_vec()
+        })
+    })
+    .flatten()?;
+    html_fragment(&bytes)
+}
+
+fn html_fragment(bytes: &[u8]) -> Option<String> {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(400)]).into_owned();
+    let place = |name: &str| -> Option<usize> {
+        let rest = &head[head.find(name)? + name.len()..];
+        rest.trim_start_matches(':').chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+    };
+    let part = match (place("StartFragment"), place("EndFragment")) {
+        (Some(start), Some(end)) if start < end && end <= bytes.len() => &bytes[start..end],
+        _ => match (place("StartHTML"), place("EndHTML")) {
+            (Some(start), Some(end)) if start < end && end <= bytes.len() => &bytes[start..end],
+            _ => bytes,
+        },
+    };
+    let html = String::from_utf8_lossy(part);
+    let html = html.trim_end_matches('\0');
+    (!html.trim().is_empty()).then(|| html.to_string())
+}
+
 // Quiet.md: read the text, an image and copied files together instead of only
 // the first format listed. Screenshot tools put a bitmap (CF_DIB) and often
 // the saved file (CF_HDROP) on the clipboard; the image wins over the paths,

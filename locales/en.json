@@ -2872,6 +2872,8 @@
   "原文里没有找到这句话": "This sentence was not found in the text",
   "可以这样改": "A way to fix it",
   "需要作者回应": "For the authors",
+  "展开：针对的原文和需要作者回应": "Show the sentence it is about and what the authors should answer",
+  "展开：针对的原文和可以这样改": "Show the sentence it is about and a way to fix it",
   "让助手排修改计划": "Have the assistant plan the revision",
   "让助手起草审稿报告": "Have the assistant draft the report",
   "划掉的意见不会交过去。审稿人是模型扮的：每条意见请对照原文再用。": "Comments struck out are not handed over. The referees are played by a model: set each comment beside the text before using it.",

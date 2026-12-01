@@ -1238,8 +1238,36 @@ fn kept_set(words: &str, at: usize, para: &docx::ReadPara) -> String {
         background: set.highlight.as_deref().filter(|_| all).and_then(|name| ["yellow", "green", "blue", "pink", "gray"].into_iter().find(|key| crate::tint::word_highlight(key) == Some(name))).map(str::to_string),
         ..Default::default()
     };
-    // Words with their marks as a section writes them.
-    let written = |words: &str, marks: &markdown::Marks| -> String {
+    let mut marked = Marked::default();
+    let mut done = 0;
+    for (range, set) in &para.set {
+        let (start, end) = (range.start.max(at + done).saturating_sub(at), range.end.saturating_sub(at).min(words.len()));
+        if start >= end || !words.is_char_boundary(start) || !words.is_char_boundary(end) { continue }
+        marked.put(&words[done..start], &[]);
+        marked.put(&words[start..end], &[marks(set, true), marks(set, false)]);
+        done = end;
+    }
+    let plain = escape_markdown(words);
+    if done == 0 { return plain }
+    marked.put(&words[done..], &[]);
+    // Never other words than the file's.
+    if markdown::plain(&marked.out) == markdown::plain(&plain) { marked.out } else { plain }
+}
+
+/// Words written into a section's text with the marks that set them apart, each stretch read back as it is put
+/// (`markdown::inline`): one that does not read as meant is written with the next, lesser marks it is offered, and
+/// at last as its words alone. What a Word file sets (`kept_set`) and what is pasted from one (`copied`) are
+/// written so, and so never show a setting they have not.
+#[derive(Default)]
+pub(crate) struct Marked {
+    pub(crate) out: String,
+    /// What `out` is to read as.
+    read: markdown::Rich,
+}
+
+impl Marked {
+    /// Words with their marks as a section writes them.
+    fn written(words: &str, marks: &markdown::Marks) -> String {
         let mut out = escape_markdown(words);
         if marks.sup { out = format!("^{out}^") }
         if marks.sub { out = format!("~{out}~") }
@@ -1253,21 +1281,21 @@ fn kept_set(words: &str, at: usize, para: &docx::ReadPara) -> String {
         out = format!("{stars}{out}{stars}");
         let dress = crate::tint::Dress { color: marks.color.clone(), background: marks.background.clone(), underline: marks.underline };
         if dress.is_empty() { out } else { format!("[{out}]{}", dress.written()) }
-    };
-    // What is written so far, and what it is to read as.
-    let (mut out, mut read) = (String::new(), markdown::Rich::default());
-    let reads = |out: &str, read: &markdown::Rich| {
+    }
+
+    fn reads(out: &str, read: &markdown::Rich) -> bool {
         let found = markdown::inline(out);
         let mut plain = markdown::Rich::default();
-        // An address in the words is a link to itself, which is no setting of the file's.
+        // An address in the words is a link to itself, which is no setting of theirs.
         for (range, marks) in found.spans() { plain.push(&found.text[range], markdown::Marks { link: None, ..marks.clone() }) }
         plain == *read
-    };
-    let mut put = |words: &str, set: Option<&docx::Set>| {
+    }
+
+    /// Put `words` after what is written, with the first of `tries` they read back with, else with none.
+    pub(crate) fn put(&mut self, words: &str, tries: &[markdown::Marks]) {
         if words.is_empty() { return }
-        let tries: Vec<markdown::Marks> = set.map(|set| vec![marks(set, true), marks(set, false)]).unwrap_or_default().into_iter().chain([markdown::Marks::default()]).collect();
-        for marks in tries {
-            let (mut tried, mut meant) = (out.clone(), read.clone());
+        for marks in tries.iter().cloned().chain([markdown::Marks::default()]) {
+            let (mut tried, mut meant) = (self.out.clone(), self.read.clone());
             // Raised and lowered words are marked word by word, as Markdown reads them; any others whole, the spaces around them outside the marks.
             let apart = marks.sup || marks.sub;
             let mut rest = words;
@@ -1277,31 +1305,18 @@ fn kept_set(words: &str, at: usize, para: &docx::ReadPara) -> String {
                 let after = if apart { word } else { rest.len() };
                 tried.push_str(&escape_markdown(&rest[..space]));
                 meant.push(&rest[..space], markdown::Marks::default());
-                if word > space { tried.push_str(&written(&rest[space..word], &marks)) }
+                if word > space { tried.push_str(&Marked::written(&rest[space..word], &marks)) }
                 meant.push(&rest[space..word], marks.clone());
                 tried.push_str(&escape_markdown(&rest[word..after]));
                 meant.push(&rest[word..after], markdown::Marks::default());
                 rest = &rest[after..];
             }
-            if reads(&tried, &meant) || marks == markdown::Marks::default() {
-                (out, read) = (tried, meant);
+            if Marked::reads(&tried, &meant) || marks == markdown::Marks::default() {
+                (self.out, self.read) = (tried, meant);
                 return;
             }
         }
-    };
-    let mut done = 0;
-    for (range, set) in &para.set {
-        let (start, end) = (range.start.max(at + done).saturating_sub(at), range.end.saturating_sub(at).min(words.len()));
-        if start >= end || !words.is_char_boundary(start) || !words.is_char_boundary(end) { continue }
-        put(&words[done..start], None);
-        put(&words[start..end], Some(set));
-        done = end;
     }
-    let plain = escape_markdown(words);
-    if done == 0 { return plain }
-    put(&words[done..], None);
-    // Never other words than the file's.
-    if markdown::plain(&out) == markdown::plain(&plain) { out } else { plain }
 }
 
 fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>, cites: Option<WordCites>) -> Draft {

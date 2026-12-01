@@ -825,7 +825,18 @@ impl TextInput {
                 self.pasted_text.push(t);
                 return cx.emit(InputEvent::Pasted);
             }
-            self.paste_text(&t, cx)
+            // Words copied in a word processor come with how they are set, where the field shows such marks.
+            let html = if self.markdown { cx.read_html_from_clipboard() } else { None };
+            self.paste_copied(&t, html.as_deref(), cx)
+        }
+    }
+
+    /// Paste words that were copied as `text` and, by a program that sets words, as `html` too: in a field that
+    /// shows marks they come with what the HTML sets them with (`wisp_core::copied`: raised, in italics, in a colour).
+    pub fn paste_copied(&mut self, text: &str, html: Option<&str>, cx: &mut Context<Self>) {
+        match html.filter(|_| self.markdown).and_then(|html| wisp_core::copied::copied(html, text)) {
+            Some(set) => self.paste_text(&set, cx),
+            None => self.paste_text(text, cx),
         }
     }
 

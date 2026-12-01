@@ -221,7 +221,8 @@ impl Workspace {
                 // box's chip and its two switches, and `refereeset:journal=<name>` writes the journal beside them; `refereeload:<referee.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with
                 // nothing asked (the PDF is taken in as its paper, and `refereebind` then ties the record to it, so a comment's page
                 // opens); `refereeshow:<n>|checks|journal` chooses the part read, `refereecut:5` / `refereecut:-5` strikes a comment out or
-                // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence, and
+                // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence and
+                // marks its card, `refereedetail:<comment>` unfolds a comment's detail or folds it again, and
                 // `refereedo:stop|go|hand|digest|copy|close|show` are the head's and the foot's.
                 "referee" => {
                     use wisp_core::referee::{Angle, Mode};
@@ -289,7 +290,8 @@ impl Workspace {
                     self.referee_own_words(arg, cx);
                     (!arg.is_empty()).then_some(Cmd::Referee(crate::referee::Do::AddOwn))
                 }
-                "refereegoto" => arg.parse::<usize>().ok().and_then(|id| self.lib.as_ref()?.refereeing.as_ref()?.run.comments().find(|comment| comment.id == id).and_then(|comment| comment.page.map(|page| Cmd::Referee(crate::referee::Do::Goto(page, comment.quote.clone()))))),
+                "refereegoto" => arg.parse::<usize>().ok().map(|id| Cmd::Referee(crate::referee::Do::Place(id))),
+                "refereedetail" => arg.parse::<usize>().ok().map(|id| Cmd::Referee(crate::referee::Do::Detail(id))),
                 "refereedo" => {
                     use crate::referee::Do;
                     match arg {
@@ -1506,6 +1508,14 @@ impl Workspace {
                         lib.library_chat.input.read(cx).focus(window);
                         lib.library_chat.input.update(cx, |input, cx| input.paste_text(&text, cx));
                     }
+                    None
+                }
+                // `pasteword:<file.html>` pastes into the section being written what a word processor copied: the HTML of
+                // the file, and as plain text the file of the same name ending in `.txt` (the two things a clipboard holds).
+                "pasteword" => {
+                    let html = std::fs::read_to_string(arg).unwrap_or_default();
+                    let text = std::fs::read_to_string(std::path::Path::new(arg).with_extension("txt")).unwrap_or_default();
+                    if let Some(lib) = self.lib.as_ref() { lib.writing.editor.update(cx, |input, cx| input.paste_copied(&text, Some(&html), cx)) }
                     None
                 }
                 // `typewrite:/jo` does the same in the box of the assistant that writes the manuscript on show.

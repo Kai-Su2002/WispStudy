@@ -17,7 +17,7 @@ use crate::input::{InputEvent, TextInput};
 use crate::theme::{text_px, Theme};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
 use wisp_core::ai;
 use wisp_core::referee::{self, Angle, Comment, Differ, Entry, Kind, Looked, Mode, Outcome, Outside, Plan, Progress, Referee, Refereeing, Script, Standing, State, Support, Verdict};
 use wisp_core::settings::Task;
@@ -27,6 +27,8 @@ use wisp_core::settings::Task;
 const AT_ONCE: usize = 6;
 /// How wide the report is read at most, in its column.
 const READ_W: f32 = 720.;
+/// How wide a comment's number is, at the type's size: the same for C3 and C12, so every title starts at one line.
+const NUMBER_W: f32 = 34.;
 
 /// What the home page's box holds of a review before it starts: the side the person is on, and the way of reviewing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,6 +66,10 @@ pub enum Do {
     AddOwn,
     /// Go to a page of the manuscript, at a sentence.
     Goto(usize, String),
+    /// Go to the sentence a comment is about, by the comment's number: that comment is the one marked as at.
+    Place(usize),
+    /// A comment's detail (the sentence it is about, what would answer it) unfolded, or folded again.
+    Detail(usize),
     /// Hand a comment, or the whole record, to the conversation: a chip at its box.
     Hand(Option<usize>),
     /// Hand the whole record over and ask for what the person's side wants of it.
@@ -91,6 +97,12 @@ pub(crate) struct Reviewing {
     /// How many entries each part of the reference list under way has looked up so far.
     looking: HashMap<usize, usize>,
     shown: Option<Shown>,
+    /// The comment whose sentence was gone to last: its card is marked, so the PDF beside says which one it shows.
+    at: Option<usize>,
+    /// That card is to be scrolled to in the next frame: opening the PDF beside narrows the report and moves it.
+    reach: bool,
+    /// The comments whose detail is unfolded.
+    open: HashSet<usize>,
     /// Closed with its ×: the conversation has the page, and its header brings the column back.
     pub away: bool,
     own: Entity<TextInput>,
@@ -111,7 +123,7 @@ impl Reviewing {
         });
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), shown: None, away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
+        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), shown: None, at: None, reach: false, open: HashSet::new(), away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
     }
 
     /// Whether it is at work: its file being taken in, steps under way, or the next about to be handed out.
@@ -394,7 +406,22 @@ impl Workspace {
                 (rv.shown, rv.stopped) = (Some(Shown::Referee(id)), false);
                 return self.referee_pump(cx);
             }
+            Do::Place(id) => {
+                let Some((page, quote)) = rv.run.comments().find(|comment| comment.id == id).and_then(|comment| Some((comment.page?, comment.quote.clone()))) else { return };
+                self.run_referee(Do::Goto(page, quote), window, cx);
+                let Some(rv) = self.lib.as_mut().and_then(|lib| lib.refereeing.as_mut()) else { return };
+                rv.at = Some(id);
+                rv.open.insert(id);
+                rv.reach = true;
+                return cx.notify();
+            }
+            Do::Detail(id) => {
+                if !rv.open.remove(&id) { rv.open.insert(id); }
+                return cx.notify();
+            }
             Do::Goto(page, quote) => {
+                // A place that is no comment's (a row of 核对): no card is the one shown beside any more.
+                rv.at = None;
                 let paper = rv.run.paper.clone();
                 // A PDF: its page, at the sentence. A Word file: the manuscript, which stands where the report did.
                 if !paper.is_empty() { return self.run(Cmd::GotoFile(paper, None, Some(page), quote), window, cx) }
@@ -483,7 +510,13 @@ impl Workspace {
                 .child(ui::icon_action("referee-own-close", "x", Theme::text_tertiary(), t("不请了")).on_click(self.on(Cmd::Referee(Do::Own(false)), cx)))
         });
         let tabs = self.referee_tabs(cx);
-        let rows = self.referee_rows(cx);
+        let (rows, marked) = self.referee_rows(cx);
+        // The card whose sentence was just gone to: scrolled to the top once this frame has laid the report out at its
+        // width beside the PDF.
+        if let Some(rv) = self.lib.as_mut().and_then(|lib| lib.refereeing.as_mut()).filter(|rv| rv.reach) {
+            rv.reach = false;
+            if let Some(at) = marked { rv.scroll.scroll_to_top_of_item(at) }
+        }
         let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return div() };
         // The column of text has its width in pixels, in a row that centres it: wrapping text nested in a wider column
         // is measured at the wider width and would run past both edges.
@@ -494,7 +527,9 @@ impl Workspace {
             .children(own)
             // The parts to read stay in sight over the part chosen.
             .when(!tabs.is_empty(), |d| d.child(div().flex_none().px(px(20.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(column(div().flex().flex_wrap().items_center().gap(px(6.)).children(tabs)))))
-            .child(div().id("referee-report").flex_1().min_h_0().overflow_y_scroll().track_scroll(&rv.scroll).px(px(20.)).py(px(14.)).child(column(div().flex().flex_col().gap(px(8.)).children(rows))))
+            // Each row is a child of the scrolled element itself, so the card gone to can be scrolled to by its place.
+            .child(div().id("referee-report").flex_1().min_h_0().overflow_y_scroll().track_scroll(&rv.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
+                .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row)))))
     }
 
     /// The parts of the record as tabs: the editor's reading, a referee each, and what a strict review looked up.
@@ -551,8 +586,15 @@ impl Workspace {
         tabs
     }
 
-    /// What the part of the record on show reads, top to bottom.
-    fn referee_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What the part of the record on show reads, top to bottom, and which of its rows is the card whose sentence was
+    /// gone to last.
+    fn referee_rows(&self, cx: &mut Context<Self>) -> (Vec<AnyElement>, Option<usize>) {
+        let mut marked = None;
+        let rows = self.referee_rows_in(&mut marked, cx);
+        (rows, marked)
+    }
+
+    fn referee_rows_in(&self, marked: &mut Option<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return vec![] };
         let run = &rv.run;
         let caption = |words: String| ui::caption(SharedString::from(words)).pt(px(10.));
@@ -598,7 +640,7 @@ impl Workspace {
                 // Until a report is in, what is under way is said under the brief.
                 if rv.busy() { rows.push(div().flex().items_center().gap(px(8.)).pt(px(14.)).text_size(text_px(12.5)).text_color(Theme::text_secondary()).child(ui::spinner("referee-brief-working", 12., Theme::accent())).child(if run.plan.mode == Mode::Picky { t("审稿人正在细读，并核对参考文献和已有工作…") } else { t("审稿人正在各自读稿、写意见…") }).into_any_element()) }
             }
-            Shown::Referee(id) => self.referee_report_rows(id, &mut rows, cx),
+            Shown::Referee(id) => *marked = self.referee_report_rows(id, &mut rows, cx),
             Shown::Checks => self.referee_check_rows(&mut rows, cx),
             Shown::Journal => self.referee_journal_rows(&mut rows, cx),
         }
@@ -615,10 +657,11 @@ impl Workspace {
     }
 
     /// One referee's report.
-    fn referee_report_rows(&self, id: usize, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
-        let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return };
+    fn referee_report_rows(&self, id: usize, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) -> Option<usize> {
+        let rv = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref())?;
         let run = &rv.run;
-        let Some(referee) = run.referee(id) else { return };
+        let referee = run.referee(id)?;
+        let mut marked = None;
         let report = &referee.report;
         let body = |d: Div| d.text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text());
         let quiet = |words: String| div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(words);
@@ -670,40 +713,62 @@ impl Workspace {
             let comments: Vec<&&Comment> = ordered.iter().filter(|comment| comment.major == major).collect();
             if comments.is_empty() { continue }
             rows.push(ui::caption(SharedString::from(format!("{} {}", t(name), comments.iter().filter(|comment| !comment.cut).count()))).pt(px(14.)).into_any_element());
-            for comment in comments { rows.push(self.referee_comment(run, comment, cx)) }
+            for comment in comments {
+                if rv.at == Some(comment.id) { marked = Some(rows.len()) }
+                rows.push(self.referee_comment(run, comment, cx));
+            }
         }
+        marked
     }
 
-    /// One comment: what it says, the sentence it is about with the way to it, and what would answer it.
+    /// One comment as a card: its number and title, what it says, then a row with the way to its sentence and what can
+    /// be done with it. The sentence itself and what would answer it are its detail, folded until asked for or until
+    /// the PDF beside is opened at it; the card whose sentence was gone to last has a rail in the margin.
     fn referee_comment(&self, run: &Refereeing, comment: &Comment, cx: &mut Context<Self>) -> AnyElement {
         let id = comment.id;
+        let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return div().into_any_element() };
+        let (at, open) = (rv.at == Some(id), rv.open.contains(&id));
         let act = |key: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(SharedString::from(format!("{key}-{id}")), icon, Theme::text_tertiary(), tip).on_click(this.on(Cmd::Referee(cmd), cx));
         let lens = referee::LENSES.iter().find(|lens| lens.0 == comment.lens).map(|lens| lens.1);
+        // The number the record and the conversation call it by; a major one's in the danger colour.
+        let number = div().flex_none().w(text_px(NUMBER_W)).h(text_px(22.)).flex().items_center().justify_center().rounded(px(5.)).bg(Theme::bg_sunken())
+            .text_size(text_px(11.5)).font_weight(FontWeight::MEDIUM).text_color(if comment.cut { Theme::text_tertiary() } else if comment.major { Theme::danger() } else { Theme::text_secondary() })
+            .child(format!("C{id}"));
         let head = div().flex().items_start().gap(px(8.))
-            .child(div().flex_none().mt(px(8.)).size(px(6.)).rounded(px(3.)).bg(if comment.cut { Theme::line_strong() } else if comment.major { Theme::danger() } else { Theme::text_tertiary() }))
+            .child(number)
             .child(self.selectable(format!("referee-comment-title-{id}"), comment.title.clone(), cx).flex_1().min_w_0().text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if comment.cut { Theme::text_tertiary() } else { Theme::text() }).when(comment.cut, |d| d.line_through()))
-            .children(lens.filter(|_| !comment.cut).map(|lens| ui::chip(t(lens), Theme::text_tertiary(), Theme::bg_sunken()).flex_none().mt(px(2.))))
-            .when(!comment.cut, |d| d.child(act("referee-comment-hand", "quote", t("把这条意见交给对话").into(), Do::Hand(Some(id)), self, cx)))
+            .children(lens.filter(|_| !comment.cut).map(|lens| ui::chip(t(lens), Theme::text_tertiary(), Theme::bg_sunken()).flex_none()))
             .child(act("referee-comment-cut", if comment.cut { "undo-2" } else { "x" }, if comment.cut { t("恢复这条意见").to_string() } else { t("划掉：不采纳这条，交给对话或复制时不带它").to_string() }, Do::Cut(id, !comment.cut), self, cx));
-        let card = div().flex().flex_col().gap(px(5.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(head);
+        // The rail stands in the margin left of the card, so nothing in it moves when it comes or goes.
+        let card = div().relative().flex().flex_col().gap(px(6.)).py(px(10.)).border_b_1().border_color(Theme::line()).child(head)
+            .when(at && !comment.cut, |d| d.child(div().absolute().left(px(-12.)).top(px(10.)).bottom(px(10.)).w(px(2.)).rounded(px(1.)).bg(Theme::accent())));
         if comment.cut { return card.into_any_element() }
         // Where the sentence stands: the way to it when it was found, said plainly when it was not.
         let place = match (comment.page, comment.found) {
-            (Some(page), true) => Some(div().id(("referee-goto", id)).flex().flex_none().items_center().gap(px(4.)).h(text_px(22.)).px(px(7.)).rounded(px(5.)).border_1().border_color(Theme::line()).text_size(text_px(11.5)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+            (Some(page), true) => Some(div().id(("referee-goto", id)).flex().flex_none().items_center().gap(px(4.)).h(text_px(24.)).px(px(8.)).rounded(px(6.)).border_1()
+                .border_color(if at { Theme::accent() } else { Theme::line() }).bg(if at { Theme::accent_soft() } else { Theme::bg_body() })
+                .text_size(text_px(12.)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover()))
                 .tooltip(ui::tip(if run.paper.is_empty() { t("回到稿件") } else { t("在 PDF 里打开这句话") }))
-                .child(ui::icon("file-text", 11., Theme::accent()))
+                .child(ui::icon("file-text", 12., Theme::accent()))
                 .child(match run.sections { true => tf!("第 {} 部分", "Part {}", page), false => tf!("第 {} 页", "Page {}", page) })
-                .on_click(self.on(Cmd::Referee(Do::Goto(page, comment.quote.clone())), cx)).into_any_element()),
+                .on_click(self.on(Cmd::Referee(Do::Place(id)), cx)).into_any_element()),
             (_, false) if !comment.quote.is_empty() => Some(div().flex().flex_none().items_center().gap(px(4.)).text_size(text_px(11.5)).text_color(Theme::warning()).child(ui::icon("triangle-alert", 11., Theme::warning())).child(t("原文里没有找到这句话")).into_any_element()),
             _ => None,
         };
-        card.pl(px(14.))
+        let detail = !comment.quote.is_empty() || !comment.ask.is_empty();
+        let answer = if run.plan.angle == Angle::Author { t("可以这样改") } else { t("需要作者回应") };
+        let foot = div().flex().items_center().gap(px(6.)).min_h(text_px(24.))
+            .children(place)
+            .child(div().flex_1())
+            .when(detail, |d| d.child(act("referee-comment-detail", if open { "chevron-up" } else { "chevron-down" }, (if open { t("收起") } else if run.plan.angle == Angle::Author { t("展开：针对的原文和可以这样改") } else { t("展开：针对的原文和需要作者回应") }).into(), Do::Detail(id), self, cx)))
+            .child(act("referee-comment-hand", "quote", t("把这条意见交给对话").into(), Do::Hand(Some(id)), self, cx));
+        card.child(div().flex().flex_col().gap(px(6.)).pl(text_px(NUMBER_W) + px(8.))
             .child(self.selectable(format!("referee-comment-body-{id}"), comment.body.clone(), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()))
-            .when(!comment.quote.is_empty(), |d| d.child(self.selectable(format!("referee-comment-quote-{id}"), comment.quote.clone(), cx).pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary())))
-            .children(place.map(|place| div().flex().child(place)))
-            .when(!comment.ask.is_empty(), |d| d.child(div().flex().items_start().gap(px(8.))
-                .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(if run.plan.angle == Angle::Author { t("可以这样改") } else { t("需要作者回应") }))
+            .when(open && !comment.quote.is_empty(), |d| d.child(self.selectable(format!("referee-comment-quote-{id}"), comment.quote.clone(), cx).pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary())))
+            .when(open && !comment.ask.is_empty(), |d| d.child(div().flex().items_start().gap(px(8.))
+                .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(answer))
                 .child(self.selectable(format!("referee-comment-ask-{id}"), comment.ask.clone(), cx).flex_1().min_w_0().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text()))))
+            .child(foot))
             .into_any_element()
     }
 
@@ -887,7 +952,7 @@ fn comment_in_words(run: &Refereeing, referee: &Referee, comment: &Comment) -> S
         (Some(page), true) => format!("（第 {page} {}）", if run.sections { "部分" } else { "页" }),
         _ => "（原文里没有找到这句话）".into(),
     };
-    let mut words = format!("审稿人 R{}（{}）对稿件《{}》的一条{}意见：\n**{}**：{}", referee.id, referee.role, run.title, if comment.major { "重要" } else { "次要" }, comment.title, comment.body);
+    let mut words = format!("审稿人 R{}（{}）对稿件《{}》的一条{}意见 C{}：\n**{}**：{}", referee.id, referee.role, run.title, if comment.major { "重要" } else { "次要" }, comment.id, comment.title, comment.body);
     if !comment.quote.is_empty() { words.push_str(&format!("\n针对的原文{place}：“{}”", comment.quote)) }
     if !comment.ask.is_empty() { words.push_str(&format!("\n{}：{}", if run.plan.angle == Angle::Author { "审稿人建议" } else { "需要作者回应" }, comment.ask)) }
     words
@@ -915,7 +980,7 @@ mod tests {
         let run = Refereeing { title: "T".into(), ..Default::default() };
         let referee = Referee { id: 2, role: "统计学家".into(), ..Default::default() };
         let comment = Comment { id: 5, major: true, title: "样本量".into(), body: "太小。".into(), quote: "n = 3".into(), found: true, page: Some(4), ask: "补重复。".into(), ..Default::default() };
-        assert_eq!(comment_in_words(&run, &referee, &comment), "审稿人 R2（统计学家）对稿件《T》的一条重要意见：\n**样本量**：太小。\n针对的原文（第 4 页）：“n = 3”\n需要作者回应：补重复。");
+        assert_eq!(comment_in_words(&run, &referee, &comment), "审稿人 R2（统计学家）对稿件《T》的一条重要意见 C5：\n**样本量**：太小。\n针对的原文（第 4 页）：“n = 3”\n需要作者回应：补重复。");
     }
 
     #[test]
