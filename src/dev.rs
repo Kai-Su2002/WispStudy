@@ -216,32 +216,37 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Explore)
                 }
-                // 审稿 (`referee.rs`). `referee:<file>[;picky][;author][;<what the referees are to mind>]` starts one as the home
-                // box's 审一份稿件 does (it asks the model); `refereeset:on|off|author|referee|quick|picky` is the box's chip and its
-                // two switches; `refereeload:<referee.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with
+                // 审稿 (`referee.rs`). `referee:<file>[;picky][;author][;journal=<name>][;<what the referees are to mind>]` starts
+                // one as the home box's 审一份稿件 does (it asks the model); `refereeset:on|off|author|referee|quick|picky` is the
+                // box's chip and its two switches, and `refereeset:journal=<name>` writes the journal beside them; `refereeload:<referee.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with
                 // nothing asked (the PDF is taken in as its paper, and `refereebind` then ties the record to it, so a comment's page
-                // opens); `refereeshow:<n>|checks` chooses the part read, `refereecut:5` / `refereecut:-5` strikes a comment out or
+                // opens); `refereeshow:<n>|checks|journal` chooses the part read, `refereecut:5` / `refereecut:-5` strikes a comment out or
                 // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence, and
                 // `refereedo:stop|go|hand|digest|copy|close|show` are the head's and the foot's.
                 "referee" => {
                     use wisp_core::referee::{Angle, Mode};
                     let mut parts = arg.split(';');
                     let file = parts.next().unwrap_or("");
-                    let (mut setup, mut note) = (crate::referee::Setup::default(), vec![]);
+                    let (mut setup, mut note, mut journal) = (crate::referee::Setup::default(), vec![], "");
                     for part in parts {
                         match part {
                             "picky" => setup.mode = Mode::Picky,
                             "author" => setup.angle = Angle::Author,
-                            words => note.push(words),
+                            words => match words.strip_prefix("journal=") {
+                                Some(name) => journal = name,
+                                None => note.push(words),
+                            },
                         }
                     }
-                    self.referee_begin(file.into(), setup, note.join(";"), window, cx);
+                    self.referee_begin(file.into(), setup, journal.into(), note.join(";"), window, cx);
                     None
                 }
                 "refereeset" => {
                     use crate::draft::Do;
                     use wisp_core::referee::{Angle, Mode};
+                    if let Some(name) = arg.strip_prefix("journal=") { self.home.journal.update(cx, |input, cx| input.set_text(name, cx)) }
                     match arg {
+                        _ if arg.starts_with("journal=") => None,
                         "off" => Some(Do::Refereeing(false)),
                         "author" => Some(Do::RefereeAs(Angle::Author)),
                         "referee" => Some(Do::RefereeAs(Angle::Referee)),
@@ -277,7 +282,7 @@ impl Workspace {
                     }
                     None
                 }
-                "refereeshow" => Some(Cmd::Referee(crate::referee::Do::Show(arg.parse().map_or(crate::referee::Shown::Checks, crate::referee::Shown::Referee)))),
+                "refereeshow" => Some(Cmd::Referee(crate::referee::Do::Show(arg.parse().map_or(if arg == "journal" { crate::referee::Shown::Journal } else { crate::referee::Shown::Checks }, crate::referee::Shown::Referee)))),
                 "refereecut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Referee(crate::referee::Do::Cut(id, !arg.starts_with('-')))),
                 "refereeown" => {
                     self.run(Cmd::Referee(crate::referee::Do::Own(true)), window, cx);

@@ -7,6 +7,10 @@
 //! holds, the cited paper's abstract against the sentence that cites it (`claims_prompt`), and the databases for
 //! work that did the same before (`related_prompt`), before the verdict is written (`verdict_prompt`).
 //!
+//! With a journal named (`Plan::journal`), either way has one step more (`Kind::Journal`): what that journal
+//! published of late on the same matter is looked for (`beside`), an editor of the journal sets the manuscript
+//! beside it (`peers_prompt`), and a verdict is given by that measure and not by a referee's own idea of a journal.
+//!
 //! The record (`Refereeing`) is a queue of steps: `next_job` hands out the next step that can be done, `finish`
 //! writes what came of it. Nothing here reaches outside: `work` is given the fetching and the model as functions
 //! (`Outside`), so the window runs several steps at once and the tests pass closures. The manuscript's text is
@@ -34,6 +38,10 @@ use std::sync::LazyLock;
 pub const EDITOR: &str = "你是一位学术期刊的编辑，刚收到一份投稿：先通读它，再决定请什么样的同行来审。你只依据给你的稿件正文说话。按要求只输出一个 JSON 对象，不要任何其他文字。";
 /// What it is told when it writes a report from a record for the person.
 pub const WRITER: &str = "你在帮一位研究者整理一份审稿记录。只依据给你的记录，不添加记录里没有的意见，不把没有核对过的事说成核对过。用 Markdown 写。";
+/// What it is told when it sets a manuscript beside what the journal it is sent to published of late.
+pub fn desk(journal: &str) -> String {
+    format!("你是学术期刊《{journal}》的编辑，熟悉本刊近年发表的文章。收到一份投稿，你把它和本刊近年发表的同类文章放在一起看：它够不够得上本刊现在的水平。你只依据给你的稿件正文和这些文章的摘要说话，摘要里没有写的不替它补。按要求只输出一个 JSON 对象，不要任何其他文字。")
+}
 /// What the search for earlier work says when it brought nothing to read.
 pub const NOTHING_READ: &str = "检索没有命中带摘要的文献：没有读到任何东西，不等于没有人做过。";
 
@@ -51,6 +59,15 @@ const PER_QUERY: usize = 8;
 const MOST_HITS: usize = 12;
 /// Earlier works the model may name.
 const MOST_RELATED: usize = 6;
+/// The years of a journal that count as of late: this one and those before it, so many in all.
+pub const RECENT: i32 = 3;
+/// Articles of the journal the editor may name as of the manuscript's kind, and characters of each one's abstract a
+/// referee is handed.
+const MOST_PEERS: usize = 6;
+const PEER_ABSTRACT: usize = 1200;
+/// The database a journal's articles are looked for in: the one that takes a journal and years in a query and gives
+/// abstracts with its hits.
+const JOURNALS: &str = "europepmc";
 /// A sentence shorter or longer than this, in characters, is not set beside what it cites.
 const SENTENCE: (usize, usize) = (50, 480);
 
@@ -102,11 +119,14 @@ pub struct Plan {
     pub claims: usize,
     /// The databases searched for earlier work, keys of `sources::KINDS`.
     pub sources: Vec<String>,
+    /// The journal the manuscript is sent to, as the person wrote it; empty when none was named. With one, the
+    /// manuscript is set beside what that journal published of late on the same matter (`Kind::Journal`).
+    pub journal: String,
 }
 
 impl Default for Plan {
     fn default() -> Self {
-        Plan { angle: Angle::Referee, mode: Mode::Quick, referees: 3, language: "zh".into(), note: String::new(), entries: 80, claims: 12, sources: vec!["europepmc".into()] }
+        Plan { angle: Angle::Referee, mode: Mode::Quick, referees: 3, language: "zh".into(), note: String::new(), entries: 80, claims: 12, sources: vec!["europepmc".into()], journal: String::new() }
     }
 }
 
@@ -141,6 +161,8 @@ pub enum Kind {
     Novelty,
     /// The strict referee's verdict over all that was noted.
     Verdict,
+    /// What the journal published of late on the same matter, and the manuscript set beside it.
+    Journal,
 }
 
 /// One step of a review.
@@ -383,6 +405,99 @@ pub struct Novelty {
     pub related: Vec<Related>,
 }
 
+/// How a manuscript stands beside what the journal published.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Standing {
+    /// Too few articles of its kind, or abstracts alone do not tell.
+    #[default]
+    Unclear,
+    Above,
+    Level,
+    Below,
+}
+
+/// The standings a model may give, as it writes them, with what each is called.
+pub const STANDINGS: [(Standing, &str, &str); 4] = [(Standing::Above, "above", "高于同刊同类文章"), (Standing::Level, "level", "与同刊同类文章相当"), (Standing::Below, "below", "不及同刊同类文章"), (Standing::Unclear, "unclear", "只凭摘要比不出高下")];
+
+impl Standing {
+    pub fn label(self) -> &'static str {
+        STANDINGS.iter().find(|(known, ..)| *known == self).map_or("", |(_, _, label)| label)
+    }
+}
+
+/// An article the journal published of late that is of the manuscript's kind.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Peer {
+    pub paper: Paper,
+    /// What it brought, as its abstract tells: its material, its evidence, how far it went.
+    pub note: String,
+    /// The sentence of its abstract that says so, and whether it stands there.
+    pub quote: String,
+    pub found: bool,
+}
+
+/// The journal a manuscript is sent to, by what it published of late on the same matter.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Peers {
+    /// The journal as it was asked for (`Venue::name`), its metrics in a line, and the years looked at.
+    pub journal: String,
+    pub metrics: String,
+    pub years: (i32, i32),
+    /// How many articles of those years the database holds of it; none when it does not know the journal.
+    pub held: Option<u64>,
+    pub searched: Vec<Searched>,
+    /// The articles of the manuscript's kind: `J2` is the second.
+    pub articles: Vec<Peer>,
+    pub standing: Standing,
+    pub summary: String,
+    /// What those articles did that the manuscript does not, and what it does that they do not.
+    pub lacks: Vec<String>,
+    pub adds: Vec<String>,
+}
+
+/// A journal as the table of journals knows it by a name the person wrote.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Venue {
+    /// The table's name for it, or the name as written when the table has none.
+    pub name: String,
+    /// `IF 18.1 · JCR Q1 · 中科院 1区 Top`; empty when the table does not know the journal.
+    pub metrics: String,
+    pub issns: Vec<String>,
+    pub known: bool,
+}
+
+/// The journal a name means. None without a name.
+pub fn venue(name: &str) -> Option<Venue> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() { return None }
+    let Some(journal) = crate::journals::find(&name) else { return Some(Venue { name, ..Default::default() }) };
+    let mut issns: Vec<String> = vec![];
+    for issn in [&journal.issn, &journal.eissn] {
+        if !issn.is_empty() && !issns.contains(issn) { issns.push(issn.clone()) }
+    }
+    // The name as the person wrote it when it is one of the journal's (the table writes many in capitals); the
+    // table's when they wrote an abbreviation.
+    let written = journal.names.iter().any(|known| crate::journals::key(known) == crate::journals::key(&name));
+    Some(Venue { name: if written { name } else { journal.name().to_string() }, metrics: journal.summary(), issns, known: true })
+}
+
+impl Venue {
+    /// The journal as a reader is told of it: its name, and its metrics when the table has them.
+    pub fn named(&self) -> String {
+        if self.metrics.is_empty() { format!("《{}》", self.name) } else { format!("《{}》（{}）", self.name, self.metrics) }
+    }
+
+    /// What limits a Europe PMC query to the journal's articles of `years`: by its ISSNs when the table knows
+    /// them (a name fits more than one journal there), else by the name as written.
+    pub fn within(&self, years: (i32, i32)) -> String {
+        let journal = if self.issns.is_empty() { format!("JOURNAL:\"{}\"", self.name.replace('"', " ")) } else { format!("({})", self.issns.iter().map(|issn| format!("ISSN:\"{issn}\"")).collect::<Vec<_>>().join(" OR ")) };
+        format!("{journal} AND PUB_YEAR:[{} TO {}]", years.0, years.1)
+    }
+}
+
 /// A review: the manuscript by its title, who refereed it, and what they said.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -404,6 +519,8 @@ pub struct Refereeing {
     pub steps: Vec<Step>,
     pub refs: Refs,
     pub novelty: Novelty,
+    /// What the journal named published of late on the same matter (`Plan::journal`).
+    pub peers: Peers,
     pub spent: Spent,
 }
 
@@ -452,6 +569,8 @@ pub struct Job {
     /// For the verdict: the comments noted, and what was looked up, in words.
     pub comments: Vec<Comment>,
     pub checks: String,
+    /// For a referee's report: the journal's articles of the manuscript's kind, as far as they were found.
+    pub peers: Peers,
 }
 
 /// What `work` reaches outside with.
@@ -506,6 +625,7 @@ pub enum Came {
     Claims(Result<(Vec<Claim>, Vec<Entry>), String>),
     Novelty(Result<Novelty, String>),
     Verdict(Result<Verdicted, String>),
+    Journal(Result<Peers, String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -571,13 +691,16 @@ impl Refereeing {
         self.steps.iter().filter(|step| step.kind == kind).all(|step| matches!(step.state, State::Done | State::Failed))
     }
 
-    /// Whether a step can be done now: the reading first, the sentences once the list was looked up, the verdict last.
+    /// Whether a step can be done now: the reading first, a report once the journal was looked at, the sentences
+    /// once the list was looked up, the verdict last.
     fn ready(&self, at: usize) -> bool {
         let step = &self.steps[at];
         if step.state != State::Waiting { return false }
         match step.kind {
             Kind::Read => true,
             Kind::Claims => self.brief.is_some() && self.settled(Kind::References),
+            // A referee is handed what the journal published, so a report waits for that to be found or to fail.
+            Kind::Review => self.brief.is_some() && self.settled(Kind::Journal),
             Kind::Verdict => self.brief.is_some() && self.steps.iter().filter(|other| other.kind != Kind::Verdict && !(other.kind == Kind::Review && self.referee(other.of).is_some_and(|referee| referee.own))).all(|other| matches!(other.state, State::Done | State::Failed)),
             _ => self.brief.is_some(),
         }
@@ -617,6 +740,7 @@ impl Refereeing {
             style: self.refs.style,
             comments: if verdict { self.referees.first().map_or(vec![], |referee| referee.report.comments.iter().filter(|comment| !comment.cut).cloned().collect()) } else { vec![] },
             checks: if verdict { self.checks_in_words() } else { String::new() },
+            peers: if step.kind == Kind::Review { self.peers.clone() } else { Peers::default() },
         })
     }
 
@@ -659,6 +783,8 @@ impl Refereeing {
 
     /// The steps that follow the editor's reading.
     fn plan_steps(&mut self) {
+        // The journal first: the reports wait for it, and it asks a database before it asks the model.
+        if venue(&self.plan.journal).is_some() { self.steps.push(Step { kind: Kind::Journal, ..Default::default() }) }
         match self.plan.mode {
             Mode::Quick => self.steps.extend(self.referees.iter().map(|referee| Step { kind: Kind::Review, of: referee.id, ..Default::default() })),
             Mode::Picky => {
@@ -735,7 +861,11 @@ impl Refereeing {
                 }
                 None
             }
-            Came::Read(Err(error)) | Came::Review(Err(error)) | Came::Lens(Err(error)) | Came::Claims(Err(error)) | Came::Novelty(Err(error)) | Came::Verdict(Err(error)) => Some(error),
+            Came::Journal(Ok(peers)) => {
+                self.peers = peers;
+                None
+            }
+            Came::Read(Err(error)) | Came::Review(Err(error)) | Came::Lens(Err(error)) | Came::Claims(Err(error)) | Came::Novelty(Err(error)) | Came::Verdict(Err(error)) | Came::Journal(Err(error)) => Some(error),
         };
         let step = &mut self.steps[at];
         (step.state, step.error) = match failed {
@@ -771,9 +901,29 @@ impl Refereeing {
         self.refs.entries.iter().filter(|entry| entry.cited == 0 && !entry.partial).collect()
     }
 
+    /// The journal's articles of the manuscript's kind and how the manuscript stands beside them, in words. Nothing
+    /// before the journal was looked at, or without one.
+    pub fn peers_in_words(&self) -> String {
+        let peers = &self.peers;
+        if peers.journal.is_empty() { return String::new() }
+        let journal = if peers.metrics.is_empty() { format!("《{}》", peers.journal) } else { format!("《{}》（{}）", peers.journal, peers.metrics) };
+        let years = format!("{}–{}", peers.years.0, peers.years.1);
+        if peers.held == Some(0) { return format!("期刊对照：稿件投的是{journal}。Europe PMC 里没有这本期刊 {years} 年的文章（它主要收生命科学和医学的期刊），没有对照。\n") }
+        if peers.articles.is_empty() { return format!("期刊对照：稿件投的是{journal}。在 Europe PMC 里检索了本刊 {years} 年发表的文章，没有读到与稿件同类的，没有对照。\n") }
+        let mut words = format!("期刊对照：稿件投的是{journal}。在 Europe PMC 里检索了本刊 {years} 年发表的文章，有 {} 篇与稿件同类（只读了它们的摘要）：\n", peers.articles.len());
+        for (n, peer) in peers.articles.iter().enumerate() {
+            words.push_str(&format!("- J{} {} ({}) {}.{} {}{}\n", n + 1, first_author(&peer.paper), peer.paper.year.map_or("n.d.".into(), |year| year.to_string()), peer.paper.title.trim_end_matches('.'), if peer.paper.doi.is_empty() { String::new() } else { format!(" doi:{}", peer.paper.doi) }, peer.note, if peer.quote.is_empty() { String::new() } else { format!(" 摘要原文：“{}”{}", peer.quote, if peer.found { "" } else { "（摘要里没有找到这句话）" }) }));
+        }
+        words.push_str(&format!("编辑的对照：{}。{}\n", peers.standing.label(), peers.summary));
+        if !peers.lacks.is_empty() { words.push_str(&format!("同刊同类文章做到了、稿件没有做到的：\n{}\n", peers.lacks.iter().map(|lack| format!("- {lack}")).collect::<Vec<_>>().join("\n"))) }
+        if !peers.adds.is_empty() { words.push_str(&format!("稿件做到了、这些文章没有的：\n{}\n", peers.adds.iter().map(|add| format!("- {add}")).collect::<Vec<_>>().join("\n"))) }
+        words
+    }
+
     /// What was looked up, in words: for the verdict, and a part of `record`.
     pub fn checks_in_words(&self) -> String {
-        let mut words = String::new();
+        let mut words = self.peers_in_words();
+        if self.plan.mode == Mode::Quick { return words }
         let (looked, found, differs, missing, failed) = self.looked();
         if self.refs.entries.is_empty() {
             words.push_str("参考文献表：没有在稿件里认出参考文献表，未核对。\n");
@@ -825,6 +975,7 @@ impl Refereeing {
             Angle::Author => "角度：稿件是用户自己的，还没有投出去。\n",
         });
         if self.read_to < self.pages { record.push_str(&format!("稿件太长：只读了前 {} {}（共 {}）。\n", self.read_to, if self.sections { "部分" } else { "页" }, self.pages)) }
+        if let Some(venue) = venue(&self.plan.journal) { record.push_str(&format!("投稿的期刊：{}。\n", venue.named())) }
         if !self.plan.note.is_empty() { record.push_str(&format!("用户的要求：{}\n", self.plan.note)) }
         if let Some(brief) = &self.brief {
             record.push_str(&format!("\n## 稿件概述\n\n{}（{}，{}）\n", brief.summary, brief.field, brief.kind));
@@ -1247,6 +1398,7 @@ fn language_note(plan: &Plan) -> String {
 fn head(job: &Job) -> String {
     let mut head = format!("稿件《{}》（{}，{}）。编辑的概述：{}\n", job.title, job.brief.field, job.brief.kind, job.brief.summary);
     if !job.brief.claims.is_empty() { head.push_str(&format!("它的主要结论：\n{}\n", job.brief.claims.iter().map(|claim| format!("- {claim}")).collect::<Vec<_>>().join("\n"))) }
+    if let Some(venue) = venue(&job.plan.journal) { head.push_str(&format!("它投的期刊：{}。\n", venue.named())) }
     if !job.plan.note.is_empty() { head.push_str(&format!("请你来的人特别交代：{}\n", job.plan.note)) }
     head
 }
@@ -1263,7 +1415,8 @@ pub fn persona(referee: &Referee, plan: &Plan) -> String {
         Angle::Referee => "请你来帮忙的人也受邀审这份稿件，你的意见供他写自己的审稿报告时参考。",
         Angle::Author => "请你来的是稿件的作者，稿件还没有投出去：照正式审稿的标准审，一点不放水，他才能在投稿前把问题改掉。",
     };
-    format!("{who}一家期刊请你审一份稿件，你独立写意见，不知道别的审稿人会说什么。你按真实审稿的习惯读：先看结论站不站得住，再看方法和数据撑不撑得起结论；证据不足的地方直说，不客套，但也不为挑而挑，每条意见都指向稿件里具体的一处。你只依据给你的稿件正文：图和补充材料你看不到，不要断言它们的内容，可以要求作者说明。{strict}{side}按要求只输出一个 JSON 对象，不要任何其他文字。")
+    let journal = venue(&plan.journal).map_or("一家期刊".to_string(), |venue| format!("期刊《{}》", venue.name));
+    format!("{who}{journal}请你审一份稿件，你独立写意见，不知道别的审稿人会说什么。你按真实审稿的习惯读：先看结论站不站得住，再看方法和数据撑不撑得起结论；证据不足的地方直说，不客套，但也不为挑而挑，每条意见都指向稿件里具体的一处。你只依据给你的稿件正文：图和补充材料你看不到，不要断言它们的内容，可以要求作者说明。{strict}{side}按要求只输出一个 JSON 对象，不要任何其他文字。")
 }
 
 /// How a comment is written, said in every question that asks for some.
@@ -1282,7 +1435,8 @@ pub fn read_prompt(script: &Script, plan: &Plan) -> (String, usize) {
         Mode::Quick => format!("请 {} 位审稿人。他们的专长彼此明显不同，合起来覆盖这份稿件最需要内行把关的几个方面（例如它研究的问题本身、它用的方法或统计、它想用到的方向），都是真实审稿里会请到的那类同行；不要「写作专家」「综合评审」这类泛泛的角色。", plan.referees),
         Mode::Picky => "只请 1 位审稿人：在这份稿件的核心方法上最内行、以严格著称的那一类同行。".to_string(),
     };
-    let note = if plan.note.is_empty() { String::new() } else { format!("\n请你安排审稿的人特别交代：{}（安排审稿人时照顾到）\n", plan.note) };
+    let mut note = if plan.note.is_empty() { String::new() } else { format!("\n请你安排审稿的人特别交代：{}（安排审稿人时照顾到）\n", plan.note) };
+    if let Some(venue) = venue(&plan.journal) { note.push_str(&format!("\n稿件投的是{}：请的是这本期刊会请到的审稿人。\n", venue.named())) }
     let prompt = format!(
         "下面是一份稿件的正文（{}）：\n\n{text}\n读完它，做两件事（都用{}写）：\n1. 概述这份稿件：title 是它的题目，照稿件原样；field 是它所属的领域，一句话；kind 是稿件的类型（研究论文、方法、综述、短讯……）；summary 用三到五句客观转述它做了什么、用什么材料和方法、得出什么结论，不评价；claims 是它最主要的结论或贡献，一条一句，最多 5 条。\n2. referees：{referees}每位：role 是他的身份（如「数量遗传学家」，不超过 12 个字）；field 是他的专长，一句话；focus 是他会重点盯这份稿件的什么，一句话，要具体到这份稿件。\n{note}\n输出：\n{{\"title\": \"…\", \"field\": \"…\", \"kind\": \"…\", \"summary\": \"…\", \"claims\": [\"…\"], \"referees\": [{{\"role\": \"…\", \"field\": \"…\", \"focus\": \"…\"}}]}}",
         given(script, read_to), language_note(plan)
@@ -1290,12 +1444,27 @@ pub fn read_prompt(script: &Script, plan: &Plan) -> (String, usize) {
     (prompt, read_to)
 }
 
+/// What a referee is handed of the journal the manuscript is sent to: its articles of the manuscript's kind with
+/// their abstracts, before the questions, and by what the verdict is to be measured, in the question of the verdict.
+/// Both empty without a journal.
+fn measure_note(job: &Job) -> (String, String) {
+    let Some(venue) = venue(&job.plan.journal) else { return (String::new(), String::new()) };
+    let peers = &job.peers;
+    if peers.articles.is_empty() { return (format!("稿件投的是{}；没有检索到本刊近年发表的同类文章。\n\n", venue.named()), format!("verdict 按你对《{}》现在水平的了解来定。", venue.name)) }
+    let mut note = format!("稿件投的是{}。下面是本刊 {}–{} 年发表的 {} 篇同类文章（编辑检索的，只有题目和摘要）：本刊近年发表的同类文章就是这个水平。\n\n", venue.named(), peers.years.0, peers.years.1, peers.articles.len());
+    for (n, peer) in peers.articles.iter().enumerate() {
+        note.push_str(&format!("[J{}] {}（{}，{}）\n{}\n\n", n + 1, peer.paper.title, first_author(&peer.paper), peer.paper.year.map_or("年份不详".into(), |year| year.to_string()), peer.paper.abstract_text.chars().take(PEER_ABSTRACT).collect::<String>()));
+    }
+    (note, format!("verdict 按《{}》的水平定：把稿件和上面 [J1] 到 [J{}] 这些本刊近年发表的同类文章比。它们你只看到摘要，稿件你看到了全文，所以只比摘要层面比得了的（问题的分量、材料和数据的规模、证据的层次、验证做到哪一步），不要因为正文里才看得到的细节毛病就判稿件不及它们；reason 里再用一句话说稿件与这些文章相比处在什么位置，点到具体的 [Jn]。", venue.name, peers.articles.len()))
+}
+
 /// The question a referee of a quick review is asked: a whole report from the text.
 pub fn review_prompt(job: &Job, script: &Script) -> String {
     let (text, read_to) = text_of(script, &parted(script).body);
     let focus = if job.referee.focus.is_empty() { String::new() } else { format!("编辑请你重点看：{}\n", job.referee.focus) };
+    let (peers, measure) = measure_note(job);
     format!(
-        "{}{focus}\n正文（{}）：\n\n{text}\n从你的专长出发审这份稿件：\n1. summary：两三句，这份稿件在你看来价值在哪里、最大的问题是什么。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. comments：你的意见，重要的在前；major 最多 {MOST} 条，minor 最多 {MOST} 条，宁少勿滥，别的专长的审稿人更该提的问题留给他们。{}\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。summary、strengths 和 reason 用{}写。\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"comments\": [{{\"severity\": \"major\", \"title\": \"…\", \"body\": \"…\", \"quote\": \"…\", \"page\": 3, \"ask\": \"…\"}}], \"verdict\": \"major\", \"reason\": \"…\"}}",
+        "{}{focus}\n正文（{}）：\n\n{text}\n{peers}从你的专长出发审这份稿件：\n1. summary：两三句，这份稿件在你看来价值在哪里、最大的问题是什么。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. comments：你的意见，重要的在前；major 最多 {MOST} 条，minor 最多 {MOST} 条，宁少勿滥，别的专长的审稿人更该提的问题留给他们。{}\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。{measure}summary、strengths 和 reason 用{}写。\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"comments\": [{{\"severity\": \"major\", \"title\": \"…\", \"body\": \"…\", \"quote\": \"…\", \"page\": 3, \"ask\": \"…\"}}], \"verdict\": \"major\", \"reason\": \"…\"}}",
         head(job), given(script, read_to), comment_note(script, &job.plan), language_note(&job.plan)
     )
 }
@@ -1345,10 +1514,37 @@ pub fn verdict_prompt(job: &Job) -> String {
         noted.push_str(&format!("C{} [{}][{lens}] {}：{}\n", comment.id, if comment.major { "major" } else { "minor" }, comment.title, comment.body));
     }
     if noted.is_empty() { noted.push_str("（几遍读下来没有记下意见。）\n") }
+    // With the journal's articles found, the verdict is given by them too.
+    let measure = match venue(&job.plan.journal) {
+        Some(venue) if job.checks.contains("编辑的对照：") => format!("稿件投的是《{}》：verdict 按这本期刊的水平定，把你记下的问题有多重和核对结果里「期刊对照」说的稿件与同刊同类文章相比处在什么位置放在一起权衡，reason 里两样都说到。", venue.name),
+        _ => String::new(),
+    };
     format!(
-        "{}\n你已经把这份稿件细读了几遍，下面是你记下的全部意见，和替你核对出来的结果。\n\n你的意见：\n{noted}\n核对的结果：\n{}\n现在写总评（用{}写）：\n1. summary：三到五句，你对这份稿件的总体判断：哪些结论站得住、哪些站不住，最要紧的问题是什么；核对的结果里有要紧的也说到。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. drop：上面的意见里说的是同一件事的，只留说得最清楚的一条，其余的编号列在这里；没有重复就给空数组。\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"drop\": [\"C4\"], \"verdict\": \"major\", \"reason\": \"…\"}}",
+        "{}\n你已经把这份稿件细读了几遍，下面是你记下的全部意见，和替你核对出来的结果。\n\n你的意见：\n{noted}\n核对的结果：\n{}\n现在写总评（用{}写）：\n1. summary：三到五句，你对这份稿件的总体判断：哪些结论站得住、哪些站不住，最要紧的问题是什么；核对的结果里有要紧的也说到。\n2. strengths：真实的优点，最多 3 条，各一句；没有就给空数组。\n3. drop：上面的意见里说的是同一件事的，只留说得最清楚的一条，其余的编号列在这里；没有重复就给空数组。\n4. verdict：accept（可以接受）、minor（小修）、major（大修）、reject（拒稿）之一；reason 用一句话说为什么。{measure}\n\n输出：\n{{\"summary\": \"…\", \"strengths\": [\"…\"], \"drop\": [\"C4\"], \"verdict\": \"major\", \"reason\": \"…\"}}",
         head(job), if job.checks.is_empty() { "（没有可核对的。）\n" } else { &job.checks }, language_note(&job.plan)
     )
+}
+
+/// The question that asks for the queries the journal's articles of the manuscript's kind are looked for with.
+pub fn similar_prompt(job: &Job, venue: &Venue, years: (i32, i32)) -> String {
+    format!(
+        "{}\n为了看这份稿件够不够得上{}现在的水平，要找出本刊 {}–{} 年发表的同类文章。写 3 条 Europe PMC 检索式，只写题材：期刊和年份会替你限定，不要写进去。一本期刊几年里只有几百到几千篇文章，检索式宁宽勿窄：\n- 第一条最宽：稿件研究的对象或问题，一到两个概念；\n- 第二条：它用的方法或材料，加上研究的对象；\n- 第三条：它最核心的结论说的那件事。\n概念之间用 AND，每个概念的同义词和缩写用 OR 放在括号里；用英文的专业术语，不要限定字段。{}\n\n输出：\n{{\"queries\": [\"…\", \"…\", \"…\"]}}",
+        head(job), venue.named(), years.0, years.1, sources::syntax(JOURNALS)
+    )
+}
+
+/// The question that sets the manuscript beside the journal's articles the searches brought.
+pub fn peers_prompt(job: &Job, script: &Script, venue: &Venue, years: (i32, i32), hits: &[Paper]) -> String {
+    let (text, read_to) = text_of(script, &parted(script).body);
+    let mut prompt = format!("{}\n正文（{}）：\n\n{text}\n这份稿件投的是{}。下面是在 Europe PMC 里检索到的本刊 {}–{} 年发表的 {} 篇文章（只有题目和摘要）：\n\n", head(job), given(script, read_to), venue.named(), years.0, years.1, hits.len());
+    for (n, paper) in hits.iter().enumerate() {
+        prompt.push_str(&format!("[{}] {}（{}，{}）\n{}\n\n", n + 1, paper.title, first_author(paper), paper.year.map_or("年份不详".into(), |year| year.to_string()), paper.abstract_text.chars().take(ABSTRACT).collect::<String>()));
+    }
+    prompt.push_str(&format!(
+        "把稿件和它们放在一起看（用{}写）：\n1. papers：挑出与这份稿件真正同类的，即研究的问题或用的方法相近、文章类型也相同的（稿件是研究论文，综述就不算），最多 {MOST_PEERS} 篇，不同类的不列；一篇都没有就给空数组。每篇：note 用一两句说它凭什么发在本刊，即材料和数据的规模、证据的种类和层次、验证做到哪一步、结论的分量；quote 是它摘要里最能说明这一点的一句原文，逐字摘录，不翻译、不改写、不拼接。\n2. standing：稿件与这些同类文章相比，取 above（明显高出）、level（相当）、below（明显不及）、unclear（同类文章太少，或者只凭摘要比不出来）之一。这些文章你只看到摘要，稿件你看到了全文：只比摘要层面比得了的（问题的分量、材料和数据的规模、证据的层次、验证做到哪一步、结论有多普遍），不要拿稿件正文里才看得到的细节毛病去和别人的摘要比。\n3. summary：三到四句，说清这个判断的依据，点到具体的文章（写成 [n]）。\n4. lacks：这些同类文章普遍做到了、这份稿件没有做到的，一条一句，最多 4 条，要具体到哪几篇做了什么（如「[2][5] 都在独立群体里验证了预测，稿件只有交叉验证」）；没有就给空数组。\n5. adds：稿件做到了、这些文章没有的，一条一句，最多 3 条；没有就给空数组。\n\n输出：\n{{\"papers\": [{{\"n\": 1, \"note\": \"…\", \"quote\": \"…\"}}], \"standing\": \"level\", \"summary\": \"…\", \"lacks\": [\"…\"], \"adds\": [\"…\"]}}",
+        language_note(&job.plan)
+    ));
+    prompt
 }
 
 // ---- the answers
@@ -1468,6 +1664,42 @@ pub fn read_verdict(reply: &str) -> Result<Verdicted, String> {
     Ok(verdict)
 }
 
+/// The numbers a model names the hits by in its words: `[2]`, `[2, 5]`.
+static HIT_MARKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\d{1,2}(?:\s*[,，、]\s*\d{1,2})*)\]").unwrap());
+
+/// Words that name the hits by their numbers, naming the articles kept by theirs instead: `[5]` is `[J2]` when the
+/// fifth hit is the second article kept. A hit that was not kept is named no more.
+fn by_article(words: &str, kept: &[usize]) -> String {
+    let named = HIT_MARKS.replace_all(words, |found: &regex::Captures| {
+        let articles: Vec<String> = found[1].split([',', '，', '、']).filter_map(|n| n.trim().parse::<usize>().ok()).filter_map(|n| kept.iter().position(|hit| hit + 1 == n)).map(|at| format!("J{}", at + 1)).collect();
+        if articles.is_empty() { String::new() } else { format!("[{}]", articles.join(", ")) }
+    });
+    named.trim().to_string()
+}
+
+/// Read how the manuscript stands beside the journal's articles: those of its kind, each with the sentence of its
+/// abstract looked for there, and what the editor makes of them together. None of its kind is an answer too.
+pub fn read_peers(reply: &str, hits: &[Paper]) -> Result<Peers, String> {
+    let reply = object(reply)?;
+    if !reply["papers"].is_array() { return Err("模型的回答不是要求的格式。".into()) }
+    let (mut kept, mut articles): (Vec<usize>, Vec<Peer>) = (vec![], vec![]);
+    for item in reply["papers"].as_array().into_iter().flatten() {
+        let Some(hit) = item["n"].as_u64().and_then(|n| (n as usize).checked_sub(1)).filter(|hit| *hit < hits.len()) else { continue };
+        if articles.len() >= MOST_PEERS || kept.contains(&hit) { continue }
+        let quote = text(item, "quote");
+        articles.push(Peer { paper: hits[hit].clone(), note: text(item, "note"), found: ai::locate_quote(&quote, &hits[hit], None).is_some(), quote });
+        kept.push(hit);
+    }
+    // Beside nothing, a manuscript stands nowhere.
+    if articles.is_empty() { return Ok(Peers::default()) }
+    for peer in articles.iter_mut() { peer.note = by_article(&peer.note, &kept) }
+    let standing = STANDINGS.iter().find(|(_, key, _)| *key == text(&reply, "standing").to_lowercase()).map_or(Standing::Unclear, |(standing, ..)| *standing);
+    let listed = |name: &str, most: usize| strings(&reply, name, most).iter().map(|words| by_article(words, &kept)).filter(|words| !words.is_empty()).collect::<Vec<_>>();
+    let summary = by_article(&text(&reply, "summary"), &kept);
+    if summary.is_empty() { return Err("模型没有给出对照的结果。".into()) }
+    Ok(Peers { articles, standing, summary, lacks: listed("lacks", 4), adds: listed("adds", 3), ..Default::default() })
+}
+
 // ---- the work
 
 /// Do one step: ask the model, or look up what the step looks up.
@@ -1553,6 +1785,7 @@ pub fn work(job: &Job, script: &Script, outside: &Outside, report: &dyn Fn(Progr
             }
         }
         Kind::Novelty => Came::Novelty(earlier(job, script, outside, &ask, report)),
+        Kind::Journal => Came::Journal(beside(job, script, outside, &ask_as, report)),
         Kind::Verdict => {
             report(Progress::Asking);
             let prompt = verdict_prompt(job);
@@ -1560,6 +1793,73 @@ pub fn work(job: &Job, script: &Script, outside: &Outside, report: &dyn Fn(Progr
         }
     };
     Outcome { came, spent: spent.get() }
+}
+
+/// Run the queries by the database's own ranking: what each came to, and its hits.
+fn ran(queries: &[Query], outside: &Outside, report: &dyn Fn(Progress)) -> (Vec<Searched>, Vec<Vec<Paper>>) {
+    let (mut searched, mut lists): (Vec<Searched>, Vec<Vec<Paper>>) = (vec![], vec![]);
+    for query in queries {
+        report(Progress::Searching(query.clone()));
+        let found = sources::search_ranked(&query.source, &query.query, PER_QUERY, outside.fetch);
+        searched.push(Searched { source: query.source.clone(), query: query.query.clone(), total: found.as_ref().ok().and_then(|found| found.total), got: found.as_ref().map_or(0, |found| found.papers.len()), error: found.as_ref().err().cloned().unwrap_or_default() });
+        lists.push(found.map(|found| found.papers).unwrap_or_default());
+    }
+    (searched, lists)
+}
+
+/// The hits of several searches as one list to read: the first of each before the second of any, those with an
+/// abstract, each once, `MOST_HITS` at most. The manuscript's own record, when it is out already, is left out.
+fn gathered(lists: &[Vec<Paper>], title: &str) -> Vec<Paper> {
+    let own = title_key(title);
+    let mut hits: Vec<Paper> = vec![];
+    for rank in 0..PER_QUERY {
+        for paper in lists.iter().filter_map(|list| list.get(rank)) {
+            let key = title_key(&paper.title);
+            let itself = !own.is_empty() && (key == own || (key.len() > 40 && (own.contains(&key) || key.contains(&own))));
+            if !itself && !paper.abstract_text.trim().is_empty() && hits.len() < MOST_HITS && !hits.iter().any(|held| same(held, paper)) { hits.push(paper.clone()) }
+        }
+    }
+    hits
+}
+
+/// Why, when every search failed: nothing was read because nothing could be asked.
+fn none_ran(searched: &[Searched]) -> Option<String> {
+    let failed: Vec<&str> = searched.iter().filter(|ran| !ran.error.is_empty()).map(|ran| ran.error.as_str()).collect();
+    (!failed.is_empty() && failed.len() == searched.len()).then(|| format!("检索没有成功：{}", failed[0]))
+}
+
+/// Look at what the journal the manuscript is sent to published of late on the same matter, and set the manuscript
+/// beside it. The database is asked first whether it holds the journal's articles of those years at all: one that
+/// it does not know is said so, with no model asked. Then an editor of the journal writes the queries (the journal
+/// and the years are put around each), reads the hits' abstracts with the manuscript, names those of its kind and
+/// says how it stands beside them.
+fn beside(job: &Job, script: &Script, outside: &Outside, ask_as: &dyn Fn(&str, &str) -> Result<String, String>, report: &dyn Fn(Progress)) -> Result<Peers, String> {
+    let Some(venue) = venue(&job.plan.journal) else { return Ok(Peers::default()) };
+    let this = crate::time::year_of(crate::time::now_millis());
+    let years = (this - RECENT + 1, this);
+    let within = venue.within(years);
+    let peers = Peers { journal: venue.name.clone(), metrics: venue.metrics.clone(), years, ..Default::default() };
+    report(Progress::Searching(Query { source: JOURNALS.into(), query: within.clone() }));
+    let held = sources::europepmc_count(&within, outside.fetch).map_err(|error| format!("检索没有成功：{error}"))?;
+    let peers = Peers { held: Some(held), ..peers };
+    if peers.held == Some(0) { return Ok(peers) }
+    let desk = desk(&venue.name);
+    let queries = twice(|| ask_as(&desk, &similar_prompt(job, &venue, years)), |reply| {
+        let reply = object(reply)?;
+        // A query as a string, or as the object the search for earlier work is given.
+        let queries: Vec<Query> = reply["queries"].as_array().into_iter().flatten().map(|query| query.as_str().map_or_else(|| text(query, "query"), |query| query.trim().to_string())).filter(|query| !query.is_empty()).take(3).map(|query| Query { source: JOURNALS.into(), query: format!("{within} AND ({query})") }).collect();
+        if queries.is_empty() { Err("模型没有给出可以运行的检索式。".to_string()) } else { Ok(queries) }
+    })?;
+    let (searched, lists) = ran(&queries, outside, report);
+    let hits = gathered(&lists, if job.title.is_empty() { &script.title } else { &job.title });
+    if hits.is_empty() {
+        if let Some(error) = none_ran(&searched) { return Err(error) }
+        return Ok(Peers { searched, ..peers });
+    }
+    report(Progress::Judging(hits.len()));
+    let prompt = peers_prompt(job, script, &venue, years, &hits);
+    let read = twice(|| ask_as(&desk, &prompt), |reply| read_peers(reply, &hits))?;
+    Ok(Peers { journal: peers.journal, metrics: peers.metrics, years, held: peers.held, searched, ..read })
 }
 
 /// Look for earlier work: the model's queries run by the database's own ranking, and the hits' abstracts read for
@@ -1571,25 +1871,10 @@ fn earlier(job: &Job, script: &Script, outside: &Outside, ask: &dyn Fn(&str) -> 
         let queries: Vec<Query> = reply["queries"].as_array().into_iter().flatten().map(|query| Query { source: text(query, "source").to_lowercase(), query: text(query, "query") }).filter(|query| job.plan.sources.contains(&query.source) && !query.query.is_empty()).take(3).collect();
         if queries.is_empty() { Err("模型没有给出可以运行的检索式。".to_string()) } else { Ok(queries) }
     })?;
-    let (mut searched, mut lists): (Vec<Searched>, Vec<Vec<Paper>>) = (vec![], vec![]);
-    for query in &queries {
-        report(Progress::Searching(query.clone()));
-        let found = sources::search_ranked(&query.source, &query.query, PER_QUERY, outside.fetch);
-        searched.push(Searched { source: query.source.clone(), query: query.query.clone(), total: found.as_ref().ok().and_then(|found| found.total), got: found.as_ref().map_or(0, |found| found.papers.len()), error: found.as_ref().err().cloned().unwrap_or_default() });
-        lists.push(found.map(|found| found.papers).unwrap_or_default());
-    }
-    let own = title_key(if job.title.is_empty() { &script.title } else { &job.title });
-    let mut hits: Vec<Paper> = vec![];
-    for rank in 0..PER_QUERY {
-        for paper in lists.iter().filter_map(|list| list.get(rank)) {
-            let key = title_key(&paper.title);
-            let itself = !own.is_empty() && (key == own || (key.len() > 40 && (own.contains(&key) || key.contains(&own))));
-            if !itself && !paper.abstract_text.trim().is_empty() && hits.len() < MOST_HITS && !hits.iter().any(|held| same(held, paper)) { hits.push(paper.clone()) }
-        }
-    }
+    let (searched, lists) = ran(&queries, outside, report);
+    let hits = gathered(&lists, if job.title.is_empty() { &script.title } else { &job.title });
     if hits.is_empty() {
-        let failed: Vec<&str> = searched.iter().filter(|ran| !ran.error.is_empty()).map(|ran| ran.error.as_str()).collect();
-        if !failed.is_empty() && failed.len() == searched.len() { return Err(format!("检索没有成功：{}", failed[0])) }
+        if let Some(error) = none_ran(&searched) { return Err(error) }
         return Ok(Novelty { searched, related: vec![] });
     }
     // Whether the manuscript's list has a hit: by its title standing in an entry.
@@ -1779,7 +2064,7 @@ mod tests {
         let picked = citing(&script, &run.refs.entries, run.refs.style);
         assert_eq!((spread(&[1, 2, 3, 4, 5, 6], 3), spread(&[1, 2], 3)), (vec![1, 3, 5], vec![1, 2]));
         assert_eq!(picked.iter().map(|(sentence, page, entry)| (sentence.starts_with("Earlier work showed"), *page, *entry)).collect::<Vec<_>>(), vec![(false, 1, 0), (true, 1, 2)]);
-        let job = Job { step: 0, kind: Kind::Claims, of: 0, title: "T".into(), plan: run.plan.clone(), brief: Brief::default(), referee: Referee::default(), entries: run.refs.entries.clone(), style: run.refs.style, comments: vec![], checks: String::new() };
+        let job = Job { step: 0, kind: Kind::Claims, of: 0, title: "T".into(), plan: run.plan.clone(), brief: Brief::default(), referee: Referee::default(), entries: run.refs.entries.clone(), style: run.refs.style, comments: vec![], checks: String::new(), peers: Peers::default() };
         let prompt = claims_prompt(&job, &picked, &script);
         assert!(prompt.contains("引用的文献 [3]：Yang (2019) Genome assembly") && prompt.contains("它的摘要：Deletions near"));
         let claims = read_claims(&json!({"claims": [{"n": 2, "verdict": "partial", "quote": "Deletions near metabolic gene clusters were catalogued", "note": "只是列出，没有说重塑性状。"}, {"n": 9, "verdict": "supports"}]}).to_string(), &picked, &run.refs.entries).unwrap();
@@ -1856,11 +2141,112 @@ mod tests {
         assert!(read_prompt(&script, &run.plan).0.contains("按部分，每部分开头是 [p.N]"));
     }
 
+    /// Europe PMC as the journal's articles are asked of it: how many it holds of the journal, and two hits for a query.
+    fn journal_fetch(held: u64) -> impl Fn(&str) -> Result<String, String> {
+        move |url: &str| {
+            assert!(url.contains("europepmc") && url.contains("ISSN%3A%221061-4036%22%20OR%20ISSN%3A%221546-1718%22") && url.contains("PUB_YEAR"), "{url}");
+            if !url.contains("pangenome") { return Ok(json!({"hitCount": held, "resultList": {"result": []}}).to_string()) }
+            let hit = |id: &str, title: &str, sentence: &str| json!({"id": id, "source": "MED", "pmid": id, "title": title, "authorString": "Zhou Y", "pubYear": "2025", "journalTitle": "Nature genetics", "abstractText": sentence.repeat(3)});
+            Ok(json!({"hitCount": 3, "resultList": {"result": [
+                hit("1", "Deep kernels for structural variation", "The manuscript itself, out already. "),
+                hit("2", "A pangenome of 1,000 tomato accessions", "Predictions were validated in an independent panel of 400 lines. "),
+                hit("3", "Pangenomes of crops: a review", "We review a decade of crop pangenomes. "),
+            ]}}).to_string())
+        }
+    }
+
+    fn peers_reply() -> String {
+        json!({"papers": [{"n": 1, "note": "一千份材料，并在独立群体里验证。", "quote": "Predictions were validated in an independent panel of 400 lines."}, {"n": 9, "note": "没有这一篇"}], "standing": "below", "summary": "稿件的材料只有 [1] 的三分之一，[2] 是综述。", "lacks": ["[1] 在独立群体里验证了预测，稿件只有交叉验证"], "adds": []}).to_string()
+    }
+
+    #[test]
+    fn a_journal_is_known_by_its_name_or_its_abbreviation() {
+        let years = (2024, 2026);
+        let known = venue(" Nature  Genetics ").unwrap();
+        assert_eq!((known.name.as_str(), known.known, known.within(years).as_str()), ("Nature Genetics", true, "(ISSN:\"1061-4036\" OR ISSN:\"1546-1718\") AND PUB_YEAR:[2024 TO 2026]"));
+        assert!(known.named().starts_with("《Nature Genetics》（IF "), "{}", known.named());
+        assert_eq!(venue("Nat Genet").map(|venue| venue.issns), Some(vec!["1061-4036".to_string(), "1546-1718".to_string()]));
+        // One the table does not hold is asked for by its name as written.
+        let unknown = venue("Journal of Made Up \"Results\"").unwrap();
+        assert_eq!((unknown.known, unknown.named().as_str(), unknown.within(years).as_str()), (false, "《Journal of Made Up \"Results\"》", "JOURNAL:\"Journal of Made Up  Results \" AND PUB_YEAR:[2024 TO 2026]"));
+        assert_eq!(venue("  "), None);
+    }
+
+    #[test]
+    fn with_a_journal_named_the_referees_wait_for_what_it_published() {
+        let script = script();
+        let mut run = Refereeing::new(&script, Plan { journal: "Nature Genetics".into(), ..Default::default() });
+        let asked = std::cell::RefCell::new(vec![]);
+        let ask = |system: &str, prompt: &str| {
+            asked.borrow_mut().push((system.to_string(), prompt.to_string()));
+            Ok(if system == EDITOR { brief_reply(3) } else if prompt.contains("写 3 条 Europe PMC 检索式") { json!({"queries": ["tomato AND pangenome", {"query": "pangenome AND \"genomic prediction\""}]}).to_string() } else if prompt.contains("把稿件和它们放在一起看") { peers_reply() } else { report_reply() })
+        };
+        let fetch = journal_fetch(1224);
+        let outside = Outside { fetch: &fetch, ask: &ask };
+        let read = run.next_job().unwrap();
+        run.finish(read.step, work(&read, &script, &outside, &|_| {}));
+        assert!(asked.borrow()[0].1.contains("稿件投的是《Nature Genetics》（IF "), "the editor chooses referees for the journal");
+        assert_eq!(run.steps.iter().map(|step| step.kind).collect::<Vec<_>>(), vec![Kind::Read, Kind::Journal, Kind::Review, Kind::Review, Kind::Review]);
+        // The journal alone: a report is measured by what it brings.
+        let jobs: Vec<Job> = std::iter::from_fn(|| run.next_job()).collect();
+        assert_eq!(jobs.iter().map(|job| job.kind).collect::<Vec<_>>(), vec![Kind::Journal]);
+        run.finish(jobs[0].step, work(&jobs[0], &script, &outside, &|_| {}));
+        let this = crate::time::year_of(crate::time::now_millis());
+        let peers = &run.peers;
+        assert_eq!((peers.journal.as_str(), peers.years, peers.held, peers.searched.len()), ("Nature Genetics", (this - 2, this), Some(1224), 2));
+        assert!(peers.searched[1].query.ends_with(&format!("PUB_YEAR:[{} TO {this}] AND (pangenome AND \"genomic prediction\")", this - 2)), "{}", peers.searched[1].query);
+        // The manuscript's own record is no article to stand beside; of the two others the editor kept one, and its
+        // words name it by its place among those kept.
+        assert_eq!(peers.articles.iter().map(|peer| (peer.paper.title.as_str(), peer.found)).collect::<Vec<_>>(), vec![("A pangenome of 1,000 tomato accessions", true)]);
+        assert_eq!((peers.standing, peers.summary.as_str(), peers.lacks.clone()), (Standing::Below, "稿件的材料只有 [J1] 的三分之一， 是综述。", vec!["[J1] 在独立群体里验证了预测，稿件只有交叉验证".to_string()]));
+        {
+            let asked = asked.borrow();
+            assert!(asked[1].0.contains("你是学术期刊《Nature Genetics》的编辑") && asked[2].0 == asked[1].0);
+            assert!(asked[2].1.contains("[p.2]") && asked[2].1.contains("[1] A pangenome of 1,000 tomato accessions（Zhou，2025）") && asked[2].1.contains("[2] Pangenomes of crops: a review") && !asked[2].1.contains("The manuscript itself"));
+        }
+        // Now the three write, each handed the journal's articles and told what the verdict is measured by.
+        let jobs: Vec<Job> = std::iter::from_fn(|| run.next_job()).collect();
+        assert_eq!(jobs.iter().map(|job| (job.kind, job.of)).collect::<Vec<_>>(), vec![(Kind::Review, 1), (Kind::Review, 2), (Kind::Review, 3)]);
+        for job in &jobs { run.finish(job.step, work(job, &script, &outside, &|_| {})) }
+        let asked = asked.borrow();
+        assert!(asked[3].0.contains("期刊《Nature Genetics》请你审一份稿件"));
+        assert!(asked[3].1.contains("它投的期刊：《Nature Genetics》（IF ") && asked[3].1.contains("[J1] A pangenome of 1,000 tomato accessions（Zhou，2025）\nPredictions were validated") && asked[3].1.contains("verdict 按《Nature Genetics》的水平定"));
+        let record = run.record();
+        assert!(record.contains("投稿的期刊：《Nature Genetics》（IF ") && record.contains("## 核对\n\n期刊对照：") && record.contains("有 1 篇与稿件同类（只读了它们的摘要）") && record.contains("- J1 Zhou (2025) A pangenome of 1,000 tomato accessions. 一千份材料") && record.contains("编辑的对照：不及同刊同类文章。") && !record.contains("参考文献表"), "{record}");
+        assert!(run.done() && run.failed().is_empty());
+    }
+
+    #[test]
+    fn a_journal_the_database_does_not_hold_is_said_and_nobody_is_asked() {
+        let script = script();
+        let mut run = Refereeing::new(&script, Plan { journal: "Nat Genet".into(), mode: Mode::Picky, ..Default::default() });
+        run.brief = Some(Brief::default());
+        run.referees.push(Referee { id: 1, ..Default::default() });
+        run.steps = vec![Step { state: State::Done, ..Default::default() }, Step { kind: Kind::Journal, ..Default::default() }, Step { kind: Kind::Verdict, ..Default::default() }];
+        let job = run.next_job().unwrap();
+        assert_eq!((job.kind, run.next_job()), (Kind::Journal, None), "the verdict waits for it");
+        let ask = |_: &str, _: &str| Err("not asked".to_string());
+        let fetch = journal_fetch(0);
+        run.finish(job.step, work(&job, &script, &Outside { fetch: &fetch, ask: &ask }, &|_| {}));
+        assert_eq!((run.steps[1].state, run.peers.held, run.peers.articles.len()), (State::Done, Some(0), 0));
+        assert!(run.peers_in_words().contains("稿件投的是《NATURE GENETICS》") && run.peers_in_words().contains("Europe PMC 里没有这本期刊"));
+        // The verdict is told what the journal's articles say only when some were found.
+        let verdict = run.next_job().unwrap();
+        assert!(verdict.checks.starts_with("期刊对照：") && !verdict_prompt(&verdict).contains("verdict 按这本期刊的水平定"));
+        run.peers = Peers { held: Some(9), ..read_peers(&peers_reply(), &[Paper { title: "A pangenome".into(), abstract_text: "Predictions were validated in an independent panel of 400 lines.".into(), ..Default::default() }]).unwrap() };
+        run.peers.journal = "Nature Genetics".into();
+        let verdict = Job { checks: run.checks_in_words(), ..verdict };
+        assert!(verdict_prompt(&verdict).contains("编辑的对照：不及同刊同类文章。") && verdict_prompt(&verdict).contains("稿件投的是《NATURE GENETICS》：verdict 按这本期刊的水平定"));
+        // No article of the manuscript's kind among the hits is an answer too; an answer without the list is none.
+        assert_eq!(read_peers(&json!({"papers": [], "standing": "level", "summary": "没有同类的。"}).to_string(), &[]), Ok(Peers::default()));
+        assert!(read_peers(&json!({"standing": "level"}).to_string(), &[]).is_err());
+    }
+
     #[test]
     fn the_side_the_person_is_on_changes_what_a_comment_asks_for() {
         let script = script();
         let referee = Referee { id: 1, role: "统计学家".into(), ..Default::default() };
-        let job = |angle: Angle| Job { step: 1, kind: Kind::Review, of: 1, title: "T".into(), plan: Plan { angle, note: "目标期刊是 Nature Genetics".into(), ..Default::default() }, brief: Brief::default(), referee: referee.clone(), entries: vec![], style: Style::Unknown, comments: vec![], checks: String::new() };
+        let job = |angle: Angle| Job { step: 1, kind: Kind::Review, of: 1, title: "T".into(), plan: Plan { angle, note: "目标期刊是 Nature Genetics".into(), ..Default::default() }, brief: Brief::default(), referee: referee.clone(), entries: vec![], style: Style::Unknown, comments: vec![], checks: String::new(), peers: Peers::default() };
         let (as_referee, as_author) = (review_prompt(&job(Angle::Referee), &script), review_prompt(&job(Angle::Author), &script));
         assert!(as_referee.contains("作者要补什么分析") && as_author.contains("投稿前可以怎么改") && as_author.contains("特别交代：目标期刊是 Nature Genetics"));
         assert!(persona(&referee, &job(Angle::Author).plan).contains("一点不放水") && !persona(&referee, &job(Angle::Author).plan).contains("以严格著称"));

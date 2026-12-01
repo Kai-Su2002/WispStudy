@@ -1,11 +1,13 @@
 //! 审稿 in the window: the record of `wisp_core::referee` as a column beside the conversation. It begins on the
-//! home page (the start 审一份稿件: a file, the side the person is on and the way of reviewing, `Setup`), which makes
+//! home page (the start 审一份稿件: a file, the side the person is on, the way of reviewing (`Setup`) and, when one
+//! is written, the journal the manuscript is sent to), which makes
 //! a conversation, takes the file in as its paper (a PDF) or its manuscript (a Word file) and hands the steps to the
 //! background as `Refereeing::next_job` gives them (`referee_pump`). `referee_back` writes what came of one and
 //! hands out the next; the record is kept after every step (`Store::save_refereeing`), so the column is there again
 //! when its library is opened.
 //!
-//! The column is read by parts (`Shown`): one referee's report at a time, and what a strict review looked up. What
+//! The column is read by parts (`Shown`): one referee's report at a time, what the journal named published of late
+//! with the manuscript set beside it, and what a strict review looked up. What
 //! the person does is `Cmd::Referee(Do)`: strike a comment out, go to the sentence it is about in the PDF, hand a
 //! comment or the whole record to the conversation, ask for a referee of their own.
 
@@ -17,7 +19,7 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use wisp_core::ai;
-use wisp_core::referee::{self, Angle, Comment, Differ, Entry, Kind, Looked, Mode, Outcome, Outside, Plan, Progress, Referee, Refereeing, Script, State, Support, Verdict};
+use wisp_core::referee::{self, Angle, Comment, Differ, Entry, Kind, Looked, Mode, Outcome, Outside, Plan, Progress, Referee, Refereeing, Script, Standing, State, Support, Verdict};
 use wisp_core::settings::Task;
 
 /// Steps done at once: the readings of a strict review and the parts of its reference list go side by side, one
@@ -42,6 +44,8 @@ pub enum Shown {
     Referee(usize),
     /// What a strict review looked up: the reference list, citing sentences, earlier work.
     Checks,
+    /// The journal the manuscript is sent to: its articles of the manuscript's kind, and the manuscript beside them.
+    Journal,
 }
 
 /// What the person can do with a review.
@@ -122,6 +126,7 @@ impl Reviewing {
             Shown::Brief => true,
             Shown::Referee(id) => self.run.referee(*id).is_some(),
             Shown::Checks => self.run.plan.mode == Mode::Picky,
+            Shown::Journal => referee::venue(&self.run.plan.journal).is_some(),
         });
         let written = |referee: &&Referee| referee.report.verdict != Verdict::Unsaid || !referee.report.comments.is_empty();
         chosen.or_else(|| self.run.referees.iter().find(written).map(|referee| Shown::Referee(referee.id))).unwrap_or(Shown::Brief)
@@ -166,6 +171,7 @@ fn step_label(kind: Kind, of: usize) -> &'static str {
         Kind::Claims => "引用对照",
         Kind::Novelty => "已有工作",
         Kind::Verdict => "总评",
+        Kind::Journal => "期刊对照",
     }
 }
 
@@ -180,9 +186,21 @@ fn differ_words(differ: &Differ) -> String {
     }
 }
 
-/// Under the home page's box while 审稿 is chosen: what sending sets going.
-pub(crate) fn setup_line(setup: Setup, has_file: bool) -> String {
-    if !has_file { return t("先附上要审的稿件（PDF 或 Word 文件）；框里可以写目标期刊或想让审稿人特别看的地方，也可以不写").into() }
+/// A journal as the window names it: its name, and its metrics when the table of journals has them.
+fn journal_words(name: &str) -> String {
+    let Some(venue) = referee::venue(name) else { return String::new() };
+    let metrics = wisp_core::journals::find(name).map(crate::library::journal_line).unwrap_or_default();
+    if metrics.is_empty() { venue.name } else { format!("{} · {metrics}", venue.name) }
+}
+
+/// Under the home page's box while 审稿 is chosen: what sending sets going, and what a journal's name was taken for.
+pub(crate) fn setup_line(setup: Setup, has_file: bool, journal: &str) -> String {
+    if !has_file { return t("先附上要审的稿件（PDF 或 Word 文件）；框里可以写想让审稿人特别看的地方，也可以不写").into() }
+    if let Some(venue) = referee::venue(journal) {
+        // The line has room for a name and one number: the rest of the journal's metrics are on the review's own page.
+        let impact = wisp_core::journals::find(journal).and_then(|journal| journal.impact_text()).map_or(String::new(), |impact| format!(" · IF {impact}"));
+        return if venue.known { tf!("{}{}：先找它近三年发表的同类文章，审稿人按它们的水平衡量稿件", "{}{}: its articles of the last three years on the same matter are looked for, and the referees measure the manuscript by them", venue.name, impact) } else { tf!("期刊表里没有「{}」：照这个名字到 Europe PMC 找它近三年的文章", "The journal table has no “{}”: Europe PMC is asked for its last three years under this name", venue.name) };
+    }
     match setup.mode {
         Mode::Quick => tf!("发送后先通读稿件，再请 {} 位专长不同的审稿人各自独立审，一两分钟出报告", "On send the manuscript is read, then {} referees of different fields review it independently; a minute or two", Plan::default().referees),
         Mode::Picky => t("发送后请一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟").into(),
@@ -204,7 +222,7 @@ impl Workspace {
 
     /// From the home page's box: a conversation is made for the manuscript and the file taken into it; the review
     /// starts once it is in (`referee_start`).
-    pub(crate) fn referee_begin(&mut self, file: PathBuf, setup: Setup, note: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn referee_begin(&mut self, file: PathBuf, setup: Setup, journal: String, note: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("审稿需要一个模型服务（{}）。在设置 › AI 里配置后再开始。", "Refereeing needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
@@ -216,7 +234,7 @@ impl Workspace {
         self.libraries = wisp_core::libraries::list(&self.root);
         self.open_library(&info.id, window, cx);
         let language = if crate::i18n::is_english() { "en" } else { "zh" };
-        let plan = Plan { angle: setup.angle, mode: setup.mode, language: language.into(), note: ui::one_line(&note), ..Default::default() };
+        let plan = Plan { angle: setup.angle, mode: setup.mode, language: language.into(), note: ui::one_line(&note), journal: ui::one_line(&journal), ..Default::default() };
         let reviewing = Reviewing::new(Refereeing::default(), Some(plan), window, cx);
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
         lib.refereeing = Some(reviewing);
@@ -491,6 +509,17 @@ impl Workspace {
                 .on_click(this.on(Cmd::Referee(cmd), cx))
         };
         let mut tabs: Vec<AnyElement> = vec![tab("referee-tab-brief".into(), showing == Shown::Brief, t("稿件").into(), None, Do::Show(Shown::Brief), self, cx).into_any_element()];
+        // The journal before the referees, who are handed what it published.
+        if referee::venue(&run.plan.journal).is_some() {
+            let mark: Option<AnyElement> = match run.state_of(Kind::Journal) {
+                Some(State::Working) => Some(ui::spinner("referee-tab-journal", 11., Theme::accent()).into_any_element()),
+                Some(State::Waiting) if !rv.stopped => Some(ui::spinner("referee-tab-journal", 11., Theme::text_tertiary()).into_any_element()),
+                Some(State::Failed) => Some(ui::icon("triangle-alert", 11., Theme::warning()).into_any_element()),
+                _ if !run.peers.articles.is_empty() => Some(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(run.peers.articles.len().to_string()).into_any_element()),
+                _ => None,
+            };
+            tabs.push(tab("referee-tab-journal-part".into(), showing == Shown::Journal, t("期刊对照").into(), mark, Do::Show(Shown::Journal), self, cx).into_any_element());
+        }
         for referee in &run.referees {
             let id = referee.id;
             let own_step = run.step(Kind::Review, id);
@@ -571,6 +600,7 @@ impl Workspace {
             }
             Shown::Referee(id) => self.referee_report_rows(id, &mut rows, cx),
             Shown::Checks => self.referee_check_rows(&mut rows, cx),
+            Shown::Journal => self.referee_journal_rows(&mut rows, cx),
         }
 
         // Where the record ends, once nothing is under way: what the person's side wants of it.
@@ -675,6 +705,74 @@ impl Workspace {
                 .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(if run.plan.angle == Angle::Author { t("可以这样改") } else { t("需要作者回应") }))
                 .child(self.selectable(format!("referee-comment-ask-{id}"), comment.ask.clone(), cx).flex_1().min_w_0().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text()))))
             .into_any_element()
+    }
+
+    /// The journal the manuscript is sent to: how the manuscript stands beside its articles of the same kind, what
+    /// they did that it does not, and the articles themselves, each with the sentence of its abstract gone by.
+    fn referee_journal_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return };
+        let run = &rv.run;
+        let peers = &run.peers;
+        let caption = |words: String| ui::caption(SharedString::from(words)).pt(px(12.));
+        let quiet = |words: String| div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(words);
+        let body = |d: Div| d.text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text());
+        let line = |d: Div| d.text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text());
+        let quoted = |d: Div| d.pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary());
+        rows.push(div().pt(px(4.)).text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(journal_words(&run.plan.journal))).into_any_element());
+        let step = run.steps.iter().enumerate().find(|(_, step)| step.kind == Kind::Journal);
+        match step.map(|(_, step)| step.state) {
+            Some(State::Working) => rows.push(div().flex().items_center().gap(px(8.)).py(px(12.)).text_size(text_px(12.5)).text_color(Theme::text_secondary()).child(ui::spinner("referee-journal-working", 12., Theme::accent())).child(step.and_then(|(at, _)| rv.doing.get(&at).cloned()).unwrap_or_else(|| t("正在找这本期刊近三年发表的同类文章…").into())).into_any_element()),
+            Some(State::Waiting) => rows.push(quiet(if rv.stopped { t("还没有查。点上方的继续。").into() } else { t("排队中…").into() }).py(px(12.)).into_any_element()),
+            Some(State::Failed) => rows.push(div().flex().items_center().gap(px(10.)).child(ui::error_line(&crate::i18n::reasons(&step.map_or(String::new(), |(_, step)| step.error.clone()))).flex_1().min_w_0()).child(ui::secondary_button("referee-journal-again", t("再试一次")).on_click(self.on(Cmd::Referee(Do::Go), cx))).into_any_element()),
+            _ => {}
+        }
+        if step.is_none_or(|(_, step)| step.state != State::Done) { return }
+        let years = format!("{}–{}", peers.years.0, peers.years.1);
+        if peers.held == Some(0) {
+            rows.push(quiet(tf!("Europe PMC 里没有这本期刊 {} 年的文章（它主要收生命科学和医学的期刊），没有对照。审稿人照他们对这本期刊的了解来定结论。", "Europe PMC holds no article of this journal from {} (it mostly holds journals of the life sciences and medicine): nothing was compared, and the referees go by what they know of the journal.", years)).into_any_element());
+            return;
+        }
+        if peers.articles.is_empty() {
+            rows.push(quiet(tf!("在 Europe PMC 里检索了本刊 {} 年发表的文章，没有读到与稿件同类的，没有对照。", "The journal's articles of {} were searched in Europe PMC; none of the manuscript's kind was read, and nothing was compared.", years)).into_any_element());
+        } else {
+            let colour = match peers.standing {
+                Standing::Above => Theme::success(),
+                Standing::Below => Theme::warning(),
+                Standing::Level => Theme::text_secondary(),
+                Standing::Unclear => Theme::text_tertiary(),
+            };
+            rows.push(div().flex().items_start().gap(px(8.)).pt(px(6.))
+                .child(ui::chip(t(peers.standing.label()), colour, Theme::bg_sunken()).flex_none())
+                .into_any_element());
+            rows.push(body(self.selectable("referee-journal-summary", peers.summary.clone(), cx)).into_any_element());
+            for (key, name, items, icon, tint) in [("lack", "同刊同类文章做到了、稿件没有做到的", &peers.lacks, "minus", Theme::warning()), ("add", "稿件做到了、这些文章没有的", &peers.adds, "plus", Theme::success())] {
+                if items.is_empty() { continue }
+                rows.push(caption(t(name).into()).into_any_element());
+                for (n, item) in items.iter().enumerate() {
+                    rows.push(div().flex().items_start().gap(px(8.)).child(div().flex_none().pt(px(4.)).child(ui::icon(icon, 12., tint))).child(body(self.selectable(format!("referee-journal-{key}-{n}"), item.clone(), cx)).flex_1().min_w_0()).into_any_element());
+                }
+            }
+            rows.push(caption(tf!("本刊 {} 年发表的同类文章 {}", "The journal's articles of the same kind, {}: {}", years, peers.articles.len())).into_any_element());
+            for (n, peer) in peers.articles.iter().enumerate() {
+                let paper = &peer.paper;
+                let source: Vec<String> = [ui::one_line(&paper.authors).chars().take(60).collect::<String>(), paper.year.map_or(String::new(), |year| year.to_string())].into_iter().filter(|part| !part.is_empty()).collect();
+                rows.push(div().flex().flex_col().gap(px(3.)).py(px(6.)).border_b_1().border_color(Theme::line())
+                    .child(div().flex().items_start().gap(px(8.))
+                        .child(div().flex_none().pt(px(1.)).text_size(text_px(12.)).line_height(text_px(20.)).text_color(Theme::text_tertiary()).child(format!("J{}", n + 1)))
+                        .child(self.selectable(format!("referee-peer-title-{n}"), paper.title.clone(), cx).flex_1().min_w_0().text_size(text_px(13.)).line_height(text_px(20.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text())))
+                    .child(quiet(source.join(" · ")))
+                    .when(!paper.doi.is_empty(), |d| d.child(self.selectable_link(format!("referee-peer-doi-{n}"), format!("doi:{}", paper.doi), format!("https://doi.org/{}", paper.doi), cx).text_size(text_px(12.))))
+                    .when(!peer.note.is_empty(), |d| d.child(line(self.selectable(format!("referee-peer-note-{n}"), peer.note.clone(), cx))))
+                    .when(!peer.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("referee-peer-quote-{n}"), peer.quote.clone(), cx))).when(!peer.found, |d| d.child(quiet(t("摘要里没有找到这句话").into()))))
+                    .into_any_element());
+            }
+            rows.push(quiet(t("只读了这些文章的摘要，对照是模型扮的编辑做的：下结论之前，请点开几篇自己看一眼。").into()).pt(px(4.)).into_any_element());
+        }
+        if let Some(held) = peers.held { rows.push(quiet(tf!("Europe PMC 里这本期刊 {} 年的文章共 {} 篇。", "Europe PMC holds {1} articles of this journal from {0}.", years, held)).pt(px(6.)).into_any_element()) }
+        for (n, ran) in peers.searched.iter().enumerate() {
+            let came = if ran.error.is_empty() { tf!("共 {} 条，读了前 {} 条", "{} hits, the first {} read", ran.total.map_or("?".to_string(), |n| n.to_string()), ran.got) } else { crate::i18n::reasons(&ran.error) };
+            rows.push(self.selectable(format!("referee-journal-searched-{n}"), format!("{} → {came}", ran.query), cx).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).into_any_element());
+        }
     }
 
     /// What a strict review looked up: the reference list, citing sentences, earlier work.
@@ -798,7 +896,7 @@ fn comment_in_words(run: &Refereeing, referee: &Referee, comment: &Comment) -> S
 #[cfg(test)]
 mod tests {
     use super::{comment_in_words, differ_words, doing_words, setup_line, step_label, verdict_label, Setup};
-    use wisp_core::referee::{self, Angle, Bearing, Comment, Differ, Kind, Mode, Plan, Progress, Referee, Refereeing, Verdict};
+    use wisp_core::referee::{self, Angle, Bearing, Comment, Differ, Kind, Mode, Plan, Progress, Referee, Refereeing, Standing, Verdict};
 
     #[test]
     fn what_is_being_done_is_said_in_a_few_words() {
@@ -806,7 +904,10 @@ mod tests {
         assert_eq!(doing_words(Kind::Review, &Progress::Asking), "正在读稿、写意见…");
         assert_eq!(doing_words(Kind::References, &Progress::Entry(3, 10)), "核对参考文献 4 / 10");
         assert_eq!(differ_words(&Differ::Year(2019, 2022)), "年份写的是 2019，查到的记录是 2022");
-        assert!(setup_line(Setup::default(), false).starts_with("先附上要审的稿件") && setup_line(Setup { mode: Mode::Picky, ..Default::default() }, true).contains("严格的审稿人"));
+        assert!(setup_line(Setup::default(), false, "").starts_with("先附上要审的稿件") && setup_line(Setup { mode: Mode::Picky, ..Default::default() }, true, " ").contains("严格的审稿人"));
+        // A journal's name is said back as what it was taken for.
+        assert!(setup_line(Setup::default(), true, "nature genetics").starts_with("nature genetics · IF ") && setup_line(Setup::default(), true, "nature genetics").contains("：先找它近三年发表的同类文章"), "{}", setup_line(Setup::default(), true, "nature genetics"));
+        assert!(setup_line(Setup::default(), true, "Journal of Made Up Results").starts_with("期刊表里没有「Journal of Made Up Results」"));
     }
 
     #[test]
@@ -823,7 +924,8 @@ mod tests {
         let mut labels: Vec<&str> = referee::LENSES.iter().map(|lens| lens.1).collect();
         labels.extend([Verdict::Accept, Verdict::Minor, Verdict::Major, Verdict::Reject].map(verdict_label));
         labels.extend([Bearing::Done, Bearing::Partial, Bearing::Related].map(Bearing::label));
-        labels.extend([Kind::Read, Kind::Review, Kind::References, Kind::Claims, Kind::Novelty, Kind::Verdict].map(|kind| step_label(kind, 0)));
+        labels.extend([Kind::Read, Kind::Review, Kind::References, Kind::Claims, Kind::Novelty, Kind::Verdict, Kind::Journal].map(|kind| step_label(kind, 0)));
+        labels.extend([Standing::Above, Standing::Level, Standing::Below, Standing::Unclear].map(Standing::label));
         // What the conversation is asked to make of a record, on either side.
         labels.extend([Angle::Referee, Angle::Author].map(|angle| Refereeing { plan: Plan { angle, ..Default::default() }, ..Default::default() }.digest_request()));
         for label in labels { assert!(english.contains_key(label), "{label}") }
