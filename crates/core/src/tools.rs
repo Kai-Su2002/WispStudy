@@ -7,6 +7,7 @@
 //! confirmation flow. Reading a stored PDF may also fill its text cache.
 
 mod local;
+mod outside;
 mod web;
 
 pub use web::add_reference;
@@ -44,7 +45,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 36] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides"];
+const WRITING: [&str; 38] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -815,6 +816,52 @@ pub fn catalog() -> Vec<ToolDef> {
             crate::offer::properties(),
             &["text", "actions"],
         ),
+        // For a program outside the window (an extension, `docs/EXTENSIONS.md`); not in the assistant's tables (`OUTSIDE`).
+        scoped(
+            "find_paper",
+            "查找文献",
+            "按 DOI、PMID 或题目在文献库里找一篇文献，文献列表、「筛选」里等待判断的（inInbox）和回收站里的（inTrash）都算，认法和导入去重相同：先 DOI，再 PMID，再题目。返回文献的简要信息、按什么认出的（matchedBy）和它已有的附件；没有时 paper 为 null。不改动文献库。",
+            json!({
+                "doi": {"type": "string", "description": "DOI，可以带 https://doi.org/ 或 doi: 前缀。"},
+                "pmid": {"type": "string", "description": "PubMed 的 PMID。"},
+                "title": {"type": "string", "description": "题目；大小写、标点和空格不计。"},
+            }),
+            &[],
+        ),
+        scoped(
+            "add_paper",
+            "添加文献",
+            "按 DOI 或 PMID 建一条文献，可带上页面上读到的题录。库里已有（认法同 find_paper）时原样返回已有的那条，不改它的任何字段；在回收站里的只报告（outcome 为 in_trash），不恢复。新建的条目直接进文献列表，不进「筛选」。默认按 DOI / PMID 联网查询题录（Crossref、Europe PMC），查到的优先，页面题录只填空白；查不到或 lookup 为 false 时用页面题录建条目，这时需要 title。outcome 为 added、held 或 in_trash；metadata 说明新条目的题录来自联网查询（lookup）还是页面（page）。",
+            json!({
+                "doi": {"type": "string", "description": "DOI，可以带 https://doi.org/ 或 doi: 前缀。"},
+                "pmid": {"type": "string", "description": "PubMed 的 PMID。"},
+                "title": {"type": "string", "description": "页面上的题目。"},
+                "authors": {"type": "string", "description": "页面上的作者，用「; 」分隔，例如 Smith, John; Wang, Li。"},
+                "journal": {"type": "string", "description": "期刊名。"},
+                "year": {"type": "integer", "description": "发表年份，1800–2200。"},
+                "abstract": {"type": "string", "description": "摘要。"},
+                "url": {"type": "string", "description": "文献页面的网址。"},
+                "lookup": {"type": "boolean", "description": "是否按 DOI / PMID 联网查询题录，默认 true。"},
+            }),
+            &[],
+        ),
+        scoped(
+            "add_files",
+            "挂上文件",
+            "把本机的一个或多个文件挂到一篇已有的文献上（paperId 来自 find_paper 或 add_paper），一次写完：有一个文件读不了或不对，就一个也不挂。每个文件给出路径和类别，可选显示文件名、备注、来源网址和来源名。这篇文献已有内容完全相同（SHA256 相同）的文件时跳过，保留已有的那个（status 为 existing）。所有 PDF（正文和补充材料、同行评议都一样）都抽取逐页文字。挂文件不改变文献的筛选状态：在「筛选」里等待判断的仍在那里。回收站里的文献不能挂文件。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "files": {"type": "array", "description": "要挂上的文件，至少一个。", "items": {"type": "object", "properties": {
+                    "path": {"type": "string", "description": "本机文件路径，建议使用绝对路径。文件被复制进文献库，原文件不动。"},
+                    "kind": {"type": "string", "enum": ["fulltext", "supplement", "other"], "description": "fulltext：正文；supplement：补充材料、同行评议等附件；other：其他。"},
+                    "name": {"type": "string", "description": "显示的文件名，省略时用文件本身的名字。扩展名决定格式。"},
+                    "note": {"type": "string", "description": "备注，最多 2000 个字。"},
+                    "url": {"type": "string", "description": "文件的来源网址。"},
+                    "source": {"type": "string", "description": "来源名，例如 Elsevier、Nature。"},
+                }, "required": ["path", "kind"], "additionalProperties": false}},
+            }),
+            &["paperId", "files"],
+        ),
     ]
 }
 
@@ -822,7 +869,7 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
     }
@@ -835,6 +882,11 @@ pub fn library_catalog() -> Vec<ToolDef> {
 /// So are the two of 归纳 (`learn.rs`), which the window shows on 筛选 and beside each search it tries.
 pub const WINDOW_HAS: [&str; 7] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder", "check_search", "screening_signals"];
 
+/// The tools for a program outside the window (an extension: `docs/EXTENSIONS.md`, `tools/outside.rs`), which `wisp` and
+/// MCP serve and neither assistant of the window is given: there it has `import_url` and `import_pdf`, and its requests
+/// stay as they were, byte for byte.
+pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
+
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
 pub const ACROSS: [&str; 11] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
@@ -844,7 +896,7 @@ pub const ACROSS: [&str; 11] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name));
+    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name));
     for tool in &mut tools {
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
         if ACROSS.contains(&tool.name) {
@@ -1068,10 +1120,7 @@ pub fn call_with(root: &Path, name: &str, args: &Value, fetch: Fetch, download: 
     if name == "list_zotero_libraries" { return local::zotero_libraries(args).map_err(|e| format!("{e:#}")) }
     if name == "sync_searches" { return sync_searches(root, args, fetch, crate::time::now_millis()).map_err(|e| format!("{e:#}")) }
     if name == "web_search" { return web_search(args, reach) }
-    if name == "list_libraries" {
-        let all: Vec<Value> = libraries::shelved(root).iter().map(|l| json!({"id": l.id, "name": l.name, "topic": l.topic, "papers": l.paper_count, "autoSyncHours": l.auto_sync_hours})).collect();
-        return Ok(json!({"libraries": all}));
-    }
+    if name == "list_libraries" { return Ok(list_libraries(root, &crate::settings::session_file())) }
     let info = find_library(root, args["library"].as_str().unwrap_or(""))?;
     let mut store = Store::open(&info.dir).map_err(|e| format!("{e:#}"))?;
     call_in_with(&mut store, &info, name, args, fetch, download, reach)
@@ -1222,6 +1271,9 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "find_pdf" => find_pdf(store, args, fetch, download),
         "compress_pdf" => compress_pdf(store, args),
         "import_url" => web::import_url(store, args, fetch, download),
+        "find_paper" => outside::find_paper(store, args),
+        "add_paper" => outside::add_paper(store, args, fetch),
+        "add_files" => outside::add_files(store, args),
         "find_citations" => find_citations(store, args),
         "find_passages" => find_passages(store, args),
         "find_sentences" => find_sentences(store, args),
@@ -1328,6 +1380,16 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
 /// The library `wanted` names by id or by name; the only one when it is empty. A conversation of the home
 /// page not yet made a library (`LibraryInfo::draft`) is found only by its id: it is no library to count or
 /// to name, and an agent outside the window has no business there unless it was handed that id.
+/// The libraries on the shelf, and the one the window has open (`openLibrary`, from what it keeps of where it was in
+/// `session`): on the home page, or open on a library of another data folder, none. While the app is closed it is the
+/// one it was left on, which it opens again.
+fn list_libraries(root: &Path, session: &Path) -> Value {
+    let shelved = libraries::shelved(root);
+    let all: Vec<Value> = shelved.iter().map(|l| json!({"id": l.id, "name": l.name, "topic": l.topic, "papers": l.paper_count, "autoSyncHours": l.auto_sync_hours})).collect();
+    let open = crate::settings::Session::load(session).library;
+    json!({"libraries": all, "openLibrary": shelved.iter().find(|l| !open.is_empty() && l.id == open).map(|l| &l.id)})
+}
+
 pub fn find_library(root: &Path, wanted: &str) -> Result<LibraryInfo, String> {
     let wanted = wanted.trim();
     let (drafts, mut all): (Vec<LibraryInfo>, Vec<LibraryInfo>) = libraries::list(root).into_iter().partition(|l| l.draft);
@@ -3670,7 +3732,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len());
+        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -3904,6 +3966,195 @@ pub(crate) mod tests {
         // A section's whole text has a tool of its own: the one for changes does not take it, and says what it takes.
         assert_eq!(fitted("edit_section", &json!({"section": "导言", "text": "错误：应使用 edits 参数"})).unwrap_err(), "edit_section 没有参数 text。可用：edits、manuscript、section");
         assert!(fitted("no_such_tool", &json!({})).unwrap_err().contains("没有这个工具") && fitted("list_papers", &json!([1])).unwrap_err().contains("JSON 对象"));
+    }
+
+    /// A network that knows one DOI, at Crossref; Europe PMC knows nothing.
+    fn crossref(url: &str) -> Result<String, String> {
+        if url == crate::lookup::crossref_url("10.1000/new") {
+            return Ok(json!({"message": {"title": ["Lateral root founder cells"], "author": [{"family": "Smith", "given": "Ann"}], "container-title": ["Nature"], "issued": {"date-parts": [[2020]]}, "DOI": "10.1000/new", "type": "journal-article"}}).to_string());
+        }
+        Err("404 Not Found".into())
+    }
+
+    #[test]
+    fn an_extension_finds_a_paper_wherever_the_library_keeps_it() {
+        let (root, atlas) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        // By DOI however it is written, by PMID, by a title written otherwise.
+        let found = call(&root, "find_paper", &json!({"doi": "https://doi.org/10.1000/ROOT"})).unwrap();
+        assert_eq!((found["paper"]["id"].as_str(), found["matchedBy"].as_str()), (Some(atlas.as_str()), Some("doi")));
+        assert_eq!((found["paper"]["inInbox"].as_bool(), found["paper"]["inTrash"].as_bool()), (Some(false), Some(false)));
+        let files = found["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["kind"], "fulltext");
+        for key in ["id", "kind", "title", "format", "note", "sizeBytes"] { assert!(files[0].get(key).is_some(), "{key}") }
+        assert_eq!(call(&root, "find_paper", &json!({"title": "ROOT stem-cell niche."})).unwrap()["matchedBy"], "title");
+        let mut cited = store.add_paper(Paper { title: "Auxin maxima".into(), pmid: "123456".into(), ..Default::default() }).unwrap();
+        assert_eq!(call(&root, "find_paper", &json!({"pmid": "PMID: 123456"})).unwrap()["paper"]["id"], cited.id.as_str());
+        // Nothing found is a paper of null, not an error; nothing asked is.
+        assert_eq!(call(&root, "find_paper", &json!({"doi": "10.1000/none"})).unwrap(), json!({"paper": null, "files": []}));
+        assert!(call(&root, "find_paper", &json!({})).unwrap_err().contains("至少一个"));
+        assert!(call(&root, "find_paper", &json!({"doi": "not a doi"})).unwrap_err().contains("DOI"));
+        // Waiting in 筛选, and in the trash.
+        let found = crate::sources::Found { papers: vec![Paper { title: "Waiting for a decision".into(), doi: "10.1000/wait".into(), ..Default::default() }], ..Default::default() };
+        store.import_batch("", "检索", found, 10, true).unwrap();
+        let waiting = call(&root, "find_paper", &json!({"doi": "10.1000/wait"})).unwrap();
+        assert_eq!((waiting["paper"]["inInbox"].as_bool(), waiting["paper"]["screening"].as_str()), (Some(true), Some("pending")));
+        store.trash_paper(&cited.id).unwrap();
+        assert_eq!(call(&root, "find_paper", &json!({"pmid": "123456"})).unwrap()["paper"]["inTrash"], true);
+        cited = store.get_paper(&cited.id).unwrap();
+        assert_eq!(cited.title, "Auxin maxima");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn an_extension_adds_a_paper_once_with_the_page_filling_blanks() {
+        let (root, atlas) = sample();
+        let add = |args: Value, fetch: Fetch| super::call(&root, "add_paper", &args, fetch, &no_download);
+        // Looked up: the databases' record first, the page only where it is blank.
+        let page = json!({"doi": "10.1000/new", "title": "A title the page made up", "journal": "", "abstract": "What the page said.", "url": "https://example.org/new", "year": 2019});
+        let added = add(page.clone(), &crossref).unwrap();
+        assert_eq!((added["outcome"].as_str(), added["metadata"].as_str()), (Some("added"), Some("lookup")));
+        let paper = &added["paper"];
+        assert_eq!((paper["title"].as_str(), paper["journal"].as_str(), paper["year"].as_i64()), (Some("Lateral root founder cells"), Some("Nature"), Some(2020)));
+        assert_eq!(paper["url"], "https://example.org/new");
+        // Into the list, not 筛选.
+        assert_eq!((paper["inInbox"].as_bool(), paper["screening"].as_str()), (Some(false), Some("pending")));
+        let id = paper["id"].as_str().unwrap().to_string();
+        let store = Store::open(&find_library(&root, "").unwrap().dir).unwrap();
+        assert_eq!(store.get_paper(&id).unwrap().abstract_text, "What the page said.");
+        assert!(store.list_papers().unwrap().iter().any(|p| p.id == id));
+        // Again: the same paper, nothing changed, nothing asked of the network.
+        let again = add(json!({"doi": "10.1000/NEW", "title": "Yet another title", "abstract": "Other words."}), &offline).unwrap();
+        assert_eq!((again["outcome"].as_str(), again["paper"]["id"].as_str()), (Some("held"), Some(id.as_str())));
+        assert_eq!(store.get_paper(&id).unwrap().abstract_text, "What the page said.");
+        assert_eq!(add(json!({"doi": "10.1000/root"}), &offline).unwrap()["paper"]["id"], atlas.as_str());
+        // Offline: the page's record, with why the databases were not had.
+        let offline_added = add(json!({"doi": "10.1000/offline", "title": "Read off the page", "authors": "Wang, Li; Chen, Jie", "journal": "Plant Cell", "year": 2024}), &offline).unwrap();
+        assert_eq!((offline_added["outcome"].as_str(), offline_added["metadata"].as_str()), (Some("added"), Some("page")));
+        assert!(offline_added["lookupError"].as_str().unwrap().contains("测试中不应联网"));
+        assert_eq!((offline_added["paper"]["authors"].as_str(), offline_added["paper"]["doi"].as_str()), (Some("Wang, Li; Chen, Jie"), Some("10.1000/offline")));
+        let unasked = add(json!({"title": "No number at all", "lookup": false}), &offline).unwrap();
+        assert_eq!(unasked["metadata"], "page");
+        assert!(unasked.get("lookupError").is_none());
+        // Nothing to make a record of.
+        assert!(add(json!({"doi": "10.1000/unknown"}), &offline).unwrap_err().contains("没有查到"));
+        assert!(add(json!({"year": 2020}), &offline).unwrap_err().contains("至少一个"));
+        assert!(add(json!({"title": "x", "year": 1200}), &offline).unwrap_err().contains("year"));
+        // One in the trash is said and left there.
+        let mut store = store;
+        store.trash_paper(&id).unwrap();
+        let trashed = add(page, &offline).unwrap();
+        assert_eq!((trashed["outcome"].as_str(), trashed["paper"]["inTrash"].as_bool()), (Some("in_trash"), Some(true)));
+        assert!(store.in_trash(&id).unwrap());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn an_extension_attaches_files_in_one_go() {
+        let (root, atlas) = sample();
+        let dir = find_library(&root, "").unwrap().dir;
+        let incoming = root.join("incoming");
+        std::fs::create_dir_all(&incoming).unwrap();
+        let (main, review, table, fake) = (incoming.join("tmp-1"), incoming.join("tmp-2.pdf"), incoming.join("tmp-3.csv"), incoming.join("login.pdf"));
+        std::fs::write(&main, crate::fulltext::text_pdf(&["Lateral roots", "Founder cells divide"])).unwrap();
+        std::fs::write(&review, crate::fulltext::text_pdf(&["Reviewer 1: the controls are missing."])).unwrap();
+        std::fs::write(&table, "gene,count\nWOX5,3\n").unwrap();
+        std::fs::write(&fake, "<html>Sign in</html>").unwrap();
+        let attach = |files: Value| call(&root, "add_files", &json!({"paperId": atlas, "files": files}));
+        let done = attach(json!([
+            {"path": main, "kind": "fulltext", "name": "Smith 2020.pdf", "url": "https://example.org/main.pdf", "source": "Nature"},
+            {"path": review, "kind": "supplement", "name": "Peer review file.pdf", "note": "同行评议"},
+            {"path": table, "kind": "supplement", "name": "Table S1.csv"},
+        ])).unwrap();
+        assert_eq!((done["added"].as_u64(), done["existing"].as_u64()), (Some(3), Some(0)));
+        let rows = done["files"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|r| (r["title"].as_str().unwrap(), r["format"].as_str().unwrap(), r["status"].as_str().unwrap())).collect::<Vec<_>>(), [("Smith 2020.pdf", "pdf", "added"), ("Peer review file.pdf", "pdf", "added"), ("Table S1.csv", "csv", "added")]);
+        assert_eq!((rows[0]["pages"].as_u64(), rows[1]["pages"].as_u64(), rows[2].get("pages")), (Some(2), Some(1), None));
+        // The attachment's pages are read as the main text's are, and the file's origin and note are kept.
+        let store = Store::open(&dir).unwrap();
+        let attached = store.attachment_pages(&atlas).unwrap();
+        assert!(attached.iter().any(|(file, pages)| file.title == "Peer review file.pdf" && file.note == "同行评议" && pages[0].contains("controls are missing")));
+        let origins = store.file_origins().unwrap();
+        assert_eq!(origins[rows[0]["id"].as_str().unwrap()], ("https://example.org/main.pdf".to_string(), "Nature".to_string(), String::new()));
+        // The same bytes again, under another name, are the file held; a new one beside them comes in.
+        let other = incoming.join("tmp-4.pdf");
+        std::fs::write(&other, crate::fulltext::text_pdf(&["Supplementary methods"])).unwrap();
+        let again = attach(json!([{"path": review, "kind": "supplement", "name": "renamed.pdf", "note": "x"}, {"path": other, "kind": "supplement"}, {"path": other, "kind": "other"}])).unwrap();
+        let rows = again["files"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|r| r["status"].as_str().unwrap()).collect::<Vec<_>>(), ["existing", "added", "existing"]);
+        assert_eq!((rows[0]["title"].as_str(), rows[0]["note"].as_str(), rows[1]["title"].as_str()), (Some("Peer review file.pdf"), Some("同行评议"), Some("tmp-4.pdf")));
+        assert_eq!(rows[2]["id"], rows[1]["id"]);
+        assert_eq!(store.paper_files(&atlas).unwrap().len(), 5);
+        // One file wrong keeps all of them out: a login page called a PDF, a path that is not there.
+        let before = std::fs::read_dir(dir.join("papers")).unwrap().count();
+        let fresh = incoming.join("tmp-5.pdf");
+        std::fs::write(&fresh, crate::fulltext::text_pdf(&["Never kept"])).unwrap();
+        assert!(attach(json!([{"path": fresh, "kind": "supplement"}, {"path": fake, "kind": "supplement"}])).unwrap_err().contains("登录页"));
+        assert!(attach(json!([{"path": fresh, "kind": "supplement"}, {"path": incoming.join("gone.pdf"), "kind": "supplement"}])).unwrap_err().contains("第 2 项"));
+        assert!(attach(json!([{"path": fresh, "kind": "main"}])).unwrap_err().contains("kind"));
+        assert!(attach(json!([])).unwrap_err().contains("至少一个"));
+        assert_eq!((store.paper_files(&atlas).unwrap().len(), std::fs::read_dir(dir.join("papers")).unwrap().count()), (5, before));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_file_for_a_paper_waiting_in_screening_leaves_it_waiting() {
+        let (root, _) = sample();
+        let mut store = Store::open(&find_library(&root, "").unwrap().dir).unwrap();
+        let found = crate::sources::Found { papers: vec![Paper { title: "Waiting for a decision".into(), doi: "10.1000/wait".into(), ..Default::default() }], ..Default::default() };
+        let (_, imported) = store.import_batch("", "检索", found, 10, true).unwrap();
+        let waiting = imported.added[0].id.clone();
+        let pdf = root.join("wait.pdf");
+        std::fs::write(&pdf, crate::fulltext::text_pdf(&["Full text found in a browser"])).unwrap();
+        assert_eq!(call(&root, "add_files", &json!({"paperId": waiting, "files": [{"path": pdf, "kind": "fulltext"}]})).unwrap()["added"], 1);
+        assert!(store.in_inbox(&waiting).unwrap());
+        assert_eq!(store.get_paper(&waiting).unwrap().screening, "pending");
+        assert_eq!(store.get_paper(&waiting).unwrap().fulltext, "stored");
+        // add_paper on it is the paper held, still waiting.
+        let held = call(&root, "add_paper", &json!({"doi": "10.1000/wait"})).unwrap();
+        assert_eq!((held["outcome"].as_str(), held["paper"]["inInbox"].as_bool()), (Some("held"), Some(true)));
+        assert!(store.in_inbox(&waiting).unwrap());
+        // Known here by its DOI, asked for by a PMID the databases turn into that DOI: the same paper, still waiting.
+        let europepmc = |url: &str| -> Result<String, String> {
+            if url.contains("europepmc") && url.contains("777") { return Ok(json!({"resultList": {"result": [{"title": "Waiting for a decision", "doi": "10.1000/wait", "pmid": "777"}]}}).to_string()) }
+            Err("404 Not Found".into())
+        };
+        let by_pmid = super::call(&root, "add_paper", &json!({"pmid": "777"}), &europepmc, &no_download).unwrap();
+        assert_eq!((by_pmid["outcome"].as_str(), by_pmid["paper"]["id"].as_str()), (Some("held"), Some(waiting.as_str())));
+        assert!(store.in_inbox(&waiting).unwrap());
+        // A paper in the trash takes no file.
+        store.trash_paper(&waiting).unwrap();
+        assert!(call(&root, "add_files", &json!({"paperId": waiting, "files": [{"path": pdf, "kind": "fulltext"}]})).unwrap_err().contains("回收站"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_tools_for_extensions_are_not_the_assistants() {
+        for name in OUTSIDE {
+            let tool = catalog().into_iter().find(|t| t.name == name).unwrap();
+            assert_eq!(tool.writes, name != "find_paper", "{name}");
+            assert!(!tool.confirm, "{name}");
+            assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
+        }
+        // The window's assistant is given exactly the table it had before these came.
+        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len());
+    }
+
+    #[test]
+    fn the_libraries_say_which_the_window_has_open() {
+        let (root, _) = sample();
+        let info = find_library(&root, "").unwrap();
+        let session = root.join("session.json");
+        assert_eq!(list_libraries(&root, &session)["openLibrary"], Value::Null);
+        crate::settings::Session { library: info.id.clone(), ..Default::default() }.save(&session).unwrap();
+        let listed = list_libraries(&root, &session);
+        assert_eq!((listed["openLibrary"].as_str(), listed["libraries"][0]["id"].as_str()), (Some(info.id.as_str()), Some(info.id.as_str())));
+        // A conversation of the home page, or a library of another data folder, is none of these.
+        crate::settings::Session { library: "L-elsewhere".into(), ..Default::default() }.save(&session).unwrap();
+        assert_eq!(list_libraries(&root, &session)["openLibrary"], Value::Null);
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

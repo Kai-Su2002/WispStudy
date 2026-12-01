@@ -361,6 +361,23 @@ pub struct Invalid {
     pub why: String,
 }
 
+/// A file `Store::add_files` keeps with a paper: where it is on this computer, what it is to the paper and what is
+/// known of it.
+#[derive(Clone, Debug, Default)]
+pub struct NewFile {
+    pub path: PathBuf,
+    /// fulltext, supplement or other.
+    pub kind: String,
+    /// The name it is shown under; empty for the file's own.
+    pub name: String,
+    pub note: String,
+    /// Where it was fetched from, and who gave it (`file_origins`); empty for not known.
+    pub url: String,
+    pub source: String,
+    /// The text of its pages, read before (`fulltext::file_pages`): a PDF's. `None` keeps none.
+    pub pages: Option<std::result::Result<Vec<String>, String>>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImportResult {
     pub added: Vec<Paper>,
@@ -1162,7 +1179,7 @@ impl Store {
         if !["fulltext", "supplement", "other"].contains(&kind) { bail!("不支持的附件类型：{kind}") }
         self.db.query_row("SELECT 1 FROM papers WHERE id = ?1", [paper_id], |_| Ok(())).optional()?.ok_or_else(|| anyhow!("文献不存在：{paper_id}"))?;
         let title = source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "附件".into());
-        let format: String = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).take(10).collect();
+        let format = format_of(source);
         let id = new_id("R");
         let relative = if format.is_empty() { format!("papers/{id}") } else { format!("papers/{id}.{format}") };
         let target = self.root.join(&relative);
@@ -1206,6 +1223,13 @@ impl Store {
         Ok(self.db.query_row(&format!("SELECT paper_id FROM resources WHERE {HOLDING} ORDER BY added_at, id LIMIT 1"), [sha], |r| r.get(0)).optional()?)
     }
 
+    /// SQLite's count of what other connections committed to this database (`PRAGMA data_version`): the same number
+    /// for as long as nothing but this connection wrote, another once a process like `wisp` did. Asked of the
+    /// library open in the window when it comes to the front, it costs a read of the database's header.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.db.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
     /// Whether a paper is in the trash.
     pub fn in_trash(&self, id: &str) -> Result<bool> {
         Ok(self.db.query_row("SELECT 1 FROM trashed_papers WHERE paper_id = ?1", [id], |_| Ok(())).optional()?.is_some())
@@ -1225,6 +1249,90 @@ impl Store {
             params![file.id, url, source, version, now_iso()],
         )?;
         Ok(file)
+    }
+
+    /// Keep several files with one paper in one go (`tools::add_files`, for a program outside the window): every
+    /// file is copied first, then all are written in one transaction, so a file that cannot be read or a write that
+    /// fails leaves none of them. A file the paper already holds byte for byte (its SHA256, here or earlier in the same
+    /// call) is not taken twice and keeps what it had: it comes back with `false`. Unlike `import_file`, a paper
+    /// waiting in 筛选 stays there: a file brought for it is not a decision.
+    pub fn add_files(&mut self, paper_id: &str, files: Vec<NewFile>) -> Result<Vec<(PaperFile, bool)>> {
+        self.db.query_row("SELECT 1 FROM papers WHERE id = ?1", [paper_id], |_| Ok(())).optional()?.ok_or_else(|| anyhow!("文献不存在：{paper_id}"))?;
+        for file in &files {
+            if !["fulltext", "supplement", "other"].contains(&file.kind.as_str()) { bail!("不支持的附件类型：{}", file.kind) }
+            if file.note.trim().chars().count() > NOTE_MAX { bail!("备注不能超过 {NOTE_MAX} 个字：{}", file.path.display()) }
+        }
+        std::fs::create_dir_all(self.root.join("papers"))?;
+        // What was copied in so far, taken out again when the call does not go through.
+        let mut copied: Vec<PathBuf> = vec![];
+        let undo = |copied: &[PathBuf]| for path in copied { let _ = std::fs::remove_file(path); };
+        let last: Option<String> = self.db.query_row("SELECT max(added_at) FROM resources WHERE paper_id = ?1", [paper_id], |r| r.get(0))?;
+        let mut last = last.unwrap_or_default();
+        // Each file: the record to write and its fingerprint, or the file the paper already holds.
+        let mut plan: Vec<(PaperFile, String, NewFile)> = vec![];
+        let mut order: Vec<Result<usize, String>> = vec![];
+        for file in files {
+            let own = file.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "附件".into());
+            let title = Some(shown_name(&file.name)).filter(|name| !name.is_empty()).unwrap_or(own);
+            let format = Some(format_of(Path::new(&title))).filter(|format| !format.is_empty()).unwrap_or_else(|| format_of(&file.path));
+            let id = new_id("R");
+            let relative = if format.is_empty() { format!("papers/{id}") } else { format!("papers/{id}.{format}") };
+            let target = self.root.join(&relative);
+            let (size, sha) = match copy_hashed(&file.path, &target) {
+                Ok(done) => done,
+                Err(err) => {
+                    let _ = std::fs::remove_file(&target);
+                    undo(&copied);
+                    return Err(err.context(format!("无法复制文件 {}", file.path.display())));
+                }
+            };
+            let same: Option<String> = match self.db.query_row(&format!("SELECT id FROM resources WHERE paper_id = ?2 AND {HOLDING}"), params![sha, paper_id], |r| r.get(0)).optional() {
+                Ok(same) => same.or_else(|| plan.iter().find(|(_, theirs, _)| *theirs == sha).map(|(record, ..)| record.id.clone())),
+                Err(err) => {
+                    let _ = std::fs::remove_file(&target);
+                    undo(&copied);
+                    return Err(err.into());
+                }
+            };
+            if let Some(same) = same {
+                let _ = std::fs::remove_file(&target);
+                order.push(Err(same));
+                continue;
+            }
+            copied.push(target);
+            last = crate::time::later_than(&now_iso(), &last);
+            let record = PaperFile { id, paper_id: paper_id.to_string(), kind: file.kind.clone(), title, format, local_path: relative, size_bytes: size, added_at: last.clone(), note: file.note.trim().to_string() };
+            order.push(Ok(plan.len()));
+            plan.push((record, sha, file));
+        }
+        let written = (|| -> Result<()> {
+            let tx = self.db.transaction()?;
+            for (record, sha, file) in &plan {
+                tx.execute(
+                    "INSERT INTO resources(id, paper_id, resource_type, title, format, local_path, size_bytes, sha256, added_at, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    params![record.id, record.paper_id, record.kind, record.title, record.format, record.local_path, record.size_bytes as i64, sha, record.added_at, record.note],
+                )?;
+                let (url, source) = (file.url.trim(), file.source.trim());
+                if !url.is_empty() || !source.is_empty() {
+                    tx.execute("INSERT INTO file_origins(resource_id, url, source, version, fetched_at) VALUES (?1, ?2, ?3, '', ?4)", params![record.id, url, source, now_iso()])?;
+                }
+                if let Some(pages) = &file.pages { save_pages_in(&tx, &record.id, pages, "")? }
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(err) = written {
+            undo(&copied);
+            return Err(err);
+        }
+        let mut out = vec![];
+        for step in order {
+            out.push(match step {
+                Ok(at) => (plan[at].0.clone(), true),
+                Err(same) => (self.read_files("WHERE id = ?1", [&same])?.pop().ok_or_else(|| anyhow!("附件记录丢失"))?, false),
+            });
+        }
+        Ok(out)
     }
 
     /// Where the fetched files came from, by file: (address, who listed it, version).
@@ -1744,50 +1852,18 @@ impl Store {
     }
 
     fn save_pages(&mut self, resource_id: &str, pages: &std::result::Result<Vec<String>, String>, text_by: &str) -> Result<()> {
-        let (json, error) = match pages {
-            Ok(pages) => (to_json(pages), String::new()),
-            Err(error) => ("[]".to_string(), error.clone()),
-        };
-        // The file may have been removed while its text was being extracted.
-        let kept = self.db.execute(
-            "INSERT INTO fulltext_text(resource_id, pages, error, extracted_at) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM resources WHERE id = ?1) \
-             ON CONFLICT(resource_id) DO UPDATE SET pages = excluded.pages, error = excluded.error, extracted_at = excluded.extracted_at",
-            params![resource_id, json, error, now_iso()],
-        )?;
-        if kept == 0 { return Ok(()) }
-        let abstract_text: String = self.db.query_row("SELECT p.abstract FROM papers p JOIN resources r ON r.paper_id = p.id WHERE r.id = ?1", [resource_id], |r| r.get(0)).optional()?.unwrap_or_default();
-        match pages {
-            Ok(pages) => {
-                let made = crate::structure::by_rule(pages, &abstract_text);
-                self.write_structure(resource_id, "rules", "", text_by, (made.open, made.paragraphs, made.language), &made.sentences)
-            }
-            Err(_) => self.write_structure(resource_id, "none", "", "", (0, 0, ""), &[]),
-        }
+        let tx = self.db.transaction()?;
+        save_pages_in(&tx, resource_id, pages, text_by)?;
+        tx.commit()?;
+        Ok(())
     }
 
     // ---- structure: the sentences of a full text, by the part of the paper
 
     /// `counted` is how many paragraphs were guessed, how many there are and the language.
     fn write_structure(&mut self, resource_id: &str, method: &str, author: &str, text_by: &str, counted: (usize, usize, &str), sentences: &[crate::structure::Sentence]) -> Result<()> {
-        let (open, paragraphs, language) = counted;
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM sentences WHERE resource_id = ?1", [resource_id])?;
-        // A model's sorting keeps who read the text and how much of it; a text read anew from the file is the file's own.
-        tx.execute(
-            "INSERT INTO structures(resource_id, method, author, version, text_by, open, made_at, paragraphs, language) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-             ON CONFLICT(resource_id) DO UPDATE SET method = excluded.method, author = excluded.author, version = excluded.version, open = excluded.open, made_at = excluded.made_at, \
-                paragraphs = excluded.paragraphs, language = excluded.language, \
-                text_by = CASE WHEN excluded.text_by = '' AND excluded.method = 'model' THEN structures.text_by ELSE excluded.text_by END, \
-                pages_read = CASE WHEN excluded.text_by = '' AND excluded.method <> 'model' THEN 0 ELSE structures.pages_read END, \
-                page_count = CASE WHEN excluded.text_by = '' AND excluded.method <> 'model' THEN 0 ELSE structures.page_count END",
-            params![resource_id, method, author, crate::structure::VERSION, text_by, open as i64, now_iso(), paragraphs as i64, language],
-        )?;
-        {
-            let mut insert = tx.prepare("INSERT INTO sentences(resource_id, seq, section, heading, page, position, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
-            for (seq, sentence) in sentences.iter().enumerate() {
-                insert.execute(params![resource_id, seq as i64, sentence.section, sentence.heading, sentence.page as i64, sentence.position as i64, sentence.text])?;
-            }
-        }
+        write_structure_in(&tx, resource_id, method, author, text_by, counted, sentences)?;
         tx.commit()?;
         Ok(())
     }
@@ -1982,6 +2058,52 @@ pub(crate) fn existing_paper(db: &Connection, p: &Paper) -> Result<Option<String
     Ok(found)
 }
 
+/// `Store::save_pages` inside a transaction of the caller's: the page text of a file, and its parts by rule.
+fn save_pages_in(db: &Connection, resource_id: &str, pages: &std::result::Result<Vec<String>, String>, text_by: &str) -> Result<()> {
+    let (json, error) = match pages {
+        Ok(pages) => (to_json(pages), String::new()),
+        Err(error) => ("[]".to_string(), error.clone()),
+    };
+    // The file may have been removed while its text was being extracted.
+    let kept = db.execute(
+        "INSERT INTO fulltext_text(resource_id, pages, error, extracted_at) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM resources WHERE id = ?1) \
+         ON CONFLICT(resource_id) DO UPDATE SET pages = excluded.pages, error = excluded.error, extracted_at = excluded.extracted_at",
+        params![resource_id, json, error, now_iso()],
+    )?;
+    if kept == 0 { return Ok(()) }
+    let abstract_text: String = db.query_row("SELECT p.abstract FROM papers p JOIN resources r ON r.paper_id = p.id WHERE r.id = ?1", [resource_id], |r| r.get(0)).optional()?.unwrap_or_default();
+    match pages {
+        Ok(pages) => {
+            let made = crate::structure::by_rule(pages, &abstract_text);
+            write_structure_in(db, resource_id, "rules", "", text_by, (made.open, made.paragraphs, made.language), &made.sentences)
+        }
+        Err(_) => write_structure_in(db, resource_id, "none", "", "", (0, 0, ""), &[]),
+    }
+}
+
+/// `Store::write_structure` inside a transaction of the caller's. `counted` is how many paragraphs were guessed, how many there are and the language.
+fn write_structure_in(tx: &Connection, resource_id: &str, method: &str, author: &str, text_by: &str, counted: (usize, usize, &str), sentences: &[crate::structure::Sentence]) -> Result<()> {
+    let (open, paragraphs, language) = counted;
+    tx.execute("DELETE FROM sentences WHERE resource_id = ?1", [resource_id])?;
+    // A model's sorting keeps who read the text and how much of it; a text read anew from the file is the file's own.
+    tx.execute(
+        "INSERT INTO structures(resource_id, method, author, version, text_by, open, made_at, paragraphs, language) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+         ON CONFLICT(resource_id) DO UPDATE SET method = excluded.method, author = excluded.author, version = excluded.version, open = excluded.open, made_at = excluded.made_at, \
+            paragraphs = excluded.paragraphs, language = excluded.language, \
+            text_by = CASE WHEN excluded.text_by = '' AND excluded.method = 'model' THEN structures.text_by ELSE excluded.text_by END, \
+            pages_read = CASE WHEN excluded.text_by = '' AND excluded.method <> 'model' THEN 0 ELSE structures.pages_read END, \
+            page_count = CASE WHEN excluded.text_by = '' AND excluded.method <> 'model' THEN 0 ELSE structures.page_count END",
+        params![resource_id, method, author, crate::structure::VERSION, text_by, open as i64, now_iso(), paragraphs as i64, language],
+    )?;
+    {
+        let mut insert = tx.prepare("INSERT INTO sentences(resource_id, seq, section, heading, page, position, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+        for (seq, sentence) in sentences.iter().enumerate() {
+            insert.execute(params![resource_id, seq as i64, sentence.section, sentence.heading, sentence.page as i64, sentence.position as i64, sentence.text])?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn write_paper(tx: &Transaction, p: &Paper) -> Result<()> {
     let authors: Vec<String> = p.authors.split(';').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
     tx.execute(
@@ -2032,6 +2154,19 @@ pub fn translation_key(text: &str, prompt: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(serde_json::to_string(&[text.trim(), prompt.trim()]).unwrap_or_default());
     hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A file's format as the library keeps it: its extension, lower case, without the dot.
+fn format_of(path: &Path) -> String {
+    path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).take(10).collect()
+}
+
+/// A name a file is to be shown under, as given by a program outside: its last part only, without control
+/// characters, at most 200 characters.
+fn shown_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = last.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect()
 }
 
 fn file_hash(source: &Path) -> Result<String> {
@@ -2126,6 +2261,21 @@ mod tests {
         assert!(check_schema_version(2, 1).is_ok(), "the version of the builds between releases opens");
         assert!(check_schema_version(3, 1).is_err());
         assert!(check_schema_version(4, 3).is_err());
+    }
+
+    #[test]
+    fn another_connection_writing_is_seen_and_ones_own_is_not() {
+        let dir = std::env::temp_dir().join(format!("wisp-version-{}", new_id("T")));
+        let (mut window, mut wisp) = (Store::open(&dir).unwrap(), Store::open(&dir).unwrap());
+        let seen = window.data_version().unwrap();
+        window.add_paper(Paper { title: "Written in the window".into(), ..Default::default() }).unwrap();
+        assert_eq!(window.data_version().unwrap(), seen);
+        wisp.add_paper(Paper { title: "Written by wisp".into(), ..Default::default() }).unwrap();
+        let after = window.data_version().unwrap();
+        assert_ne!(after, seen);
+        assert_eq!(window.data_version().unwrap(), after);
+        drop((window, wisp));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

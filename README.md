@@ -188,8 +188,8 @@ Yes, in two ways.
 **Wisp Bridge.** [Wisp Bridge](https://github.com/jarxunlai/wisp-bridge), written by [jarxunlai](https://github.com/jarxunlai), fills exactly that gap. It is a Tampermonkey script plus a small program that takes files only on your own computer, at `127.0.0.1:19421`. On a journal page, click the `W` at the bottom right and tick the files you want: it downloads the full-text PDF, supplementary tables and peer-review files through the session already signed in in your browser, and writes them into the library you choose. If the library already has the paper (by DOI, PMID or title) they are attached to it; otherwise a new record is made.
 
 - Installing: on Windows, download the zip from its [releases](https://github.com/jarxunlai/wisp-bridge/releases), unzip it and run `install-autostart.ps1` (it then starts in the background when you log in); on macOS and Linux, build it from source with `cargo build --release`. Then add Tampermonkey to the browser (in Edge / Chrome, turn on “Allow User Scripts” in its extension details) and open `http://127.0.0.1:19421/wisp-study-bridge.user.js` to install the script. The full steps and troubleshooting are in its README.
-- It writes to the library's database directly. While Wisp Study has that library open, the new papers and files do not show at once: go back to the home page (`⌘` / `Ctrl` + `Shift` + `H`) and open the library again.
-- It is a tool written by a user, not part of Wisp Study: look for how to use it, and report problems, in its own repository.
+- Once it has written to a library, the Wisp Study window notices when you come back to it and reads the library again, so the new papers and files show at once. Versions 0.25 and earlier do not: go back to the home page (`⌘` / `Ctrl` + `Shift` + `H`) and open the library again.
+- It is a tool written by a user, not part of Wisp Study: look for how to use it, and report problems, in its own repository. To write such an extension yourself, what you can count on is in [Writing extensions](docs/EXTENSIONS.md) (in Chinese).
 
 ### Does copying a paper to another library take the PDF's disk space a second time?
 

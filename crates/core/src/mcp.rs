@@ -41,7 +41,8 @@ pub fn handle(root: &Path, message: &Value, server: &Server) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]),
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "wisp-study", "title": "Wisp Study", "version": env!("CARGO_PKG_VERSION")},
+                // `contract`: the version of what an extension may count on (`extension::CONTRACT`), as `wisp version` says it.
+                "serverInfo": {"name": "wisp-study", "title": "Wisp Study", "version": env!("CARGO_PKG_VERSION"), "contract": crate::extension::CONTRACT},
                 "instructions": INSTRUCTIONS,
             }))
         }
@@ -86,6 +87,7 @@ mod tests {
         let hello = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}})).unwrap();
         assert_eq!((hello["id"].as_i64(), hello["result"]["protocolVersion"].as_str()), (Some(1), Some("2025-03-26")));
         assert!(hello["result"]["capabilities"]["tools"].is_object());
+        assert_eq!(hello["result"]["serverInfo"]["contract"], crate::extension::CONTRACT);
         // An unknown revision gets the newest one this server speaks.
         assert_eq!(ask(json!({"id": "a", "method": "initialize", "params": {"protocolVersion": "1999-01-01"}})).unwrap()["result"]["protocolVersion"], VERSIONS[0]);
         assert_eq!(ask(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})), None);
@@ -95,6 +97,7 @@ mod tests {
         let listed = ask(json!({"id": 3, "method": "tools/list"})).unwrap();
         let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"search_fulltext") && listed["result"]["tools"][0]["inputSchema"]["type"] == "object");
+        assert!(tools::OUTSIDE.iter().all(|name| names.contains(name)));
 
         let called = ask(json!({"id": 4, "method": "tools/call", "params": {"name": "get_paper", "arguments": {"id": id}}})).unwrap();
         assert_eq!((called["result"]["isError"].as_bool(), called["result"]["structuredContent"]["title"].as_str()), (Some(false), Some("Root stem cell niche")));
@@ -116,6 +119,8 @@ mod tests {
         let listed = handle(&root, &json!({"id": 9, "method": "tools/list"}), &reader).unwrap();
         let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"search_online") && !names.contains(&"run_search") && !names.contains(&"save_search"));
+        // An extension that only looks finds; adding is left out.
+        assert!(names.contains(&"find_paper") && !names.contains(&"add_paper") && !names.contains(&"add_files"));
         let refused = handle(&root, &json!({"id": 10, "method": "tools/call", "params": {"name": "save_search", "arguments": {"source": "pubmed", "query": "x"}}}), &reader).unwrap();
         assert_eq!(refused["result"]["isError"], true);
         assert!(refused["result"]["content"][0]["text"].as_str().unwrap().contains("只读"));
