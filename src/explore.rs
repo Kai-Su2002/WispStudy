@@ -9,7 +9,7 @@
 //! the canvas and the column's head, all `Cmd::Explore(Do)`: cut a branch, star an idea, write one of their own,
 //! take a paper into the library, hand an idea or the whole canvas to the conversation beside it.
 
-use crate::app::{Cmd, Talk, Workspace};
+use crate::app::{Cmd, Edge, Talk, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::shortcuts::{ZoomFit, ZoomIn, ZoomOut};
@@ -43,6 +43,9 @@ const AT_ONCE: usize = 3;
 const MORE: usize = 4;
 /// A page narrower than this puts the canvas over the conversation.
 const STACK_UNDER: f32 = 860.;
+/// The least the conversation beside a canvas is read at, and the least the canvas is looked at: the edge between them stops there.
+const CHAT_MIN: f32 = 320.;
+const CANVAS_MIN: f32 = 420.;
 
 /// What is pointed at on the canvas: an idea by its number, a paper by its place in the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +57,25 @@ pub enum Pick {
 pub enum MapEvent {
     /// An idea or a paper was clicked, or the ground (nothing).
     Pick(Option<Pick>),
+    /// An idea was moved by hand: how far it now stands from where it is placed.
+    Moved(usize, (f32, f32)),
+    /// Every idea is to go back where it is placed.
+    Tidy,
+}
+
+/// What the pointer holds on the canvas.
+#[derive(Clone, Copy)]
+enum Grab {
+    /// The ground, taken where it was pressed: the canvas follows the pointer.
+    Ground { from: Point<Pixels>, pan: (f32, f32), moving: bool },
+    /// An idea, with how far it stood from its place when it was taken: once the pointer has gone `DRAG` it follows, and what came from it with it.
+    Idea { id: usize, from: Point<Pixels>, moved: (f32, f32), moving: bool },
+}
+
+impl Grab {
+    fn moving(&self) -> bool {
+        match self { Grab::Ground { moving, .. } | Grab::Idea { moving, .. } => *moving }
+    }
 }
 
 /// The canvas: the record as it is drawn.
@@ -70,8 +92,9 @@ pub struct ExploreView {
     zoom: f32,
     pan: (f32, f32),
     view: Rc<Cell<Bounds<Pixels>>>,
-    /// The ground held: where it was pressed, the pan then, and whether the pointer has gone far enough to move it.
-    grab: Option<(Point<Pixels>, (f32, f32), bool)>,
+    grab: Option<Grab>,
+    /// An idea was just let go after being moved: the click that ends the drag points at nothing.
+    dragged: bool,
     /// The canvas follows its own growth: fitted into the view anew when an idea comes onto it, until the person
     /// moves or sizes it; the button that fits it turns this on again.
     follows: bool,
@@ -91,7 +114,7 @@ impl Focusable for ExploreView {
 
 impl ExploreView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, follows: true, fit: true, reveal: false }
+        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, dragged: false, follows: true, fit: true, reveal: false }
     }
 
     /// The record as it stands now.
@@ -135,20 +158,38 @@ impl ExploreView {
     }
 
     fn drag(&mut self, at: Point<Pixels>, held: bool, cx: &mut Context<Self>) {
-        let Some((from, pan, moving)) = self.grab else { return };
+        let Some(grab) = self.grab else { return };
         if !held { return self.release(cx) }
-        let moving = moving || f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) > DRAG;
-        self.grab = Some((from, pan, moving));
-        if moving {
-            self.pan = (pan.0 + f32::from(at.x - from.x), pan.1 + f32::from(at.y - from.y));
-            self.follows = false;
+        let gone = |from: Point<Pixels>| (f32::from(at.x - from.x), f32::from(at.y - from.y));
+        let far = |by: (f32, f32)| by.0.abs().max(by.1.abs()) > DRAG;
+        match grab {
+            Grab::Ground { from, pan, moving } => {
+                let (by, moving) = (gone(from), moving || far(gone(from)));
+                self.grab = Some(Grab::Ground { from, pan, moving });
+                if moving { self.pan = (pan.0 + by.0, pan.1 + by.1) }
+            }
+            Grab::Idea { id, from, moved, moving } => {
+                let (by, moving) = (gone(from), moving || far(gone(from)));
+                self.grab = Some(Grab::Idea { id, from, moved, moving });
+                // The pointer's way is in the window's points; the idea's in the canvas's own.
+                if moving { self.run.move_to(id, (moved.0 + by.0 / self.zoom, moved.1 + by.1 / self.zoom)) }
+            }
         }
+        // What the person put somewhere stays there: the canvas no longer fits itself anew.
+        if self.grab.is_some_and(|grab| grab.moving()) { self.follows = false }
         cx.notify();
     }
 
-    /// Let go of the ground: one pressed and not moved was a click on nothing.
+    /// Let go: the ground pressed and not moved was a click on nothing, an idea moved is kept where it was put.
     fn release(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, _, false)) = self.grab.take() { cx.emit(MapEvent::Pick(None)) }
+        match self.grab.take() {
+            Some(Grab::Ground { moving: false, .. }) => cx.emit(MapEvent::Pick(None)),
+            Some(Grab::Idea { id, moving: true, .. }) => {
+                self.dragged = true;
+                if let Some(idea) = self.run.idea(id) { cx.emit(MapEvent::Moved(id, idea.moved)) }
+            }
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -165,6 +206,8 @@ impl ExploreView {
             .child(button("explore-zoom-out", "minus", "缩小").on_click(cx.listener(|this, _, _, cx| this.zoom_to(this.zoom / ZOOM_STEP, None, cx))))
             .child(percent)
             .child(button("explore-zoom-in", "plus", "放大").on_click(cx.listener(|this, _, _, cx| this.zoom_to(this.zoom * ZOOM_STEP, None, cx))))
+            // The way back from an arrangement of one's own stands beside what sizes the canvas, and only then.
+            .when(self.run.ideas.iter().any(|idea| idea.moved != (0., 0.)), |d| d.child(button("explore-tidy", "layout-grid", "把挪动过的节点放回自动排的位置").on_click(cx.listener(|_, _, _, cx| cx.emit(MapEvent::Tidy)))))
             .child(button("explore-fit", "scan", "整张画布放进这一栏").on_click(cx.listener(|this, _, _, cx| { (this.follows, this.fit) = (true, true); cx.notify() })))
     }
 
@@ -195,37 +238,50 @@ impl Render for ExploreView {
         let view = self.view.get().size;
         let (wide, high) = (f32::from(view.width), f32::from(view.height));
         let placed = self.run.layout();
-        let (columns, rows) = placed.iter().fold((0usize, 0f32), |(columns, rows), at| (columns.max(at.depth + 1), rows.max(at.row + 1.)));
-        // The canvas at its own size.
-        let own = (columns as f32 * NODE.0 + columns.saturating_sub(1) as f32 * GAP.0, rows * NODE.1 + (rows - 1.).max(0.) * GAP.1);
+        // Where each idea stands at the canvas's own size: its place in the tree, and how far it was moved by hand.
+        let at: Vec<(f32, f32)> = placed.iter().map(|placed| {
+            let moved = self.run.moved(placed.id);
+            (placed.depth as f32 * (NODE.0 + GAP.0) + moved.0, placed.row * (NODE.1 + GAP.1) + moved.1)
+        }).collect();
+        // What the canvas covers, the papers on the lines too: moved by hand, an idea may stand left of or above the seeds.
+        let (mut least, mut most) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        for (idea, (x, y)) in self.run.ideas.iter().zip(&at) {
+            let left = if idea.paper.is_some() { x - GAP.0 / 2. - PAPER.0 / 2. } else { *x };
+            (least, most) = ((least.0.min(left), least.1.min(*y)), (most.0.max(x + NODE.0), most.1.max(y + NODE.1)));
+        }
+        if at.is_empty() { (least, most) = ((0., 0.), (0., 0.)) }
+        let own = (most.0 - least.0, most.1 - least.1);
         if self.fit && wide > 0. && own.0 > 0. {
             self.fit = false;
             let room = (wide - 2. * EDGE, high - 2. * EDGE - 30.);
             self.zoom = (room.0 / own.0).min(room.1 / own.1).clamp(FIT_LEAST, 1.);
             // In the view's middle when it fits; from its top left when it does not, where the seeds are.
-            self.pan = (((wide - own.0 * self.zoom) / 2.).max(EDGE), ((room.1 - own.1 * self.zoom) / 2. + EDGE).max(EDGE));
+            let corner = (((wide - own.0 * self.zoom) / 2.).max(EDGE), ((room.1 - own.1 * self.zoom) / 2. + EDGE).max(EDGE));
+            self.pan = (corner.0 - least.0 * self.zoom, corner.1 - least.1 * self.zoom);
         }
         let zoom = self.zoom;
         if wide > 0. && own.0 > 0. {
-            let keep = |pan: f32, size: f32, view: f32| {
+            // However far it is pulled, a piece of the canvas stays in view.
+            let keep = |corner: f32, size: f32, view: f32| {
                 let (least, most) = (KEEP.min(size) - size, view - KEEP);
-                if least <= most { pan.clamp(least, most) } else { pan }
+                if least <= most { corner.clamp(least, most) } else { corner }
             };
-            self.pan = (keep(self.pan.0, own.0 * zoom, wide), keep(self.pan.1, own.1 * zoom, high));
+            self.pan = (keep(self.pan.0 + least.0 * zoom, own.0 * zoom, wide) - least.0 * zoom, keep(self.pan.1 + least.1 * zoom, own.1 * zoom, high) - least.1 * zoom);
         }
         // What was just pointed at stays in sight when the card under the canvas takes its room.
         if std::mem::take(&mut self.reveal) && wide > 0. {
-            let at = match self.chosen {
-                Some(Pick::Idea(id)) => placed.get(id.wrapping_sub(1)),
-                Some(Pick::Paper(paper)) => self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).and_then(|idea| placed.get(idea.id - 1)),
+            let shown = match self.chosen {
+                Some(Pick::Idea(id)) => at.get(id.wrapping_sub(1)),
+                Some(Pick::Paper(paper)) => self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).and_then(|idea| at.get(idea.id - 1)),
                 None => None,
             };
-            if let Some(at) = at {
-                let (top, bottom) = (self.pan.1 + at.row * (NODE.1 + GAP.1) * zoom, self.pan.1 + (at.row * (NODE.1 + GAP.1) + NODE.1) * zoom);
+            if let Some((_, y)) = shown {
+                let (top, bottom) = (self.pan.1 + y * zoom, self.pan.1 + (y + NODE.1) * zoom);
                 if top < EDGE { self.pan.1 += EDGE - top } else if bottom > high - EDGE { self.pan.1 -= bottom - (high - EDGE) }
             }
         }
-        let spot = |id: usize| placed.get(id.wrapping_sub(1)).map(|at| (at.depth as f32 * (NODE.0 + GAP.0) * zoom, at.row * (NODE.1 + GAP.1) * zoom));
+        // On the sheet, whose corner is the canvas's least: a point of the canvas keeps its place in the view whatever is moved.
+        let spot = |id: usize| at.get(id.wrapping_sub(1)).map(|(x, y)| ((x - least.0) * zoom, (y - least.1) * zoom));
         let (node_w, node_h) = (NODE.0 * zoom, NODE.1 * zoom);
         let (paper_w, paper_h) = (PAPER.0 * zoom, PAPER.1 * zoom);
         // Where the paper that opened an idea stands: on the line to it, in the idea's own row.
@@ -310,11 +366,20 @@ impl Render for ExploreView {
                         .children(mark.map(|mark| div().flex_none().child(mark))),
                 )
                 .child(div().truncate().text_size(text_px(10.5) * zoom).line_height(text_px(15.) * zoom).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&self.standing(idea, cut)))))
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                // Held and moved, an idea goes where the pointer takes it, with what came from it; a click is still a click.
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     window.focus(&this.focus);
+                    this.dragged = false;
+                    let moved = this.run.idea(id).map_or((0., 0.), |idea| idea.moved);
+                    this.grab = Some(Grab::Idea { id, from: event.position, moved, moving: false });
+                    cx.notify();
                 }))
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(MapEvent::Pick(Some(Pick::Idea(id))))));
+                // A click points at it; the click that ends a drag of it does not.
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.grab.is_some_and(|grab| grab.moving()) || std::mem::take(&mut this.dragged) { return }
+                    cx.emit(MapEvent::Pick(Some(Pick::Idea(id))));
+                }));
             // An idea comes onto the canvas from its parent's side, once: its place under this id plays no second time.
             nodes.push(card.with_animation(("explore-in", id), Animation::new(Duration::from_millis(450)).with_easing(ease_out_quint()), move |card, shown| card.opacity(shown).left(px(x - 16. * zoom * (1. - shown)))).into_any_element());
 
@@ -361,8 +426,8 @@ impl Render for ExploreView {
                 .when(self.seeding, |d| d.child(ui::spinner("explore-seeding", 13., Theme::accent())).child(t("模型正在提出最初的几个思路…")))
                 .when(!self.seeding, |d| d.child(t("画布还是空的：写下一个自己的想法，它就是第一个节点。")))
         });
-        let sheet = div().absolute().left(px(self.pan.0)).top(px(self.pan.1)).w(px(own.0 * zoom + 40.)).h(px(own.1 * zoom + 40.)).child(links).children(nodes);
-        let moving = self.grab.is_some_and(|(_, _, moving)| moving);
+        let sheet = div().absolute().left(px(self.pan.0 + least.0 * zoom)).top(px(self.pan.1 + least.1 * zoom)).w(px(own.0 * zoom + 40.)).h(px(own.1 * zoom + 40.)).child(links).children(nodes);
+        let moving = self.grab.is_some_and(|grab| grab.moving());
         let weak = cx.entity().downgrade();
         let bounds = self.view.clone();
         let held = self.grab.is_some();
@@ -382,7 +447,8 @@ impl Render for ExploreView {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 window.focus(&this.focus);
-                this.grab = Some((event.position, this.pan, false));
+                this.grab = Some(Grab::Ground { from: event.position, pan: this.pan, moving: false });
+                cx.notify();
             }))
             // Where the view stands in the window, for the pointer; and while the ground is held, the pointer anywhere.
             .child(canvas(move |bounds_now, _, _| bounds.set(bounds_now), move |_, _, window, _| {
@@ -415,6 +481,10 @@ pub enum Do {
     More,
     Cut(usize, bool),
     Star(usize, bool),
+    /// An idea was moved on the canvas by hand: how far it stands from where it is placed.
+    Move(usize, (f32, f32)),
+    /// Every idea goes back where it is placed.
+    Tidy,
     /// The field for an idea of one's own: under that idea, beside the seeds (`Some(None)`), or closed.
     Own(Option<Option<usize>>),
     /// What the field holds goes onto the canvas.
@@ -463,6 +533,8 @@ impl Exploring {
         let heard = vec![
             cx.subscribe_in(&view, window, |this, _, event: &MapEvent, window, cx| match event {
                 MapEvent::Pick(pick) => this.run_explore(Do::Pick(*pick), window, cx),
+                MapEvent::Moved(id, by) => this.run_explore(Do::Move(*id, *by), window, cx),
+                MapEvent::Tidy => this.run_explore(Do::Tidy, window, cx),
             }),
             cx.subscribe_in(&own, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Submit => this.run_explore(Do::AddOwn, window, cx),
@@ -666,6 +738,8 @@ impl Workspace {
                 return self.explore_pump(cx);
             }
             Do::Cut(id, cut) => ex.run.cut(id, cut),
+            Do::Move(id, by) => ex.run.move_to(id, by),
+            Do::Tidy => { ex.run.tidy(); }
             Do::Star(id, starred) => {
                 ex.run.star(id, starred);
                 // A star on an idea that was only looked for is going on from it.
@@ -726,7 +800,7 @@ impl Workspace {
     /// is what is looked at, with the rest of the page; over the conversation where both do not fit side by side.
     pub(crate) fn render_with_exploration(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let stacked = width < STACK_UNDER;
-        let chat_width = if stacked { width } else { (width * 0.36).clamp(360., 500.) };
+        let chat_width = if stacked { width } else { self.explore_chat_width(width) };
         let chat = self.render_chat(Talk::Library, window, cx);
         let canvas = self.render_exploration(window, cx);
         if stacked {
@@ -735,14 +809,61 @@ impl Workspace {
                 .child(div().flex_1().min_h_0().w(px(width)).overflow_hidden().child(chat))
                 .into_any_element();
         }
+        // The edge between the two: drag it to give either more room, click it twice for the widths they came with.
+        let held = self.resizing == Some(Edge::Canvas);
+        let between = div()
+            .id("explore-edge")
+            .group("explore-edge")
+            .absolute()
+            .top_0()
+            .left(px(chat_width - 4.))
+            .w(px(9.))
+            .h_full()
+            .flex()
+            .justify_center()
+            .cursor_col_resize()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if event.click_count >= 2 {
+                    this.resizing = None;
+                    this.settings.explore_chat_width = 0.;
+                    this.save_settings(cx);
+                } else {
+                    this.resizing = Some(Edge::Canvas);
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
+            .child(div().w(px(2.)).h_full().when(held, |d| d.bg(Theme::accent())).when(!held, |d| d.group_hover("explore-edge", |s| s.bg(Theme::accent().opacity(0.5)))));
         div()
             .id("explore-page")
+            .relative()
             .flex()
             .size_full()
             // Widths in pixels for both: a conversation that shares the row is measured wider than it is drawn.
             .child(div().flex_none().w(px(chat_width)).h_full().overflow_hidden().child(chat))
             .child(div().relative().flex().flex_none().w(px(width - chat_width)).h_full().border_l_1().border_color(Theme::line()).child(ui::strip_cap(Theme::bg_body())).child(canvas))
+            .child(between)
             .into_any_element()
+    }
+
+    /// How wide the conversation stands beside the canvas, of a page this wide: as the person left the edge between
+    /// them, or a little over a third; neither is pushed under what it is read or looked at in.
+    pub(crate) fn explore_chat_width(&self, page: f32) -> f32 {
+        let own = if self.settings.explore_chat_width > 0. { self.settings.explore_chat_width } else { (page * 0.36).clamp(360., 500.) };
+        own.min(page - CANVAS_MIN).max(CHAT_MIN.min(page * 0.5))
+    }
+
+    /// The edge between the conversation and the canvas is being dragged: the conversation reaches from the page's left edge to the pointer.
+    pub fn drag_canvas(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resizing != Some(Edge::Canvas) { return }
+        if event.pressed_button != Some(MouseButton::Left) { return self.end_drag(cx) }
+        let left = self.sidebar_width(window);
+        let page = f32::from(window.viewport_size().width) - self.detail_width(window) - left;
+        let width = (f32::from(event.position.x) - left).min(page - CANVAS_MIN).max(CHAT_MIN.min(page * 0.5));
+        if (width - self.settings.explore_chat_width).abs() < 0.5 { return }
+        self.settings.explore_chat_width = width;
+        cx.notify();
     }
 
     /// The canvas's column: its head, the canvas, what comes next under it, and the card of what is pointed at.
