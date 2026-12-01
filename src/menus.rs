@@ -36,6 +36,8 @@ pub enum MenuKind {
     ExtractRetry,
     /// 筛选记录: the latest writes of 筛选, each to be taken back (`screen_record.rs`).
     ScreenRecord,
+    /// The orders 筛选's queue can be in (`screening::ORDERS`).
+    ScreenOrder,
     /// The services a provider can be added from (设置 › AI › 模型).
     AddProvider,
     /// How hard the n-th model of the provider on show thinks.
@@ -575,6 +577,11 @@ impl Workspace {
                 self.model_items(|m| task.takes(m), &chosen, |id| Cmd::SetTaskModel(task, id), &mut items, &mut breaks);
             }
             MenuKind::ScreenRecord => items = self.screen_record_menu(),
+            MenuKind::ScreenOrder => {
+                let Some(lib) = &self.lib else { return };
+                let current = crate::screen::order_now(&lib.info.screen_order);
+                items.extend(wisp_core::screening::ORDERS.iter().map(|(key, name)| MenuItem { label: t(name).into(), checked: current == *key, note: None, cmd: Cmd::ScreenOrder(key.to_string()) }));
+            }
             MenuKind::ExtractRetry => {
                 let Some(lib) = self.lib.as_ref() else { return };
                 // 提取 writes values out: a model that only judges cannot.

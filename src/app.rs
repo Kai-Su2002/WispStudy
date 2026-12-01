@@ -110,6 +110,8 @@ pub enum Edge {
     Column,
     /// Between the two halves of a split PDF, while they are 自由 (`Library::halves_drag`).
     Halves,
+    /// Between a conversation and the canvas of 探索 beside it (`explore.rs`).
+    Canvas,
 }
 
 /// The edge between two columns of the paper table, as it was when the pointer took it.

@@ -197,6 +197,9 @@ pub struct Idea {
     pub cut: bool,
     /// The person put it first.
     pub starred: bool,
+    /// How far the person moved it on the canvas from where it is placed (`Exploration::layout`), in the canvas's
+    /// own points at its own size. What came from it moves with it (`Exploration::moved`).
+    pub moved: (f32, f32),
 }
 
 /// A paper of the record.
@@ -470,6 +473,29 @@ impl Exploration {
             out.push_str(&reference(&labels[n], &self.papers[n].paper));
         }
         out
+    }
+
+    /// How far an idea stands from where it is placed: what the person moved it by, and each idea it came from,
+    /// so a branch is moved by its root.
+    pub fn moved(&self, id: usize) -> (f32, f32) {
+        let (mut by, mut at) = ((0., 0.), self.idea(id));
+        while let Some(idea) = at {
+            by = (by.0 + idea.moved.0, by.1 + idea.moved.1);
+            at = idea.parent.filter(|parent| *parent < idea.id).and_then(|parent| self.idea(parent));
+        }
+        by
+    }
+
+    /// The person moved an idea: `by` is how far it now stands from its place, itself alone.
+    pub fn move_to(&mut self, id: usize, by: (f32, f32)) {
+        if let Some(idea) = id.checked_sub(1).and_then(|at| self.ideas.get_mut(at)).filter(|_| by.0.is_finite() && by.1.is_finite()) { idea.moved = by }
+    }
+
+    /// Put every idea back where it is placed. Whether any had been moved.
+    pub fn tidy(&mut self) -> bool {
+        let moved = self.ideas.iter().any(|idea| idea.moved != (0., 0.));
+        for idea in &mut self.ideas { idea.moved = (0., 0.) }
+        moved
     }
 
     /// Ask more of the plan once it is used up: `more` further ideas may be asked what their papers open, and as
@@ -1083,6 +1109,14 @@ mod tests {
         // Seeds and what the person wrote beside them are the first column; an idea stands in the middle of what it opened.
         assert_eq!(run.layout().iter().map(|at| (at.id, at.depth, at.row)).collect::<Vec<_>>(), vec![(1, 0, 0.5), (2, 0, 2.), (3, 1, 0.), (4, 1, 2.), (5, 1, 1.), (6, 0, 3.)]);
         assert_eq!(Exploration::default().layout(), vec![]);
+        // An idea moved by hand takes what came from it along; a number that is none moves nothing; tidying puts all back.
+        run.move_to(1, (30., -8.));
+        run.move_to(3, (5., 5.));
+        run.move_to(2, (f32::NAN, 0.));
+        assert_eq!((run.moved(1), run.moved(3), run.moved(5), run.moved(2), run.moved(9)), ((30., -8.), (35., -3.), (30., -8.), (0., 0.), (0., 0.)));
+        let kept: Exploration = serde_json::from_str(&serde_json::to_string(&run).unwrap()).unwrap();
+        assert_eq!(kept.moved(3), (35., -3.));
+        assert!(run.tidy() && !run.tidy() && run.moved(3) == (0., 0.));
         // Told to a conversation, a paper is called by its author and year, the two of one year apart; the record's own labels stay P1, P2.
         let (own, told) = (run.record(), run.record_named());
         assert!(own.contains("状态：alive。[P1] 做了一部分，[P2] 无关。") && own.contains("P1 Li (2025) Paper 1."), "{own}");
