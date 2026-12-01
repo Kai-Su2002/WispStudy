@@ -2681,5 +2681,13 @@
   "回答": "Answer",
   "按模型服务返回的计数；各部分按估算的比例分。": "As counted by the model service; the parts are split by the estimate's proportions.",
   "估算；模型服务返回计数后校正。": "Estimated; corrected once the model service returns its count.",
-  "发出下一个问题后，这里显示它占用了多少。": "Once the next question is sent, this shows how much of it is taken."
+  "发出下一个问题后，这里显示它占用了多少。": "Once the next question is sent, this shows how much of it is taken.",
+  "Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文": "Enter to queue; read after the current step · Answers may be wrong; check the original",
+  "排队中：助手做完手上这一步就会读到，不打断它": "Queued: the assistant reads it once the step in hand is done, without being interrupted",
+  "还没发出：点「立刻发送」，或再按一次 Enter": "Not sent yet: click “Send now”, or press Enter again",
+  "停下正在进行的回答，马上发这一条": "Stop the answer under way and send this one right away",
+  "现在发这一条": "Send this one now",
+  "立刻发送": "Send now",
+  "撤回：不排了，原话回到输入框": "Take back: it leaves the queue and its words return to the box",
+  "停止回答": "Stop answering"
 }

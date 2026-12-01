@@ -488,6 +488,10 @@ pub enum Cmd {
     NewChat(Talk),
     /// Stop the answer being given.
     StopChat(Talk),
+    /// 立刻发送 on a question that waits over the box (`Chat::queued`, by its id): the answer under way is stopped and it is asked at once.
+    SendNow(Talk, u64),
+    /// 撤回 on a question that waits: it leaves the queue and is in the box again.
+    Unqueue(Talk, u64),
     /// Show the past conversations, or go back to the one in hand.
     ToggleHistory(Talk),
     /// Take up a past conversation again.
@@ -1993,6 +1997,8 @@ impl Workspace {
                 if aside { self.say(t("上一段对话还在后台回答，在「历史」里可以找到。"), cx) } else if kept { self.say(t("上一段对话已保存，在「历史」里可以找到。"), cx) }
             }
             Cmd::StopChat(paper) => self.stop_chat(paper, cx),
+            Cmd::SendNow(talk, id) => self.send_now(talk, id, cx),
+            Cmd::Unqueue(talk, id) => self.unqueue(talk, id, window, cx),
             Cmd::ToggleHistory(paper) => {
                 let Some(lib) = self.lib.as_mut() else { return };
                 let listed = if lib.chat(paper).history.is_none() { lib.list_history(paper).map(Some) } else { Ok(None) };

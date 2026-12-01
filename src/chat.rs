@@ -2371,7 +2371,8 @@ impl Workspace {
         let room = if chat.drawn_width > 0. { chat.drawn_width - 2. * pad } else { 0. };
         let mentioning = self.render_mentions(Place::Chat(talk), pad, room, window, cx);
         let mentioning_none = mentioning.is_none();
-        let ready = !chat.input.read(cx).text().trim().is_empty() || !chat.attachments.is_empty() || !chat.quotes.is_empty() || !chat.documents.is_empty() || !chat.pastes.is_empty();
+        // Something to send: what the box holds, or, with no answer on its way, the first question that still waits (`Workspace::ask`).
+        let ready = !chat.input.read(cx).text().trim().is_empty() || !chat.attachments.is_empty() || !chat.quotes.is_empty() || !chat.documents.is_empty() || !chat.pastes.is_empty() || (!chat.busy && !chat.queued.is_empty());
         let lib = self.lib.as_ref().unwrap();
         // The papers the first question is kept to, while it is still to come; and a paper on its way in.
         let open = talk == Talk::Library && chat.ctx.is_none() && chat.messages.is_empty() && chat.history.is_none();
@@ -2425,6 +2426,8 @@ impl Workspace {
                     .border_color(if focused || dropping || naming { Theme::accent() } else { Theme::line_strong() })
                     .bg(if dropping || naming { Theme::accent_soft() } else { Theme::bg_body() })
                     .shadow(theme::shadow_card())
+                    // The questions sent while an answer was on its way, at the head of the box they were written in: each on one line, in the order they are asked.
+                    .when(!chat.queued.is_empty(), |d| d.child(self.render_queued(talk, chat, cx)))
                     // A paper held over the conversation: what letting go of it does.
                     .when(dropping, |d| d.child(div().flex().items_center().gap(px(6.)).px(px(4.)).pt(px(2.)).text_size(text_px(12.)).text_color(Theme::accent()).child(ui::icon("plus", 13., Theme::accent())).child(t("松开，第一个问题只读拖进来的文献"))))
                     .when(naming, |d| d.child(div().flex().items_center().gap(px(6.)).px(px(4.)).pt(px(2.)).text_size(text_px(12.)).text_color(Theme::accent()).child(ui::icon("plus", 13., Theme::accent())).child(t("松开，在问题里提到这篇"))))
@@ -2567,10 +2570,43 @@ impl Workspace {
                             .child(ui::ghost_button(SharedString::from(format!("chat-attach-{side}")), Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).on_click(self.on(Cmd::AttachImages(talk), cx)))
                             .child(div().id(SharedString::from(format!("chat-input-{side}"))).flex().items_start().flex_1().min_w_0().my(px(5.)).max_h(px(170.)).overflow_y_scroll().track_scroll(&chat.input_scroll).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(chat.input.clone()))
                             .children(self.voice_control(SharedString::from(format!("chat-voice-{side}")), Place::Chat(talk), cx))
-                            .child(if chat.busy { round(format!("chat-stop-{side}"), "square", true).on_click(self.on(Cmd::StopChat(talk), cx)) } else { round(format!("chat-send-{side}"), "send", ready).on_click(self.on(Cmd::Ask(talk), cx)) }),
+                            // While an answer is on its way the button stops it; with something written, sending is where it always is
+                            // (the question waits its turn, `Chat::queued`) and stopping stands before it, unlit.
+                            .when(chat.busy, |d| d.child(round(format!("chat-stop-{side}"), "square", !ready).tooltip(ui::tip(t("停止回答"))).on_click(self.on(Cmd::StopChat(talk), cx))))
+                            .when(!chat.busy || ready, |d| d.child(round(format!("chat-send-{side}"), "send", ready).on_click(self.on(Cmd::Ask(talk), cx)))),
                     ),
             )
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).child(render_held(side, chat, window_room)).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if chat.busy { t("Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文") } else if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).child(render_held(side, chat, window_room)).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
+    }
+
+    /// The questions that wait their turn (`Chat::queued`), at the head of the box: each on one line with what came with
+    /// it counted, 立刻发送 (the answer under way is stopped for it) and 撤回 (it is in the box again). A line under them
+    /// parts them from the question being written.
+    fn render_queued(&self, talk: Talk, chat: &Chat, cx: &mut Context<Self>) -> Div {
+        let side = talk.side();
+        // When it goes, said where the pointer rests on its clock: by itself while an answer is on its way, by the person after one was stopped or failed.
+        let when = if chat.busy { t("排队中：助手做完手上这一步就会读到，不打断它") } else { t("还没发出：点「立刻发送」，或再按一次 Enter") };
+        let now = if chat.busy { t("停下正在进行的回答，马上发这一条") } else { t("现在发这一条") };
+        div().flex().flex_col().gap(px(4.)).pb(px(8.)).border_b_1().border_color(Theme::line()).children(chat.queued.iter().map(|queued| {
+            let id = queued.id;
+            let (words, with) = (ui::one_line(&queued.text), queued_with(queued));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(text_px(28.))
+                .pl(px(8.))
+                .pr(px(2.))
+                .rounded(px(8.))
+                .bg(Theme::bg_sunken())
+                .text_size(text_px(12.))
+                .child(div().id(SharedString::from(format!("queued-when-{side}-{id}"))).flex().flex_none().tooltip(ui::tip(when)).child(ui::icon("clock", 13., Theme::text_tertiary())))
+                // Cut short on its line, the words are whole where the pointer rests.
+                .when(!words.is_empty(), |d| d.child(div().id(SharedString::from(format!("queued-words-{side}-{id}"))).flex_1().min_w_0().truncate().text_color(Theme::text_secondary()).tooltip(ui::tip(queued.text.chars().take(600).collect::<String>())).child(words.clone())))
+                .when(!with.is_empty(), |d| d.child(div().when(words.is_empty(), |d| d.flex_1().min_w_0().truncate()).when(!words.is_empty(), |d| d.flex_none()).text_color(Theme::text_tertiary()).child(with.clone())))
+                .child(ui::ghost_button(SharedString::from(format!("queued-now-{side}-{id}")), None, Some(t("立刻发送").into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).text_color(Theme::accent()).tooltip(ui::tip(now)).on_click(self.on(Cmd::SendNow(talk, id), cx)))
+                .child(ui::icon_action(SharedString::from(format!("queued-back-{side}-{id}")), "undo-2", Theme::text_tertiary(), t("撤回：不排了，原话回到输入框")).on_click(self.on(Cmd::Unqueue(talk, id), cx)))
+        }))
     }
 
     /// Chips (and any open inline preview) for very long texts pasted into a question box, shared by
@@ -2852,6 +2888,16 @@ fn offer_label(action: &wisp_core::offer::Action) -> &'static str {
         (_, "sources") => t("检索"),
         _ => t("文献"),
     }
+}
+
+/// What a question that waits carries beside its words, said in a few words for its row: pictures, quoted passages, files.
+pub(crate) fn queued_with(queued: &crate::chat_state::Queued) -> String {
+    let (pictures, passages, files) = queued.carries();
+    let mut parts = vec![];
+    if pictures > 0 { parts.push(tn!("{n} 张图片", "{n}", pictures, "picture")) }
+    if passages > 0 { parts.push(tn!("{n} 段引文", "{n}", passages, "passage")) }
+    if files > 0 { parts.push(tn!("{n} 个文件", "{n}", files, "file")) }
+    parts.join(" · ")
 }
 
 /// What the empty question box of a paper's conversation says: one paper, or the papers kept side by side

@@ -4,7 +4,7 @@
 //! conversation set aside while it answers goes on through `in_chat`.
 
 use crate::app::{Cmd, ScopeDo, Talk, Workspace};
-use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, said, unanswered, wire_images};
+use crate::chat_state::{Chat, ChatImage, ChatItem, MAX_ATTACHMENTS, PastedContent, PendingPaste, PendingTools, Picture, PreparedCall, Retracted, Spent, Unanswered, exchange, put_first, said, unanswered, wire_images};
 use crate::i18n::t;
 use crate::input::InputEvent;
 use crate::ui;
@@ -446,8 +446,109 @@ impl Workspace {
         .detach();
     }
 
+    /// Enter in a conversation's box, or its send button. While an answer is on its way the question waits its turn
+    /// (`Chat::queued`); so does one sent while others still wait, behind them, and the first of them goes now.
     pub(crate) fn ask(&mut self, talk: Talk, cx: &mut Context<Self>) {
-        self.send_question(talk, None, cx);
+        if self.lib.as_ref().is_some_and(|lib| lib.chat(talk).busy || !lib.chat(talk).queued.is_empty()) && self.queue_question(talk, cx) {
+            self.send_queued(talk, cx);
+            return;
+        }
+        self.send_question(talk, None, None, cx);
+    }
+
+    /// What the box holds joins the questions that wait at its head, and the box is empty for the next. A command the
+    /// window carries out itself (`/new`, `/compact`) does not wait: it is about the conversation as it stands when it is
+    /// typed, so it is refused while an answer is on its way, and with none it is not this function's (false: it is run as ever).
+    fn queue_question(&mut self, talk: Talk, cx: &mut Context<Self>) -> bool {
+        let skills = self.skills_on();
+        let Some(lib) = self.lib.as_mut() else { return true };
+        let chat = chat_of!(lib, talk);
+        let text = chat.input.read(cx).text().trim().to_string();
+        // As `send_question` has it: a passage of the manuscript alone is no question.
+        if text.is_empty() && chat.attachments.is_empty() && chat.quotes.is_empty() && chat.documents.is_empty() && chat.pastes.is_empty() { return true }
+        chat.error.clear();
+        let refused = match ai::read_input(&text, &self.settings.commands, &skills) {
+            _ if chat.attaching > 0 => Some(t("图片还在读取，稍等一下再发送。").to_string()),
+            Ok(ai::Input::Ask(_)) => None,
+            Ok(_) if !chat.busy => return false,
+            Ok(_) => Some(t("请先等回答结束。").to_string()),
+            Err(err) => Some(err),
+        };
+        match refused {
+            Some(why) => chat.error = why,
+            None => {
+                chat.queue(text);
+                chat.input.update(cx, |input, cx| input.set_text("", cx));
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Ask the first of the questions that wait, when nothing is being answered. What the box holds meanwhile is the
+    /// next question's: it is set aside for the call and back after. True when the question went; one that could not
+    /// go (why is said as for the box's) waits on, the first still.
+    pub(crate) fn send_queued(&mut self, talk: Talk, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        let chat = lib.chat_mut(talk);
+        if chat.busy || chat.queued.is_empty() { return false }
+        let mut queued = chat.queued.remove(0);
+        chat.swap_box(&mut queued);
+        let sent = self.send_question(talk, None, Some(queued.text.clone()), cx);
+        let Some(lib) = self.lib.as_mut() else { return sent };
+        let chat = lib.chat_mut(talk);
+        // Sent, the question took all of it; not sent, it is all there again.
+        chat.swap_box(&mut queued);
+        if !sent { chat.queued.insert(0, queued) }
+        cx.notify();
+        sent
+    }
+
+    /// The results of a step's tools are in. A question that waited is asked now, where the model reads it with them,
+    /// and is answered with steps of its own; with none waiting, or one that could not go, the answer goes on.
+    fn next_step(&mut self, talk: Talk, cx: &mut Context<Self>) -> bool {
+        let Some(lib) = self.lib.as_mut() else { return false };
+        let chat = lib.chat_mut(talk);
+        if !chat.queued.is_empty() {
+            // Between two steps nothing is on its way: the conversation is one a question can be asked of.
+            chat.busy = false;
+            if self.send_queued(talk, cx) { return true }
+        }
+        self.chat_step(talk, cx)
+    }
+
+    /// 立刻发送 on a question that waits: the answer under way is stopped as the stop button stops it, and that
+    /// question is asked at once, before the others that wait.
+    pub(crate) fn send_now(&mut self, talk: Talk, id: u64, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if !put_first(&mut lib.chat_mut(talk).queued, id) { return }
+        self.stop_chat(talk, cx);
+        self.send_queued(talk, cx);
+    }
+
+    /// 撤回 on a question that waits: it leaves the queue, and its words and what came with them are in the box
+    /// again, before what was typed there meanwhile, to be changed or dropped.
+    pub(crate) fn unqueue(&mut self, talk: Talk, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = lib.chat_mut(talk);
+        let Some(at) = chat.queued.iter().position(|queued| queued.id == id) else { return };
+        let mut queued = chat.queued.remove(at);
+        // One step of the box's Undo, which brings back what it held.
+        let typed = chat.input.read(cx).text().to_string();
+        let shown = if typed.trim().is_empty() { queued.text.clone() } else { format!("{}\n\n{}", queued.text, typed.trim()) };
+        chat.input.update(cx, |input, cx| {
+            input.replace_range(0..typed.len(), &shown, cx);
+            // The caret after it all, where writing goes on: left selected, the next key would take it all away.
+            input.select_range(shown.len()..shown.len(), cx);
+        });
+        queued.attachments.append(&mut chat.attachments);
+        queued.quotes.append(&mut chat.quotes);
+        queued.passages.append(&mut chat.passages);
+        queued.documents.append(&mut chat.documents);
+        queued.pastes.append(&mut chat.pastes);
+        chat.swap_box(&mut queued);
+        chat.input.read(cx).focus(window);
+        cx.notify();
     }
 
     /// Ask what the library's box holds: the first question of a conversation started on the home page.
@@ -483,8 +584,10 @@ impl Workspace {
     }
 
     /// Ask what is in the box; or, with `again`, a question asked before
-    /// (its words, pictures and files), leaving the box alone. True when it was sent.
-    fn send_question(&mut self, talk: Talk, again: Option<(String, Vec<ChatImage>, Vec<String>)>, cx: &mut Context<Self>) -> bool {
+    /// (its words, pictures and files), leaving the box alone; or, with `waited`, the words of a question that
+    /// waited its turn (`send_queued`, which has put what came with it where the box's stands: the box's text is not
+    /// read nor emptied, and may be another conversation's, `in_chat`). True when it was sent.
+    fn send_question(&mut self, talk: Talk, again: Option<(String, Vec<ChatImage>, Vec<String>)>, waited: Option<String>, cx: &mut Context<Self>) -> bool {
         let profile = self.settings.profile_for_or_default(Task::Chat);
         // The conversation that writes says of its manuscript what it is and where it stands.
         // Whether passages of the manuscript are quoted before its words: over the box, or in a question asked again.
@@ -522,10 +625,12 @@ impl Workspace {
             let chat = lib.chat(talk);
             let (text, have) = match &again {
                 Some((text, images, _)) => (text.clone(), images.clone()),
-                None => (chat.input.read(cx).text().to_string(), chat.attachments.clone()),
+                None => (waited.clone().unwrap_or_else(|| chat.input.read(cx).text().to_string()), chat.attachments.clone()),
             };
             match self.question_figures(talk, &text, &have, again.is_some(), cx) {
                 Some(figures) => figures,
+                // One that waited its turn waits on: it is asked again when the figures are in (`figures_ready`), or with the next step.
+                None if waited.is_some() => return false,
                 None => {
                     if let Some(lib) = self.lib.as_mut() {
                         let chat = lib.chat_mut(talk);
@@ -538,7 +643,7 @@ impl Workspace {
             }
         };
         let Some(lib) = self.lib.as_mut() else { return false };
-        lib.chat_mut(talk).mentions.waiting = false;
+        if waited.is_none() { lib.chat_mut(talk).mentions.waiting = false }
         // The papers the paper's conversation is about: the one on show and those kept beside it.
         let about = lib.talk_papers();
         // The libraries' names in a question say nothing of the language it is asked in.
@@ -546,7 +651,7 @@ impl Workspace {
         let chat = chat_of!(lib, talk);
         let (question, again, mut files) = match again {
             Some((text, images, files)) => (text, Some(images), files),
-            None => (chat.input.read(cx).text().trim().to_string(), None, chat.documents.iter().map(|path| path.display().to_string()).collect::<Vec<_>>()),
+            None => (waited.as_deref().map_or_else(|| chat.input.read(cx).text().trim().to_string(), |text| text.trim().to_string()), None, chat.documents.iter().map(|path| path.display().to_string()).collect::<Vec<_>>()),
         };
         // Partition attached files by kind: pasted long text files, PowerPoint decks, and Word files.
         let (pasted_existing, other_files): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|file| wisp_core::pasted::is_pasted_file(file));
@@ -805,7 +910,7 @@ impl Workspace {
             if sent {
                 // What 撤回 took away is not put back after a question that followed it.
                 chat.retracted = None;
-                if !asked_again { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
+                if !asked_again && waited.is_none() { chat.input.update(cx, |input, cx| input.set_text("", cx)) }
             } else {
                 // Nothing was sent: the question stays in the box, its pictures beside it, to be asked again (one asked again goes back to its place, `regenerate`).
                 chat.wire.pop();
@@ -910,7 +1015,7 @@ impl Workspace {
         let ChatItem::User { text, images, files, .. } = &question else { return };
         let again = (text.clone(), images.clone(), files.clone());
         chat.retracted = None;
-        if !self.send_question(talk, Some(again), cx) && let Some(lib) = self.lib.as_mut() {
+        if !self.send_question(talk, Some(again), None, cx) && let Some(lib) = self.lib.as_mut() {
             // Not sent (no model, no key): the conversation is as it was, and says why.
             let chat = chat_of!(lib, talk);
             chat.messages.push(question);
@@ -1128,6 +1233,9 @@ impl Workspace {
                         if let Some(calls) = calls { this.run_tools(talk, calls, cx) }
                         if ended || (again && !this.chat_step(talk, cx)) { this.save_chat(talk, cx) }
                         if ended { this.read_balance(talk, cx) }
+                        // The answer ended by itself: the first question that waited is asked. After an error they wait on, for
+                        // the person to send or take back: the next request would likely fail as this one did.
+                        if ended && this.lib.as_ref().is_some_and(|lib| lib.chat(talk).error.is_empty()) { this.send_queued(talk, cx); }
                         if n == last || !more { cx.notify() }
                         more
                     }).unwrap_or(false)).unwrap_or(false));
@@ -1363,11 +1471,11 @@ impl Workspace {
                         if let Some(offer) = offer { chat.offer = Some((chat.messages.len(), offer)) }
                         let results: Vec<(String, String, bool)> = done.into_iter().map(|(id, output, failed, _)| (id, output, failed)).collect();
                         let mut results = ai::tool_results(protocol, &results);
-                        // One step is left: the model is told to answer with what it has.
-                        if chat.steps + 1 >= MAX_CHAT_STEPS { results = ai::with_note(protocol, results, ai::LAST_STEP_NOTE) }
+                        // One step is left: the model is told to answer with what it has. Not before a question that waited: it is asked next (`next_step`).
+                        if chat.steps + 1 >= MAX_CHAT_STEPS && chat.queued.is_empty() { results = ai::with_note(protocol, results, ai::LAST_STEP_NOTE) }
                         chat.wire.extend(results);
                         chat.running.clear();
-                        if !this.chat_step(talk, cx) { this.save_chat(talk, cx) }
+                        if !this.next_step(talk, cx) { this.save_chat(talk, cx) }
                     }
                 });
                 if let Err(err) = reloaded { this.fail(format!("{err:#}"), cx) }
@@ -1516,6 +1624,8 @@ impl Workspace {
             }
         }
         if manual || !self.chat_step(talk, cx) { self.save_chat(talk, cx) }
+        // A question sent while the summary was written was waiting for it.
+        if manual { self.send_queued(talk, cx); }
         cx.notify();
     }
 

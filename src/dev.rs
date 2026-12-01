@@ -1446,6 +1446,13 @@ impl Workspace {
                 // the one that writes: it says its next line now.
                 "pet" => Some(Cmd::Pet(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
                 "stopchat" => Some(Cmd::StopChat(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
+                // `sendnow:<n>` / `unqueue:<n>`: 立刻发送 / 撤回 of the n-th question that waits over the library's box, from 0
+                // (`sendnow:paper;0`, `unqueue:write;0` in a paper's conversation or the one that writes).
+                "sendnow" | "unqueue" => self.lib.as_ref().and_then(|lib| {
+                    let (talk, arg) = match arg.split_once(';') { Some(("paper", rest)) => (Talk::Paper, rest), Some(("write", rest)) => (Talk::Write, rest), _ => (Talk::Library, arg) };
+                    let id = lib.chat(talk).queued.get(arg.parse::<usize>().unwrap_or(0))?.id;
+                    Some(if name == "sendnow" { Cmd::SendNow(talk, id) } else { Cmd::Unqueue(talk, id) })
+                }),
                 // `connector:0` opens the first connector on 设置 › 自定义 (after `settings:customize`).
                 "connector" => Some(Cmd::Custom(crate::custom::Do::SelectConnector(arg.parse().unwrap_or(0)))),
                 // `skill:0` opens the first skill's page on 设置 › 自定义 (after `settings:skills`); `skill:file;<path>` shows a file of it,

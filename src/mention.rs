@@ -493,6 +493,8 @@ impl Workspace {
             if let Some(m) = self.mentions_mut(place) { m.waiting = false }
             self.ask(Talk::Paper, cx);
         }
+        // One that waited its turn and then for its figures (`send_question`): asked now, unless an answer is on its way.
+        self.send_queued(Talk::Paper, cx);
         cx.notify();
     }
 
