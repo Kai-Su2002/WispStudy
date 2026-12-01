@@ -2681,5 +2681,13 @@
   "回答": "Answer",
   "按模型服务返回的计数；各部分按估算的比例分。": "As counted by the model service; the parts are split by the estimate's proportions.",
   "估算；模型服务返回计数后校正。": "Estimated; corrected once the model service returns its count.",
-  "发出下一个问题后，这里显示它占用了多少。": "Once the next question is sent, this shows how much of it is taken."
+  "发出下一个问题后，这里显示它占用了多少。": "Once the next question is sent, this shows how much of it is taken.",
+  "修改已保存": "Changes saved",
+  "恢复原来的大小": "Back to the original size",
+  "上一张（←）": "Previous image (←)",
+  "下一张（→）": "Next image (→)",
+  "上一个（←）": "Previous method (←)",
+  "下一个（→）": "Next method (→)",
+  "上一段（←）": "Previous introduction (←)",
+  "下一段（→）": "Next introduction (→)"
 }

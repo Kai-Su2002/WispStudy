@@ -854,6 +854,10 @@ pub enum Cmd {
     Extract(crate::extract::Do),
     /// 方法库 and 导言库: everything their pages and a passage's dialog do (`src/excerpts.rs`).
     Excerpt(crate::excerpts::Do),
+    /// 收藏's dialogs (`src/leafing.rs`): go on to the one after the figure or passage looked at, or back to the one before.
+    Leaf(bool),
+    /// Put what such a dialog shows back to the size it opened at.
+    ZoomDialog,
     // Dialogs
     CloseModal,
     SubmitModal,
@@ -1905,6 +1909,10 @@ impl Workspace {
             Cmd::Titles(what) => self.run_titles(what, window, cx),
             Cmd::Learn(what) => self.run_learn(what, window, cx),
             Cmd::Excerpt(what) => self.run_excerpts(what, window, cx),
+            Cmd::Leaf(forward) => self.leaf(forward, window, cx),
+            Cmd::ZoomDialog => {
+                self.zoom_dialog(None, None, window, cx);
+            }
             Cmd::ManageFields => self.fields_dialog(None, window, cx),
             Cmd::EditField(id) => self.fields_dialog(Some(id), window, cx),
             Cmd::DeleteField(id) => {
@@ -2760,8 +2768,11 @@ impl Workspace {
 
     /// A keyboard shortcut (shortcuts.rs) was pressed.
     pub fn shortcut(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A dialog keeps the keyboard to itself.
-        if self.modal.is_some() { return }
+        // A dialog keeps the keyboard to itself. A figure's or a passage's is sized by the keys that size a PDF.
+        if self.modal.is_some() {
+            if matches!(id, "zoom-in" | "zoom-out" | "zoom-fit") { self.zoom_dialog_key(id, window, cx); }
+            return;
+        }
         if id == "palette" { return self.toggle_palette(window, cx) }
         // So does the palette: its own key puts it away, the others wait.
         if self.palette.is_some() { return }
