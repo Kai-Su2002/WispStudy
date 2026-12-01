@@ -206,6 +206,15 @@ CREATE TABLE IF NOT EXISTS mind_maps (
     updated_at TEXT NOT NULL
 );
 
+-- An exploration (`explore::Exploration` as JSON): a keyword, the ideas that
+-- came of it and the papers they are tied to. Kept whole after every step,
+-- so that one closed while it worked goes on from where it was.
+CREATE TABLE IF NOT EXISTS explorations (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Translations already made, so that a title or an abstract is translated
 -- once. The key is `translation_key`: the source text and the instructions.
 CREATE TABLE IF NOT EXISTS translations (
@@ -1547,6 +1556,21 @@ impl Store {
         Ok(())
     }
 
+    /// Keep an exploration as it stands, in place of what was kept of it.
+    pub fn save_exploration(&mut self, run: &crate::explore::Exploration) -> Result<()> {
+        if run.id.trim().is_empty() { bail!("这次探索没有编号，无法保存。") }
+        self.db.execute("INSERT INTO explorations(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![run.id, serde_json::to_string(run)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The explorations kept here, the one last worked on first. What was being looked for when one was kept
+    /// waits again (`Exploration::resumed`): nothing is being looked for in a record nobody holds.
+    pub fn explorations(&self) -> Result<Vec<crate::explore::Exploration>> {
+        let mut rows = self.db.prepare("SELECT body FROM explorations ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::explore::Exploration>(body).context("一次探索的记录读不出来")?.resumed())).collect()
+    }
+
     /// The translation kept under a `translation_key`, if there is one.
     pub fn translation(&self, key: &str) -> Result<Option<String>> {
         Ok(self.db.query_row("SELECT translated_text FROM translations WHERE cache_key = ?1", [key], |r| r.get(0)).optional()?)
@@ -2637,6 +2661,24 @@ mod tests {
         // A name given counts as the title.
         store.rename_conversation(&roots, "根的笔记").unwrap();
         assert_eq!(found(&store, "根的笔记"), [roots]);
+    }
+
+    #[test]
+    fn an_exploration_is_kept_as_it_stands() {
+        use crate::explore::{Exploration, Plan, State};
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-explorations")).unwrap();
+        assert!(store.explorations().unwrap().is_empty() && store.save_exploration(&Exploration::default()).is_err());
+        let mut run = Exploration::new("root cells", Plan::default());
+        run.take_seeds(r#"{"ideas": [{"title": "甲", "statement": "做甲。", "queries": [{"source": "europepmc", "query": "a"}]}]}"#).unwrap();
+        store.save_exploration(&run).unwrap();
+        // Kept while an idea was being looked for: read back, the idea waits again.
+        let job = run.next_job().unwrap();
+        store.save_exploration(&run).unwrap();
+        let kept = store.explorations().unwrap();
+        assert_eq!((kept.len(), kept[0].id.as_str(), kept[0].ideas[0].state, kept[0].queue()), (1, run.id.as_str(), State::Waiting, vec![job.idea]));
+        let other = Exploration::new("soil", Plan::default());
+        store.save_exploration(&other).unwrap();
+        assert_eq!(store.explorations().unwrap().iter().map(|run| run.keyword.as_str()).collect::<Vec<_>>(), vec!["soil", "root cells"]);
     }
 
     #[test]
