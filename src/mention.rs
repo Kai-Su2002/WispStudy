@@ -282,11 +282,14 @@ impl Workspace {
         };
         let Some(mentions) = self.mentions_mut(place) else { return };
         mentions.closed = closed;
-        if hits != mentions.hits { mentions.picked = 0 }
+        let other = hits != mentions.hits;
+        if other { mentions.picked = 0 }
         mentions.hits = hits;
         mentions.at = typed.unwrap_or(0..0);
         let choosing = !mentions.hits.is_empty();
         if choosing { input.update(cx, |input, _| input.choosing = true) }
+        // Other rows: the list is at its top again.
+        if other { self.offer.rest() }
     }
 
     /// The rows for a query typed after `@`, one flat list of every kind the place offers. `@` alone: the first rows
@@ -789,9 +792,10 @@ impl Workspace {
         (shown, marks)
     }
 
-    /// The popup over a box while its `@` is offered something: the slash commands' list, its rows by kind, with a quiet
-    /// caption over each kind when there are several. `left` is where the box's text begins, `room` how wide the list may be.
-    pub(crate) fn render_mentions(&self, place: Place, left: f32, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// The popup at a box while its `@` is offered something: the slash commands' list (`offer.rs`), its rows by kind, with
+    /// a quiet caption over each kind when there are several. `left` is where the box's text begins, `gap` how far from the
+    /// box the list stands, `room` how wide it may be.
+    pub(crate) fn render_mentions(&self, place: Place, left: f32, gap: f32, room: f32, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let input = self.mention_box(place)?;
         if !input.focus_handle(cx).is_focused(window) { return None }
         let mentions = self.mentions(place)?;
@@ -802,12 +806,15 @@ impl Workspace {
             Place::Home => "home",
         };
         let mut rows: Vec<AnyElement> = vec![];
+        // Where the row Enter takes stands among them, the captions counted: the list keeps it in view.
+        let mut picked = 0;
         for (n, hit) in mentions.hits.iter().enumerate() {
             if several && (n == 0 || mentions.hits[n - 1].kind != hit.kind) {
-                rows.push(ui::caption(t(hit.kind.caption())).px(px(8.)).pt(px(if n == 0 { 2. } else { 6. })).pb(px(2.)).into_any_element());
+                rows.push(ui::caption(t(hit.kind.caption())).flex_none().px(px(8.)).pt(px(if n == 0 { 2. } else { 6. })).pb(px(2.)).into_any_element());
             }
+            if n == mentions.picked { picked = rows.len() }
             rows.push(
-                crate::chat::choice_row(SharedString::from(format!("mention-{side}-{n}")), n == mentions.picked)
+                crate::offer::choice_row(SharedString::from(format!("mention-{side}-{n}")), n == mentions.picked)
                     .on_click(self.on(Cmd::PickMention(place, n), cx))
                     .child(ui::icon(hit.kind.icon(), 14., Theme::text_tertiary()))
                     .child(div().flex_1().min_w_0().truncate().text_color(Theme::text()).child(hit.title.clone()))
@@ -815,7 +822,7 @@ impl Workspace {
                     .into_any_element(),
             );
         }
-        Some(crate::chat::choices(left, room, rows))
+        Some(crate::offer::choices(&self.offer, left, gap, room, picked, rows))
     }
 
     /// A key or a change in the home page's box.

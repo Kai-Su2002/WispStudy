@@ -12,6 +12,7 @@ use crate::i18n::t;
 use crate::app::{Chat, ChatImage, ChatItem, Cmd, Consent, MenuKind, Place, ScopeDo, Talk, Workspace};
 use crate::input::TextInput;
 use crate::mascot::Activity;
+use crate::offer::{choice_row, choices};
 use crate::reflect::Then;
 use crate::settings::SettingsPage;
 use crate::theme::{self, Theme, text_px};
@@ -2451,8 +2452,10 @@ impl Workspace {
         // A list over the box stands where the box's text begins and stays inside the conversation's column, however narrow (beside a paper, 助手写).
         let pad = reading_pad(chat.drawn_width);
         let room = if chat.drawn_width > 0. { chat.drawn_width - 2. * pad } else { 0. };
-        let mentioning = self.render_mentions(Place::Chat(talk), pad, room, window, cx);
+        let mentioning = self.render_mentions(Place::Chat(talk), pad, 0., room, window, cx);
         let mentioning_none = mentioning.is_none();
+        // With no list at the box being written in, the next one opens at its top.
+        if focused && mentioning_none && commands.is_empty() { self.offer.rest() }
         // Something to send: what the box holds, or, with no answer on its way, the first question that still waits (`Workspace::ask`).
         let ready = !chat.input.read(cx).text().trim().is_empty() || !chat.attachments.is_empty() || !chat.quotes.is_empty() || !chat.documents.is_empty() || !chat.pastes.is_empty() || (!chat.busy && !chat.queued.is_empty());
         let lib = self.lib.as_ref().unwrap();
@@ -2480,8 +2483,11 @@ impl Workspace {
             .when_some(mentioning, |d, popup| d.child(popup))
             .when(mentioning_none && !commands.is_empty(), |d| {
                 d.child(choices(
+                    &self.offer,
                     pad,
+                    0.,
                     room,
+                    chat.slash.min(commands.len() - 1),
                     commands.iter().enumerate().map(|(n, command)| {
                         let about = if command.custom { ui::one_line(&command.about) } else { t(&command.about).to_string() };
                         let hint = t(&command.hint).to_string();
@@ -2936,26 +2942,6 @@ fn place_key(place: Place) -> &'static str {
         Place::Home => "home",
         Place::Chat(talk) => talk.side(),
     }
-}
-
-/// A list to choose from over a question box, as the slash commands and what `@` names are offered: its rows (each a
-/// `choice_row`), and a line under them saying the keys. `left` is where the box's text begins, `room` how wide it may
-/// be there (a narrow column, the paper's conversation beside its PDF), 0 for no bound.
-pub(crate) fn choices(left: f32, room: f32, rows: impl IntoIterator<Item = AnyElement>) -> Div {
-    let room = if room > 0. { room.clamp(200., 560.) } else { 560. };
-    ui::popover()
-        .absolute()
-        .left(px(left))
-        .bottom_full()
-        .min_w(px(room.min(340.)))
-        .max_w(px(room))
-        .children(rows)
-        .child(div().px(px(8.)).pt(px(5.)).pb(px(2.)).mt(px(3.)).border_t_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("↑↓ 选择 · Enter 或 Tab 确认 · Esc 关闭")))
-}
-
-/// A row of such a list: lit while it is the one Enter or Tab takes.
-pub(crate) fn choice_row(id: SharedString, picked: bool) -> Stateful<Div> {
-    div().id(id).flex().items_center().gap(px(10.)).h(text_px(32.)).px(px(8.)).rounded(px(6.)).cursor_pointer().when(picked, |d| d.bg(Theme::hover())).hover(|s| s.bg(Theme::hover()))
 }
 
 /// The window's words for a button of the assistant's card that came without its own.
