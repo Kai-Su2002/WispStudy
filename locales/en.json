@@ -2745,5 +2745,6 @@
   "写下你的想法，回车放到画布上": "Write your idea; Enter puts it on the canvas",
   "探索": "Exploration",
   "整张画布放进这一栏": "Fit the whole canvas in this column",
-  "正在停下：等正在查的做完": "Stopping: waiting for what is under way"
+  "正在停下：等正在查的做完": "Stopping: waiting for what is under way",
+  "把挪动过的节点放回自动排的位置": "Put the nodes you moved back where the tree places them"
 }
