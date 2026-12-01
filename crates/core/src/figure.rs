@@ -151,6 +151,26 @@ impl Figure {
     }
 }
 
+/// How much two boxes of a page must share to be one piece of it: the part both cover, of all that either
+/// covers. A figure framed by hand and the same figure found by `figref` differ by a margin and are one; a
+/// panel cut out of a figure is another piece.
+pub const SAME_PIECE: f32 = 0.7;
+
+/// Whether two boxes of one page, in its points, are the same piece of it (`SAME_PIECE`).
+pub fn same_piece(a: [f32; 4], b: [f32; 4]) -> bool {
+    let area = |[x0, y0, x1, y1]: [f32; 4]| (x1 - x0).max(0.) * (y1 - y0).max(0.);
+    let both = area([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]);
+    let either = area(a) + area(b) - both;
+    either > 0. && both / either >= SAME_PIECE
+}
+
+/// The figure that holds a piece of a file already: cut from that file (`resource_id`), on the same 1-based
+/// page, and of nearly the same box (`same_piece`).
+pub fn holding<'a>(figures: &'a [Figure], resource_id: &str, page: usize, bbox: [f32; 4]) -> Option<&'a Figure> {
+    if resource_id.is_empty() { return None }
+    figures.iter().find(|figure| figure.resource_id == resource_id && figure.page == page && figure.bbox.is_some_and(|held| same_piece(held, bbox)))
+}
+
 /// What was typed into a search box, as the words to look for.
 pub fn search_words(query: &str) -> Vec<String> {
     query.split_whitespace().map(str::to_lowercase).collect()
@@ -603,6 +623,22 @@ fn read_caption(lines: &[Line], start: usize, (label_end, legend_start): (usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_piece_is_most_of_both_boxes() {
+        let whole = [0., 0., 100., 100.];
+        // Three quarters of the one shared with the other: the same piece; under `SAME_PIECE`, another.
+        assert!(same_piece(whole, [0., 0., 100., 75.]));
+        assert!(!same_piece(whole, [0., 0., 100., 65.]));
+        assert!(same_piece([0., 0., 100., 100.], [-6., -6., 106., 106.]));
+        assert!(!same_piece(whole, [200., 0., 300., 100.]));
+        let kept = Figure { resource_id: "R1".into(), page: 3, bbox: Some(whole), ..Default::default() };
+        let figures = [kept];
+        assert!(holding(&figures, "R1", 3, [2., 2., 98., 104.]).is_some());
+        assert!(holding(&figures, "R1", 4, whole).is_none());
+        assert!(holding(&figures, "R2", 3, whole).is_none());
+        assert!(holding(&figures, "", 3, whole).is_none());
+    }
 
     /// A PNG's first bytes, saying it is `width` by `height`.
     fn png(width: u32, height: u32) -> Vec<u8> {

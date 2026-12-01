@@ -1196,6 +1196,10 @@ impl Workspace {
                 }),
                 "wide" => Some(Cmd::ToggleWide),
                 "cut" => Some(Cmd::PdfCut),
+                // `allfigures` opens 一键提取's dialog for the PDF on show, `allfigures:<n>` ticks or unticks its n-th figure
+                // (from 0), `allfigures:keep` keeps those ticked (as its button does, once their pictures are drawn).
+                "allfigures" if arg == "keep" => Some(Cmd::SubmitModal),
+                "allfigures" => Some(Cmd::AllFigures(arg.parse::<usize>().map_or(crate::all_figures::Do::Open, crate::all_figures::Do::Tick))),
                 // `readaloud` reads the PDF on show aloud from the page in view (again stops it); `readaloud:selection` reads what is selected on it.
                 "readaloud" if arg == "selection" => {
                     if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.read_selection_aloud(cx)) }

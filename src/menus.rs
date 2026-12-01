@@ -249,6 +249,7 @@ impl Workspace {
                 self.split_items(items, breaks, cx);
                 part(items, breaks);
                 items.push(ticked(t("截图"), view.cutting(), Cmd::PdfCut));
+                items.push(plain(t("提取全部图片…"), Cmd::AllFigures(crate::all_figures::Do::Open)));
                 items.push(ticked(t("方框"), view.tool() == crate::pdf::Tool::Box, Cmd::PdfTool(crate::pdf::Tool::Box)));
                 items.push(ticked(t("便签"), view.tool() == crate::pdf::Tool::Note, Cmd::PdfTool(crate::pdf::Tool::Note)));
                 items.push(ticked(t("文本框"), view.tool() == crate::pdf::Tool::Text, Cmd::PdfTool(crate::pdf::Tool::Text)));

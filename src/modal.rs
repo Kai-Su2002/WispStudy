@@ -149,6 +149,8 @@ pub enum Modal {
     Headings(Box<crate::comments::HeadingsForm>),
     /// 写作's 资料库: the figures to bring in and to put into the manuscript. Its state is `Library::write_figures`.
     WriteFigures,
+    /// 一键提取: every figure of the PDF on show, to be looked over and kept in 图片库. Its state is `Library::all_figures`.
+    AllFigures,
     /// 署名与贡献 (`signing.rs`).
     Credits(Box<crate::signing::Credits>),
     /// 连接小组的服务器 (`sharing.rs`): its address and this person's token.
@@ -556,6 +558,7 @@ impl Workspace {
             Modal::Figure(_) => self.submit_figure(window, cx),
             Modal::Excerpt(_) => self.submit_excerpt(window, cx),
             Modal::WriteFigures => {}
+            Modal::AllFigures => self.keep_all_figures(window, cx),
             Modal::Credits(_) => self.run(Cmd::CloseModal, window, cx),
             Modal::Server { url, token } => {
                 let (url, token) = (text(url, cx), text(token, cx));
