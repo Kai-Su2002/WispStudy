@@ -61,6 +61,9 @@ pub struct Entry {
     pub record: Option<Record>,
     /// What went wrong on the way, for the report.
     pub note: String,
+    /// For a work a field of EndNote's carries: the library it is of there (`db-id`), its number in it, and what
+    /// stands inside its `<record>` in the field, for whoever writes EndNote's fields again (`endnote`).
+    pub endnote: Option<(String, String, String)>,
     /// What a field names it by.
     key: String,
     /// The letter its year carries in the file: `a` of `2024a`.
@@ -691,7 +694,8 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
         // The words EndNote wrote for the whole field stand with its first work.
         let meant = one(inside, "DisplayText");
         if std::mem::take(&mut first) && !meant.is_empty() && !found.text.is_empty() && bare(&meant) != bare(&found.text) { problems.push("显示的文字和 EndNote 写下的不一样，多半手工改过".into()) }
-        let Some(record) = inside_all(inside, "record").first().and_then(|record| endnote_record(record)) else {
+        let carried = inside_all(inside, "record").first().copied().unwrap_or_default();
+        let Some(record) = endnote_record(carried) else {
             problems.push("域里没有随文件保存这篇文献的信息".into());
             continue;
         };
@@ -702,7 +706,7 @@ fn endnote_cites(xml: &str, found: &mut Found, problems: &mut Vec<String>, entri
             Some(entry) => entry.id.clone(),
             None => {
                 let id = format!("r{}", entries.len() + 1);
-                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), key, ..Default::default() });
+                entries.push(Entry { id: id.clone(), origin: FIELD, sure: SURE, record: Some(with_id(record, &id)), endnote: (!number.is_empty()).then(|| (library.to_string(), number.clone(), carried.to_string())), key, ..Default::default() });
                 id
             }
         };
@@ -772,6 +776,25 @@ fn from_fields(marks: &docx::Marks, paragraphs: &[docx::ReadPara], entries: &mut
 impl docx::Field {
     fn range(&self) -> Range<usize> {
         self.start..self.end
+    }
+}
+
+impl Found {
+    /// The fields of the file its words are shown by, by their place in `docx::Marks::fields`.
+    pub fn fields(&self) -> &[usize] {
+        &self.fields
+    }
+
+    /// Its words stand raised: a number over the line.
+    pub fn raised(&self) -> bool {
+        self.raised
+    }
+}
+
+impl Inspected {
+    /// The fields around the file's own list, by their place in `docx::Marks::fields`.
+    pub fn list_fields(&self) -> &[usize] {
+        &self.list_fields
     }
 }
 

@@ -128,56 +128,65 @@ pub fn endnote_xml(papers: &[&Paper]) -> String {
 pub fn endnote_xml_labelled(papers: &[(&str, &Paper)]) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xml><records>");
     for &(label, p) in papers {
-        // Children in the order of EndNote's DTD.
-        out.push_str("<record><database name=\"Wisp Study\">Wisp Study</database><source-app name=\"Wisp Study\">Wisp Study</source-app><ref-type name=\"Journal Article\">17</ref-type>");
-        let authors = author_list(&p.authors);
-        if !authors.is_empty() {
-            out.push_str("<contributors><authors>");
-            for name in &authors { en_element(&mut out, "author", &en_line(name)) }
-            out.push_str("</authors></contributors>");
-        }
-        let (title, journal) = (en_line(&p.title), en_line(&p.journal));
-        if !title.is_empty() || !journal.is_empty() {
-            out.push_str("<titles>");
-            en_element(&mut out, "title", &title);
-            en_element(&mut out, "secondary-title", &journal);
-            out.push_str("</titles>");
-        }
-        if !journal.is_empty() {
-            out.push_str("<periodical>");
-            en_element(&mut out, "full-title", &journal);
-            out.push_str("</periodical>");
-        }
-        en_element(&mut out, "pages", &en_line(&p.pages));
-        en_element(&mut out, "volume", &en_line(&p.volume));
-        en_element(&mut out, "number", &en_line(&p.issue));
-        let keywords = clean_strings(p.tags.iter().chain(p.fields.values().flatten()));
-        if !keywords.is_empty() {
-            out.push_str("<keywords>");
-            for keyword in &keywords { en_element(&mut out, "keyword", &en_line(keyword)) }
-            out.push_str("</keywords>");
-        }
-        if let Some(year) = p.year {
-            out.push_str("<dates>");
-            en_element(&mut out, "year", &year.to_string());
-            out.push_str("</dates>");
-        }
-        en_element(&mut out, "accession-num", &en_line(&p.pmid));
-        en_element(&mut out, "electronic-resource-num", &en_line(&p.doi));
-        // Paragraphs kept: EndNote writes a line break as a carriage return.
-        let paragraphs: Vec<String> = p.abstract_text.lines().map(en_line).filter(|line| !line.is_empty()).collect();
-        en_element(&mut out, "abstract", &paragraphs.join("\r"));
-        en_element(&mut out, "label", &en_line(label));
-        if p.publication_status == "preprint" { en_element(&mut out, "notes", "Preprint") }
-        let url = if !p.doi.trim().is_empty() { format!("https://doi.org/{}", p.doi.trim()) } else { en_line(&p.url) };
-        if !url.is_empty() {
-            out.push_str("<urls><related-urls>");
-            en_element(&mut out, "url", &url);
-            out.push_str("</related-urls></urls>");
-        }
+        out.push_str("<record><database name=\"Wisp Study\">Wisp Study</database><source-app name=\"Wisp Study\">Wisp Study</source-app>");
+        out.push_str(&endnote_fields(label, p));
         out.push_str("</record>");
     }
     out.push_str("</records></xml>\n");
+    out
+}
+
+/// What a `<record>` of EndNote's says of a paper, from its kind on: the children that follow the record's
+/// number and library in EndNote's DTD, in its order. The XML export's records and the ones a citation field
+/// of a Word file carries (`endnote::record`) are the same from here.
+pub(crate) fn endnote_fields(label: &str, p: &Paper) -> String {
+    // Children in the order of EndNote's DTD.
+    let mut out = String::from("<ref-type name=\"Journal Article\">17</ref-type>");
+    let authors = author_list(&p.authors);
+    if !authors.is_empty() {
+        out.push_str("<contributors><authors>");
+        for name in &authors { en_element(&mut out, "author", &en_line(name)) }
+        out.push_str("</authors></contributors>");
+    }
+    let (title, journal) = (en_line(&p.title), en_line(&p.journal));
+    if !title.is_empty() || !journal.is_empty() {
+        out.push_str("<titles>");
+        en_element(&mut out, "title", &title);
+        en_element(&mut out, "secondary-title", &journal);
+        out.push_str("</titles>");
+    }
+    if !journal.is_empty() {
+        out.push_str("<periodical>");
+        en_element(&mut out, "full-title", &journal);
+        out.push_str("</periodical>");
+    }
+    en_element(&mut out, "pages", &en_line(&p.pages));
+    en_element(&mut out, "volume", &en_line(&p.volume));
+    en_element(&mut out, "number", &en_line(&p.issue));
+    let keywords = clean_strings(p.tags.iter().chain(p.fields.values().flatten()));
+    if !keywords.is_empty() {
+        out.push_str("<keywords>");
+        for keyword in &keywords { en_element(&mut out, "keyword", &en_line(keyword)) }
+        out.push_str("</keywords>");
+    }
+    if let Some(year) = p.year {
+        out.push_str("<dates>");
+        en_element(&mut out, "year", &year.to_string());
+        out.push_str("</dates>");
+    }
+    en_element(&mut out, "accession-num", &en_line(&p.pmid));
+    en_element(&mut out, "electronic-resource-num", &en_line(&p.doi));
+    // Paragraphs kept: EndNote writes a line break as a carriage return.
+    let paragraphs: Vec<String> = p.abstract_text.lines().map(en_line).filter(|line| !line.is_empty()).collect();
+    en_element(&mut out, "abstract", &paragraphs.join("\r"));
+    en_element(&mut out, "label", &en_line(label));
+    if p.publication_status == "preprint" { en_element(&mut out, "notes", "Preprint") }
+    let url = if !p.doi.trim().is_empty() { format!("https://doi.org/{}", p.doi.trim()) } else { en_line(&p.url) };
+    if !url.is_empty() {
+        out.push_str("<urls><related-urls>");
+        en_element(&mut out, "url", &url);
+        out.push_str("</related-urls></urls>");
+    }
     out
 }
 
@@ -189,7 +198,7 @@ fn en_line(value: &str) -> String {
 /// `<name>value</name>`, nothing when the value is empty. The value is
 /// escaped for XML; a character XML 1.0 cannot hold is left out, and a
 /// carriage return is written `&#xD;`, as EndNote writes its line breaks.
-fn en_element(out: &mut String, name: &str, value: &str) {
+pub(crate) fn en_element(out: &mut String, name: &str, value: &str) {
     if value.is_empty() { return }
     out.push_str(&format!("<{name}>"));
     for c in value.chars() {

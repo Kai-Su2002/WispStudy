@@ -1737,6 +1737,10 @@ pub struct Coded {
     /// In bytes of the paragraph's text.
     pub range: Range<usize>,
     pub code: String,
+    /// What the field's opening mark carries beside the code (`w:fldData`), written as given; empty for none.
+    /// EndNote keeps a citation's records there when they are too long for the code, and once more in a field
+    /// inside it, named by the code with `.DATA` after it (`Field::data`).
+    pub data: String,
 }
 
 /// A comment to put on a paragraph.
@@ -2117,8 +2121,16 @@ const FIELD_END: &str = "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
 /// A field up to the words it shows: its opening mark, its code, and the mark that parts the code from the words.
 /// The code's quotation marks stay as they are, as Word writes them: text between tags needs only `&`, `<` and `>` said otherwise.
 fn field_start(code: &str) -> String {
+    field_start_with(code, "")
+}
+
+/// `field_start` for a field whose opening mark carries `data` (`Coded::data`): the data stands in the mark, and
+/// in the mark of a field inside the code, as EndNote writes a citation too long for its code.
+fn field_start_with(code: &str, data: &str) -> String {
     let code = code.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>")
+    if data.is_empty() { return format!("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> {code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>") }
+    let begin = format!("<w:r><w:fldChar w:fldCharType=\"begin\"><w:fldData xml:space=\"preserve\">{data}</w:fldData></w:fldChar></w:r>");
+    format!("{begin}<w:r><w:instrText xml:space=\"preserve\"> {code} </w:instrText></w:r>{begin}<w:r><w:instrText xml:space=\"preserve\"> {code}.DATA </w:instrText></w:r>{FIELD_END}<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>")
 }
 
 /// A paragraph with its looks, its links as fields and its bookmark. `xml` says the paragraph's text with the file's own spaces around it.
@@ -2148,7 +2160,7 @@ fn dressed(xml: String, wanted: &Wanted, anchors: &Anchors) -> String {
     for field in &wanted.fields {
         let (start, end) = within(&field.range);
         if end <= start { continue }
-        para.insert_as(start, &field_start(&field.code), false, true);
+        para.insert_as(start, &field_start_with(&field.code, &field.data), false, true);
         para.insert_as(end, FIELD_END, true, true);
     }
     // A field of several paragraphs stands around all their words.
@@ -2928,7 +2940,7 @@ pub(crate) mod tests {
     fn words_shown_by_a_field_of_another_program_and_what_it_keeps_with_the_document() {
         let source = file("<w:p><w:r><w:t>Roots grow (1) deep.</w:t></w:r></w:p><w:p><w:r><w:t>1. First.</w:t></w:r></w:p><w:p><w:r><w:t>2. Second.</w:t></w:r></w:p>", "");
         let wanted = [
-            Wanted { text: "Roots grow (1) deep.".into(), fields: vec![Coded { range: 11..14, code: "ADDIN X {\"a\":\"<1 & 2>\"}".into() }], ..Default::default() },
+            Wanted { text: "Roots grow (1) deep.".into(), fields: vec![Coded { range: 11..14, code: "ADDIN X {\"a\":\"<1 & 2>\"}".into(), ..Default::default() }], ..Default::default() },
             Wanted { text: "1. First.".into(), opens: Some("ADDIN LIST".into()), ..Default::default() },
             Wanted { text: "2. Second.".into(), closes: true, ..Default::default() },
         ];

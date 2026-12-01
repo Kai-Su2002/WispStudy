@@ -272,7 +272,7 @@ fn manuscript_file(args: &Value) -> Result<ManuscriptFile> {
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
     if extension == "docx" {
         let read = crate::docx::read(&bytes)?;
-        return Ok(ManuscriptFile { draft: crate::manuscript::from_word(&read, &name), name, kind: "docx", bytes: Some(bytes), pictures: vec![] });
+        return Ok(ManuscriptFile { draft: crate::manuscript::from_word_file(&bytes, &read, &name, None), name, kind: "docx", bytes: Some(bytes), pictures: vec![] });
     }
     let draft = crate::manuscript::from_markdown(&String::from_utf8_lossy(&bytes), &name);
     // No picture is written anew here: a kind that is not kept stays a line of the file's.
@@ -364,6 +364,8 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
     let notes = file.besides(store);
     // The pictures first: the manuscript is written with their addresses in the figure library.
     let brought = store.bring_pictures(&mut file.draft, std::mem::take(&mut file.pictures))?;
+    // The citations a Word file keeps as EndNote's or Zotero's fields become the manuscript's own, their works papers of the library.
+    let cited = file.draft.cites.as_ref().map(|cites| json!({"manager": cites.manager, "linked": cites.cites.len(), "papers": cites.works.len(), "papersAdded": store.word_cites_new(cites), "leftAsWritten": cites.left}));
     let made = store.import_manuscript(&file.draft, file.kind, &file.name, file.bytes.as_deref())?;
     // The empty manuscript 写作 opened the library with gives way to the real one.
     let retired = store.retire_blank_manuscripts(&made.id)?;
@@ -376,7 +378,8 @@ pub(super) fn import_manuscript(store: &mut Store, args: &Value) -> Result<Value
         "guessedHeadings": file.guessed(),
         "retiredBlank": retired.len(),
         "notes": notes,
-        "next": "稿件已在写作页，原文件没有改动。告诉用户题目、分了几节和 notes 里的情况；figures.added 和 figures.known 是收进图片库（或原来就在）并显示在稿件里的图，figures.left 里的图没有带进来，照 reason 告诉用户（可以转成 PNG 后在写作页的资料库里上传）。正文里的引用还是文件里写的文字，没有变成文献库的引用。之后它是写作页的稿件：读它用 read_manuscript，留审阅意见用 comment_manuscript，改它用 edit_section（整节重写用 write_section）。",
+        "citations": cited,
+        "next": format!("稿件已在写作页，原文件没有改动。告诉用户题目、分了几节和 notes 里的情况；figures.added 和 figures.known 是收进图片库（或原来就在）并显示在稿件里的图，figures.left 里的图没有带进来，照 reason 告诉用户（可以转成 PNG 后在写作页的资料库里上传）。{}之后它是写作页的稿件：读它用 read_manuscript，留审阅意见用 comment_manuscript，改它用 edit_section（整节重写用 write_section）。", if cited.is_some() { "citations 说的是文件里 EndNote / Zotero 的引用域：linked 处已经是稿件的引用（[@Key]），关联到文献库的 papers 篇文献，其中 papersAdded 篇是随文件新收进文献库的；leftAsWritten 处留着文件里的文字（表格、脚注里的，或带页码、前缀的）。" } else { "正文里的引用还是文件里写的文字，没有变成文献库的引用。" }),
     }))
 }
 
