@@ -173,6 +173,8 @@ struct Walk {
     cursor: Option<String>,
     /// The database has no more.
     done: bool,
+    /// The records the database itself ranks first are wanted, not its newest (`search_ranked`).
+    ranked: bool,
 }
 
 /// How a query is written for a database, for whoever composes one.
@@ -277,11 +279,21 @@ pub fn search(kind: &str, query: &str, limit: usize, fetch: Fetch) -> Result<Fou
 /// unless the database has grown by more records than were found, which
 /// means a new one stands further down.
 pub fn search_new(kind: &str, query: &str, limit: usize, fetch: Fetch, known: Option<&Known>) -> Result<Found, String> {
+    walked(kind, query, limit, fetch, known, Walk::default())
+}
+
+/// The records a database itself ranks first for `query`, up to `limit`, where `search` gives its newest: for
+/// looking whether something was done already (`explore`), where the nearest work is wanted and its date is not.
+/// Crossref ranks its answers in either case.
+pub fn search_ranked(kind: &str, query: &str, limit: usize, fetch: Fetch) -> Result<Found, String> {
+    walked(kind, query, limit, fetch, None, Walk { ranked: true, ..Default::default() })
+}
+
+fn walked(kind: &str, query: &str, limit: usize, fetch: Fetch, known: Option<&Known>, mut walk: Walk) -> Result<Found, String> {
     let query = query.trim();
     if query.is_empty() { return Err("请填写检索式。".into()) }
     let limit = limit.clamp(1, ceiling(kind));
     let mut found = Found::default();
-    let mut walk = Walk::default();
     let mut fresh = 0;
     while !walk.done && walk.sent < limit {
         match next_page(kind, query, limit, &mut walk, fetch, known) {
@@ -374,7 +386,9 @@ fn next_page(kind: &str, query: &str, limit: usize, walk: &mut Walk, fetch: Fetc
             (papers, part.len())
         }
         "europepmc" => {
-            let body = json(&format!("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core&sort={}&pageSize={ask}&cursorMark={}&query={}", encode("P_PDATE_D desc"), encode(walk.cursor.as_deref().unwrap_or("*")), encode(query)))?;
+            // Without a sort it ranks by how well a record answers the query.
+            let sort = if walk.ranked { String::new() } else { format!("&sort={}", encode("P_PDATE_D desc")) };
+            let body = json(&format!("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=core{sort}&pageSize={ask}&cursorMark={}&query={}", encode(walk.cursor.as_deref().unwrap_or("*")), encode(query)))?;
             let hits = body["resultList"]["result"].as_array().map(Vec::as_slice).unwrap_or_default();
             // The last page gives no mark, or the one it was asked with.
             let next = body["nextCursorMark"].as_str().filter(|next| Some(*next) != walk.cursor.as_deref()).map(str::to_string);
@@ -390,7 +404,7 @@ fn next_page(kind: &str, query: &str, limit: usize, walk: &mut Walk, fetch: Fetc
             (items.iter().filter_map(crossref_work).collect(), items.len())
         }
         "arxiv" => {
-            let xml = fetch(&format!("https://export.arxiv.org/api/query?sortBy=submittedDate&sortOrder=descending&start={}&max_results={ask}&search_query={}", walk.sent, encode(query)))?;
+            let xml = fetch(&format!("https://export.arxiv.org/api/query?sortBy={}&sortOrder=descending&start={}&max_results={ask}&search_query={}", if walk.ranked { "relevance" } else { "submittedDate" }, walk.sent, encode(query)))?;
             // A page past what it gives is one entry named Error.
             if let Some((_, error)) = elements(&xml, "entry").into_iter().find(|(_, entry)| text_of(entry, "id").contains("arxiv.org/api/errors")) { return Err(format!("arXiv 没有给出后面的记录：{}", text_of(error, "summary"))) }
             let found = arxiv_found(&xml);
@@ -415,8 +429,9 @@ fn next_page(kind: &str, query: &str, limit: usize, walk: &mut Walk, fetch: Fetc
 /// whole. The ids are merged without repeats. When fewer came than were to come, `walk.short` says why.
 fn pubmed_ids(query: &str, limit: usize, walk: &mut Walk, fetch: Fetch) -> Result<Vec<String>, String> {
     use chrono::{Datelike, Days, NaiveDate};
+    let ranked = walk.ranked;
     let esearch = |term: &str, retmax: usize| -> Result<(usize, Vec<String>), String> {
-        let body = fetch(&format!("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&sort=pub+date&retmax={retmax}&term={}", encode(term)))?;
+        let body = fetch(&format!("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&sort={}&retmax={retmax}&term={}", if ranked { "relevance" } else { "pub+date" }, encode(term)))?;
         let hits: Value = serde_json::from_str(&body).map_err(|e| format!("无法解析返回内容：{e}"))?;
         let result = &hits["esearchresult"];
         // PubMed answers a query it cannot read with an error inside a normal reply.
@@ -716,6 +731,14 @@ mod tests {
         assert_eq!((crossref.total, crossref.papers.len(), crossref.papers[0].doi.as_str()), (Some(50), 1, "10.1000/a"));
         assert_eq!(search("arxiv", "all:root", 5, &fetch).unwrap(), Found::default());
         assert!(asked.borrow()[4].starts_with("https://export.arxiv.org/api/query?") && asked.borrow()[4].ends_with("search_query=all%3Aroot"));
+
+        // The same searches by the database's own ranking: only how it is told to sort changes.
+        let dated: Vec<String> = asked.borrow().clone();
+        for (kind, query) in [("pubmed", "root"), ("europepmc", "TITLE:root"), ("arxiv", "all:root")] { search_ranked(kind, query, 5, &fetch).unwrap(); }
+        let ranked = asked.borrow()[dated.len()..].to_vec();
+        assert!(dated[0].contains("sort=pub+date&") && ranked[0].ends_with("sort=relevance&retmax=5&term=root"), "{}", ranked[0]);
+        assert!(dated[2].contains("resultType=core&sort=P_PDATE_D%20desc&pageSize") && ranked[2].contains("resultType=core&pageSize=5&cursorMark"), "{}", ranked[2]);
+        assert!(dated[4].contains("sortBy=submittedDate&") && ranked[3].contains("sortBy=relevance&"), "{}", ranked[3]);
 
         assert!(search("pubmed", "  ", 5, &fetch).unwrap_err().contains("检索式"));
         assert!(search("scholar", "x", 5, &fetch).unwrap_err().contains("pubmed"));

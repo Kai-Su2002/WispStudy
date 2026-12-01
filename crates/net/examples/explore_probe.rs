@@ -1,0 +1,154 @@
+//! What does 探索 make of a keyword with a real model and the real databases? The engine's own loop
+//! (`wisp_core::explore`) is run as the window will run it: the model proposes ideas, each is looked for by the
+//! database's own ranking, the hits' abstracts and the open full text of one are read, a paper's sentence may open
+//! a new idea, and what came of it is printed as it comes and written as the record the library would keep
+//! (`explore.json`, an `Exploration`) and a report to read (`explore.md`: what it cost, the summary, the lineage
+//! as a Mermaid diagram, the record as text).
+//!
+//!     cargo run -p wisp_net --example explore_probe -- --base http://127.0.0.1:3425/v1 --key … --model m --keyword "…"
+//!         [--seeds 4] [--expand 8] [--papers 5] [--abstracts] [--sources europepmc] [--language zh]
+//!         [--parallel 4] [--cut 2,5] [--star 3] [--out dir] [--protocol openai|anthropic|responses] [--effort low]
+//!
+//! `--abstracts` reads no full text (about a fifth of the characters sent). `--cut` and `--star` do to the seeds
+//! of those numbers what the person would in the window, before anything is looked for. Nothing of a library is
+//! read or written.
+
+use wisp_core::ai::{self, Profile};
+use wisp_core::explore::{self, Basis, Exploration, Idea, Job, Outcome, Outside, Plan, Progress, State, Status};
+use wisp_core::model::Paper;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let value = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).cloned();
+    let number = |name: &str, or: usize| value(name).and_then(|text| text.parse().ok()).unwrap_or(or);
+    let numbers = |name: &str| -> Vec<usize> { value(name).unwrap_or_default().split(',').filter_map(|n| n.trim().parse().ok()).collect() };
+    let (Some(base), Some(model), Some(keyword)) = (value("--base"), value("--model"), value("--keyword")) else {
+        eprintln!("usage: explore_probe --base <url> --model <m> --keyword <words> [--key …] [--seeds 4] [--expand 8] [--papers 5] [--abstracts] [--sources europepmc] [--language zh] [--parallel 4] [--cut 2,5] [--star 3] [--out dir] [--protocol openai|anthropic|responses] [--effort low]");
+        std::process::exit(2);
+    };
+    let protocol = match value("--protocol").as_deref() {
+        Some("anthropic") => ai::Protocol::Anthropic,
+        Some("responses") => ai::Protocol::Responses,
+        _ => ai::Protocol::OpenAI,
+    };
+    let profile = Profile { protocol, base_url: base, api_key: value("--key").unwrap_or_default(), model: model.clone(), effort: value("--effort").unwrap_or_default(), ..Default::default() };
+    let first = Plan::default();
+    let plan = Plan {
+        seeds: number("--seeds", first.seeds),
+        expand: number("--expand", first.expand),
+        papers: number("--papers", first.papers),
+        sources: value("--sources").map_or(first.sources, |kinds| kinds.split(',').map(|kind| kind.trim().to_string()).filter(|kind| !kind.is_empty()).collect()),
+        fulltext: !args.iter().any(|arg| arg == "--abstracts"),
+        language: value("--language").unwrap_or(first.language),
+    };
+    let (parallel, out) = (number("--parallel", 4).max(1), value("--out").unwrap_or_else(|| ".".into()));
+    let started = std::time::Instant::now();
+    let ask = |system: &str, prompt: &str| ai::talk_request(&profile, system, &[prompt]).and_then(|request| wisp_net::complete(request, profile.protocol));
+
+    let mut run = Exploration::new(&keyword, plan);
+    println!("=== {model} · {keyword} · {} 个起点，{} 个思路问新思路，{}", run.plan.seeds, run.plan.expand, if run.plan.fulltext { "读全文" } else { "只读摘要" });
+    let seeds = run.seed_prompt();
+    if let Err(error) = ask(explore::SYSTEM, &seeds).and_then(|reply| run.take_seeds(&reply)) {
+        eprintln!("!!! 起点：{error}");
+        std::process::exit(1);
+    }
+    for idea in &run.ideas { println!("I{} {}\n    {}", idea.id, idea.title, idea.statement) }
+    for id in numbers("--cut") { run.cut(id, true) }
+    for id in numbers("--star") { run.star(id, true) }
+
+    loop {
+        // As many at once as the window would run, taken in the queue's order.
+        let jobs: Vec<Job> = std::iter::from_fn(|| run.next_job()).take(parallel).collect();
+        if jobs.is_empty() { break }
+        println!("\n--- {}", jobs.iter().map(|job| format!("I{}{}", job.idea, if job.expand { "" } else { "（只核对）" })).collect::<Vec<_>>().join("、"));
+        let outcomes: Vec<Option<Outcome>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = jobs.iter().map(|job| scope.spawn(|| {
+                let fetch = |url: &str| wisp_net::get_text(url);
+                let download = |url: &str| wisp_net::download(url);
+                let pages = |paper: &Paper| explore::open_pages(paper, &fetch, &download);
+                let said = |progress: Progress| match progress {
+                    Progress::Searched(ran) if !ran.error.is_empty() => eprintln!("    I{} 检索失败：{}", job.idea, ran.error),
+                    Progress::Reading(title) => eprintln!("    I{} 读全文：{title}", job.idea),
+                    _ => {}
+                };
+                explore::work(job, &Outside { fetch: &fetch, ask: &ask, pages: &pages }, &said)
+            })).collect();
+            handles.into_iter().map(|handle| handle.join().ok()).collect()
+        });
+        for (job, outcome) in jobs.iter().zip(outcomes) {
+            let Some(outcome) = outcome else { continue };
+            let born = run.finish(job.idea, outcome);
+            said(&run, &run.ideas[job.idea - 1]);
+            for id in born {
+                let child = &run.ideas[id - 1];
+                println!("    ⇒ I{} [{}{}，P{} {}{}] {}\n        {}\n        “{}”", child.id, if child.basis == Basis::Fulltext { "全文" } else { "摘要" }, if child.far { "，远" } else { "" }, child.paper.map_or(0, |n| n + 1), mark(child.spark_found), child.spark_page.map_or(String::new(), |page| format!(" p.{page}")), child.title, child.statement, child.spark);
+            }
+        }
+    }
+
+    let prompt = run.summary_prompt();
+    run.summary = ask(explore::WRITER, &prompt).unwrap_or_else(|error| format!("!!! 汇总：{error}"));
+    println!("\n=== 汇总\n{}", run.summary);
+
+    let quotes: Vec<bool> = run.ideas.iter().flat_map(|idea| idea.links.iter().map(|link| link.found)).collect();
+    let sparks: Vec<&Idea> = run.ideas.iter().filter(|idea| idea.parent.is_some()).collect();
+    let count = |of: &dyn Fn(&Idea) -> bool| run.ideas.iter().filter(|idea| of(idea)).count();
+    let checked = |status: Status| count(&|idea| idea.state == State::Checked && idea.status == status);
+    let stats = format!(
+        "{} 个思路（起点 {}，摘要引出 {}，全文引出 {}，其中标为跳远的 {}）：alive {}，done {}，refuted {}，没读到文献 {}，没查 {}（剪掉的 {}）。文献 {} 篇，读了全文 {} 篇。引文 {} 句，原文里找到 {}；引出新思路的 {} 句，找到 {}。请求 {} 次（另有起点和汇总各 1 次），发出约 {} 字，收到约 {} 字，用时 {:.0} 秒。",
+        run.ideas.len(), count(&|idea| idea.basis == Basis::Seed), count(&|idea| idea.basis == Basis::Abstract), count(&|idea| idea.basis == Basis::Fulltext), count(&|idea| idea.far),
+        checked(Status::Alive), checked(Status::Done), checked(Status::Refuted), count(&|idea| idea.state == State::Unread), count(&|idea| idea.state == State::Waiting), count(&|idea| run.is_cut(idea.id)),
+        run.papers.len(), run.papers.iter().filter(|held| held.fulltext).count(),
+        quotes.len(), quotes.iter().filter(|found| **found).count(), sparks.len(), sparks.iter().filter(|idea| idea.spark_found).count(),
+        run.spent.requests, run.spent.sent, run.spent.received, started.elapsed().as_secs_f32()
+    );
+    println!("\n··· {stats}");
+
+    let _ = std::fs::create_dir_all(&out);
+    let report = format!("# {keyword}\n\n{model}。{stats}\n\n{}\n\n## 思路的来历\n\n```mermaid\n{}```\n\n## 记录\n\n{}\n", run.summary, diagram(&run), run.record());
+    for (name, body) in [("explore.md", report), ("explore.json", serde_json::to_string_pretty(&run).unwrap_or_default())] {
+        let path = std::path::Path::new(&out).join(name);
+        match std::fs::write(&path, body) {
+            Ok(()) => println!("written: {}", path.display()),
+            Err(error) => eprintln!("!!! {}: {error}", path.display()),
+        }
+    }
+}
+
+/// What became of an idea, as it came back.
+fn said(run: &Exploration, idea: &Idea) {
+    let standing = match (idea.state, idea.status) {
+        (State::Unread, _) => "没读到文献",
+        (_, Status::Alive) => "alive",
+        (_, Status::Done) => "done",
+        (_, Status::Refuted) => "refuted",
+    };
+    println!("\nI{} {} → {standing}{}\n    {}", idea.id, idea.title, if run.is_cut(idea.id) { "（已剪掉）" } else { "" }, idea.verdict.replace('\n', "\n    "));
+    for ran in &idea.searched { println!("    查 {}：{} → {}", ran.source, ran.query, if ran.error.is_empty() { format!("共 {}，取 {}", ran.total.map_or("?".into(), |n| n.to_string()), ran.got) } else { format!("!!! {}", ran.error) }) }
+    for link in &idea.links { println!("    {} P{} {}{} {}\n        “{}”", link.role.label(), link.paper + 1, mark(link.found), link.page.map_or(String::new(), |page| format!(" p.{page}")), link.note, link.quote) }
+}
+
+/// The lineage as a Mermaid flowchart: the keyword, the ideas by what became of them, and the papers that opened one.
+fn diagram(run: &Exploration) -> String {
+    let clean = |words: &str| words.replace(['"', '[', ']', '(', ')', '{', '}'], " ");
+    let mut lines = format!("flowchart LR\n  K([\"{}\"])\n", clean(&run.keyword));
+    for idea in &run.ideas {
+        let class = match (run.is_cut(idea.id), idea.state, idea.status) {
+            (true, ..) => "cut",
+            (_, State::Checked, Status::Alive) => "alive",
+            (_, State::Checked, _) => "done",
+            _ => "unread",
+        };
+        lines.push_str(&format!("  I{}[\"I{} {}\"]:::{class}\n", idea.id, idea.id, clean(&idea.title)));
+        match (idea.parent, idea.paper) {
+            (Some(parent), Some(paper)) => lines.push_str(&format!("  I{parent} --> I{parent}P{}((\"P{}\")) -->|{}{}| I{}\n", paper + 1, paper + 1, if idea.basis == Basis::Fulltext { "全文" } else { "摘要" }, if idea.far { " · 远" } else { "" }, idea.id)),
+            _ => lines.push_str(&format!("  K --> I{}\n", idea.id)),
+        }
+    }
+    lines.push_str("  classDef done stroke-dasharray: 4 3\n  classDef unread stroke-dasharray: 1 4\n  classDef cut stroke-dasharray: 1 4,opacity: 0.5\n");
+    lines
+}
+
+fn mark(found: bool) -> &'static str {
+    if found { "✓" } else { "✗" }
+}

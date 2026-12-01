@@ -76,6 +76,7 @@ pub mod connector;
 pub mod csl;
 pub mod discuss;
 pub mod docx;
+pub mod explore;
 pub mod export;
 pub mod excerpt;
 pub mod extract;
