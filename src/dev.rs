@@ -133,6 +133,19 @@ impl Workspace {
                     cx.notify();
                     return;
                 }
+                // The note in the corner that the guide is in 设置, which a scripted window does not show by itself.
+                "guidehint" => {
+                    self.tour.hint = true;
+                    cx.notify();
+                    return;
+                }
+                // 设置's search: `settingsfind:<words>` types them into it (an empty one empties it), `settingsfound:<n>` takes the n-th found.
+                "settingsfind" => {
+                    if let Some(view) = self.settings_view.as_ref() { view.find.input.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    self.find_event(crate::input::InputEvent::Changed, window, cx);
+                    return;
+                }
+                "settingsfound" => self.settings_view.as_ref().and_then(|view| arg.parse::<usize>().ok().and_then(|n| view.find.found.get(n.saturating_sub(1))).copied()).map(Cmd::SeekSetting),
                 // 新手引导, which a scripted window does not begin by itself: `tour` begins it, `tour:next` is 下一步, `tour:end` its ×.
                 "tour" => Some(Cmd::Tour(match arg {
                     "next" => crate::tour::Do::Next,
@@ -423,9 +436,10 @@ impl Workspace {
                     None
                 }
                 "exportdoc" => {
-                    let (kind, path) = match (arg.strip_prefix("track;"), arg.strip_prefix("zotero;")) {
-                        (Some(path), _) => (ManuscriptExport::DocxTracked, path),
-                        (_, Some(path)) => (ManuscriptExport::DocxZotero, path),
+                    let (kind, path) = match (arg.strip_prefix("track;"), arg.strip_prefix("zotero;"), arg.strip_prefix("endnote;")) {
+                        (Some(path), _, _) => (ManuscriptExport::DocxTracked, path),
+                        (_, Some(path), _) => (ManuscriptExport::DocxZotero, path),
+                        (_, _, Some(path)) => (ManuscriptExport::DocxEndNote, path),
                         _ => (ManuscriptExport::Docx, arg),
                     };
                     self.write_word_to(PathBuf::from(path), kind, cx);
@@ -1481,6 +1495,7 @@ impl Workspace {
                         "network" => SettingsPage::Network,
                         "storage" => SettingsPage::Storage,
                         "about" => SettingsPage::About,
+                        "guide" => SettingsPage::Guide,
                         _ => SettingsPage::General,
                     }),
                 }),

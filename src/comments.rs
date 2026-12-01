@@ -186,7 +186,8 @@ fn take_file(path: &Path) -> Result<Taken, String> {
     let bytes = std::fs::read(path).map_err(|err| tf!("无法读取 {name}：{err}", "Cannot read {name}: {err}"))?;
     if is_word(path) {
         let read = wisp_core::docx::read(&bytes).map_err(|err| format!("{err:#}"))?;
-        return Ok(Taken { draft: manuscript::from_word(&read, &name), kind: "docx", bytes: Some(bytes), read: Some(read), pictures: vec![] });
+        // The citations it keeps as EndNote's or Zotero's fields are the manuscript's own (`manuscript::word_cites`).
+        return Ok(Taken { draft: manuscript::from_word_file(&bytes, &read, &name, None), kind: "docx", bytes: Some(bytes), read: Some(read), pictures: vec![] });
     }
     let draft = manuscript::from_markdown(&String::from_utf8_lossy(&bytes), &name);
     // Read here, off the main thread, and written as a PNG where the kind is not one kept, as a picture brought into 资料库 is.
@@ -604,7 +605,7 @@ impl Workspace {
         let reviewing = self.lib.as_ref().is_some_and(|lib| lib.info.id == library && lib.info.draft);
         if reviewing && !taken.draft.headings.is_empty() {
             let likely: Vec<usize> = taken.draft.headings.iter().filter(|guess| guess.likely).map(|guess| guess.paragraph).collect();
-            if let Some(read) = taken.read.as_ref() { taken.draft = manuscript::from_word_with(read, &name, Some(&likely)) }
+            if let (Some(read), Some(bytes)) = (taken.read.as_ref(), taken.bytes.as_deref()) { taken.draft = manuscript::from_word_file(bytes, read, &name, Some(&likely)) }
             taken.draft.headings.clear();
         }
         // A Word file without heading styles is cut only where the person says.
@@ -633,7 +634,7 @@ impl Workspace {
         let HeadingsForm { library, name, mut taken, ticked, mut waiting } = *form;
         if import {
             let chosen: Vec<usize> = taken.draft.headings.iter().zip(&ticked).filter(|(_, on)| **on).map(|(guess, _)| guess.paragraph).collect();
-            if let Some(read) = taken.read.as_ref() { taken.draft = manuscript::from_word_with(read, &name, Some(&chosen)) }
+            if let (Some(read), Some(bytes)) = (taken.read.as_ref(), taken.bytes.as_deref()) { taken.draft = manuscript::from_word_file(bytes, read, &name, Some(&chosen)) }
             self.manuscript_import(&library, &name, taken, cx);
         }
         if !waiting.is_empty() {
@@ -648,6 +649,8 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
         // The file's pictures first: the manuscript is written with their addresses in the figure library.
         let pictures = std::mem::take(&mut taken.pictures);
+        // How many of the works the file's citations name are new to the library: they come in with it.
+        let new_papers = taken.draft.cites.as_ref().map_or(0, |cites| lib.store.word_cites_new(cites));
         let made = lib.store.bring_pictures(&mut taken.draft, pictures).and_then(|brought| Ok((lib.store.import_manuscript(&taken.draft, taken.kind, &name, taken.bytes.as_deref())?, brought)));
         let (made, brought) = match made {
             Ok(made) => made,
@@ -657,12 +660,19 @@ impl Workspace {
             }
         };
         if brought.added > 0 { lib.gallery.items = lib.store.list_figures().unwrap_or_default() }
+        // The papers the file's citations brought are in the list from now on.
+        if taken.draft.cites.is_some() { let _ = lib.reload(); }
         let draft = &taken.draft;
         let (id, section) = (made.id.clone(), opening_section(&lib.store, &made));
         let mut said = tf!("已导入「{name}」：{} 节", "Imported “{name}”: {} sections", made.sections.len());
         if !draft.comments.is_empty() { said.push_str(&tf!("，{} 条批注", ", {} comments", draft.comments.len())) }
         if brought.shown() > 0 { said.push_str(&tf!("，{} 张图（也收进了资料库）", ", {} pictures (kept in Materials too)", brought.shown())) }
         if let Some((address, why)) = brought.left.first() { said.push_str(&tf!("。{} 张图没有带进来：{address}（{}）", ". {} pictures were not brought in: {address} ({})", brought.left.len(), t(why.said()))) }
+        if let Some(cites) = &draft.cites {
+            said.push_str(&tf!("。{} 处 {} 引用已是稿件的引用，关联到文献库的 {} 篇文献", ". {} {} citations are the manuscript's own now, tied to {} papers of the library", cites.cites.len(), cites.manager, cites.works.len()));
+            if new_papers > 0 { said.push_str(&tf!("（其中 {new_papers} 篇是随文件新收进来的）", " ({new_papers} of them came in with the file)")) }
+            if cites.left > 0 { said.push_str(&tf!("；另有 {} 处留着原样（表格、脚注里的，或带页码、前缀的）", "; {} more stay as the file had them (in tables or footnotes, or with a page or a prefix)", cites.left)) }
+        }
         if draft.tables + draft.pictures > 0 { said.push_str(&tf!("。{} 个表格、{} 张图留在 Word 文件里，导出时还在原处", ". {} tables and {} pictures stay in the Word file and return on export", draft.tables, draft.pictures)) }
         // Revisions not accepted yet stay open: the manuscript opens in 修订模式, each to accept or reject (tracking.rs).
         if draft.tracked {

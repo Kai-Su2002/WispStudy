@@ -815,7 +815,7 @@ impl Workspace {
                     .flex_col()
                     .w_full()
                     .gap(px(8.))
-                    .child(div().flex().items_center().justify_between().gap(px(12.)).px(px(4.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(t("引用样式"))).child(button("cite-style-add", t("添加 .csl 文件…")).on_click(self.on(Cmd::AddCiteStyle, cx))))
+                    .child(div().flex().items_center().justify_between().gap(px(12.)).px(px(4.)).child(crate::settings_find::marked(div().px(px(4.)).rounded(px(6.)), t("引用样式")).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(t("引用样式"))).child(button("cite-style-add", t("添加 .csl 文件…")).on_click(self.on(Cmd::AddCiteStyle, cx))))
                     .child(self.style_browser(&view.styles, &self.settings.cite_style, false, Cmd::DefaultCiteStyle, column, height, window, cx))
                     .child(note(t("点一个样式就是默认：没有单独选过的稿件都用它。某一份稿件要用别的，在写作页「导出」里的「引用样式」选。"))),
             )

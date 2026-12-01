@@ -88,6 +88,7 @@ mod searches;
 mod scrollbar;
 mod select;
 mod settings;
+mod settings_find;
 mod shortcuts;
 mod theme;
 mod tour;

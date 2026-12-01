@@ -277,7 +277,7 @@ impl Workspace {
             .flex_col()
             .w_full()
             .gap(px(8.))
-            .child(div().flex().items_center().justify_between().gap(px(12.)).px(px(4.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(t("写作模板"))).child(button("write-template-add", t("新建模板")).on_click(self.on(Cmd::Template(Do::Add), cx))))
+            .child(div().flex().items_center().justify_between().gap(px(12.)).px(px(4.)).child(crate::settings_find::marked(div().px(px(4.)).rounded(px(6.)), t("写作模板")).font_weight(FontWeight::SEMIBOLD).text_color(Theme::text_secondary()).child(t("写作模板"))).child(button("write-template-add", t("新建模板")).on_click(self.on(Cmd::Template(Do::Add), cx))))
             .child(self.template_list(&self.settings.write_template, |key| Cmd::Template(Do::Default(key)), true, width, None, window, cx))
             .child(group(
                 None,
