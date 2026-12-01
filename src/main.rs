@@ -66,6 +66,7 @@ mod mention;
 mod mindmap;
 mod notes;
 mod open_file;
+mod outside;
 mod palette;
 mod pdf;
 mod picture;
@@ -148,6 +149,8 @@ fn main() {
             workspace.start_session(window, cx);
             // After the session is back: a file handed over at the start is what is read.
             workspace.listen_for_files(inbox, window, cx);
+            // What other programs (`wisp`, an extension) wrote is taken up when the window comes back; they are told where `wisp` is.
+            workspace.watch_outside(window, cx);
             #[cfg(debug_assertions)]
             workspace.dev_start(window, cx);
         })

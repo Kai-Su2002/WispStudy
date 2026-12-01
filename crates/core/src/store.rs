@@ -1223,6 +1223,13 @@ impl Store {
         Ok(self.db.query_row(&format!("SELECT paper_id FROM resources WHERE {HOLDING} ORDER BY added_at, id LIMIT 1"), [sha], |r| r.get(0)).optional()?)
     }
 
+    /// SQLite's count of what other connections committed to this database (`PRAGMA data_version`): the same number
+    /// for as long as nothing but this connection wrote, another once a process like `wisp` did. Asked of the
+    /// library open in the window when it comes to the front, it costs a read of the database's header.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.db.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
     /// Whether a paper is in the trash.
     pub fn in_trash(&self, id: &str) -> Result<bool> {
         Ok(self.db.query_row("SELECT 1 FROM trashed_papers WHERE paper_id = ?1", [id], |_| Ok(())).optional()?.is_some())
@@ -2256,6 +2263,21 @@ mod tests {
         assert!(check_schema_version(2, 1).is_ok(), "the version of the builds between releases opens");
         assert!(check_schema_version(3, 1).is_err());
         assert!(check_schema_version(4, 3).is_err());
+    }
+
+    #[test]
+    fn another_connection_writing_is_seen_and_ones_own_is_not() {
+        let dir = std::env::temp_dir().join(format!("wisp-version-{}", new_id("T")));
+        let (mut window, mut wisp) = (Store::open(&dir).unwrap(), Store::open(&dir).unwrap());
+        let seen = window.data_version().unwrap();
+        window.add_paper(Paper { title: "Written in the window".into(), ..Default::default() }).unwrap();
+        assert_eq!(window.data_version().unwrap(), seen);
+        wisp.add_paper(Paper { title: "Written by wisp".into(), ..Default::default() }).unwrap();
+        let after = window.data_version().unwrap();
+        assert_ne!(after, seen);
+        assert_eq!(window.data_version().unwrap(), after);
+        drop((window, wisp));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
