@@ -2965,16 +2965,16 @@ mod tests {
         // The list's field opens before its first entry and closes after its last, the heading outside it.
         let (heading, opened, closed) = (xml.find(">References<").unwrap(), xml.find("ADDIN ZOTERO_BIBL").unwrap(), xml.rfind("w:fldCharType=\"end\"").unwrap());
         assert!(heading < opened && opened < xml.find("Single-cell atlas of roots. ").unwrap() && xml.rfind("植物学报").unwrap() < closed, "{xml}");
-        // Read back as a file of Zotero's (`restyle`): two works, each once though one is cited twice, with what the library knows of them.
+        // Read back as a file of Zotero's (`restyle`): two works, each once though both are cited more than once, with what the library knows of them.
         let read = crate::restyle::inspect(&out.bytes, &[], &[], None).unwrap();
-        assert_eq!((read.source, read.entries.len(), read.citations.len()), ("zotero", 2, 2), "{:?}", read.notes);
+        assert_eq!((read.source, read.entries.len(), read.citations.len()), ("zotero", 2, 3), "{:?}", read.notes);
         assert!(read.citations.iter().all(|found| found.kind == "field" && found.problem.is_empty()), "{:?}", read.citations);
-        assert_eq!(read.citations.iter().map(|found| (found.text.as_str(), found.cites.len())).collect::<Vec<_>>(), [("1,2", 2), ("1", 1)]);
+        assert_eq!(read.citations.iter().map(|found| (found.text.as_str(), found.cites.len())).collect::<Vec<_>>(), [("1,2", 2), ("1", 1), ("2", 1)]);
         let record = |n: usize| read.entries[n].record.clone().unwrap();
         assert_eq!((record(0)["DOI"].as_str(), record(0)["author"][2]["family"].as_str(), record(1)["title"].as_str(), record(1)["issued"]["date-parts"][0][0].as_i64()), (Some("10.1038/s41477-024-00001-1"), Some("Wang"), Some("根毛的吸水"), Some(2023)));
         assert_eq!(read.list.clone().map(|list| list.len()), Some(2));
-        // The cell's citation is a field too: `restyle` counts what it does not read.
-        assert!(read.notes.iter().any(|note| note.contains("表格里有 1 处")), "{:?}", read.notes);
+        // The cell's citation is a field too: `restyle` reads it where it stands, after the paragraph before the table.
+        assert!(read.citations[2].place == "table" && read.notes.iter().any(|note| note.contains("表格、脚注和尾注里的 1 处引用也读到了")), "{:?}", read.notes);
         // The document names the style, which is one of Zotero's own: as custom properties, with their relationship and their type.
         let custom = zip.text("docProps/custom.xml").unwrap();
         assert!(custom.contains("pid=\"2\" name=\"ZOTERO_PREF_1\"><vt:lpwstr>&lt;data data-version=&quot;3&quot;") && custom.contains("http://www.zotero.org/styles/nature"), "{custom}");
