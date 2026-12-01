@@ -725,6 +725,14 @@ fn set(rich: cite::Rich, cites: Option<&Cites>) -> docx::Wanted {
     docx::Wanted { text: rich.text, looks: rich.looks, links: rich.links.into_iter().map(|(range, to)| docx::Link { range, to }).collect(), ..Default::default() }
 }
 
+/// The citations a style writes on the line, each with the space before it (`docx::Wanted::level`), for a paragraph
+/// of a file taken in: one may stand where a raised number stood, and what comes takes the setting of what it
+/// replaces. A citation the style raises is not among them: its look says so.
+fn on_the_line(rich: &cite::Rich) -> Vec<Range<usize>> {
+    let raised = |range: &Range<usize>| rich.looks.iter().any(|(words, look)| look.sup && words.start < range.end && range.start < words.end);
+    rich.cites.iter().map(|(range, _)| range).filter(|range| !raised(range)).map(|range| rich.text.get(..range.start).map_or(range.start, |before| before.trim_end().len())..range.end).collect()
+}
+
 /// The lines of a table written in a section (`table_rows`) as the table of a Word file: a cell's bold, italics,
 /// strike-through, code and colours are its looks (a link is underlined, as in a paragraph), `<br>` starts a new paragraph
 /// in it, and with `cites` its citations are written for a reader as a paragraph's are, each leading to its
@@ -788,7 +796,7 @@ fn escape_markdown(text: &str) -> String {
         rest
     };
     for c in rest.chars() {
-        if matches!(c, '\\' | '*' | '_' | '`' | '~' | '[' | '=') { out.push('\\') }
+        if matches!(c, '\\' | '*' | '_' | '`' | '~' | '[' | '=' | '^') { out.push('\\') }
         out.push(c);
     }
     // Never worse than the line as it was.
@@ -1204,6 +1212,37 @@ pub fn from_word_file(bytes: &[u8], read: &docx::Read, file_name: &str, chosen: 
     from_word_cited(read, file_name, chosen, word_cites(bytes))
 }
 
+/// A stretch of a Word file's paragraph as a section keeps it (`escape_markdown`), its raised words written as raised:
+/// `MYB28/29` with a raised `72` after it is `MYB28/29^72^`, where the words alone say `MYB28/2972`. `words` begins
+/// at byte `at` of the paragraph's text, `raised` are the paragraph's (`docx::ReadPara::raised`). Raised words with a
+/// space in them are raised word by word, as Markdown reads them; those it would not read as raised stay as they are.
+fn kept_raised(words: &str, at: usize, raised: &[Range<usize>]) -> String {
+    let plain = escape_markdown(words);
+    let (mut out, mut done) = (String::new(), 0);
+    for range in raised {
+        let (start, end) = (range.start.max(at + done).saturating_sub(at), range.end.saturating_sub(at).min(words.len()));
+        if start >= end || !words.is_char_boundary(start) || !words.is_char_boundary(end) { continue }
+        out.push_str(&escape_markdown(&words[done..start]));
+        let mut rest = &words[start..end];
+        while !rest.is_empty() {
+            let space = rest.len() - rest.trim_start().len();
+            let word = rest[space..].find(char::is_whitespace).map_or(rest.len(), |n| space + n);
+            out.push_str(&rest[..space]);
+            if word > space {
+                let kept = escape_markdown(&rest[space..word]);
+                let lifted = format!("^{kept}^");
+                out.push_str(if markdown::plain(&lifted) == markdown::plain(&kept) { &lifted } else { &kept });
+            }
+            rest = &rest[word..];
+        }
+        done = end;
+    }
+    if done == 0 { return plain }
+    out.push_str(&escape_markdown(&words[done..]));
+    // Never other words than the file's.
+    if markdown::plain(&out) == markdown::plain(&plain) { out } else { plain }
+}
+
 fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>, cites: Option<WordCites>) -> Draft {
     // A paragraph with each citation taken over as its mark: (what it says, as it stays in a section's text).
     let marked = |n: usize, para: &docx::ReadPara| -> (String, String) {
@@ -1215,7 +1254,7 @@ fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>,
             if para.text.get(cite.range.clone()).is_none() { continue }
             // What a paragraph says is its words: Markdown's characters in it stay characters (`escape_markdown`).
             text.push_str(before);
-            kept.push_str(&escape_markdown(before));
+            kept.push_str(&kept_raised(before, at, &para.raised));
             let apart = if cite.raised && before.ends_with(|c: char| c.is_alphanumeric()) { " " } else { "" };
             for out in [&mut text, &mut kept] {
                 out.push_str(apart);
@@ -1225,7 +1264,7 @@ fn from_word_cited(read: &docx::Read, file_name: &str, chosen: Option<&[usize]>,
         }
         let rest = &para.text[at..];
         text.push_str(rest);
-        kept.push_str(&escape_markdown(rest));
+        kept.push_str(&kept_raised(rest, at, &para.raised));
         (text, kept)
     };
     let listed = |n: usize| cites.as_ref().and_then(|cites| cites.list.as_ref()).is_some_and(|list| list.contains(&n));
@@ -1589,7 +1628,10 @@ pub fn wanted(manuscript: &Manuscript, source: Option<&Source>, comments: &[Comm
             // The file taken in has its own looks: what the manuscript sets apart (bold, a colour) is put on its words.
             // A file made here has them already (`word_paragraph`).
             let mut made = match (source, cites) {
-                (Some(_), _) => set(line_rich(body, line, cites), cites),
+                (Some(_), _) => {
+                    let rich = line_rich(body, line, cites);
+                    docx::Wanted { level: on_the_line(&rich), ..set(rich, cites) }
+                }
                 (None, Some(found)) => set(found.format.rich(said, found.index), cites),
                 (None, None) => paragraph(said, docx::Role::Body),
             };
@@ -3225,6 +3267,49 @@ mod tests {
         // The exported file has it the same way.
         let manuscript = Manuscript { title: "T".into(), sections: vec![Section { name: "讨论".into(), kind: "discussion".into(), body: body.into(), ..Default::default() }], ..Default::default() };
         assert!(markdown(&manuscript).contains("\n\n| 维度 | 顶刊 | 子刊 |\n|---|---|:-:|\n| 数据 | 自造 | 二次挖掘 |\n| 验证 | **有** | 无 |\n\n"));
+    }
+
+    #[test]
+    fn raised_numbers_of_a_word_file_are_kept_apart_and_a_citation_in_their_place_changes_them_alone() {
+        let dir = std::env::temp_dir().join(new_id("wisp-raised"));
+        let mut store = Store::in_memory(&dir).unwrap();
+        let paper = store.add_paper(crate::model::Paper { title: "Myb factors".into(), authors: "Hirai, Masami".into(), year: Some(2007), journal: "PNAS".into(), ..Default::default() }).unwrap();
+        store.keep_cite_key(&paper.id, "Hirai2007").unwrap();
+        // A gene's name in italics with the number it is cited by raised right after it, a unit with an exponent, and typed carets.
+        let (slanted, raised) = ("<w:rPr><w:i/></w:rPr>", "<w:rPr><w:color w:val=\"000000\"/><w:vertAlign w:val=\"superscript\"/></w:rPr>");
+        let para = format!("<w:p><w:r><w:t xml:space=\"preserve\">The regulators </w:t></w:r><w:r>{slanted}<w:t>MYB28/29</w:t></w:r><w:r>{raised}<w:t>72</w:t></w:r><w:r><w:t xml:space=\"preserve\">; the myrosinases </w:t></w:r><w:r>{slanted}<w:t>TGG4/5</w:t></w:r><w:r>{raised}<w:t>83, 84</w:t></w:r><w:r><w:t xml:space=\"preserve\">. Cells of 10 µm</w:t></w:r><w:r>{raised}<w:t>2</w:t></w:r><w:r><w:t xml:space=\"preserve\"> and a^b^c.</w:t></w:r></w:p>");
+        let bytes = docx::tests::file(&format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Methods</w:t></w:r></w:p>{para}"), "");
+        let read = docx::read(&bytes).unwrap();
+        assert_eq!(read.paragraphs[1].raised, [23..25, 49..55, 72..73]);
+        let draft = from_word_file(&bytes, &read, "roots.docx", None);
+        let kept = r"The regulators MYB28/29^72^; the myrosinases TGG4/5^83,^ ^84^. Cells of 10 µm^2^ and a\^b\^c.";
+        assert_eq!(draft.sections[0].paragraphs, [kept]);
+        assert_eq!(markdown::plain(kept), read.paragraphs[1].text);
+        // Nothing changed: the file is as it was, to the byte of its paragraphs.
+        let made = store.import_manuscript(&draft, "docx", "roots.docx", Some(&bytes)).unwrap();
+        let word = |store: &Store, style: cite::Style| {
+            let now = store.manuscript(&made.id).unwrap().unwrap();
+            store.manuscript_word(&now, &[], false, "Xu", style).unwrap().0
+        };
+        let same = word(&store, cite::Style::Numeric);
+        assert_eq!((same.kept, same.changed), (2, 0));
+        assert!(docx::tests::body_of(&same.bytes).contains(&para), "{}", docx::tests::body_of(&same.bytes));
+        // A citation written where the number stood: the gene's name keeps its italics whole, and the citation is on the line.
+        store.save_section_body(&made.sections[0].id, &kept.replace("^72^", " [@Hirai2007]")).unwrap();
+        let cited = docx::tests::body_of(&word(&store, cite::Style::Numeric).bytes);
+        assert!(cited.contains(&format!("<w:r>{slanted}<w:t xml:space=\"preserve\">MYB28/29</w:t></w:r><w:r><w:rPr><w:color w:val=\"000000\"/></w:rPr><w:t xml:space=\"preserve\"> [</w:t></w:r>")), "{cited}");
+        assert!(cited.contains("<w:r><w:rPr><w:color w:val=\"000000\"/></w:rPr><w:t xml:space=\"preserve\">1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"), "{cited}");
+        assert!(cited.contains(&format!("<w:r>{slanted}<w:t xml:space=\"preserve\">TGG4/5</w:t></w:r><w:r>{raised}<w:t xml:space=\"preserve\">83, 84</w:t></w:r>")), "{cited}");
+        // Carets left around the citation (a model wrote it in the number's place, between them) do not raise it.
+        store.save_section_body(&made.sections[0].id, &kept.replace("^72^", "^[@Hirai2007]^")).unwrap();
+        let between = docx::tests::body_of(&word(&store, cite::Style::Numeric).bytes);
+        assert!(between.contains(&format!("<w:r>{slanted}<w:t xml:space=\"preserve\">MYB28/29</w:t></w:r><w:r><w:rPr><w:color w:val=\"000000\"/></w:rPr><w:t xml:space=\"preserve\">[</w:t></w:r>")) && between.contains("<w:r><w:rPr><w:color w:val=\"000000\"/></w:rPr><w:t xml:space=\"preserve\">1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"), "{between}");
+        store.save_section_body(&made.sections[0].id, &kept.replace("^72^", " [@Hirai2007]")).unwrap();
+        // A style that raises its numbers has the citation raised, and the name still whole.
+        let nature = cite::Style::Csl(std::sync::Arc::new(crate::csl::load("csl:nature", std::path::Path::new("/nowhere")).unwrap()));
+        let lifted = docx::tests::body_of(&word(&store, nature).bytes);
+        assert!(lifted.contains(&format!("<w:r>{slanted}<w:t xml:space=\"preserve\">MYB28/29</w:t></w:r>")) && lifted.contains(&format!("<w:r>{raised}<w:t xml:space=\"preserve\">1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>")), "{lifted}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

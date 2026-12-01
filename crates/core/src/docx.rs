@@ -641,6 +641,49 @@ impl Para {
         out
     }
 
+    /// The raised words, in bytes of the text without the spaces around it (`ReadPara::raised`).
+    fn raised(&self) -> Vec<Range<usize>> {
+        let text = self.text();
+        let (lead, length) = (text.len() - text.trim_start().len(), text.trim().len());
+        let place = |at: usize| at.saturating_sub(lead).min(length);
+        let (mut out, mut at): (Vec<Range<usize>>, usize) = (vec![], 0);
+        walk(&self.items, &mut |piece, said, raised| {
+            if !said { return }
+            let (start, end) = (place(at), place(at + piece.len()));
+            at += piece.len();
+            if !raised { return }
+            match out.last_mut() {
+                Some(last) if last.end == start => last.end = end,
+                _ if end > start => out.push(start..end),
+                _ => {}
+            }
+        });
+        out
+    }
+
+    /// Where in the text the words turn to another setting a reader sees: raised or lowered, italics, bold. A word
+    /// of the comparison (`ops`) may run across one, `29` of a gene's name in italics and the raised `72` after it.
+    fn seams(&self) -> Vec<usize> {
+        fn runs<'a>(items: &'a [Item], out: &mut Vec<&'a Run>) {
+            for item in items {
+                match item {
+                    Item::Run(run) if run.len() > 0 => out.push(run),
+                    Item::Wrap { items, .. } => runs(items, out),
+                    _ => {}
+                }
+            }
+        }
+        let set = |run: &Run| (val_of(&run.rpr, "w:vertAlign"), val_of(&run.rpr, "w:position").and_then(|lift| lift.parse::<i32>().ok()).map_or(0, i32::signum), switched_on(&run.rpr, "w:i"), switched_on(&run.rpr, "w:b"));
+        let mut found = vec![];
+        runs(&self.items, &mut found);
+        let (mut out, mut at) = (vec![], 0);
+        for pair in found.windows(2) {
+            at += pair[0].len();
+            if set(pair[0]) != set(pair[1]) { out.push(at) }
+        }
+        out
+    }
+
     /// Every run with words in it is set in bold: a heading made by hand, without a heading style.
     fn bold(&self) -> bool {
         fn runs(items: &[Item], seen: &mut usize, bold: &mut bool) {
@@ -735,6 +778,7 @@ impl Para {
         let trail = old.trim_end().len().max(lead);
         let mut ops = ops(&old[lead..trail], new.trim());
         for op in &mut ops { op.at += lead }
+        kept_to_seams(&mut ops, &old, &self.seams());
         self.changed(&ops, track)
     }
 
@@ -966,6 +1010,27 @@ fn ops(old: &str, new: &str) -> Vec<Op> {
         (i, j) = (i + x, j + y);
     }
     out
+}
+
+/// A change that takes words set one way together with words set another, because the comparison reads them as one
+/// word (`MYB28/29` in italics and the raised `72` after it are `2972` to it), leaves alone the part it writes
+/// again as it was: the change begins, or ends, at the place the setting turns (`Para::seams`). So `29` stays in
+/// its italics, and only `72` goes for what comes.
+fn kept_to_seams(ops: &mut [Op], old: &str, seams: &[usize]) {
+    for op in ops.iter_mut() {
+        // From the front, as far as a seam the new words reach unchanged; then from the back.
+        let end = op.at + op.del;
+        let front = seams.iter().rev().copied().find(|&seam| op.at < seam && seam < end && old.get(op.at..seam).is_some_and(|same| op.ins.starts_with(same)));
+        if let Some(seam) = front {
+            op.ins.drain(..seam - op.at);
+            (op.at, op.del) = (seam, end - seam);
+        }
+        let back = seams.iter().copied().find(|&seam| op.at < seam && seam < end && old.get(seam..end).is_some_and(|same| op.ins.ends_with(same)));
+        if let Some(seam) = back {
+            op.ins.truncate(op.ins.len() - (end - seam));
+            op.del = seam - op.at;
+        }
+    }
 }
 
 /// Who makes the tracked changes, and the number of the next one.
@@ -1317,6 +1382,9 @@ pub fn rejected(bytes: &[u8]) -> Result<Vec<u8>> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadPara {
     pub text: String,
+    /// Its raised words, in bytes of `text`: the numbers it cites by, an exponent. A manuscript made of the file
+    /// writes them as raised (`^72^`), since the words alone run a gene's `29` and the `72` after it together.
+    pub raised: Vec<Range<usize>>,
     /// The level of the heading it is, from 1.
     pub level: Option<u8>,
     /// It is the document's title.
@@ -1380,7 +1448,7 @@ pub fn read(bytes: &[u8]) -> Result<Read> {
         .map(|&block| {
             let para = doc.para(block);
             let style = para.style();
-            ReadPara { text: para.text().trim().to_string(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
+            ReadPara { text: para.text().trim().to_string(), raised: para.raised(), level: para.outline().or_else(|| styles.level(&style)), title: styles.named(&style, "title"), bold: para.bold(), inserted_by: para.inserted_by() }
         })
         .collect();
     // Where each comment's range starts and ends: the words between, as far as they are in the paragraph it starts in.
@@ -2057,6 +2125,7 @@ impl Look {
             color: marks.color.as_deref().and_then(crate::tint::ink),
             highlight,
             shade: background.filter(|_| highlight.is_none()).and_then(crate::tint::marker),
+            sup: marks.sup,
             ..Look::default()
         }
     }
@@ -2141,7 +2210,8 @@ pub struct Wanted {
     /// The changes that make this text of the file's paragraph, when whoever asks knows them: what stands now in
     /// place of each stretch of the paragraph's text as the file has it (in bytes, in order). They are made as given
     /// when the paragraph this one is taken for reads so; otherwise, and without any, the two texts are compared word
-    /// by word, which takes `grow1.` for one word and would set `grow` like the raised number.
+    /// by word, which takes `grow1.` for one word, and keeps `grow` out of the change only as far as it is set otherwise
+    /// than the number and written again as it was (`kept_to_seams`).
     pub edits: Vec<(Range<usize>, String)>,
     /// Never one of the file's paragraphs changed: written anew, set like the nearest of its kind. An entry of a
     /// reference list in another style, which would else keep the italics of the words it shares with the old one.
@@ -2466,6 +2536,19 @@ fn restyle(items: &mut Vec<Item>, pos: &mut usize, range: &Range<usize>, look: &
     }
 }
 
+/// Whether all the text of `range` has a look as the file is written.
+fn worn(items: &[Item], pos: &mut usize, range: &Range<usize>, look: Look) -> bool {
+    items.iter().all(|item| match item {
+        Item::Raw(_) => true,
+        Item::Wrap { items, .. } => worn(items, pos, range, look),
+        Item::Run(run) => {
+            let from = *pos;
+            *pos += run.len();
+            !(from < range.end && range.start < *pos) || with_look(&run.rpr, look) == run.rpr
+        }
+    })
+}
+
 /// A run's properties without what raised it: the setting, or the lift off the line and the smaller size that goes with it.
 fn lowered(rpr: &str) -> String {
     if rpr.is_empty() { return String::new() }
@@ -2500,20 +2583,22 @@ fn field_start_with(code: &str, data: &str) -> String {
 /// A paragraph with its looks, its links as fields and its bookmark. `xml` says the paragraph's text with the file's own spaces around it.
 fn dressed(xml: String, wanted: &Wanted, anchors: &Anchors) -> String {
     let anchor = wanted.anchor.as_ref().and_then(|anchor| anchors.get(anchor));
-    if wanted.looks.is_empty() && wanted.level.is_empty() && anchor.is_none() && wanted.fields.is_empty() && wanted.opens.is_none() && !wanted.closes && !wanted.links.iter().any(|link| anchors.contains_key(&link.to)) { return xml }
+    let rest = !wanted.level.is_empty() || anchor.is_some() || !wanted.fields.is_empty() || wanted.opens.is_some() || wanted.closes || wanted.links.iter().any(|link| anchors.contains_key(&link.to));
+    if wanted.looks.is_empty() && !rest { return xml }
     let mut para = Para::parse(&xml);
     let text = para.text();
     let lead = text.len() - text.trim_start().len();
     let length = text.trim().len();
     let within = |range: &Range<usize>| (text.floor_char_boundary(lead + range.start.min(length)), text.floor_char_boundary(lead + range.end.min(length)));
+    // Words the file sets so already (its own raised number, read as raised) are not cut out of their runs for it;
+    // with nothing else to do, the paragraph is the XML it was.
+    let looks: Vec<(usize, usize, Look)> = wanted.looks.iter().map(|(range, look)| (within(range), *look)).filter(|((start, end), look)| end > start && !worn(&para.items, &mut 0, &(*start..*end), *look)).map(|((start, end), look)| (start, end, look)).collect();
+    if looks.is_empty() && !rest { return xml }
     for range in &wanted.level {
         let (start, end) = within(range);
         if end > start { restyle(&mut para.items, &mut 0, &(start..end), &lowered) }
     }
-    for (range, look) in &wanted.looks {
-        let (start, end) = within(range);
-        if end > start { restyle(&mut para.items, &mut 0, &(start..end), &|rpr| with_look(rpr, *look)) }
-    }
+    for (start, end, look) in looks { restyle(&mut para.items, &mut 0, &(start..end), &|rpr| with_look(rpr, look)) }
     for link in &wanted.links {
         let (Some((_, name)), (start, end)) = (anchors.get(&link.to), within(&link.range)) else { continue };
         if end <= start { continue }
@@ -2994,6 +3079,28 @@ pub(crate) mod tests {
         assert_eq!(texts(&done.bytes)[2], "Roots grow steadily down into the wet soil.");
         // The table and the empty paragraph are where they were, and the other paragraphs as written.
         assert!(out.contains("<w:p/><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Sub\"/></w:pPr><w:r><w:t>Hairs</w:t></w:r></w:p>"));
+    }
+
+    #[test]
+    fn a_change_stops_where_the_words_are_set_otherwise() {
+        // Italics, then a raised number with no space between: one word to the comparison.
+        let (slanted, raised) = ("<w:r><w:rPr><w:i/></w:rPr><w:t>MYB28/29</w:t></w:r>", "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>");
+        let source = file(&format!("<w:p><w:r><w:t xml:space=\"preserve\">The regulators </w:t></w:r>{slanted}<w:r>{raised}<w:t>72</w:t></w:r><w:r><w:t>; and m</w:t></w:r><w:r>{raised}<w:t>2</w:t></w:r><w:r><w:t>.</w:t></w:r></w:p>"), "");
+        assert_eq!(read(&source).unwrap().paragraphs[0].raised, [23..25, 32..33]);
+        let who = "w:author=\"Wisp\" w:date=\"2026-12-01T00:00:00Z\"";
+        let track = Options { track: true, author: "Wisp".into(), date: "2026-12-01T00:00:00Z".into(), ..Default::default() };
+        // The number gives way to a citation on the line: the name keeps its run, and only the number is struck.
+        let cited = Wanted { text: "The regulators MYB28/29 (72); and m2.".into(), level: std::iter::once(23..28).collect(), ..Default::default() };
+        let out = body_of(&rewrite(&source, std::slice::from_ref(&cited), &track).unwrap().bytes);
+        assert!(out.contains(&format!("<w:r><w:rPr><w:i/></w:rPr><w:t xml:space=\"preserve\">MYB28/29</w:t></w:r><w:del w:id=\"1\" {who}><w:r>{raised}<w:delText xml:space=\"preserve\">72</w:delText></w:r></w:del><w:ins w:id=\"2\" {who}><w:r><w:rPr></w:rPr><w:t xml:space=\"preserve\"> (72)</w:t></w:r></w:ins><w:r><w:t xml:space=\"preserve\">; and m</w:t></w:r>")), "{out}");
+        // A raised word changed is still raised, and the letter before it is not.
+        let squared = Wanted { text: "The regulators MYB28/2972; and m3.".into(), ..Default::default() };
+        let out = body_of(&rewrite(&source, &[squared], &Options::default()).unwrap().bytes);
+        assert!(out.contains(&format!("<w:r><w:t xml:space=\"preserve\">; and m</w:t></w:r><w:r>{raised}<w:t xml:space=\"preserve\">3</w:t></w:r>")), "{out}");
+        // Words that end as the old ones did keep that end's run too.
+        let named = Wanted { text: "The regulators MYB2972; and m2.".into(), ..Default::default() };
+        let out = body_of(&rewrite(&source, &[named], &Options::default()).unwrap().bytes);
+        assert!(out.contains(&format!("<w:r><w:rPr><w:i/></w:rPr><w:t xml:space=\"preserve\">MYB29</w:t></w:r><w:r>{raised}<w:t xml:space=\"preserve\">72</w:t></w:r>")), "{out}");
     }
 
     #[test]
