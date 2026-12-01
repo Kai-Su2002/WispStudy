@@ -1,7 +1,8 @@
 //! What a program outside the window (an extension, `docs/EXTENSIONS.md`) may count on: the version of the contract
-//! `wisp` keeps with it, and the file beside the settings that says where `wisp` is. The contract is the tools of
-//! `tools::catalog` as `wisp` and `wisp mcp` serve them: within one version their parameters and their results only
-//! grow, nothing in them changes its meaning or goes away. A change that would break a caller is the next version.
+//! `wisp` keeps with it, and the file beside the settings that says where `wisp` is. The contract is what that page
+//! lists: this file, `wisp version`, `list_libraries` and the tools of `tools::OUTSIDE`, as `wisp` and `wisp mcp`
+//! serve them. Within one version their parameters and their results only grow: nothing in them changes its meaning
+//! or goes away. A change that would break a caller is the next version. The other tools are usable, not promised.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
