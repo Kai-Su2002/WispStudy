@@ -11,8 +11,8 @@ use hayro_interpret::font::{Glyph, GlyphRun};
 use hayro_interpret::hayro_cmap::BfString;
 use hayro_interpret::hayro_syntax::page::Page;
 use hayro_interpret::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
-use hayro_interpret::kurbo::{BezPath, Point, Rect, Shape};
-use hayro_interpret::{BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask, TransformExt, interpret_page};
+use hayro_interpret::kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+use hayro_interpret::{BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageData, ImageDrawProps, InterpreterCache, InterpreterSettings, Paint, SoftMask, TransformExt, interpret_page};
 
 /// One glyph as the page draws it, in points from the top left.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,16 +28,43 @@ pub struct Mark {
     pub bold: bool,
 }
 
+/// What a page draws beside upright text: a picture, a filled shape, a line, or text set sideways (the
+/// name along a figure's upright axis).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    Picture,
+    Fill,
+    Line,
+    Sideways,
+}
+
+/// One thing a page draws beside upright text: its box in points from the top left, as far as the clip in
+/// force lets it show, and what it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawing {
+    pub rect: [f32; 4],
+    pub ink: Ink,
+    /// Drawn in white, or in no colour at all: it is there and shows nothing on a white page (the ground
+    /// under a figure, a mask over part of one).
+    pub pale: bool,
+    /// A path of upright and level strokes only: a rule, a box, a cell. What a table and a form are made of,
+    /// and a figure seldom wholly.
+    pub square: bool,
+}
+
 #[derive(Default)]
 struct Marks {
     marks: Vec<Mark>,
     /// Glyphs the font gives no character for.
     unreadable: usize,
-    /// Where the page draws something that is not text: the box of every picture and path, as far as the
-    /// clip in force lets it show. Read only when asked for (`shapes`), since most readers want the text alone.
-    shapes: Option<Vec<[f32; 4]>>,
+    /// Where the page draws something that is not upright text: the box of every picture, path and run of
+    /// sideways text, as far as the clip in force lets it show. Read only when asked for (`shapes`), since
+    /// most readers want the text alone.
+    shapes: Option<Vec<Drawing>>,
     /// The clips in force, each within the one before it; `None` is one that lets nothing through.
     clips: Vec<Option<Rect>>,
+    /// The page's size in points.
+    page: (f64, f64),
 }
 
 /// The part of a box a clip lets show; none when they do not meet. A line (no width or no height) is kept.
@@ -46,21 +73,89 @@ fn within(rect: Rect, clip: Rect) -> Option<Rect> {
     (x1 >= x0 && y1 >= y0).then(|| Rect::new(x0, y0, x1, y1))
 }
 
+/// Whether a paint shows nothing on a white page: white, or all but clear.
+fn pale(paint: &Paint) -> bool {
+    match paint {
+        Paint::Color(colour) => {
+            let [r, g, b, a] = colour.to_rgba().to_rgba8();
+            a < 8 || r.min(g).min(b) >= 250
+        }
+        Paint::Pattern(_) => false,
+    }
+}
+
+/// A picture at least this large each way, in points, is looked into for the white round it.
+const TRIMMED: f64 = 60.;
+
+/// The part of a picture that shows something, as shares of its width and height (`[x0, y0, x1, y1]`, from
+/// its top left): the rows and columns between the first and the last that are not all white or clear. None
+/// when it cannot be read, or shows nothing. Read small: the edge is found to a pixel or two of the page.
+fn inked(image: &Image) -> Option<[f64; 4]> {
+    let Image::Raster(raster) = image else { return None };
+    let mut found = None;
+    raster.with_rgba(|data, alpha| {
+        let (width, height) = (data.width() as usize, data.height() as usize);
+        if width == 0 || height == 0 { return }
+        let clear = |at: usize| alpha.as_ref().is_some_and(|alpha| alpha.data.len() == width * height && alpha.data[at] < 16);
+        let white = |at: usize| clear(at) || match &data {
+            ImageData::Rgb(rgb) => rgb.data[at * 3..at * 3 + 3].iter().all(|v| *v >= 242),
+            ImageData::Luma(luma) => luma.data[at] >= 242,
+        };
+        // A row or a column shows something with a few dark pixels, more than the speckle of a scan or of JPEG coding.
+        let (mut rows, mut columns) = (vec![0u32; height], vec![0u32; width]);
+        for (y, row) in rows.iter_mut().enumerate() {
+            for (x, column) in columns.iter_mut().enumerate() {
+                if !white(y * width + x) {
+                    *row += 1;
+                    *column += 1;
+                }
+            }
+        }
+        let (least_row, least_column) = ((width / 400).max(1) as u32, (height / 400).max(1) as u32);
+        let span = |counts: &[u32], least: u32| Some((counts.iter().position(|n| *n >= least)?, counts.iter().rposition(|n| *n >= least)? + 1));
+        let (Some((y0, y1)), Some((x0, x1))) = (span(&rows, least_row), span(&columns, least_column)) else { return };
+        found = Some([x0 as f64 / width as f64, y0 as f64 / height as f64, x1 as f64 / width as f64, y1 as f64 / height as f64]);
+    }, Some((600, 600)));
+    found
+}
+
+/// Whether a path, as the page shows it, is made of upright and level strokes only.
+fn square(path: &BezPath, place: Affine) -> bool {
+    let level = |a: Point, b: Point| (a.x - b.x).abs() < 0.2 || (a.y - b.y).abs() < 0.2;
+    let (mut first, mut last) = (Point::ZERO, Point::ZERO);
+    for element in path.elements() {
+        match *element {
+            PathEl::MoveTo(to) => (first, last) = (place * to, place * to),
+            PathEl::LineTo(to) => {
+                if !level(last, place * to) { return false }
+                last = place * to;
+            }
+            PathEl::ClosePath => {
+                if !level(last, first) { return false }
+                last = first;
+            }
+            PathEl::QuadTo(..) | PathEl::CurveTo(..) => return false,
+        }
+    }
+    true
+}
+
 impl Marks {
     /// Note a box something is drawn in, cut to the clip in force.
-    fn drawn(&mut self, rect: Rect) {
+    fn drawn(&mut self, rect: Rect, ink: Ink, pale: bool, square: bool) {
         if self.shapes.is_none() || !rect.is_finite() { return }
         let shown = match self.clips.last() {
             Some(None) => return,
             Some(Some(clip)) => within(rect, *clip),
             None => Some(rect),
         };
-        if let (Some(shown), Some(shapes)) = (shown, self.shapes.as_mut()) { shapes.push([shown.x0 as f32, shown.y0 as f32, shown.x1 as f32, shown.y1 as f32]) }
+        if let (Some(shown), Some(shapes)) = (shown, self.shapes.as_mut()) { shapes.push(Drawing { rect: [shown.x0 as f32, shown.y0 as f32, shown.x1 as f32, shown.y1 as f32], ink, pale, square }) }
     }
 }
 
 impl<'a> Device<'a> for Marks {
-    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, _: &DrawMode) {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
+        let mut sideways: Option<Rect> = None;
         // A run is set in one font: its weight is read once.
         let bold = run.glyphs().iter().find_map(|glyph| match &**glyph {
             Glyph::Outline(outline) => outline.font_data().map(|font| font.weight.is_some_and(|w| w >= 600) || font.postscript_name.is_some_and(|name| ["bold", "black", "heavy", "semibold", "demi"].iter().any(|word| name.to_lowercase().contains(word)))),
@@ -94,13 +189,24 @@ impl<'a> Device<'a> for Marks {
             let (origin, right, up) = (place * Point::new(0., 0.), place * Point::new(advance.unwrap_or(500.) as f64, 0.), place * Point::new(0., 1000.));
             let size = (up - origin).hypot() as f32;
             // Text set sideways or upside down is a figure's, or a notice in the margin.
-            if (right.y - origin.y).abs() > (right.x - origin.x).abs() || right.x < origin.x || !(1. ..400.).contains(&size) { continue }
+            if (right.y - origin.y).abs() > (right.x - origin.x).abs() || right.x < origin.x || !(1. ..400.).contains(&size) {
+                // Where it stands is still part of what the page draws: the box from its baseline to its capitals' tops.
+                if self.shapes.is_some() && (1. ..400.).contains(&size) && !text.trim().is_empty() && !matches!(mode, DrawMode::Invisible) {
+                    let top = (up - origin) * 0.75;
+                    let glyph = Rect::from_points(origin, right).union(Rect::from_points(origin + top, right + top));
+                    sideways = Some(sideways.map_or(glyph, |run: Rect| run.union(glyph)));
+                }
+                continue;
+            }
             self.marks.push(Mark { text, x0: origin.x as f32, x1: right.x as f32, y: origin.y as f32, size, bold: bold.unwrap_or(false) });
         }
+        if let Some(run) = sideways { self.drawn(run, Ink::Sideways, pale(&props.paint), false) }
     }
     fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
         if self.shapes.is_none() || matches!(mode, DrawMode::Invisible) { return }
-        self.drawn(props.transform.transform_rect_bbox(path.bounding_box()));
+        let rect = props.transform.transform_rect_bbox(path.bounding_box());
+        let ink = if matches!(mode, DrawMode::Stroke(_)) { Ink::Line } else { Ink::Fill };
+        self.drawn(rect, ink, pale(&props.paint), square(path, props.transform));
     }
     fn push_clip_path(&mut self, clip: &ClipPath) {
         if self.shapes.is_none() { return }
@@ -116,7 +222,13 @@ impl<'a> Device<'a> for Marks {
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         if self.shapes.is_none() { return }
-        self.drawn(props.transform.transform_rect_bbox(Rect::new(0., 0., image.width() as f64, image.height() as f64)));
+        let whole = Rect::new(0., 0., image.width() as f64, image.height() as f64);
+        // A large picture is noted as far as it shows something: the white round a figure saved with margins is not the figure.
+        let shown = props.transform.transform_rect_bbox(whole);
+        // One that covers the page is the page itself, a scan, and is noted whole so that it is known for one.
+        let covers = shown.width() >= self.page.0 * 0.97 && shown.height() >= self.page.1 * 0.97;
+        let inked = if shown.width().min(shown.height()) >= TRIMMED && !covers { inked(&image).map_or(whole, |[x0, y0, x1, y1]| Rect::new(whole.x1 * x0, whole.y1 * y0, whole.x1 * x1, whole.y1 * y1)) } else { whole };
+        self.drawn(props.transform.transform_rect_bbox(inked), Ink::Picture, false, false);
     }
     fn pop_clip(&mut self) {
         self.clips.pop();
@@ -155,7 +267,7 @@ fn read_marks<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> Marks {
 fn read_page<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>, shapes: bool) -> Marks {
     let (width, height) = page.render_dimensions();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut marks = Marks { shapes: shapes.then(Vec::new), ..Marks::default() };
+        let mut marks = Marks { shapes: shapes.then(Vec::new), page: (width as f64, height as f64), ..Marks::default() };
         let mut context = Context::new(page.initial_transform(true).to_kurbo(), Rect::new(0., 0., width as f64, height as f64), cache, page.xref(), InterpreterSettings::default());
         interpret_page(page, &mut context, &mut marks);
         marks
@@ -169,17 +281,17 @@ pub fn page_marks<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> Vec<Mark
     read_marks(page, cache).marks
 }
 
-/// The glyphs of one page and the boxes of what it draws beside text (pictures, lines, fills), in points
-/// from the top left: what `figref` finds a figure's place from.
-pub fn page_drawn<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> (Vec<Mark>, Vec<[f32; 4]>) {
+/// The glyphs of one page and what it draws beside upright text (pictures, lines, fills, sideways text),
+/// in points from the top left: what `figref` finds a figure's place from.
+pub fn page_drawn<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> (Vec<Mark>, Vec<Drawing>) {
     let read = read_page(page, cache, true);
     (read.marks, read.shapes.unwrap_or_default())
 }
 
 /// Every page of a PDF in turn, as `page_drawn` reads it: `each` is handed the 0-based page, its glyphs,
-/// the boxes of what it draws beside text and its size, for the first `most` pages. The sizes of all pages
+/// what it draws beside text and its size, for the first `most` pages. The sizes of all pages
 /// come back; `None` when the file cannot be parsed. A page is let go of before the next is read.
-pub fn pages_drawn(data: Vec<u8>, most: usize, each: &mut dyn FnMut(usize, &[Mark], &[[f32; 4]], (f32, f32))) -> Option<Vec<(f32, f32)>> {
+pub fn pages_drawn(data: Vec<u8>, most: usize, each: &mut dyn FnMut(usize, &[Mark], &[Drawing], (f32, f32))) -> Option<Vec<(f32, f32)>> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let pdf = Pdf::new(data).ok()?;
         let cache = InterpreterCache::new();
@@ -194,10 +306,23 @@ pub fn pages_drawn(data: Vec<u8>, most: usize, each: &mut dyn FnMut(usize, &[Mar
     .flatten()
 }
 
-/// A page as `figref` reads it: its glyphs, the boxes of what it draws beside text, and its size.
-pub type Drawn = (Vec<Mark>, Vec<[f32; 4]>, (f32, f32));
+/// Every page of a PDF in turn, its glyphs alone and its size, for the first `most` pages; `None` when the
+/// file cannot be parsed. A page is let go of before the next is read.
+pub fn pages_marks(data: Vec<u8>, most: usize, each: &mut dyn FnMut(&[Mark], (f32, f32))) -> Option<()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let pdf = Pdf::new(data).ok()?;
+        let cache = InterpreterCache::new();
+        for page in pdf.pages().iter().take(most) { each(&page_marks(page, &cache), page.render_dimensions()) }
+        Some(())
+    }))
+    .ok()
+    .flatten()
+}
 
-/// Every page's glyphs and shapes (`page_drawn`); `None` when the file cannot be parsed.
+/// A page as `figref` reads it: its glyphs, what it draws beside text, and its size.
+pub type Drawn = (Vec<Mark>, Vec<Drawing>, (f32, f32));
+
+/// Every page's glyphs and drawings (`page_drawn`); `None` when the file cannot be parsed.
 pub fn file_drawn(data: Vec<u8>) -> Option<Vec<Drawn>> {
     std::panic::catch_unwind(|| {
         let pdf = Pdf::new(data).ok()?;
@@ -312,7 +437,7 @@ fn is_citation(text: &str) -> bool {
 }
 
 /// The marks of one line made into its text.
-fn line_of(marks: &[Mark]) -> Option<Line> {
+pub(crate) fn line_of(marks: &[Mark]) -> Option<Line> {
     // The size most of the line is set in, and the baseline of that text.
     let mut sizes: Vec<(f32, usize)> = vec![];
     for mark in marks {
@@ -573,6 +698,26 @@ mod tests {
     /// A line of text set glyph by glyph from `x`, each half its size wide.
     fn set(text: &str, x: f32, y: f32, size: f32, bold: bool) -> Vec<Mark> {
         text.chars().enumerate().map(|(i, c)| Mark { text: c.to_string(), x0: x + i as f32 * size * 0.5, x1: x + (i + 1) as f32 * size * 0.5, y, size, bold }).collect()
+    }
+
+    #[test]
+    fn a_path_of_level_and_upright_strokes() {
+        let mut cell = BezPath::new();
+        cell.move_to((10., 10.));
+        cell.line_to((60., 10.));
+        cell.line_to((60., 22.));
+        cell.line_to((10., 22.));
+        cell.close_path();
+        assert!(square(&cell, Affine::IDENTITY) && square(&cell, Affine::scale_non_uniform(2., -1.)));
+        // Turned, it is no box of a table; nor is a stroke that slants, or one that bends.
+        assert!(!square(&cell, Affine::rotate(0.3)));
+        let mut slanted = BezPath::new();
+        slanted.move_to((10., 10.));
+        slanted.line_to((60., 40.));
+        let mut bent = BezPath::new();
+        bent.move_to((10., 10.));
+        bent.quad_to((30., 30.), (60., 10.));
+        assert!(!square(&slanted, Affine::IDENTITY) && !square(&bent, Affine::IDENTITY));
     }
 
     #[test]

@@ -5,13 +5,16 @@
 //! several places a number means (`Index::find`). The reader makes a
 //! number in the text a thing to click, and shows that piece beside it.
 //!
-//! A PDF does not say what a figure is: the caption is the one thing that
-//! can be read, and the figure is taken to be what is drawn over it (under
-//! it for a table). Where nothing is drawn there, the caption alone is
-//! what is shown.
+//! A PDF does not say what a figure is. Where the pieces of a page are that
+//! look like figures is `figfind`'s to say, from what the page draws once
+//! its running text is told apart; here each caption is given the piece by
+//! it, and a caption with no piece on its own page the piece of the page
+//! before or after (`Index::settle`). Where nothing is drawn, the caption
+//! alone is what is shown.
 
+use crate::figfind::{self, Frame, Legend, union};
 use crate::figure;
-use crate::pdftext::{self, Line, Mark};
+use crate::pdftext::{self, Drawing, Line, Mark};
 
 /// What a number counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -231,126 +234,34 @@ impl Shown {
     }
 }
 
-fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
-}
-
 fn line_box(line: &Line) -> [f32; 4] {
     [line.x0, line.y - line.size * 0.8, line.x1, line.y + line.size * 0.25]
 }
 
-/// Whether two boxes share some of the page's width.
-fn abreast(a: [f32; 4], b: [f32; 4]) -> bool {
-    a[0] < b[2] && b[0] < a[2]
+/// The figures and tables a page shows, in the order it draws their captions, and the large pieces it
+/// draws that none of its captions takes (the figure of a caption on another page: a legend carried over
+/// to the next page, or the legends listed apart from the figures, as a manuscript has them; a graphical
+/// abstract). `marks` are its glyphs, `drawings` what else it draws (`pdftext::page_drawn`), `page` its
+/// size in points. Where the pieces are is `figfind`'s to say.
+pub fn seen(marks: &[Mark], drawings: &[Drawing], page: (f32, f32), frame: Option<&Frame>) -> (Vec<Shown>, Vec<[f32; 4]>) {
+    let (shown, layers) = taken_apart(marks, drawings, page, frame);
+    (shown, layers.found.alone)
 }
 
-/// How far a figure may stand from its caption, and one part of it from the next, in points.
-const FROM_CAPTION: f32 = 48.;
-const BETWEEN_PARTS: f32 = 36.;
-/// How far apart two parts of a figure may stand side by side: less than the gap between a page's columns.
-const BESIDE: f32 = 24.;
-/// A shape thinner than this is a rule: it belongs to a figure it touches, and starts none.
-const RULE: f32 = 3.;
-/// The least a figure is, each way.
-const LEAST: f32 = 32.;
-/// How far a table's first rule may stand under its caption, and one rule under the one before it.
-const TABLE_TOP: f32 = 40.;
-const TABLE_ROWS: f32 = 360.;
-
-/// The shapes drawn on one side of a caption that make up its figure: those near it and abreast of it, then
-/// those near them, never past `wall` (the caption of another figure) nor into what stands over another
-/// caption beside this one. `over` looks above the caption.
-fn gathered(caption: [f32; 4], solid: &[[f32; 4]], others: &[[f32; 4]], wall: f32, over: bool) -> Option<[f32; 4]> {
-    // Seen from the caption: how far off a shape's near and far edges are, and how far off the wall is.
-    let near = |shape: &[f32; 4]| if over { caption[1] - shape[3] } else { shape[1] - caption[3] };
-    let far = |shape: &[f32; 4]| if over { caption[1] - shape[1] } else { shape[3] - caption[3] };
-    let limit = if over { caption[1] - wall } else { wall - caption[3] };
-    // A shape that is another caption's: abreast of that one and on its figure's side, and not abreast of this.
-    let anothers = |shape: &[f32; 4]| !abreast(*shape, caption) && others.iter().any(|other| abreast(*shape, *other) && if over { shape[3] <= other[1] + 4. } else { shape[1] >= other[3] - 4. });
-    let mut taken = vec![false; solid.len()];
-    let mut region: Option<[f32; 4]> = None;
-    // Each round takes what the last one brought within reach; a figure of many parts needs a few.
-    for _ in 0..64 {
-        let reached = region.map_or(0., |region| far(&region));
-        let mut grown = region;
-        for (at, shape) in solid.iter().enumerate() {
-            if taken[at] || near(shape) < -4. || far(shape) > limit + 2. { continue }
-            let joins = match region {
-                None => abreast(*shape, caption) && near(shape) <= FROM_CAPTION,
-                Some(region) => {
-                    let level = shape[1] < region[3] && region[1] < shape[3];
-                    let gap = (shape[0] - region[2]).max(region[0] - shape[2]);
-                    abreast(*shape, union(region, caption)) && near(shape) - reached <= BETWEEN_PARTS || level && gap <= BESIDE && !anothers(shape)
-                }
-            };
-            if !joins { continue }
-            taken[at] = true;
-            grown = Some(grown.map_or(*shape, |all| union(all, *shape)));
-        }
-        if grown == region && region.is_some() || grown.is_none() { break }
-        region = grown;
-    }
-    region.filter(|[x0, y0, x1, y1]| x1 - x0 >= LEAST && y1 - y0 >= LEAST)
-}
-
-/// The piece of a page a figure takes, from its caption and what the page draws: `others` are the page's
-/// other captions, `shapes` the boxes of its pictures and paths, `loose` its lines that belong to no caption.
-fn region(kind: Kind, caption: [f32; 4], others: &[[f32; 4]], shapes: &[[f32; 4]], loose: &[[f32; 4]], page: (f32, f32)) -> Option<[f32; 4]> {
-    // What fills the page is its ground, not a figure.
-    let shapes: Vec<[f32; 4]> = shapes.iter().copied().filter(|[x0, y0, x1, y1]| !(x1 - x0 > page.0 * 0.8 && y1 - y0 > page.1 * 0.8)).collect();
-    let thin = |[x0, y0, x1, y1]: &[f32; 4]| (x1 - x0).min(y1 - y0) < RULE;
-    let solid: Vec<[f32; 4]> = shapes.iter().copied().filter(|shape| !thin(shape)).collect();
-    // The nearest caption over this one and the nearest under it, abreast of it: no figure reaches past them.
-    let above = others.iter().filter(|other| abreast(**other, caption) && other[3] <= caption[1]).map(|other| other[3]).fold(0., f32::max);
-    let below = others.iter().filter(|other| abreast(**other, caption) && other[1] >= caption[3]).map(|other| other[1]).fold(page.1, f32::min);
-    let mut found = match kind {
-        // A table stands under its caption, between rules across it.
-        Kind::Table => {
-            let mut rules: Vec<[f32; 4]> = shapes.iter().copied().filter(|rule| rule[3] - rule[1] < RULE && rule[2] - rule[0] >= (caption[2] - caption[0]) * 0.4 && abreast(*rule, caption) && rule[1] >= caption[3] - 2. && rule[3] <= below).collect();
-            rules.sort_by(|a, b| a[1].total_cmp(&b[1]));
-            let mut table: Option<[f32; 4]> = None;
-            for rule in rules {
-                let (last, reach) = table.map_or((caption[3], TABLE_TOP), |table| (table[3], TABLE_ROWS));
-                if rule[1] - last > reach { break }
-                table = Some(table.map_or(rule, |table| union(table, rule)));
-            }
-            table.filter(|table| table[3] - table[1] >= LEAST / 2.).or_else(|| gathered(caption, &solid, others, below, false))?
-        }
-        // A figure stands over its caption; one whose caption leads it, under.
-        Kind::Figure | Kind::Scheme => gathered(caption, &solid, others, above, true).or_else(|| gathered(caption, &solid, others, below, false))?,
-    };
-    // Rules that touch it are its axes and frames; short lines of text by it are its labels: the numbers
-    // along an axis, a panel's letter, the names over a tree. A line as long as the figure is wide is the
-    // next column's. Twice, since a label may stand by a rule that was only now taken in.
-    let touching = |shape: &[f32; 4], reach: (f32, f32), of: [f32; 4]| shape[0] <= of[2] + reach.0 && shape[2] >= of[0] - reach.0 && shape[1] <= of[3] + reach.1 && shape[3] >= of[1] - reach.1;
-    let width = found[2] - found[0];
-    for _ in 0..2 {
-        let core = found;
-        for rule in shapes.iter().filter(|shape| thin(shape) && touching(shape, (6., 6.), core)) {
-            if rule[1] >= above && rule[3] <= below { found = union(found, *rule) }
-        }
-        let core = found;
-        for line in loose.iter().filter(|line| line[2] - line[0] <= width * 0.5 && touching(line, (12., 14.), core)) {
-            if line[1] >= above && line[3] <= below { found = union(found, *line) }
-        }
-    }
-    Some(found)
-}
-
-/// The figures and tables a page shows, in the order it draws their captions: `marks` are its glyphs,
-/// `shapes` the boxes of what else it draws (`pdftext::page_drawn`), `page` its size in points.
-pub fn shown(marks: &[Mark], shapes: &[[f32; 4]], page: (f32, f32)) -> Vec<Shown> {
+/// `seen`, with the page as `figfind` took it apart: for looking at a page that comes out wrong.
+pub fn taken_apart(marks: &[Mark], drawings: &[Drawing], page: (f32, f32), frame: Option<&Frame>) -> (Vec<Shown>, figfind::Layers) {
     let lines = pdftext::lines(marks);
     let spans = figure::caption_spans(&lines);
     let rects: Vec<[f32; 4]> = spans.iter().map(|(start, end, _)| lines[*start..*end].iter().map(line_box).reduce(union).unwrap_or_default()).collect();
-    let captioned = |at: usize| spans.iter().any(|(start, end, _)| (*start..*end).contains(&at));
-    let loose: Vec<[f32; 4]> = lines.iter().enumerate().filter(|(at, _)| !captioned(*at)).map(|(_, line)| line_box(line)).collect();
+    let keys: Vec<Option<Key>> = spans.iter().map(|(.., caption)| key_of(&caption.label)).collect();
+    let legends: Vec<Legend> = rects.iter().zip(&keys).map(|(rect, key)| Legend { rect: *rect, table: key.is_some_and(|key| key.kind == Kind::Table) }).collect();
+    let layers = figfind::layers(marks, drawings, page, &legends, frame);
+    let found = &layers.found;
     let mut out = vec![];
     for (at, (start, _, caption)) in spans.iter().enumerate() {
-        let Some(key) = key_of(&caption.label) else { continue };
+        let Some(key) = keys[at] else { continue };
         let line = &lines[*start];
-        let others: Vec<[f32; 4]> = rects.iter().enumerate().filter(|(other, _)| *other != at).map(|(_, rect)| *rect).collect();
-        let figure = region(key.kind, rects[at], &others, shapes, &loose, page);
+        let figure = found.captioned[at];
         // Running text that happens to begin a line with "Fig. 3. The…" looks like a caption too. A real one
         // is set apart from the line before it, opens in bold, says something, and has its figure by it.
         let apart = start.checked_sub(1).map(|before| &lines[before]).is_none_or(|before| {
@@ -360,29 +271,50 @@ pub fn shown(marks: &[Mark], shapes: &[[f32; 4]], page: (f32, f32)) -> Vec<Shown
         let weight = 2 * (line.bold || line.bold_opening > 0) as u8 + apart as u8 + !caption.legend.is_empty() as u8 + 2 * figure.is_some() as u8;
         out.push(Shown { key, label: caption.label.clone(), legend: caption.legend.clone(), caption: rects[at], figure, weight });
     }
+    (out, layers)
+}
+
+/// The figures and tables a page shows (`seen`), without what no caption takes.
+pub fn shown(marks: &[Mark], drawings: &[Drawing], page: (f32, f32)) -> Vec<Shown> {
+    seen(marks, drawings, page, None).0
+}
+
+/// How surely a line must be a caption (`Shown::weight`) to be given a figure from another page.
+const CAPTION: u8 = 2;
+
+/// Lone legends and lone figures paired, each by its page and both in the file's order: a legend goes with
+/// a figure on the page before or after its own, no two pairs cross, and as many are paired as can be. Of
+/// two ways to pair as many, the one with more legends after their figures, the commoner order. Each pair
+/// is a legend and a figure as they are numbered in what was handed in.
+fn paired(legends: &[usize], figures: &[usize]) -> Vec<(usize, usize)> {
+    // best[l][f]: of the legends from `l` on and the figures from `f` on, how many pair, and how many of those after their figure.
+    let (n, m) = (legends.len(), figures.len());
+    let mut best = vec![vec![(0u32, 0u32); m + 1]; n + 1];
+    let fits = |l: usize, f: usize| legends[l] == figures[f] + 1 || legends[l] + 1 == figures[f];
+    for l in (0..n).rev() {
+        for f in (0..m).rev() {
+            let mut most = best[l + 1][f].max(best[l][f + 1]);
+            if fits(l, f) {
+                let both = best[l + 1][f + 1];
+                most = most.max((both.0 + 1, both.1 + (legends[l] > figures[f]) as u32));
+            }
+            best[l][f] = most;
+        }
+    }
+    let (mut l, mut f, mut out) = (0, 0, vec![]);
+    while l < n && f < m {
+        let both = best[l + 1][f + 1];
+        if fits(l, f) && best[l][f] == (both.0 + 1, both.1 + (legends[l] > figures[f]) as u32) {
+            out.push((l, f));
+            (l, f) = (l + 1, f + 1);
+        } else if best[l][f] == best[l + 1][f] {
+            l += 1;
+        } else {
+            f += 1;
+        }
+    }
     out
 }
-
-/// What a page draws that no caption on it claims, when it is large enough to be a figure: the figure of a
-/// caption on another page (a legend carried over to the next page, or the legends listed apart from the
-/// figures, as a manuscript has them). `shown` is the page's own (`shown`).
-pub fn unclaimed(shapes: &[[f32; 4]], shown: &[Shown], page: (f32, f32)) -> Option<[f32; 4]> {
-    let claimed = |shape: &[f32; 4]| shown.iter().filter_map(|shown| shown.figure).any(|figure| shape[0] >= figure[0] - 4. && shape[1] >= figure[1] - 4. && shape[2] <= figure[2] + 4. && shape[3] <= figure[3] + 4.);
-    shapes
-        .iter()
-        .copied()
-        .filter(|shape| {
-            let (wide, tall) = (shape[2] - shape[0], shape[3] - shape[1]);
-            wide.min(tall) >= RULE && !(wide > page.0 * 0.8 && tall > page.1 * 0.8) && !claimed(shape)
-        })
-        .reduce(union)
-        .filter(|[x0, y0, x1, y1]| x1 - x0 >= ALONE.0 && y1 - y0 >= ALONE.1)
-}
-
-/// The least a figure with no caption by it is, across and down: smaller is a journal's mark or an icon.
-const ALONE: (f32, f32) = (120., 90.);
-/// How far down its page a legend carried over from the figure's page may begin, as a share of the page.
-const CARRIED: f32 = 0.2;
 
 /// Where a file shows its figures: every page's `shown`, by 0-based page.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -523,16 +455,24 @@ pub struct Read {
 /// A whole file read for its figures; `None` when it cannot be parsed. Of a long file the first `most`
 /// pages are read.
 pub fn file_index(data: Vec<u8>, most: usize) -> Option<Read> {
+    let frame = file_frame(data.clone(), most);
     let mut read = Read::default();
     let mut section = String::new();
-    read.sizes = pdftext::pages_drawn(data, most, &mut |page, marks, shapes, size| {
-        let shown = shown(marks, shapes, size);
-        let loose = unclaimed(shapes, &shown, size);
+    read.sizes = pdftext::pages_drawn(data, most, &mut |page, marks, drawings, size| {
+        let (shown, loose) = seen(marks, drawings, size, frame.as_ref());
         read.index.add(page, shown, loose, size.1);
         read.spoken.extend(spoken(page, marks, &mut section));
     })?;
     read.index.settle();
     Some(read)
+}
+
+/// What a file sets its text in (`figfind::Frame`), from its first `most` pages: read before its figures
+/// are looked for, since a page does not say by itself what on it is the running head.
+pub fn file_frame(data: Vec<u8>, most: usize) -> Option<Frame> {
+    let mut pages = vec![];
+    pdftext::pages_marks(data, most, &mut |marks, size| pages.push((size, figfind::text_box(marks))))?;
+    Frame::of(&pages)
 }
 
 /// The places in a paper's files whose text speaks of one figure: `place`, in `files[there]`. Each is the
@@ -580,10 +520,10 @@ pub fn opens(marks: &[Mark], mention: &Mention, page: usize, place: &Place) -> b
 }
 
 impl Index {
-    /// A page's figures, what else it draws (`unclaimed`), and its height in points.
-    pub fn add(&mut self, page: usize, shown: Vec<Shown>, loose: Option<[f32; 4]>, height: f32) {
+    /// A page's figures, the pieces it draws that no caption of it takes (`seen`), and its height in points.
+    pub fn add(&mut self, page: usize, shown: Vec<Shown>, loose: Vec<[f32; 4]>, height: f32) {
         self.places.extend(shown.into_iter().map(|shown| Place { page, shown, apart: None }));
-        self.loose.extend(loose.map(|loose| (page, loose)));
+        self.loose.extend(loose.into_iter().map(|loose| (page, loose)));
         self.heights.push((page, height));
     }
 
@@ -595,37 +535,47 @@ impl Index {
         &self.places
     }
 
+    /// The pieces the pages draw that no caption of their own page takes, each with its 0-based page.
+    pub fn loose(&self) -> &[(usize, [f32; 4])] {
+        &self.loose
+    }
+
     /// Once every page is in: give the captions that have no figure by them the figures that have no
-    /// caption. A legend that opens its page belongs to what the page before draws. Legends still alone
-    /// are a list of them, and the figures follow on pages of their own, one a page, in the same order;
-    /// they are matched only when there are as many of the one as of the other.
+    /// caption. A figure and its legend on two pages follow each other: the legend on the page after
+    /// its figure, or on the page before it, and where two legends share a page the upper is of the
+    /// figure before and the lower of the figure after. So the lone captions, in the order the file
+    /// shows them, are paired with the lone figures of the pages next to theirs in that same order, as
+    /// many as can be (`paired`). Legends still alone then are a list of them, and the figures follow on
+    /// pages of their own in the same order: matched when there are at least as many figures as
+    /// legends. Only a caption that reads as one is given a figure (`CAPTION`), not running text that
+    /// begins a line with a number, and none whose number another caption shows already.
     pub fn settle(&mut self) {
-        self.places.sort_by_key(|place| place.page);
-        let loose = self.loose.clone();
-        let on = |page: usize| loose.iter().find(|(at, _)| *at == page).map(|(_, piece)| *piece);
-        let captioned: Vec<usize> = self.places.iter().map(|place| place.page).collect();
-        let mut used: Vec<usize> = vec![];
-        let alone = |place: &Place| place.shown.key.kind != Kind::Table && place.shown.figure.is_none() && place.apart.is_none();
-        for at in 0..self.places.len() {
-            let place = &self.places[at];
-            let height = self.heights.iter().find(|(page, _)| *page == place.page).map_or(f32::MAX, |(_, height)| *height);
-            // Only the first caption of its page can be carried over from the page before.
-            let leads = !self.places[..at].iter().any(|other| other.page == place.page);
-            if !alone(place) || !leads || place.shown.caption[1] > height * CARRIED || place.page == 0 { continue }
-            let before = place.page - 1;
-            if used.contains(&before) { continue }
-            if let Some(figure) = on(before) {
-                used.push(before);
-                self.places[at].apart = Some((before, figure));
-                self.places[at].shown.weight += 2;
+        self.places.sort_by(|a, b| a.page.cmp(&b.page).then(a.shown.caption[1].total_cmp(&b.shown.caption[1])));
+        let shown: Vec<Key> = self.places.iter().filter(|place| place.shown.figure.is_some()).map(|place| place.shown.key).collect();
+        let alone = |place: &Place| place.shown.key.kind != Kind::Table && place.shown.figure.is_none() && place.apart.is_none() && place.shown.weight >= CAPTION && !shown.contains(&place.shown.key);
+        // The largest lone piece of each page, in the order of the pages.
+        let mut figures: Vec<(usize, [f32; 4])> = vec![];
+        let mut loose = self.loose.clone();
+        loose.sort_by_key(|(page, _)| *page);
+        let size = |piece: [f32; 4]| (piece[2] - piece[0]) * (piece[3] - piece[1]);
+        for piece in loose {
+            match figures.last_mut() {
+                Some(last) if last.0 == piece.0 => if size(piece.1) > size(last.1) { *last = piece },
+                _ => figures.push(piece),
             }
         }
         let legends: Vec<usize> = (0..self.places.len()).filter(|at| alone(&self.places[*at])).collect();
-        let Some(last) = legends.iter().map(|at| self.places[*at].page).max() else { return };
-        let figures: Vec<(usize, [f32; 4])> = loose.iter().copied().filter(|(page, _)| *page > last && !captioned.contains(page) && !used.contains(page)).collect();
-        if figures.len() != legends.len() { return }
-        for (at, figure) in legends.into_iter().zip(figures) {
-            self.places[at].apart = Some(figure);
+        let pages: Vec<usize> = legends.iter().map(|at| self.places[*at].page).collect();
+        let mut found: Vec<(usize, usize)> = paired(&pages, &figures.iter().map(|(page, _)| *page).collect::<Vec<_>>()).into_iter().map(|(legend, figure)| (legends[legend], figure)).collect();
+        // The legends still alone, and the figures on the pages after the last of them that no caption stands on.
+        let listed: Vec<usize> = legends.iter().copied().filter(|at| !found.iter().any(|(taken, _)| taken == at)).collect();
+        if let Some(last) = listed.iter().map(|at| self.places[*at].page).max() {
+            let captioned: Vec<usize> = self.places.iter().map(|place| place.page).collect();
+            let after: Vec<usize> = (0..figures.len()).filter(|at| figures[*at].0 > last && !captioned.contains(&figures[*at].0) && !found.iter().any(|(_, taken)| taken == at)).collect();
+            if after.len() >= listed.len() { found.extend(listed.into_iter().zip(after)) }
+        }
+        for (at, figure) in found {
+            self.places[at].apart = Some(figures[figure]);
             self.places[at].shown.weight += 2;
         }
     }
@@ -721,6 +671,11 @@ mod tests {
 
     const PAGE: (f32, f32) = (595., 842.);
 
+    /// Boxes as what a page draws: fills, and strokes where they are thin.
+    fn drawn(boxes: &[[f32; 4]]) -> Vec<Drawing> {
+        boxes.iter().map(|rect| Drawing { rect: *rect, ink: if (rect[2] - rect[0]).min(rect[3] - rect[1]) < 3. { pdftext::Ink::Line } else { pdftext::Ink::Fill }, pale: false, square: true }).collect()
+    }
+
     #[test]
     fn a_figure_is_what_is_drawn_over_its_caption() {
         // Text, a figure of two panels with an axis and its numbers, the caption, text again.
@@ -728,8 +683,8 @@ mod tests {
         marks.extend(glyphs(318., 96., &["0", "", "", "", "", "", "", "", "", "", "10"]));
         marks.extend(glyphs(460., 60., &["Fig. 1 | Bending of the root.", "a, Control. b, Treated with auxin."]));
         marks.extend(glyphs(520., 60., &["The response was the same in every line that was looked at here."]));
-        let shapes = [[110., 150., 290., 440.], [300., 150., 480., 440.], [108., 150., 108., 440.], [0., 0., 595., 842.], [60., 40., 535., 40.5]];
-        let shown = shown(&marks, &shapes, PAGE);
+        let shapes = drawn(&[[110., 150., 290., 440.], [300., 150., 480., 440.], [108., 150., 108., 440.], [0., 0., 595., 842.], [60., 40., 535., 40.5]]);
+        let (shown, loose) = seen(&marks, &shapes, PAGE, None);
         assert_eq!(shown.len(), 1);
         assert_eq!((shown[0].key, shown[0].label.as_str()), (figure(1), "Fig. 1"));
         let [x0, y0, x1, y1] = shown[0].figure.expect("the figure is found");
@@ -738,14 +693,14 @@ mod tests {
         // What is looked at is the figure with its caption under it.
         let piece = shown[0].piece(PAGE);
         assert!(piece[1] < 150. && piece[3] > 472. && piece[3] < 500., "{piece:?}");
-        assert_eq!(unclaimed(&shapes, &shown, PAGE), None);
+        assert_eq!(loose, Vec::<[f32; 4]>::new());
     }
 
     #[test]
     fn a_figure_stops_at_the_caption_of_the_one_over_it() {
         let mut marks = glyphs(300., 60., &["Fig. 1 | The first."]);
         marks.extend(glyphs(560., 60., &["Fig. 2 | The second."]));
-        let shapes = [[80., 100., 500., 280.], [80., 330., 500., 540.]];
+        let shapes = drawn(&[[80., 100., 500., 280.], [80., 330., 500., 540.]]);
         let shown = shown(&marks, &shapes, PAGE);
         assert_eq!(shown.iter().map(|shown| shown.figure.map(|figure| (figure[1], figure[3]))).collect::<Vec<_>>(), vec![Some((100., 280.)), Some((330., 540.))]);
     }
@@ -754,7 +709,7 @@ mod tests {
     fn a_table_is_what_stands_between_the_rules_under_its_caption() {
         let mut marks = glyphs(100., 60., &["Table 1. Primers used in this study"]);
         marks.extend(glyphs(125., 60., &["Gene      Forward        Reverse", "WOX5      ATGGC          TTAGC", "PIN2      ATGAT          TCAAA"]));
-        let shapes = [[60., 110., 400., 110.5], [60., 130., 400., 130.5], [60., 160., 400., 160.5]];
+        let shapes = drawn(&[[60., 110., 400., 110.5], [60., 130., 400., 130.5], [60., 160., 400., 160.5]]);
         let shown = shown(&marks, &shapes, PAGE);
         let table = shown[0].figure.expect("the table is found");
         assert!((table[1] - 110.).abs() < 1. && (table[3] - 160.5).abs() < 1., "{table:?}");
@@ -769,38 +724,67 @@ mod tests {
     }
 
     #[test]
-    fn a_legend_carried_over_takes_the_figure_of_the_page_before() {
+    fn a_legend_takes_the_figure_of_the_page_next_to_its_own() {
+        let piece = [50., 50., 540., 600.];
+        // The legend on the page after its figure, wherever on that page it stands.
+        for top in [51., 600.] {
+            let mut index = Index::default();
+            index.add(0, vec![], vec![piece], 782.);
+            index.add(1, vec![caption(3, top, None)], vec![], 782.);
+            index.settle();
+            let place = index.find(figure(3)).unwrap();
+            assert_eq!((place.page, place.apart), (1, Some((0, piece))));
+            // The figure first, then its caption, each on its own page.
+            assert_eq!(place.pieces(|_| (595., 782.)).iter().map(|(page, _)| *page).collect::<Vec<_>>(), vec![0, 1]);
+        }
+        // The legend on the page before its figure: every figure of the file is found that way and no other.
         let mut index = Index::default();
-        index.add(0, vec![], Some([50., 50., 540., 600.]), 782.);
-        index.add(1, vec![caption(3, 51., None)], None, 782.);
+        for number in 1..=3 {
+            index.add(number as usize * 2 - 1, vec![caption(number, 600., None)], vec![], 782.);
+            index.add(number as usize * 2, vec![], vec![piece], 782.);
+        }
         index.settle();
-        let place = index.find(figure(3)).unwrap();
-        assert_eq!((place.page, place.apart), (1, Some((0, [50., 50., 540., 600.]))));
-        // The figure first, then its caption, each on its own page.
-        assert_eq!(place.pieces(|_| (595., 782.)).iter().map(|(page, _)| *page).collect::<Vec<_>>(), vec![0, 1]);
-        // A caption half way down its page was not carried over.
+        assert_eq!([1, 2, 3].map(|number| index.find(figure(number)).unwrap().apart.map(|(page, _)| page)), [Some(2), Some(4), Some(6)]);
+        // Two legends on one page: the upper is of the figure before, the lower of the figure after. The
+        // page's own pieces are told apart by their size: a journal's mark is not the figure.
         let mut index = Index::default();
-        index.add(0, vec![], Some([50., 50., 540., 600.]), 782.);
-        index.add(1, vec![caption(3, 400., None)], None, 782.);
-        index.add(2, vec![caption(4, 300., Some([60., 60., 500., 290.]))], None, 782.);
+        index.add(1, vec![], vec![[400., 700., 530., 800.], piece], 782.);
+        index.add(2, vec![caption(2, 500., None), caption(1, 60., None)], vec![], 782.);
+        index.add(3, vec![], vec![piece], 782.);
         index.settle();
-        assert_eq!(index.find(figure(3)).unwrap().apart, None);
+        assert_eq!([1, 2].map(|number| index.find(figure(number)).unwrap().apart), [Some((1, piece)), Some((3, piece))]);
+        // Running text that begins a line with a number is given no figure, nor is a caption whose figure another page shows.
+        let mut index = Index::default();
+        index.add(0, vec![], vec![piece], 782.);
+        index.add(1, vec![Shown { weight: 1, ..caption(3, 51., None) }, caption(4, 400., None)], vec![], 782.);
+        index.add(2, vec![caption(4, 300., Some([60., 60., 500., 290.]))], vec![], 782.);
+        index.settle();
+        assert_eq!(index.places().iter().map(|place| place.apart).collect::<Vec<_>>(), vec![None, None, None]);
+        // A pairing never crosses another, and as many pair as can.
+        assert_eq!(paired(&[3, 3, 5, 8, 8], &[2, 4, 6, 7, 9]), vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]);
+        assert_eq!(paired(&[4, 6, 8], &[1, 3, 5, 7]), vec![(0, 1), (1, 2), (2, 3)]);
+        assert_eq!(paired(&[2, 4, 7], &[3, 5, 8, 12]), vec![(0, 0), (1, 1), (2, 2)]);
+        assert_eq!(paired(&[5], &[4, 6]), vec![(0, 0)]);
+        assert_eq!(paired(&[5, 9], &[]), vec![]);
     }
 
     #[test]
     fn legends_listed_apart_take_the_figures_that_follow_in_order() {
         let pages = |figures: usize| {
             let mut index = Index::default();
-            index.add(4, vec![caption(1, 100., None), caption(2, 480., None)], None, 842.);
-            index.add(5, vec![caption(3, 300., None)], None, 842.);
-            for page in 0..figures { index.add(8 + page, vec![], Some([72., 72., 523., 400. + page as f32]), 842.) }
+            index.add(4, vec![caption(1, 100., None), caption(2, 480., None)], vec![], 842.);
+            index.add(5, vec![caption(3, 300., None)], vec![], 842.);
+            for page in 0..figures { index.add(8 + page, vec![], vec![[72., 72., 523., 400. + page as f32]], 842.) }
             index.settle();
             index
         };
         let index = pages(3);
         assert_eq!([1, 2, 3].map(|number| index.find(figure(number)).unwrap().apart.map(|(page, _)| page)), [Some(8), Some(9), Some(10)]);
         assert!(index.find(figure(2)).unwrap().pictured());
-        // One figure more or less than there are legends: which is whose is not known.
+        // More figures than legends: the first are theirs, what follows is the supplement's.
+        let index = pages(4);
+        assert_eq!([1, 2, 3].map(|number| index.find(figure(number)).unwrap().apart.map(|(page, _)| page)), [Some(8), Some(9), Some(10)]);
+        // A figure fewer than there are legends: which is whose is not known.
         let index = pages(2);
         assert_eq!([1, 2, 3].map(|number| index.find(figure(number)).unwrap().apart), [None, None, None]);
     }
@@ -809,7 +793,7 @@ mod tests {
     fn a_number_leads_to_the_file_that_has_its_figure() {
         let file = |numbers: &[(u16, Series)]| {
             let mut index = Index::default();
-            index.add(0, numbers.iter().map(|(number, series)| Shown { key: Key { kind: Kind::Figure, series: *series, number: *number }, ..caption(*number, 300., Some([60., 100., 500., 290.])) }).collect(), None, 842.);
+            index.add(0, numbers.iter().map(|(number, series)| Shown { key: Key { kind: Kind::Figure, series: *series, number: *number }, ..caption(*number, 300., Some([60., 100., 500., 290.])) }).collect(), vec![], 842.);
             index
         };
         let (text, supplement, plain) = (file(&[(1, Series::Main), (2, Series::Main)]), file(&[(1, Series::Supplementary), (2, Series::Supplementary)]), file(&[(1, Series::Main), (3, Series::Main)]));
@@ -838,7 +822,7 @@ mod tests {
         marks.extend(glyphs(190., 60., &["Discussion"]));
         marks.extend(glyphs(220., 60., &["Why the bend is fast (Fig. 2) is not known."]));
         marks.extend(glyphs(620., 60., &["Fig. 2 | The bend of the root.", "a, Mosses. b, Seed plants, as in Fig. 2 of the first report."]));
-        let shapes = [[80., 300., 500., 600.]];
+        let shapes = drawn(&[[80., 300., 500., 600.]]);
         let mut section = String::new();
         let said = spoken(0, &marks, &mut section);
         assert_eq!(section, "discussion");
@@ -846,12 +830,12 @@ mod tests {
         assert_eq!(said[0].text, "Roots bend down within hours. The bend is slower in mosses (Fig. 2a) and faster in seed plants (Fig. 2b).");
         let mut text = Index::default();
         let shown = shown(&marks, &shapes, PAGE);
-        text.add(0, shown, None, PAGE.1);
+        text.add(0, shown, vec![], PAGE.1);
         // The supplement numbers its own figures plainly, and speaks of the main text's by the same words.
         let mut extra = glyphs(620., 60., &["Figure 2. Ferns."]);
         extra.extend(glyphs(90., 60., &["Ferns bend as slowly as the mosses of the main text do."]));
         let mut supplement = Index::default();
-        supplement.add(0, super::shown(&extra, &[[80., 300., 500., 600.]], PAGE), None, PAGE.1);
+        supplement.add(0, super::shown(&extra, &drawn(&[[80., 300., 500., 600.]]), PAGE), vec![], PAGE.1);
         let said_there = spoken(0, &extra, &mut String::new());
         let files = [File { index: &text, main: true }, File { index: &supplement, main: false }];
         let all: [&[Spoken]; 2] = [&said, &said_there];
@@ -885,8 +869,8 @@ mod tests {
     fn of_two_places_the_surer_is_meant_and_a_caption_does_not_lead_to_itself() {
         // Running text that begins a line with the number, and the caption itself with its figure.
         let mut index = Index::default();
-        index.add(1, vec![Shown { weight: 1, ..caption(2, 300., None) }], None, 842.);
-        index.add(3, vec![caption(2, 500., Some([60., 100., 500., 490.]))], None, 842.);
+        index.add(1, vec![Shown { weight: 1, ..caption(2, 300., None) }], vec![], 842.);
+        index.add(3, vec![caption(2, 500., Some([60., 100., 500., 490.]))], vec![], 842.);
         index.settle();
         let place = index.find(figure(2)).unwrap();
         assert_eq!(place.page, 3);

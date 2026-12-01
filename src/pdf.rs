@@ -13,6 +13,7 @@ use crate::ui;
 use crate::input::{InputEvent, TextInput};
 use gpui::{prelude::FluentBuilder, *};
 use wisp_core::annotation::{Annotation, COLORS, Kind, TextPart, TextStyle};
+use wisp_core::figfind;
 use wisp_core::figref;
 use wisp_core::handles::{self, Grab};
 use wisp_core::pdflink::{self, Goes, Link, Verdict, Warning};
@@ -452,6 +453,8 @@ const SAID_LEAD: f32 = 48.;
 /// Pages read at a time for where the file shows its figures, and the pages of a long file that are read.
 const FIGURE_CHUNK: usize = 4;
 const FIGURE_PAGES: usize = 400;
+/// How many pages' text is measured at a time for what the file sets its text in, before its figures are looked for.
+const FRAME_CHUNK: usize = 16;
 /// Places 前往原位置 keeps to come back to.
 const RETURNS: usize = 8;
 /// Pages of the paper's other files kept as pictures for a figure's card.
@@ -1011,10 +1014,10 @@ enum Reply {
     Spoken(u64, usize, Vec<[f32; 4]>),
     /// A page's glyphs, and its links to addresses (`pdflink::page_links`).
     Marks(usize, Vec<Mark>, Vec<Link>),
-    /// What some pages show of figures (`figref::shown`, and `figref::unclaimed`), each with its 0-based page;
-    /// and the page to read on from, none when the file is read through.
+    /// What some pages show of figures and what they draw that no caption of theirs takes (`figref::seen`),
+    /// each with its 0-based page; and the page to read on from, none when the file is read through.
     /// With them, where those pages' text speaks of figures, each with its paragraph (`figref::spoken`).
-    Figures(Vec<(usize, Vec<figref::Shown>, Option<[f32; 4]>)>, Vec<figref::Spoken>, Option<usize>),
+    Figures(Vec<(usize, Vec<figref::Shown>, Vec<[f32; 4]>)>, Vec<figref::Spoken>, Option<usize>),
 }
 
 /// Collects the glyphs of a page as it is interpreted: what each one says
@@ -1091,6 +1094,10 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
     let mut read: HashMap<usize, Arc<Glyphs>> = HashMap::new();
     // The part of the paper (a key of `structure::SECTIONS`) the pages read for their figures have come to.
     let mut section = String::new();
+    // What the file sets its text in (`figfind::Frame`): the pages' sizes and text boxes as far as they are
+    // read, and the frame once all are. A page's figures are looked for only then.
+    let mut text_boxes: Vec<((f32, f32), Option<[f32; 4]>)> = vec![];
+    let mut frame: Option<Option<figfind::Frame>> = None;
     let glyphs_of = |index: usize, read: &mut HashMap<usize, Arc<Glyphs>>| -> Option<Arc<Glyphs>> {
         if let Some(known) = read.get(&index) { return Some(known.clone()) }
         let page = pages.get(index)?;
@@ -1221,6 +1228,14 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
         // Last, where the file shows its figures, a few pages at a time: pages asked for meanwhile are drawn in between.
         if let Some(from) = waiting.iter().filter_map(|request| if let Request::Figures(from) = request { Some(*from) } else { None }).min() {
             let last = pages.len().min(FIGURE_PAGES);
+            // First what the file sets its text in, some pages at a time as well: no page says by itself what
+            // on it is the running head. Until that is known nothing is read, and the same page is asked for again.
+            let Some(frame) = &frame else {
+                for page in pages.iter().skip(text_boxes.len()).take(FRAME_CHUNK) { text_boxes.push((page.render_dimensions(), figfind::text_box(&pdftext::page_marks(page, &text_cache)))) }
+                if text_boxes.len() >= last { frame = Some(figfind::Frame::of(&text_boxes)) }
+                if replies.send_blocking(Reply::Figures(vec![], vec![], Some(from))).is_err() { return }
+                continue;
+            };
             let end = (from + FIGURE_CHUNK).min(last);
             // The part of the paper the text is in runs on from page to page: the pages are read in order.
             if from == 0 { section.clear() }
@@ -1228,9 +1243,8 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
             let read = (from..end).filter_map(|index| {
                 let page = pages.get(index)?;
                 let size = page.render_dimensions();
-                let (marks, shapes) = pdftext::page_drawn(page, &text_cache);
-                let shown = figref::shown(&marks, &shapes, size);
-                let loose = figref::unclaimed(&shapes, &shown, size);
+                let (marks, drawings) = pdftext::page_drawn(page, &text_cache);
+                let (shown, loose) = figref::seen(&marks, &drawings, size, frame.as_ref());
                 said.extend(figref::spoken(index, &marks, &mut section));
                 Some((index, shown, loose))
             }).collect();
