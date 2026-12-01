@@ -590,6 +590,8 @@
   "查找开放全文": "Find open full text",
   "适应宽度": "Fit width",
   "适应整页": "Fit page",
+  "顺时针旋转本页": "Rotate page clockwise",
+  "本页已旋转：再点继续顺时针旋转，转满一圈复原": "Page rotated: click to keep turning clockwise; a full turn puts it back",
   "取消截图": "Cancel screenshot",
   "截图": "Screenshot",
   "分屏": "Split",

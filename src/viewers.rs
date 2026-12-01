@@ -248,9 +248,11 @@ impl Workspace {
         };
         let zoom = zoom.unwrap_or(lib.zoom);
         let place = place.or_else(|| lib.file_places.get(&file.id).copied());
+        let turns = lib.store.page_turns(&file.id).unwrap_or_default();
         let pdf = cx.new(|cx| {
             let mut pdf = PdfView::new(&path, zoom, file, annotations, cx);
-            // A file read before, of this paper, opens where it was left.
+            // A file read before, of this paper, opens where it was left, its pages turned as they were.
+            pdf.set_turns(turns, cx);
             if let Some(place) = place { pdf.resume(place, cx) }
             pdf
         });
@@ -723,6 +725,7 @@ impl Workspace {
     fn pdf_event(&mut self, view: Entity<PdfView>, event: &PdfEvent, cx: &mut Context<Self>) {
         match event {
             PdfEvent::Worked => self.work_in(&view, cx),
+            PdfEvent::Turned(resource) => self.keep_turns(&view, resource, cx),
             // A view's label asked for a translation, or gave up the last one: what the 译文 switch does.
             PdfEvent::Facing(on) => if self.lib.as_ref().is_some_and(|lib| lib.facing != *on) { self.toggle_facing(cx) },
             // A press in the pane of a paper kept beside: that paper is the one worked in from here on.
@@ -856,6 +859,16 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    /// A page of a file was turned in one of its viewers (旋转): kept for the next time the file opens, and
+    /// turned so in every other viewer of it.
+    fn keep_turns(&mut self, view: &Entity<PdfView>, resource: &str, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let turns = view.read(cx).turns().clone();
+        if let Err(error) = lib.store.save_page_turns(resource, &turns) { return self.fail(format!("{error:#}"), cx) }
+        let others: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).filter(|other| *other != view && other.read(cx).resource_id() == resource).cloned().collect();
+        for other in others { other.update(cx, |pdf, cx| pdf.set_turns(turns.clone(), cx)) }
     }
 
     fn change_pdf_annotation(&mut self, resource: &str, change: impl FnOnce(&mut Store) -> anyhow::Result<()>, cx: &mut Context<Self>) {

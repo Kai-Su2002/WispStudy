@@ -101,6 +101,9 @@ pub enum PdfEvent {
     FigureReturn { back: Return, trail: Vec<Return> },
     /// The file has been read through for its figures (`figure_places`), and what was read is kept for `file_figures`.
     FiguresRead,
+    /// A page of the file (its resource id) was turned (旋转): the owner keeps how its pages are turned
+    /// (`PdfView::turns`) and turns them so in the file's other viewers.
+    Turned(String),
 }
 
 /// The names of the colours, in the order of `annotation::COLORS`.
@@ -750,6 +753,56 @@ fn page_scale(zoom: Zoom, page: (f32, f32), view: (f32, f32)) -> f32 {
     }
 }
 
+/// A page turned by quarter turns clockwise (旋转, `PdfView::turns`): its size as drawn, in points.
+fn turned_size(turn: u8, (w, h): (f32, f32)) -> (f32, f32) {
+    if turn % 2 == 1 { (h, w) } else { (w, h) }
+}
+
+/// A point of a page of size `size`, in its own points, where it stands on the page turned `turn` times.
+fn turned_point(turn: u8, (w, h): (f32, f32), (x, y): (f32, f32)) -> (f32, f32) {
+    match turn % 4 {
+        1 => (h - y, x),
+        2 => (w - x, h - y),
+        3 => (y, w - x),
+        _ => (x, y),
+    }
+}
+
+/// A point of the page as turned, back in the page's own points: what `turned_point` undoes.
+fn unturned_point(turn: u8, (w, h): (f32, f32), (x, y): (f32, f32)) -> (f32, f32) {
+    match turn % 4 {
+        1 => (y, h - x),
+        2 => (w - x, h - y),
+        3 => (w - y, x),
+        _ => (x, y),
+    }
+}
+
+/// A box of a page, in its own points, where it stands on the page turned: its corners in order again.
+fn turned_rect(turn: u8, size: (f32, f32), [x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
+    if turn.is_multiple_of(4) { return [x0, y0, x1, y1] }
+    let ((ax, ay), (bx, by)) = (turned_point(turn, size, (x0, y0)), turned_point(turn, size, (x1, y1)));
+    [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+}
+
+/// A page's pixels (four bytes each, rows from the top) turned by quarter turns clockwise: its width, height and bytes as turned.
+fn turn_pixels(turn: u8, width: u32, height: u32, bytes: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    let turn = turn % 4;
+    let (w, h) = (width as usize, height as usize);
+    if turn == 0 || w == 0 || h == 0 || bytes.len() < w * h * 4 { return (width, height, bytes) }
+    let (across, down) = if turn % 2 == 1 { (h, w) } else { (w, h) };
+    let mut turned = vec![0; w * h * 4];
+    for y in 0..down {
+        for x in 0..across {
+            // The pixel of the page that comes to (x, y).
+            let (from_x, from_y) = match turn { 1 => (y, h - 1 - x), 2 => (w - 1 - x, h - 1 - y), _ => (w - 1 - y, x) };
+            let (to, from) = ((y * across + x) * 4, (from_y * w + from_x) * 4);
+            turned[to..to + 4].copy_from_slice(&bytes[from..from + 4]);
+        }
+    }
+    (across as u32, down as u32, turned)
+}
+
 /// Device pixels per point a page is rendered at to be shown at `wanted`: the very scale it is shown at, so that
 /// its picture is drawn a pixel of it to a pixel of the screen, within what one picture may take. The GPU
 /// samples a picture of another size between its pixels, and text blurs: a picture 2 % larger (rendered at 4 and
@@ -919,10 +972,10 @@ pub(crate) fn search_words(quote: &str) -> Vec<String> {
 }
 
 enum Request {
-    /// Render a page at so many device pixels per point.
-    Page(usize, f32),
+    /// Render a page at so many device pixels per point, turned so many quarter turns clockwise.
+    Page(usize, f32, u8),
     /// The same, small, for the overview of all pages (`PdfView::overview`).
-    Thumb(usize, f32),
+    Thumb(usize, f32, u8),
     /// Look for a quoted sentence, starting at this 0-based page.
     Find(u64, Option<usize>, String),
     /// Look for words typed into the find bar, on every page.
@@ -941,12 +994,12 @@ enum Reply {
     Failed(String),
     /// No file at the path: removed or moved outside the app.
     Gone(String),
-    /// A rendered page: its index, the scale it was rendered at, its size in pixels and the pixels.
-    Page(usize, f32, u32, u32, Vec<u8>),
+    /// A rendered page: its index, the scale it was rendered at, the turn it was drawn at, its size in pixels and the pixels.
+    Page(usize, f32, u8, u32, u32, Vec<u8>),
     /// A page whose render was dropped for newer ones: ask again when it is in view.
     Skipped(usize),
-    /// A page drawn small for the overview: its index, its size in pixels and the pixels; none of them when it could not be drawn.
-    Thumb(usize, u32, u32, Vec<u8>),
+    /// A page drawn small for the overview: its index, its turn, its size in pixels and the pixels; none of them when it could not be drawn.
+    Thumb(usize, u8, u32, u32, Vec<u8>),
     /// A small page not drawn, for newer ones: asked again when its row is in view.
     ThumbSkipped(usize),
     /// Where the quotation is: the page, one box per line in page points, and whether that is all of it.
@@ -1072,19 +1125,19 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
         });
         // Scrolling queues pages faster than they render: the latest few are drawn,
         // newest first, and the view is told about the rest so it can ask again.
-        let mut wanted: Vec<(usize, f32)> = vec![];
+        let mut wanted: Vec<(usize, f32, u8)> = vec![];
         for request in waiting.iter().rev() {
-            if let Request::Page(index, scale) = request && !wanted.iter().any(|(known, _)| known == index) { wanted.push((*index, *scale)) }
+            if let Request::Page(index, scale, turn) = request && !wanted.iter().any(|(known, ..)| known == index) { wanted.push((*index, *scale, *turn)) }
         }
-        for (skipped, _) in wanted.split_off(wanted.len().min(KEEP_REQUESTS)) {
+        for (skipped, ..) in wanted.split_off(wanted.len().min(KEEP_REQUESTS)) {
             if replies.send_blocking(Reply::Skipped(skipped)).is_err() { return }
         }
         // The overview asks for a screenful at a time and is scrolled past most of it: the latest rows are drawn.
-        let mut small: Vec<(usize, f32)> = vec![];
+        let mut small: Vec<(usize, f32, u8)> = vec![];
         for request in waiting.iter().rev() {
-            if let Request::Thumb(index, scale) = request && !small.iter().any(|(known, _)| known == index) { small.push((*index, *scale)) }
+            if let Request::Thumb(index, scale, turn) = request && !small.iter().any(|(known, ..)| known == index) { small.push((*index, *scale, *turn)) }
         }
-        for (skipped, _) in small.split_off(small.len().min(KEEP_THUMB_REQUESTS)) {
+        for (skipped, ..) in small.split_off(small.len().min(KEEP_THUMB_REQUESTS)) {
             if replies.send_blocking(Reply::ThumbSkipped(skipped)).is_err() { return }
         }
 
@@ -1126,8 +1179,8 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
             if replies.send_blocking(Reply::Hits(request, hits)).is_err() { return }
         }
 
-        // A page's pixels at a scale: its size and the bytes, nothing of either when it could not be drawn.
-        let draw = |index: usize, scale: f32| -> Option<(u32, u32, Vec<u8>)> {
+        // A page's pixels at a scale, turned: its size and the bytes, nothing of either when it could not be drawn.
+        let draw = |index: usize, scale: f32, turn: u8| -> Option<(u32, u32, Vec<u8>)> {
             let page = pages.get(index)?;
             let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render(page, &cache, &interpreter, &settings, &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE })));
             Some(match rendered {
@@ -1138,19 +1191,19 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
                     for pixel in bytes.as_chunks_mut::<4>().0 {
                         pixel.swap(0, 2);
                     }
-                    (width, height, bytes)
+                    turn_pixels(turn, width, height, bytes)
                 }
                 Err(_) => (0, 0, vec![]),
             })
         };
-        for (index, scale) in wanted {
-            let Some((width, height, bytes)) = draw(index, scale) else { continue };
-            if replies.send_blocking(Reply::Page(index, scale, width, height, bytes)).is_err() { return }
+        for (index, scale, turn) in wanted {
+            let Some((width, height, bytes)) = draw(index, scale, turn) else { continue };
+            if replies.send_blocking(Reply::Page(index, scale, turn, width, height, bytes)).is_err() { return }
         }
         // The small pages after those read at their size: the overview waits, the page under the eyes does not.
-        for (index, scale) in small {
-            let Some((width, height, bytes)) = draw(index, scale) else { continue };
-            if replies.send_blocking(Reply::Thumb(index, width, height, bytes)).is_err() { return }
+        for (index, scale, turn) in small {
+            let Some((width, height, bytes)) = draw(index, scale, turn) else { continue };
+            if replies.send_blocking(Reply::Thumb(index, turn, width, height, bytes)).is_err() { return }
         }
 
         // The glyphs of the pages asked for, once the pages themselves are drawn: a page is looked at before it is selected in.
@@ -1187,7 +1240,12 @@ fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_chann
 }
 
 pub struct PdfView {
+    /// The pages' sizes in points, as the file has them (`shown_size`: as drawn).
     sizes: Vec<(f32, f32)>,
+    /// 旋转 (#460): the pages turned to be read, by 0-based page, in quarter turns clockwise (1 to 3). The file
+    /// is not changed: what is marked on a page stays in the page's own points, and is drawn where the turn takes
+    /// it (`shown_rect`); a point of the page as drawn is the page's own again in `point_on`. The owner keeps it.
+    turns: HashMap<usize, u8>,
     /// The rendered pages: the picture, the scale it was rendered at, the bytes it takes.
     images: HashMap<usize, (Arc<RenderImage>, f32, usize)>,
     /// Pages that failed to render.
@@ -1415,6 +1473,7 @@ impl PdfView {
         .detach();
         PdfView {
             sizes: vec![],
+            turns: HashMap::new(),
             images: HashMap::new(),
             broken: HashSet::new(),
             recent: VecDeque::new(),
@@ -1727,7 +1786,8 @@ impl PdfView {
         };
         let scale = self.scale_of(page);
         let (sheet_x, sheet_y) = self.sheet_place(page)?;
-        let sheet_w = self.sizes.get(page)?.0 * scale;
+        let sheet_w = self.shown_size(page).0 * scale;
+        let spot = self.shown_spot(page, spot);
         let (icon_x, icon_y) = (sheet_x + spot.0 * scale, sheet_y + spot.1 * scale);
         let room_right = self.width - (sheet_x + sheet_w);
         let left = if room_right >= NOTE_W + 16. {
@@ -1831,6 +1891,85 @@ impl PdfView {
         self.list().logical_scroll_top().item_ix + 1
     }
 
+    /// A page's size in points, as the file has it.
+    fn page_size(&self, index: usize) -> (f32, f32) {
+        self.sizes.get(index).copied().unwrap_or((595., 842.))
+    }
+
+    /// How many quarter turns clockwise a 0-based page is drawn at.
+    fn turn_of(&self, index: usize) -> u8 {
+        self.turns.get(&index).copied().unwrap_or(0)
+    }
+
+    /// A page's size in points as it is drawn: turned sideways, its sides change places.
+    fn shown_size(&self, index: usize) -> (f32, f32) {
+        turned_size(self.turn_of(index), self.page_size(index))
+    }
+
+    /// A box of a page, in the page's own points, where it stands on the page as drawn.
+    fn shown_rect(&self, index: usize, rect: [f32; 4]) -> [f32; 4] {
+        turned_rect(self.turn_of(index), self.page_size(index), rect)
+    }
+
+    /// A point of a page, in its own points, where it stands on the page as drawn.
+    fn shown_spot(&self, index: usize, spot: (f32, f32)) -> (f32, f32) {
+        turned_point(self.turn_of(index), self.page_size(index), spot)
+    }
+
+    /// How far down the page as drawn what stands `top` points down the page itself is: of a page turned
+    /// sideways, where along a line is not known, and its top is said.
+    fn shown_top(&self, index: usize, top: f32) -> f32 {
+        let width = self.page_size(index).0;
+        self.shown_rect(index, [0., top, width, top])[1]
+    }
+
+    /// Whether the page at the top of the half worked in is turned (旋转 lit on the bar).
+    pub fn page_turned(&self) -> bool {
+        self.turn_of(self.current_page() - 1) > 0
+    }
+
+    /// How the pages are turned (旋转), for the owner to keep.
+    pub fn turns(&self) -> &HashMap<usize, u8> {
+        &self.turns
+    }
+
+    /// 顺时针旋转 the page read (1-based; `None` the one at the top of the half worked in): a quarter turn more,
+    /// and after four it stands as the file has it. The owner hears it to keep it (`PdfEvent::Turned`).
+    pub fn turn_page(&mut self, page: Option<usize>, cx: &mut Context<Self>) {
+        if self.sizes.is_empty() { return }
+        let index = page.unwrap_or_else(|| self.current_page()).clamp(1, self.sizes.len()) - 1;
+        let mut turns = self.turns.clone();
+        let turn = (self.turn_of(index) + 1) % 4;
+        if turn == 0 { turns.remove(&index); } else { turns.insert(index, turn); }
+        self.set_turns(turns, cx);
+        cx.emit(PdfEvent::Turned(self.resource_id.clone()));
+    }
+
+    /// The pages turned as `turns` says (another viewer of the file turned one, or the file opens as it was left):
+    /// a page turned anew is drawn again, and the views are measured again with the page at the top kept there.
+    pub fn set_turns(&mut self, turns: HashMap<usize, u8>, cx: &mut Context<Self>) {
+        let turns: HashMap<usize, u8> = turns.into_iter().map(|(page, turn)| (page, turn % 4)).filter(|(_, turn)| *turn > 0).collect();
+        let changed: Vec<usize> = turns.keys().chain(self.turns.keys()).copied().filter(|page| turns.get(page) != self.turns.get(page)).collect();
+        if changed.is_empty() { return }
+        for page in &changed {
+            if let Some((image, ..)) = self.images.remove(page) { cx.drop_image(image, None) }
+            if let Some(image) = self.thumbs.remove(page) { cx.drop_image(image, None) }
+            self.pending.remove(page);
+            self.thumbs_pending.remove(page);
+            self.broken.remove(page);
+        }
+        // A card or menu stands by what it is about: drawn again where the turn takes that.
+        let tops = [0, 1, 2].map(|pane| self.panes[pane].list.logical_scroll_top());
+        self.resize((self.pane_size().0 / 2., 0.), |this| this.turns = turns);
+        for (pane, top) in tops.into_iter().enumerate() {
+            // The page turned at the top of a view comes to its top; above it, what was in view stays.
+            let top = if changed.contains(&top.item_ix) { ListOffset { item_ix: top.item_ix, offset_in_item: px(0.) } } else { top };
+            self.panes[pane].list.reset(self.sizes.len());
+            self.panes[pane].list.scroll_to(top);
+        }
+        cx.notify();
+    }
+
     /// The pages as the half last worked in shows them.
     /// The find bar, with its words selected: those given, else what is selected on a page, else what was looked for last.
     /// For a citation not found, `words` is the first of `search_words` and the rest are tried after it when it finds nothing.
@@ -1914,12 +2053,12 @@ impl PdfView {
         let Some((index, boxes)) = finder.hits.get(n).cloned() else { return };
         finder.at = Some(n);
         let below = if finder.missed { 160. } else { 110. };
-        if let Some(first) = boxes.first() {
+        if let Some(first) = boxes.first().map(|first| self.shown_rect(index, *first)) {
             let scale = self.scale_of(index);
             // Near the top of its page the place is brought down by showing the foot of the page before.
             let down = first[1] * scale - below;
             let top = match index.checked_sub(1).filter(|_| down < 0.) {
-                Some(before) => ListOffset { item_ix: before, offset_in_item: px((self.sizes.get(before).map_or(842., |size| size.1) * self.scale_of(before) + PAGE_GAP + down).max(0.)) },
+                Some(before) => ListOffset { item_ix: before, offset_in_item: px((self.shown_size(before).1 * self.scale_of(before) + PAGE_GAP + down).max(0.)) },
                 None => ListOffset { item_ix: index, offset_in_item: px(down.max(0.)) },
             };
             self.list().scroll_to(top);
@@ -2400,13 +2539,17 @@ impl PdfView {
 
     /// Whether lines of a 0-based page (in its points) stand wholly in the view of the half worked in.
     fn in_view(&self, index: usize, lines: &[[f32; 4]]) -> bool {
-        let (Some(first), Some(last)) = (lines.first(), lines.last()) else { return false };
+        if lines.is_empty() { return false }
+        // Where the lines stand on the page as drawn: the highest top and the lowest foot.
+        let shown: Vec<[f32; 4]> = lines.iter().map(|line| self.shown_rect(index, *line)).collect();
+        let first = [0., shown.iter().map(|line| line[1]).fold(f32::MAX, f32::min), 0., 0.];
+        let last = [0., 0., 0., shown.iter().map(|line| line[3]).fold(f32::MIN, f32::max)];
         let top = self.list().logical_scroll_top();
         if index < top.item_ix || self.sizes.is_empty() { return false }
         let height = self.pane_size().1;
         let mut y = -f32::from(top.offset_in_item);
         for page in top.item_ix..index {
-            y += self.sizes.get(page).map_or(842., |size| size.1) * self.scale_of(page) + PAGE_GAP;
+            y += self.shown_size(page).1 * self.scale_of(page) + PAGE_GAP;
             if y > height { return false }
         }
         let scale = self.scale_of(index);
@@ -2415,7 +2558,7 @@ impl PdfView {
 
     /// How many logical pixels a point of this page takes.
     fn scale_of(&self, index: usize) -> f32 {
-        page_scale(self.zoom, self.sizes.get(index).copied().unwrap_or((595., 842.)), self.pane_size())
+        page_scale(self.zoom, self.shown_size(index), self.pane_size())
     }
 
     /// Where a page's left edge stands in its view: in the middle while
@@ -2433,16 +2576,16 @@ impl PdfView {
         let before = [0, 1, 2].map(|pane| {
             let top = self.panes[pane].list.logical_scroll_top();
             let scale = self.scale_of(top.item_ix);
-            (top, scale, self.sheet_left(pane, self.sizes.get(top.item_ix).map_or(595., |size| size.0) * scale))
+            (top, scale, self.sheet_left(pane, self.shown_size(top.item_ix).0 * scale))
         });
         change(self);
-        let widest = self.sizes.iter().enumerate().map(|(index, (width, _))| width * self.scale_of(index)).fold(0., f32::max);
+        let widest = (0..self.sizes.len()).map(|index| self.shown_size(index).0 * self.scale_of(index)).fold(0., f32::max);
         // A page fitted to the width overflows it by a rounding at most: less than half a pixel is none, and draws no sideways bar.
         let excess = widest + 2. * MARGIN - self.pane_size().0;
         self.max_x = if excess > 0.5 { excess } else { 0. };
         for (pane, (top, before, left)) in before.into_iter().enumerate() {
             let anchor = if pane == self.active { anchor } else { (anchor.0, 0.) };
-            let page_height = self.sizes.get(top.item_ix).map_or(842., |size| size.1);
+            let page_height = self.shown_size(top.item_ix).1;
             let after = self.scale_of(top.item_ix);
             let ratio = after / before.max(0.001);
             // Sideways: the point of the page under the anchor comes back under it.
@@ -2612,7 +2755,7 @@ impl PdfView {
         self.citation.clear();
         if self.sizes.is_empty() { return self.go_to(page, cx) }
         let index = page.clamp(1, self.sizes.len()) - 1;
-        self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px((top * self.scale_of(index) - 48.).max(0.)) });
+        self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px((self.shown_top(index, top) * self.scale_of(index) - 48.).max(0.)) });
         cx.notify();
     }
 
@@ -2633,7 +2776,9 @@ impl PdfView {
             Reply::ThumbSkipped(index) => {
                 self.thumbs_pending.remove(&index);
             }
-            Reply::Thumb(index, width, height, bytes) => {
+            // One drawn at a turn the page has not now is let go of: the one asked for since is on its way.
+            Reply::Thumb(index, turn, ..) | Reply::Page(index, _, turn, ..) if turn != self.turn_of(index) => {}
+            Reply::Thumb(index, _, width, height, bytes) => {
                 self.thumbs_pending.remove(&index);
                 match image::RgbaImage::from_raw(width, height, bytes).filter(|_| width > 0) {
                     Some(buffer) => {
@@ -2650,7 +2795,7 @@ impl PdfView {
             Reply::Found(request, index, boxes, whole) => {
                 if !self.citation.finish(request, Some((index, boxes, whole))) { return }
                 // Bring the first line of the quotation a little below the top of the view, and into it sideways.
-                if let Some(first) = self.citation.boxes.first() {
+                if let Some(first) = self.citation.boxes.first().map(|first| self.shown_rect(index, *first)) {
                     let scale = self.scale_of(index);
                     self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px((first[1] * scale - 80.).max(0.)) });
                     if self.max_x > 0. { self.panes[self.active].scroll_x = (first[0] * scale - 40.).clamp(0., self.max_x) }
@@ -2663,7 +2808,7 @@ impl PdfView {
                 let follow = self.spoken.boxes.is_empty() || self.in_view(self.spoken.page, &self.spoken.boxes);
                 if follow && !boxes.is_empty() && !self.in_view(index, &boxes) {
                     let scale = self.scale_of(index);
-                    let down = (boxes[0][1] * scale - self.pane_size().1 / 3.).max(0.);
+                    let down = (self.shown_rect(index, boxes[0])[1] * scale - self.pane_size().1 / 3.).max(0.);
                     self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px(down) });
                 }
                 // Not found on the page: the last sentence found stays marked until the next one is.
@@ -2722,7 +2867,7 @@ impl PdfView {
                     }
                 }
             }
-            Reply::Page(index, scale, width, height, bytes) => {
+            Reply::Page(index, scale, _, width, height, bytes) => {
                 self.pending.remove(&index);
                 // The first page is drawn: now the file is read for its figures, behind what is looked at.
                 if !std::mem::replace(&mut self.figures_asked, true) { let _ = self.requests.send(Request::Figures(0)); }
@@ -2769,7 +2914,7 @@ impl PdfView {
     /// The height every small page has room for: that of the tallest page of the file at `THUMB_W`, within reason,
     /// so the rows are of one height and a page of another shape stands in the middle of its place.
     fn thumb_height(&self) -> f32 {
-        self.sizes.iter().map(|(w, h)| THUMB_W * h / w.max(1.)).fold(0., f32::max).clamp(THUMB_W * 0.5, THUMB_W * 1.6)
+        (0..self.sizes.len()).map(|index| self.shown_size(index)).map(|(w, h)| THUMB_W * h / w.max(1.)).fold(0., f32::max).clamp(THUMB_W * 0.5, THUMB_W * 1.6)
     }
 
     /// The rows `range` of 页面总览, `columns` small pages each: a press on one goes to that page and puts the
@@ -2778,7 +2923,7 @@ impl PdfView {
         let (room, current) = (self.thumb_height(), self.current_page());
         range.map(|row| {
             let cells = (row * columns..((row + 1) * columns).min(self.sizes.len())).map(|index| {
-                let (w, h) = self.sizes[index];
+                let (w, h) = self.shown_size(index);
                 // As wide as its place, or as tall: whichever its shape reaches first.
                 let scale = (THUMB_W / w.max(1.)).min(room / h.max(1.));
                 let (width, height) = (w * scale, h * scale);
@@ -2788,7 +2933,7 @@ impl PdfView {
                         self.thumbs_recent.retain(|i| *i != index);
                         self.thumbs_recent.push_back(index);
                     }
-                    None => if !self.broken.contains(&index) && self.thumbs_pending.insert(index) { let _ = self.requests.send(Request::Thumb(index, scale * self.device_scale)); },
+                    None => if !self.broken.contains(&index) && self.thumbs_pending.insert(index) { let _ = self.requests.send(Request::Thumb(index, scale * self.device_scale, self.turn_of(index))); },
                 }
                 let here = index + 1 == current;
                 let sheet = div().w(px(width)).h(px(height)).bg(gpui::white()).border_1().border_color(if here { Theme::accent() } else { Theme::line_strong() }).when(here, |d| d.border_2()).overflow_hidden().children(image.map(|image| img(image).w(px(width)).h(px(height))));
@@ -2823,7 +2968,10 @@ impl PdfView {
 
     /// A page as one of the views draws it. The two share its picture and what is marked on it.
     fn page(&mut self, pane: usize, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let (w, h) = self.sizes.get(index).copied().unwrap_or((595., 842.));
+        // What is marked on the page is in its own points: `on` says where it stands on the page as drawn (旋转).
+        let (turn, size) = (self.turn_of(index), self.page_size(index));
+        let on = move |rect: [f32; 4]| turned_rect(turn, size, rect);
+        let (w, h) = turned_size(turn, size);
         let scale = self.scale_of(index);
         let (width, height) = (w * scale, h * scale);
         // The picture this size wants. One made for another size is shown, stretched, until its own arrives.
@@ -2833,7 +2981,7 @@ impl PdfView {
         if image.is_some() { self.touch(index) }
         if stale && !self.broken.contains(&index) && self.pending.insert(index) {
             // A page not drawn yet comes quickly and coarse first, then at the size it is shown at.
-            let _ = self.requests.send(Request::Page(index, if image.is_none() { wanted.min(PREVIEW_SCALE) } else { wanted }));
+            let _ = self.requests.send(Request::Page(index, if image.is_none() { wanted.min(PREVIEW_SCALE) } else { wanted }, turn));
         }
         if !self.marks.contains_key(&index) && self.marks_pending.insert(index) {
             let _ = self.requests.send(Request::Marks(index));
@@ -2845,20 +2993,23 @@ impl PdfView {
             .and_then(|selection| Some(pdftext::mark_boxes(self.marks.get(&index)?.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))?)))
             .unwrap_or_default()
             .into_iter()
+            .map(on)
             .map(|line| div().absolute().left(px(line[0] * scale)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale)).h(px((line[3] - line[1]) * scale)).bg(Theme::selection()))
             .collect();
         // The piece being cut out of this page.
-        let cut = self.cut.filter(|(page, _)| *page == index).map(|(_, [x0, y0, x1, y1])| div().absolute().left(px(x0.min(x1) * scale)).top(px(y0.min(y1) * scale)).w(px((x1 - x0).abs() * scale)).h(px((y1 - y0).abs() * scale)).border_2().border_color(Theme::accent()).bg(Theme::selection()));
+        let cut = self.cut.filter(|(page, _)| *page == index).map(|(_, rect)| on(rect)).map(|[x0, y0, x1, y1]| div().absolute().left(px(x0.min(x1) * scale)).top(px(y0.min(y1) * scale)).w(px((x1 - x0).abs() * scale)).h(px((y1 - y0).abs() * scale)).border_2().border_color(Theme::accent()).bg(Theme::selection()));
         let cutting = self.cutting;
         // Metadata is painted over the current raster at the same scale as
         // the glyphs, independently of both selection and citation marks.
         // A highlight can be clicked for its menu, so the pointer says so over it.
+        // An underline is a rule at the foot of its line on the page itself, and turns with it.
         let annotations: Vec<Div> = self.annotations.iter().filter(|a| a.page == index + 1 && !a.kind.shape()).flat_map(|a| a.boxes.iter().map(move |line| {
-            let (top, height, color) = match a.kind {
-                Kind::Underline => (line[3] * scale - (1.3 * scale).max(1.), (1.3 * scale).max(1.), Theme::underline_mark()),
-                _ => (line[1] * scale, (line[3] - line[1]) * scale, Theme::highlight(&a.color)),
+            let (rect, color) = match a.kind {
+                Kind::Underline => ([line[0], line[3] - 1.3_f32.max(1. / scale), line[2], line[3]], Theme::underline_mark()),
+                _ => (*line, Theme::highlight(&a.color)),
             };
-            div().absolute().left(px(line[0] * scale)).top(px(top)).w(px((line[2] - line[0]) * scale)).h(px(height)).bg(color).when(a.kind == Kind::Highlight && !cutting, |d| d.cursor_pointer())
+            let [x0, y0, x1, y1] = on(rect);
+            div().absolute().left(px(x0 * scale)).top(px(y0 * scale)).w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale)).bg(color).when(a.kind == Kind::Highlight && !cutting, |d| d.cursor_pointer())
         })).collect();
         // Boxes, hollow so what they frame stays clear. Over each, while the pointer selects, what its edge and
         // (the one chosen) its eight handles do (`rect_grips`), drawn after every mark so a handle is on top.
@@ -2871,19 +3022,20 @@ impl PdfView {
         let written = writing.as_ref().and_then(|edit| edit.id.clone());
         let rects: Vec<&Annotation> = self.annotations.iter().filter(|a| a.page == index + 1 && sizable(a.kind) && written.as_ref() != Some(&a.id)).collect();
         let shapes: Vec<Div> = rects.iter().filter(|a| a.kind != Kind::Text).map(|a| {
-            let [x0, y0, x1, y1] = self.rect_of(a);
+            let rect = self.rect_of(a);
             let marked = a.kind == Kind::Cut;
-            let color = if !marked { Theme::highlight_swatch(&a.color) } else if self.kept_at(index, [x0, y0, x1, y1]) { Theme::success() } else { Theme::accent() };
+            let color = if !marked { Theme::highlight_swatch(&a.color) } else if self.kept_at(index, rect) { Theme::success() } else { Theme::accent() };
+            let [x0, y0, x1, y1] = on(rect);
             let picked = chosen == Some(a.id.as_str());
             div().absolute().left(px(x0 * scale - 1.)).top(px(y0 * scale - 1.)).w(px((x1 - x0) * scale + 2.)).h(px((y1 - y0) * scale + 2.)).border_2().border_color(color).rounded(px(2.))
                 .when(marked, |d| d.border_dashed().when(self.tool == Tool::Select, |d| d.cursor_pointer()).when(picked, |d| d.bg(Theme::selection())))
         }).collect();
         // The chosen one's last, so its handles stand over a box that overlaps it.
-        let mut grips: Vec<Div> = if free { rects.iter().filter(|a| chosen != Some(a.id.as_str())).map(|a| rect_grips(self.rect_of(a), scale, false, a.kind == Kind::Text)).collect() } else { vec![] };
-        if free && let Some(a) = rects.iter().find(|a| chosen == Some(a.id.as_str())) { grips.push(rect_grips(self.rect_of(a), scale, true, a.kind == Kind::Text)) }
+        let mut grips: Vec<Div> = if free { rects.iter().filter(|a| chosen != Some(a.id.as_str())).map(|a| rect_grips(on(self.rect_of(a)), scale, false, a.kind == Kind::Text)).collect() } else { vec![] };
+        if free && let Some(a) = rects.iter().find(|a| chosen == Some(a.id.as_str())) { grips.push(rect_grips(on(self.rect_of(a)), scale, true, a.kind == Kind::Text)) }
         // Text boxes, their words on the page in their own colours, the last made on top; the one being written
         // holds its field, ringed in the accent, and a press on it is the field's (to place the caret, select words).
-        let texts: Vec<Div> = rects.iter().filter(|a| a.kind == Kind::Text).map(|a| self.text_box(a.id.clone(), self.rect_of(a), &a.style.clone().unwrap_or_default(), Some(a.note.clone().into()), scale, cx)).collect();
+        let texts: Vec<Div> = rects.iter().filter(|a| a.kind == Kind::Text).map(|a| self.text_box(a.id.clone(), on(self.rect_of(a)), &a.style.clone().unwrap_or_default(), Some(a.note.clone().into()), scale, cx)).collect();
         let writing = writing.and_then(|edit| {
             let (key, rect, style) = match &edit.id {
                 Some(id) => {
@@ -2892,6 +3044,7 @@ impl PdfView {
                 }
                 None => (String::new(), self.grown("", edit.rect), self.text_style.clone()),
             };
+            let rect = on(rect);
             let [x0, y0, x1, y1] = rect;
             let ring = div().absolute().left(px(x0 * scale - 3.)).top(px(y0 * scale - 3.)).w(px((x1 - x0) * scale + 6.)).h(px((y1 - y0) * scale + 6.)).border_1().border_dashed().border_color(Theme::accent()).rounded(px(3.));
             Some(div().absolute().inset_0().child(ring).child(self.text_box(key, rect, &style, None, scale, cx).cursor_text().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())))
@@ -2901,7 +3054,7 @@ impl PdfView {
         // Its number is what is clicked to open the figure again, to change it, frame it anew or take it out.
         let editing = self.collecting.as_ref().and_then(|c| c.figure.clone());
         let kept: Vec<Div> = self.figures.iter().filter(|f| f.page == index + 1 && editing.as_ref() != Some(&f.id) && !self.annotations.iter().any(|a| a.kind == Kind::Cut && a.page == f.page && same_place(self.rect_of(a), f.rect))).map(|f| {
-            let [x0, y0, x1, y1] = f.rect;
+            let [x0, y0, x1, y1] = on(f.rect);
             let id = f.id.clone();
             let chip = div().id(SharedString::from(format!("kept-{}", f.id))).absolute().left(px(-2.)).top(px(-2.)).flex().cursor_pointer()
                 .tooltip(ui::tip(t("已收藏到图片库：点开可以修改、重新框选或移出")))
@@ -2914,12 +3067,12 @@ impl PdfView {
         // The piece in the figure dialog, as it was cut, until the dialog is put away; it is chosen the whole time:
         // its handles size it and its edge moves it while text is selected (`frame_at`).
         let collecting = self.collecting.as_ref().filter(|c| c.page == index + 1).map(|c| {
-            let [x0, y0, x1, y1] = c.rect;
+            let [x0, y0, x1, y1] = on(c.rect);
             div().absolute().left(px(x0 * scale)).top(px(y0 * scale)).w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale)).border_2().border_color(Theme::accent()).bg(Theme::selection())
         });
-        if free && let Some(c) = self.collecting.as_ref().filter(|c| c.page == index + 1) { grips.push(rect_grips(c.rect, scale, true, false)) }
+        if free && let Some(c) = self.collecting.as_ref().filter(|c| c.page == index + 1) { grips.push(rect_grips(on(c.rect), scale, true, false)) }
         // A box being drawn; a text box being drawn in the colours it will have.
-        let drawing = self.drawing.filter(|(page, _)| *page == index).map(|(_, [x0, y0, x1, y1])| {
+        let drawing = self.drawing.filter(|(page, _)| *page == index).map(|(_, rect)| on(rect)).map(|[x0, y0, x1, y1]| {
             let frame = div().absolute().left(px(x0.min(x1) * scale)).top(px(y0.min(y1) * scale)).w(px((x1 - x0).abs() * scale)).h(px((y1 - y0).abs() * scale)).rounded(px(2.));
             if self.tool == Tool::Text {
                 frame.bg(Theme::text_fill(&self.text_style.fill)).border_1().border_dashed().border_color(if self.text_style.border == "none" { Theme::accent() } else { Theme::text_border(&self.text_style.border) })
@@ -2931,30 +3084,35 @@ impl PdfView {
         let open = self.note_open.clone();
         let mut notes: Vec<Div> = self.annotations.iter().filter(|a| a.page == index + 1 && a.kind == Kind::Note).map(|a| {
             let [x, y, ..] = self.rect_of(a);
+            let (x, y) = turned_point(turn, size, (x, y));
             let lit = open.as_deref() == Some(a.id.as_str());
             note_icon(x * scale, y * scale, lit).when(free, |d| d.cursor_pointer())
         }).collect();
-        if let Some((page, x, y)) = self.note_draft && page == index { notes.push(note_icon(x * scale, y * scale, true)) }
+        if let Some((page, x, y)) = self.note_draft && page == index {
+            let (x, y) = turned_point(turn, size, (x, y));
+            notes.push(note_icon(x * scale, y * scale, true))
+        }
         // The quotation on this page: a translucent marker over each of its lines.
         let cited = self.citation.index(self.sizes.len()) == Some(index);
         let marks: Vec<Div> = self
             .citation.boxes
             .iter()
             .filter(|_| cited)
+            .map(|line| on(*line))
             .map(|line| div().absolute().left(px(line[0] * scale - 1.)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale + 2.)).h(px((line[3] - line[1]) * scale)).rounded(px(2.)).bg(hsla(50. / 360., 1., 0.5, 0.35)))
             .collect();
         // The sentence being read aloud: a rule of ink under each of its lines over a faint wash, unlike a selection's fill (`Theme::spoken`).
-        let spoken: Vec<Div> = self.spoken.boxes.iter().filter(|_| self.spoken.page == index).map(|line| div().absolute().left(px(line[0] * scale - 1.)).top(px(line[1] * scale - 1.)).w(px((line[2] - line[0]) * scale + 2.)).h(px((line[3] - line[1]) * scale + 3.)).bg(Theme::spoken()).border_b_2().border_color(Theme::spoken_line())).collect();
+        let spoken: Vec<Div> = self.spoken.boxes.iter().filter(|_| self.spoken.page == index).map(|line| on(*line)).map(|line| div().absolute().left(px(line[0] * scale - 1.)).top(px(line[1] * scale - 1.)).w(px((line[2] - line[0]) * scale + 2.)).h(px((line[3] - line[1]) * scale + 3.)).bg(Theme::spoken()).border_b_2().border_color(Theme::spoken_line())).collect();
         // The numbers of figures in the text that lead to a figure of this file: the pointer says they can be
         // clicked, and a line shows under the one it is over. Nothing is drawn on them otherwise.
-        let refs: Vec<Div> = if free { self.figure_mentions(index).into_iter().flat_map(|(_, boxes)| boxes.iter().copied()).map(|line| div().absolute().left(px(line[0] * scale)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale)).h(px((line[3] - line[1]) * scale + 1.)).cursor_pointer().border_b_1().border_color(gpui::transparent_black()).hover(|s| s.border_color(Theme::accent()))).collect() } else { vec![] };
+        let refs: Vec<Div> = if free { self.figure_mentions(index).into_iter().flat_map(|(_, boxes)| boxes.iter().copied()).map(on).map(|line| div().absolute().left(px(line[0] * scale)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale)).h(px((line[3] - line[1]) * scale + 1.)).cursor_pointer().border_b_1().border_color(gpui::transparent_black()).hover(|s| s.border_color(Theme::accent()))).collect() } else { vec![] };
         // The page's links, the same way; where one leads is said on hover and asked by a click (`links.rs`).
         let links = if free { self.link_boxes(pane, index, scale) } else { vec![] };
         // What the find bar found on this page: the place gone to stronger.
         let found: Vec<Div> = self
             .finder
             .iter()
-            .flat_map(|finder| finder.hits.iter().enumerate().filter(|(_, (page, _))| *page == index).flat_map(move |(n, (_, lines))| lines.iter().map(move |line| (finder.at == Some(n), *line))))
+            .flat_map(|finder| finder.hits.iter().enumerate().filter(|(_, (page, _))| *page == index).flat_map(move |(n, (_, lines))| lines.iter().map(move |line| (finder.at == Some(n), on(*line)))))
             .map(|(current, line)| div().absolute().left(px(line[0] * scale - 1.)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale + 2.)).h(px((line[3] - line[1]) * scale)).rounded(px(2.)).bg(if current { Theme::found_current() } else { Theme::found() }))
             .collect();
         let sheet = div().relative().flex_none().ml(px(self.sheet_left(pane, width))).w(px(width)).h(px(height)).bg(gpui::white()).border_1().border_color(Theme::line()).overflow_hidden();
@@ -2964,9 +3122,9 @@ impl PdfView {
         if self.shown().get(pane).is_some_and(|view| view.shows == Shows::Theirs) && let Some(facing) = &self.facing {
             let picture = image.as_ref().map(|(image, _)| image.clone());
             let pieces = facing.get(&index).map(Vec::as_slice).unwrap_or_default().iter().filter_map(|piece| {
-                let [x0, y0, x1, y1] = piece.rect;
+                let [x0, y0, x1, y1] = on(piece.rect);
                 // The colour the paragraph stands on (a tinted box, a table's band), read off the page beside it.
-                let (paper, ink) = picture.as_ref().and_then(|image| ground(image, (w, h), piece.rect)).unwrap_or((gpui::white(), gpui::black()));
+                let (paper, ink) = picture.as_ref().and_then(|image| ground(image, (w, h), [x0, y0, x1, y1])).unwrap_or((gpui::white(), gpui::black()));
                 let place = div().absolute().left(px((x0 - 1.) * scale)).top(px((y0 - 0.5) * scale)).w(px((x1 - x0 + 2.) * scale));
                 match &piece.text {
                     Some(text) => {
@@ -3007,17 +3165,27 @@ impl PdfView {
     /// Where a page's sheet stands in the viewer, in the half its selection, cut or highlight was made in: its top left corner.
     fn sheet_place(&self, page: usize) -> Option<(f32, f32)> {
         let (item, view) = (self.item_bounds(self.held, page)?, self.panes[0].list.viewport_bounds());
-        let left = self.sheet_left(self.held, self.sizes.get(page)?.0 * self.scale_of(page));
+        if page >= self.sizes.len() { return None }
+        let left = self.sheet_left(self.held, self.shown_size(page).0 * self.scale_of(page));
         Some((f32::from(item.left() - view.left()) + left, f32::from(item.top() - view.top())))
+    }
+
+    /// A box of a page, in its own points, where it stands in the viewer (as `sheet_place` says), in pixels.
+    fn on_sheet(&self, page: usize, rect: [f32; 4]) -> Option<[f32; 4]> {
+        let ((x, y), scale) = (self.sheet_place(page)?, self.scale_of(page));
+        let [x0, y0, x1, y1] = self.shown_rect(page, rect);
+        Some([x + x0 * scale, y + y0 * scale, x + x1 * scale, y + y1 * scale])
     }
 
     /// A point of the window in a page's own points, wherever the pointer is: off the page too, while the page
     /// is laid out in that view.
     fn point_on(&self, pane: usize, page: usize, position: Point<Pixels>) -> Option<(f32, f32)> {
         let bounds = self.item_bounds(pane, page)?;
+        if page >= self.sizes.len() { return None }
         let scale = self.scale_of(page);
-        let left = f32::from(bounds.left()) + self.sheet_left(pane, self.sizes.get(page)?.0 * scale);
-        Some(((f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale))
+        let left = f32::from(bounds.left()) + self.sheet_left(pane, self.shown_size(page).0 * scale);
+        let shown = ((f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale);
+        Some(unturned_point(self.turn_of(page), self.page_size(page), shown))
     }
 
     /// The page under a point of the window in one of the views, and the point in that page's own points.
@@ -3027,8 +3195,9 @@ impl PdfView {
             let bounds = self.item_bounds(pane, index)?;
             if position.y < bounds.top() || position.y >= bounds.bottom() { return None }
             let scale = self.scale_of(index);
-            let left = f32::from(bounds.left()) + self.sheet_left(pane, self.sizes[index].0 * scale);
-            Some((index, (f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale))
+            let left = f32::from(bounds.left()) + self.sheet_left(pane, self.shown_size(index).0 * scale);
+            let (x, y) = unturned_point(self.turn_of(index), self.page_size(index), ((f32::from(position.x) - left) / scale, f32::from(position.y - bounds.top()) / scale));
+            Some((index, x, y))
         })
     }
 
@@ -3351,8 +3520,8 @@ impl PdfView {
         let index = page.min(self.sizes.len() - 1);
         let scale = self.scale_of(index);
         self.mark_lines(index, lines);
-        self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px(top * scale) });
-        if self.max_x > 0. { self.panes[self.active].scroll_x = (said.spoken.rect[0] * scale - 40.).clamp(0., self.max_x) }
+        self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px(self.shown_top(index, top) * scale) });
+        if self.max_x > 0. { self.panes[self.active].scroll_x = (self.shown_rect(index, said.spoken.rect)[0] * scale - 40.).clamp(0., self.max_x) }
         cx.notify();
     }
 
@@ -3451,7 +3620,7 @@ impl PdfView {
         self.led[self.shown()[other].group as usize] = other;
         let index = page.min(self.sizes.len() - 1);
         if !mark.is_empty() { self.mark_lines(index, mark) }
-        self.panes[other].list.scroll_to(ListOffset { item_ix: index, offset_in_item: px((top * self.scale_of(index) - PAGE_GAP).max(0.)) });
+        self.panes[other].list.scroll_to(ListOffset { item_ix: index, offset_in_item: px((self.shown_top(index, top) * self.scale_of(index) - PAGE_GAP).max(0.)) });
         cx.notify();
     }
 
@@ -3496,6 +3665,7 @@ impl PdfView {
         if self.returns.len() > RETURNS { self.returns.remove(0); }
         let index = page.min(self.sizes.len() - 1);
         let scale = self.scale_of(index);
+        let (across, down) = self.shown_spot(index, (across, down));
         self.citation.clear();
         self.list().scroll_to(ListOffset { item_ix: index, offset_in_item: px((down * scale - PAGE_GAP).max(0.)) });
         if self.max_x > 0. { self.panes[self.active].scroll_x = (across * scale - 40.).clamp(0., self.max_x) }
@@ -3511,7 +3681,7 @@ impl PdfView {
         if let Some((page, top)) = place {
             self.mark_lines(page, mark);
             let gap = PAGE_GAP / self.scale_of(page).max(0.01);
-            self.resume((page, (top - gap).max(0.)), cx);
+            self.resume((page, (self.shown_top(page, top) - gap).max(0.)), cx);
         }
         cx.notify();
     }
@@ -3527,7 +3697,7 @@ impl PdfView {
         }
         self.mark_lines(page, mark);
         let gap = PAGE_GAP / self.scale_of(page).max(0.01);
-        self.resume((page, (top - gap).max(0.)), cx);
+        self.resume((page, (self.shown_top(page, top) - gap).max(0.)), cx);
         cx.notify();
     }
 
@@ -3587,8 +3757,13 @@ impl PdfView {
 
     /// A piece of a page drawn `scale` pixels to the point: the page's picture behind a window of the
     /// piece's size. A page with no picture yet is asked for, and its place kept meanwhile.
-    fn figure_piece(&mut self, file: Option<usize>, page: usize, [x0, y0, x1, y1]: [f32; 4], scale: f32, cx: &mut Context<Self>) -> Div {
-        let (w, h) = self.sizes_of(file).get(page).copied().unwrap_or((595., 842.));
+    fn figure_piece(&mut self, file: Option<usize>, page: usize, rect: [f32; 4], scale: f32, cx: &mut Context<Self>) -> Div {
+        // A page of this file is drawn turned as it is read; another file's as it is.
+        let (turn, (w, h)) = match file {
+            None => (self.turn_of(page), self.shown_size(page)),
+            Some(_) => (0, self.sizes_of(file).get(page).copied().unwrap_or((595., 842.))),
+        };
+        let [x0, y0, x1, y1] = if file.is_none() { self.shown_rect(page, rect) } else { rect };
         let frame = div().relative().flex_none().w(px((x1 - x0) * scale)).h(px((y1 - y0) * scale)).overflow_hidden().bg(gpui::white());
         let picture = match file {
             None => self.images.get(&page).map(|(image, ..)| image.clone()),
@@ -3599,7 +3774,7 @@ impl PdfView {
             return frame.child(img(image).absolute().left(px(-x0 * scale)).top(px(-y0 * scale)).w(px(w * scale)).h(px(h * scale)));
         }
         match file {
-            None => if !self.broken.contains(&page) && self.pending.insert(page) { let _ = self.requests.send(Request::Page(page, render_scale((w, h), scale * self.device_scale))); },
+            None => if !self.broken.contains(&page) && self.pending.insert(page) { let _ = self.requests.send(Request::Page(page, render_scale((w, h), scale * self.device_scale), turn)); },
             Some(n) => self.want_foreign(n, page, scale, cx),
         }
         // Said at its top: a tall piece's middle may be out of the card's sight.
@@ -3628,9 +3803,7 @@ impl PdfView {
     fn figure_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.selecting { return None }
         let card = self.figure_card.clone()?;
-        let (x, y) = self.sheet_place(card.page)?;
-        let at = self.scale_of(card.page);
-        let anchor = [x + card.anchor[0] * at, y + card.anchor[1] * at, x + card.anchor[2] * at, y + card.anchor[3] * at];
+        let anchor = self.on_sheet(card.page, card.anchor)?;
         let room = FIGURE_W.min(self.width - 2. * CARD_EDGE).max(120.);
         let close = div().id("pdf-figure-close").flex().flex_none().items_center().justify_center().size(px(24.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(ui::icon("x", 13., Theme::text_tertiary())).on_click(cx.listener(|this, _, _, cx| {
             this.figure_card = None;
@@ -3871,8 +4044,9 @@ impl PdfView {
         self.picture_of(page, rect)
     }
 
-    /// A piece of a 0-based page as a PNG: taken from the picture the page is drawn with.
-    fn picture_of(&self, page: usize, [x0, y0, x1, y1]: [f32; 4]) -> Option<Vec<u8>> {
+    /// A piece of a 0-based page as a PNG: taken from the picture the page is drawn with, turned as it is drawn.
+    fn picture_of(&self, page: usize, rect: [f32; 4]) -> Option<Vec<u8>> {
+        let [x0, y0, x1, y1] = self.shown_rect(page, rect);
         let (image, scale, _) = self.images.get(&page)?;
         let (width, height) = (image.size(0).width.0 as u32, image.size(0).height.0 as u32);
         let edge = |at: f32, most: u32| ((at * scale).round().max(0.) as u32).min(most);
@@ -4064,11 +4238,10 @@ impl PdfView {
         let card = self.translation.as_ref().filter(|t| Some(t.selection) == self.selection)?;
         let selection = card.selection;
         let boxes = pdftext::mark_boxes(self.marks.get(&selection.page)?.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))?);
-        let (first, last) = (boxes.first()?, boxes.last()?);
-        let scale = self.scale_of(selection.page);
-        let (x, y) = self.sheet_place(selection.page)?;
-        let (left, right) = boxes.iter().fold((f32::MAX, f32::MIN), |(l, r), line| (l.min(line[0]), r.max(line[2])));
-        let place = card_place([x + left * scale, y + first[1] * scale, x + right * scale, y + last[3] * scale], CARD_W, CARD_TALL, (self.width, self.height));
+        // Round all the lines, where they stand in the viewer.
+        let round = boxes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+        if boxes.is_empty() { return None }
+        let place = card_place(self.on_sheet(selection.page, round)?, CARD_W, CARD_TALL, (self.width, self.height));
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(24.)).px(px(8.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).hover(|s| s.bg(Theme::hover())).child(label);
         let body = match &card.state {
             Translated::Busy => div().flex().items_center().gap(px(8.)).text_color(Theme::text_secondary()).child(ui::spinner("pdf-translation-busy", 14., Theme::text_tertiary())).child(t("正在翻译…")),
@@ -4201,10 +4374,9 @@ impl PdfView {
             }
             (None, None) => return None,
         };
-        let scale = self.scale_of(page);
-        let (x, y) = self.sheet_place(page)?;
         // Under the last line of the selection, kept inside the viewer.
-        let (left, top) = (x + last[0] * scale, y + last[3] * scale + 6.);
+        let last = self.on_sheet(page, last)?;
+        let (left, top) = (last[0], last[3] + 6.);
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(label);
         Some(
             div()
@@ -4369,21 +4541,21 @@ impl PdfView {
             _ => return None,
         };
         let mark = self.annotations.iter().find(|a| a.id == menu.id)?;
-        let scale = self.scale_of(menu.page);
-        let (x, y) = self.sheet_place(menu.page)?;
+        // Where the line clicked stands in the viewer: its left, its top and its foot.
+        let [x, line_top, _, line_foot] = self.on_sheet(menu.page, [menu.x, menu.line.0, menu.x, menu.line.1])?;
         const HEIGHT: f32 = 34.;
         if mark.kind == Kind::Text {
             let open = self.text_palette.as_ref().filter(|(id, _)| *id == mark.id).map(|(_, part)| *part);
             let tall = if open.is_some() { HEIGHT * 2. } else { HEIGHT };
-            let below = y + menu.line.1 * scale + gap;
-            let top = if below + tall + 8. <= self.height { below } else { y + menu.line.0 * scale - gap - tall };
-            let left = (x + menu.x * scale).clamp(8., (self.width - 400.).max(8.));
+            let below = line_foot + gap;
+            let top = if below + tall + 8. <= self.height { below } else { line_top - gap - tall };
+            let left = x.clamp(8., (self.width - 400.).max(8.));
             return Some(self.text_menu(mark, open, left, top.clamp(8., (self.height - tall - 8.).max(8.)), cx));
         }
         let marked = mark.kind == Kind::Cut;
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(26.)).px(px(9.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).child(label);
-        let below = y + menu.line.1 * scale + gap;
-        let top = if below + HEIGHT + 8. <= self.height { below } else { y + menu.line.0 * scale - gap - HEIGHT };
+        let below = line_foot + gap;
+        let top = if below + HEIGHT + 8. <= self.height { below } else { line_top - gap - HEIGHT };
         let swatches = COLORS.iter().zip(COLOR_NAMES).map(|(&key, name)| {
             div()
                 .id(SharedString::from(format!("pdf-mark-{key}")))
@@ -4404,7 +4576,7 @@ impl PdfView {
             div()
                 .id("pdf-mark-menu")
                 .absolute()
-                .left(px((x + menu.x * scale - if marked { 0. } else { 16. }).clamp(8., (self.width - if marked { 420. } else { 240. }).max(8.))))
+                .left(px((x - if marked { 0. } else { 16. }).clamp(8., (self.width - if marked { 420. } else { 240. }).max(8.))))
                 .top(px(top.clamp(8., (self.height - HEIGHT - 8.).max(8.))))
                 .flex()
                 .items_center()
@@ -4628,7 +4800,7 @@ impl Render for PdfView {
             // A next page is read a page on from its pages, whichever of them leads.
             let by = ahead(&shown, pane) as isize - ahead(&shown, lead) as isize;
             let top = if by == 0 { top } else {
-                let tall: Vec<f32> = (0..self.sizes.len()).map(|index| self.sizes[index].1 * self.scale_of(index) + PAGE_GAP).collect();
+                let tall: Vec<f32> = (0..self.sizes.len()).map(|index| self.shown_size(index).1 * self.scale_of(index) + PAGE_GAP).collect();
                 let (item_ix, down) = pages_on(&tall, (top.item_ix, f32::from(top.offset_in_item)), by);
                 ListOffset { item_ix, offset_in_item: px(down) }
             };
@@ -4806,7 +4978,7 @@ fn same_place(a: [f32; 4], b: [f32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, pixel_size, render_scale, search_words, zoom_step};
+    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, pixel_size, render_scale, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, zoom_step};
     use gpui::{size, DevicePixels};
 
     #[test]
@@ -5049,6 +5221,32 @@ mod tests {
         // The buttons step through round sizes, from wherever the wheel left the zoom.
         assert_eq!((zoom_step(100., true), zoom_step(100., false), zoom_step(137.2, true), zoom_step(137.2, false)), (110., 90., 150., 125.));
         assert_eq!((zoom_step(500., true), zoom_step(25., false)), (500., 25.));
+    }
+
+    #[test]
+    fn a_turned_page_carries_its_marks_and_comes_back() {
+        let page = (600., 800.);
+        assert_eq!((turned_size(1, page), turned_size(2, page), turned_size(3, page)), ((800., 600.), page, (800., 600.)));
+        // Turned once clockwise, the top left corner goes to the top right, the top edge down the right side.
+        assert_eq!(turned_point(1, page, (0., 0.)), (800., 0.));
+        assert_eq!(turned_rect(1, page, [10., 20., 110., 40.]), [760., 10., 780., 110.]);
+        assert_eq!(turned_rect(2, page, [10., 20., 110., 40.]), [490., 760., 590., 780.]);
+        assert_eq!(turned_rect(3, page, [10., 20., 110., 40.]), [20., 490., 40., 590.]);
+        // A point the pointer is at on the turned page is the page's own again, whichever way.
+        for turn in 0..4 {
+            for spot in [(0., 0.), (13., 700.), (600., 1.5)] {
+                let (x, y) = unturned_point(turn, page, turned_point(turn, page, spot));
+                assert!((x - spot.0).abs() < 1e-3 && (y - spot.1).abs() < 1e-3, "{turn} {spot:?}");
+            }
+        }
+        // The pixels go where the points go: a page two wide and three tall, each pixel its own number.
+        let pixels: Vec<u8> = (0..6u8).flat_map(|n| [n; 4]).collect();
+        let (w, h, turned) = turn_pixels(1, 2, 3, pixels.clone());
+        assert_eq!((w, h), (3, 2));
+        assert_eq!(turned.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), vec![4, 2, 0, 5, 3, 1]);
+        assert_eq!(turn_pixels(2, 2, 3, pixels.clone()).2.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), vec![5, 4, 3, 2, 1, 0]);
+        assert_eq!(turn_pixels(3, 2, 3, pixels.clone()).2.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), vec![1, 3, 5, 0, 2, 4]);
+        assert_eq!(turn_pixels(0, 2, 3, pixels.clone()).2, pixels);
     }
 
     #[test]

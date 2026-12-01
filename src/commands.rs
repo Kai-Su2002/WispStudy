@@ -386,6 +386,8 @@ pub enum Cmd {
     ToggleSidebar,
     /// Draw the pages of the PDF on show larger, smaller, or at a given size.
     PdfZoom(ZoomTo),
+    /// The page read in the PDF on show a quarter turn clockwise (旋转, #460).
+    PdfTurn,
     /// The page count on the PDF's bar: a page typed is gone to (`Modal::PdfPage`).
     AskPdfPage,
     /// 页面总览 of the PDF on show, on or off: all its pages small, to go to one.
@@ -1857,6 +1859,9 @@ impl Workspace {
                 let nowhere = { let view = pdf.read(cx); view.full() && !view.next_shown() };
                 if nowhere { return self.say(t("已经有三栏了。点一栏左上角的标签，可以让它改为显示下一页。"), cx) }
                 pdf.update(cx, |pdf, cx| pdf.toggle_next(cx));
+            }
+            Cmd::PdfTurn => {
+                if let Some(pdf) = self.lib.as_ref().filter(|lib| lib.tab == Tab::Pdf || lib.split).and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.turn_page(None, cx)) }
             }
             Cmd::PdfOverview => {
                 if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.toggle_overview(cx)) }

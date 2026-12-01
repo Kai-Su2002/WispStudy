@@ -51,6 +51,8 @@ struct PdfBar {
     overview: bool,
     /// The find bar is open over the pages.
     finding: bool,
+    /// The page read is turned (旋转).
+    turned: bool,
     percent: f32,
     zoom: Zoom,
     /// The fit the reader reads at, which a zoom by hand goes back to.
@@ -825,9 +827,9 @@ impl Workspace {
                 if !paned { pdf.fit_facing(cx) }
             });
         }
-        let (page, count, percent, zoom, cutting, split, pen, marks_open, overview, finding) = {
+        let (page, count, percent, zoom, cutting, split, pen, marks_open, overview, finding, turned) = {
             let view = pdf.read(cx);
-            (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.cutting(), pair.as_ref().map_or(view.split(), |(_, split, _)| *split), view.tool(), view.annotations_open(), view.overview_open(), view.finding())
+            (view.current_page(), view.page_count(), view.percent(), view.zoom(), view.cutting(), pair.as_ref().map_or(view.split(), |(_, split, _)| *split), view.tool(), view.annotations_open(), view.overview_open(), view.finding(), view.page_turned())
         };
         let viewer = match pair {
             None => pdf.into_any_element(),
@@ -876,7 +878,7 @@ impl Workspace {
         // The tools stand in the toolbar, or float at the page's right edge: a habit, kept for every paper.
         let floating = self.settings.pdf_tools_floating;
         let pdf_map = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).map_shown());
-        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
+        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
         // One line whatever the width: what it has no room for gives way level by level, the last of them under ⋯.
         let mut level = 0;
         let parts = loop {
@@ -940,7 +942,7 @@ impl Workspace {
             let step = |id: &'static str, icon: &'static str| ui::ghost_button(id, Some(icon), None).h(text_px(24.)).min_w(px(24.));
             let back = (zooms && !bar.zoom.fits() && bar.fit != Zoom::FitPage).then(|| fit_label(bar.fit));
             // By its name while names have room, then by its icon like every other button of the bar.
-            let width = wide(&size) + 12. + if zooms { 72. + back.map_or(0., |back| if named { wide(back) + 12. } else { 24. }) } else { 0. };
+            let width = wide(&size) + 12. + if zooms { 96. + back.map_or(0., |back| if named { wide(back) + 12. } else { 24. }) } else { 0. };
             put((div()
                 .id("pdf-zoom-group")
                 .flex()
@@ -952,6 +954,8 @@ impl Workspace {
                     d.child(step("pdf-zoom-in", "plus").tooltip(ui::tip(t("放大"))).on_click(self.on(Cmd::PdfZoom(ZoomTo::In), cx)))
                         // The whole page in one click from any size; in force it is marked, and a click brings the page's top back.
                         .child(ui::ghost_button("pdf-zoom-page", None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("scan", 16., if bar.zoom == Zoom::FitPage { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(t("适应整页"))).on_click(self.on(Cmd::PdfZoom(ZoomTo::Set(Zoom::FitPage)), cx)))
+                        // The page read a quarter turn clockwise (a table set sideways, #460); lit while it stands turned.
+                        .child(ui::ghost_button("pdf-turn", None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("rotate-cw-square", 16., if bar.turned { Theme::accent() } else { Theme::text_secondary() })).tooltip(ui::tip(if bar.turned { t("本页已旋转：再点继续顺时针旋转，转满一圈复原") } else { t("顺时针旋转本页") })).on_click(self.on(Cmd::PdfTurn, cx)))
                 })
                 .when_some(back, |d, back| {
                     let fit = if named { ui::ghost_button("pdf-zoom-fit", None, Some(back.into())).h(text_px(24.)).px(px(6.)).text_size(text_px(12.)) } else { ui::ghost_button("pdf-zoom-fit", None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("move-horizontal", 16., Theme::text_secondary())).tooltip(ui::tip(back)) };
