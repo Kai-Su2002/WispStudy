@@ -284,6 +284,9 @@ pub enum Side {
 pub struct Library {
     pub info: LibraryInfo,
     pub store: Store,
+    /// What other connections had committed to the library when it was last read (`Store::data_version`): another
+    /// number when the window comes to the front means `wisp` or an extension wrote meanwhile (`outside.rs`).
+    pub(crate) seen_version: i64,
     pub papers: Vec<Paper>,
     /// The papers searches brought in that wait for a decision outside the list (`Store::inbox`): 筛选's alone,
     /// found by `paper` like the others. A decision takes one into `papers` with the next `reload`.
@@ -838,6 +841,8 @@ impl Library {
 
     /// Read everything again after a change.
     pub fn reload(&mut self) -> anyhow::Result<()> {
+        // Taken before anything is read: what another writes while this reads is new the next time it is asked.
+        self.seen_version = self.store.data_version()?;
         // A round with the shared folder or the server may have had this library take a device id of its own.
         self.store.own_device()?;
         self.writing.signing.stale = true;
@@ -1272,6 +1277,7 @@ impl Workspace {
         let mut lib = Library {
             info,
             store,
+            seen_version: 0,
             papers: vec![],
             inbox: vec![],
             inbox_from: HashMap::new(),

@@ -46,7 +46,7 @@ pub(super) fn import_references(store: &mut Store, args: &Value) -> Result<Value
     let path = input_path(args)?;
     let bytes = std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let papers = import::parse_references(&import::decode(&bytes), &format!("导入 · {name}")).map_err(anyhow::Error::msg)?;
+    let papers = import::parse_reference_file(&bytes, &format!("导入 · {name}")).map_err(anyhow::Error::msg)?;
     let total = papers.len();
     let result = store.import_records(papers)?;
     let mut out = json!({

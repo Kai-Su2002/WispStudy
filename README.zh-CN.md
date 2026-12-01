@@ -188,8 +188,8 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 **Wisp Bridge。** [jarxunlai](https://github.com/jarxunlai) 写的 [Wisp Bridge](https://github.com/jarxunlai/wisp-bridge) 补的正是这一块。它是一个 Tampermonkey（油猴）脚本，加一个只在本机 `127.0.0.1:19421` 上接收文件的小程序。在期刊页面点右下角的 `W`，勾选要的文件，它借用浏览器里已经登录的会话下载正文 PDF、补充表格和同行评议文件，写进你选的文献库：库里已有这篇（按 DOI、PMID 或题目认）就附到这一条上，没有就新建一条。
 
 - 安装：Windows 从它的[发布页](https://github.com/jarxunlai/wisp-bridge/releases)下载 zip，解压后运行 `install-autostart.ps1`（开机自动在后台启动）；macOS 和 Linux 从源码 `cargo build --release`。再在浏览器里装上 Tampermonkey（Edge / Chrome 要在扩展详情里打开「允许用户脚本」），打开 `http://127.0.0.1:19421/wisp-study-bridge.user.js` 安装脚本。详细步骤和排错见它的 README。
-- 它直接写文献库的数据库。Wisp Study 正开着那个文献库时，新加的文献和文件不会马上出现：回首页（`⌘` / `Ctrl` + `Shift` + `H`）再打开这个库就有了。
-- 它是用户写的工具，不是 Wisp Study 的一部分，用法和问题请到它的仓库里看、去那里提。
+- 它写进文献库后，Wisp Study 窗口回到前台时会自己发现并重新读一遍，新加的文献和文件随即出现；0.25 及更早的版本不会，要回首页（`⌘` / `Ctrl` + `Shift` + `H`）再打开这个库。
+- 它是用户写的工具，不是 Wisp Study 的一部分，用法和问题请到它的仓库里看、去那里提。想自己写这样的扩展，可以依赖的约定见[写扩展](docs/EXTENSIONS.md)。
 
 ### 把文献复制到另一个文献库，PDF 会多占一份磁盘空间吗？
 

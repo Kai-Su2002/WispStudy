@@ -223,6 +223,14 @@ impl Workspace {
                     }
                     None
                 }
+                // What the window does when it comes to the front (`outside.rs`): the papers of the library on show before and after.
+                "outside" => {
+                    let count = |this: &Self| this.lib.as_ref().map_or(0, |lib| lib.papers.len() + lib.inbox.len());
+                    let before = count(self);
+                    self.catch_up_outside(cx);
+                    eprintln!("outside: {before} -> {} papers", count(self));
+                    None
+                }
                 "select" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::Select(l.papers[i].id.clone()))),
                 "tab" => Some(Cmd::SetTab(Tab::from_key(arg))),
                 "page" => Some(Cmd::SetPage(Page::from_key(arg))),

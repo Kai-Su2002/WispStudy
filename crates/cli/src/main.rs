@@ -12,7 +12,7 @@ fn overview() -> String {
     let mut out = String::from(
         "wisp：在命令行里使用 Wisp Study 的文献库，输出为 JSON。\n\n\
 用法：wisp [--data-dir 文件夹] <命令> [参数]\n\n\
-命令：\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
+命令：\n  version              应用版本和对外约定的版本（JSON）\n  tools                列出全部工具及其参数\n  mcp                  在标准输入输出上提供 MCP 服务，供 AI 客户端连接\n  serve                把一个文献库作为小组的服务器：--library 文献库 --bind 0.0.0.0:4877\n  serve-token          给成员发令牌：--name 名字 --role owner|writer|reader；--revoke 名字 收回\n  connect              把这里的一个文献库连到小组的服务器：--url 地址 --token 令牌 [--library 文献库]\n  sync-server          和服务器同步一次 [--library 文献库]\n  <工具> --help        查看一个工具的参数\n\n工具：\n",
     );
     for tool in tools::catalog() {
         out.push_str(&format!("  {:<20} {}\n", tool.name, tool.description.split('。').next().unwrap_or("")));
@@ -115,6 +115,8 @@ fn run(root: &Path, words: &[String]) -> Result<String, String> {
     let catalog = tools::catalog();
     match command.as_str() {
         "help" | "--help" | "-h" => Ok(overview()),
+        // What an extension checks before it relies on the tools (`docs/EXTENSIONS.md`).
+        "version" | "--version" | "-V" => Ok(pretty(&wisp_core::extension::version(env!("CARGO_PKG_VERSION")))),
         "serve" => serve_group(root, words),
         "serve-token" | "connect" | "sync-server" => server_command(root, words),
         "tools" => Ok(pretty(&serde_json::json!(catalog.iter().map(|t| serde_json::json!({"name": t.name, "description": t.description, "inputSchema": t.input_schema})).collect::<Vec<_>>()))),
@@ -213,6 +215,7 @@ mod tests {
         assert_eq!(json(&format!("get_paper {id}"))["title"], "Root stem cell niche");
         assert_eq!(json("search_fulltext wox5")["hits"][0]["page"], 1);
         assert!(json("tools").as_array().unwrap().iter().any(|t| t["name"] == "read_fulltext"));
+        assert_eq!(json("version"), json!({"appVersion": env!("CARGO_PKG_VERSION"), "contract": wisp_core::extension::CONTRACT}));
 
         assert!(run(&root, &[]).unwrap().contains("search_fulltext"));
         assert!(run(&root, &words("get_paper --help")).unwrap().starts_with("wisp get_paper <id>"));
@@ -268,6 +271,7 @@ mod tests {
         // One line per reply; the notification and the blank line get none.
         assert_eq!(replies.len(), 3);
         assert_eq!(replies[0]["result"]["serverInfo"]["name"], "wisp-study");
+        assert_eq!(replies[0]["result"]["serverInfo"]["contract"], wisp_core::extension::CONTRACT);
         assert_eq!(replies[1]["error"]["code"], -32700);
         assert_eq!(replies[2]["result"]["structuredContent"]["pages"][0]["text"], "WOX5 marks the quiescent centre.");
         std::fs::remove_dir_all(root).ok();

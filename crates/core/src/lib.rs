@@ -9,6 +9,7 @@
 //! - `zotero`   read-only local Zotero import, with notes, tags and PDF copies
 //! - `export`   BibTeX and CSV writers
 //! - `archive`  a whole library in one `.wispstudy` file (a gzipped tar) for another Wisp Study, and taking one in
+//! - `extension` what a program outside the window may count on: the contract's version, the file that says where `wisp` is
 //! - `extract`  提取: a model's proposals for the custom fields of a paper, each with a sentence of the source
 //! - `figure`   图片库: pieces of PDF pages kept as pictures, and the caption a page gives each
 //! - `excerpt`  方法库 and 导言库: methods and introductions kept in a paper's own words, leading back to their page
@@ -79,6 +80,7 @@ pub mod docx;
 pub mod explore;
 pub mod export;
 pub mod excerpt;
+pub mod extension;
 pub mod extract;
 pub mod facing;
 pub mod figref;

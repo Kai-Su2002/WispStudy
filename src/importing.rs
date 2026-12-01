@@ -366,10 +366,10 @@ impl Workspace {
             return self.fail(tf!("文件夹「{}」里没有 PDF。", "No PDFs in folder “{}”.", empty_folders.join("」「")), cx);
         }
         for (_, tags) in &mut pdfs { tags.extend(chosen.iter().cloned()) }
-        // A reference file is told by what it holds, whatever its name ends in (`import::parse_references`).
+        // A reference file is told by what it holds, whatever its name ends in (`import::parse_reference_file`).
         let files = others.into_iter().map(|path| {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let parsed = std::fs::read(&path).map_err(|e| tf!("无法读取 {name}：{e}", "Cannot read {name}: {e}")).and_then(|bytes| import::parse_references(&import::decode(&bytes), &tf!("导入 · {name}", "Import · {name}")).map_err(|e| format!("{name}：{e}")));
+            let parsed = std::fs::read(&path).map_err(|e| tf!("无法读取 {name}：{e}", "Cannot read {name}: {e}")).and_then(|bytes| import::parse_reference_file(&bytes, &tf!("导入 · {name}", "Import · {name}")).map_err(|e| format!("{name}：{e}")));
             (name, parsed)
         }).collect();
         self.take_references(files, &chosen, cx);
