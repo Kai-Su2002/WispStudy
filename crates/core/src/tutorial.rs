@@ -19,7 +19,7 @@ macro_rules! pages {
 /// Every page of the tutorials, in both languages: the shelf (`index`) and one per tutorial. A page added to
 /// the site is added here too (the test `every_page_of_the_site_is_built_in` says which is missing).
 const PAGES: &[(&str, &str, &str)] = pages!(
-    "index", "start", "home", "migrate", "pdf", "read", "mindmap", "compare", "listen", "slides", "ask",
+    "index", "start", "learn", "home", "explore", "migrate", "pdf", "read", "mindmap", "compare", "listen", "slides", "ask",
     "rank", "extract", "review", "write", "compare-writing", "revise", "coauthor", "translate", "follow", "libraries", "share",
 );
 
@@ -683,7 +683,7 @@ mod tests {
         assert_eq!(shelf.parts[0].name, "收集");
         assert_eq!(shelf.entry("start").unwrap().short_title(), "从一个课题开始");
         assert_eq!(shelf.neighbours("start").0.map(|entry| entry.slug.as_str()), None);
-        assert_eq!(shelf.neighbours("start").1.map(|entry| entry.slug.as_str()), Some("home"));
+        assert_eq!(shelf.neighbours("start").1.map(|entry| entry.slug.as_str()), Some("learn"));
         assert_eq!(super::shelf(true).entry("start").unwrap().short_title(), "Start from a topic");
     }
 

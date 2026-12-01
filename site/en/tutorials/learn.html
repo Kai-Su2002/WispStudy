@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/learn.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/learn.html">
+<title>Too many results · Wisp Study tutorials</title>
+<meta name="description" content="A broad query brings back 985 papers, most of them beside the point. Decide a part by title, let Learn compare what you included with what you excluded, decide a batch at a time by one difference, have the assistant rewrite the criteria and propose words, measure the next query against your decisions, and hand the rest to the assistant.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/learn.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Collect</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 02 · Collect</p>
+    <h1>Too many results: decide a part, learn the rest</h1>
+    <p class="lead">A broad query misses less, and brings back a heap of papers beside the point. You need not read them all. Decide a small part by title; “Learn” then compares what you included with what you excluded and lists where they differ, and one difference can decide a batch. Have the assistant rewrite the screening criteria, measure the next query against your decisions before running it, and hand the rest to the assistant.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>A broad query brings back 985 papers, most of them about the dorsal root ganglion of animals, not the roots of plants.</dd></div>
+      <div><dt>Needs</dt><dd>A library and a search that brought many papers (<a href="start.html">Tutorial 01</a> shows how to search); “Ask assistant to summarise” and the last step need a model provider.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes, plus the time the assistant takes to read the rest.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">A broad query</a></li>
+        <li><a href="#s2">Decide a part by title</a></li>
+        <li><a href="#s3">Learn: what the decisions show</a></li>
+        <li><a href="#s4">One difference, one batch</a></li>
+        <li><a href="#s5">Ask the assistant to summarise</a></li>
+        <li><a href="#s6">Measure the next query first</a></li>
+        <li><a href="#s7">Hand the rest to the assistant</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>A broad query</h2>
+        <p>The library “植物单细胞转录组” (plant single-cell transcriptomics) is new and empty. Its Search page holds one PubMed query, named “单细胞 + 根 / 叶 / 拟南芥” (single cell + root / leaf / Arabidopsis):</p>
+        <blockquote><cite>Query</cite><p>("single-cell RNA" OR "single-nucleus RNA" OR scRNA-seq OR snRNA-seq) AND (root OR leaf OR Arabidopsis)</p></blockquote>
+        <p>It is broad on purpose: anything that mentions single-cell or single-nucleus RNA sequencing together with a root, a leaf or Arabidopsis. Click “Run”: PubMed has 985 results, and all of them are retrieved. New papers wait in “Screening” rather than joining the list, so the sidebar shows 985 beside Screening while “All papers” is still empty.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-01-search.jpg" width="1372" height="870" loading="lazy" alt="The Search page: one query, “单细胞 + 根 / 叶 / 拟南芥”, with the line “Last run 11-30 19:01: 985 results, retrieved 985, added 985, skipped 0”, “985 waiting in Screening” and “Title pass”, then “Of the 985 it brought: pending 985”; the sidebar shows 985 beside Screening.">
+          <figcaption><b>Figure 1.</b> After the run: all 985 are waiting in Screening.</figcaption>
+        </figure>
+
+        <p>What broad costs shows at once: in English the dorsal root ganglion of a nerve is a root too, and so is the root of a tooth. How many of the 985 are about plants is not known yet.</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Decide a part by title</h2>
+        <p>Open “Screening” and switch to “Title pass”: one row a paper, with only its title, journal and year. The field at the top narrows the rows to titles holding its words. Type <code>dorsal root</code>: 39 rows are left, all on the dorsal root ganglia of mice, rats or people, about pain, itch and nerve regeneration. “Select all” at the top right (or <kbd>⌘</kbd> + <kbd>A</kbd>, <kbd>Ctrl</kbd> + <kbd>A</kbd> on Windows), then “Exclude 39”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-02-dorsal-root.jpg" width="1372" height="870" loading="lazy" alt="Title pass: the field holds dorsal root, beside it “39 of 985 pending”; every row is checked, all of them studies of the dorsal root ganglion; at the bottom “39 checked.” and the buttons “Exclude 39” and “Include 39”.">
+          <figcaption><b>Figure 2.</b> The 39 titles that say dorsal root, all checked, excluded at once.</figcaption>
+        </figure>
+
+        <p>Now a batch to keep. Type <code>single-cell arabidopsis</code>: 38 rows. Most are plainly single-cell transcriptomes of Arabidopsis: atlases of the root, stress in the leaf, callus formation. Three are not clear, so click each to see its authors and abstract under the list:</p>
+        <ul>
+          <li>One induces CRE/loxP recombination in single cells with an infrared laser: a method, with no transcriptome in its abstract. <kbd>N</kbd> excludes it.</li>
+          <li>One puts a PEPC gene of a desert plant into Arabidopsis; its “single-cell” is “single-cell C4 photosynthesis”, and it measures the metabolome and a bulk transcriptome. <kbd>N</kbd>.</li>
+          <li>One measures two genes in single cells by capillary electrophoresis: single cells, but not a transcriptome. <kbd>U</kbd> leaves it uncertain, for the next round.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-03-abstract.jpg" width="1372" height="870" loading="lazy" alt="Title pass: the field holds loxP, one row is left, Targeted single-cell gene induction by optimizing the dually regulated CRE/loxP system…; under the list its authors Tomoi, Takumi et al., the journal Frontiers in plant science 2023 and its abstract.">
+          <figcaption><b>Figure 3.</b> An unclear one, opened: a method for inducing genes, with no transcriptome.</figcaption>
+        </figure>
+
+        <p>Back on <code>single-cell arabidopsis</code>, the 35 left are selected and included (“Include 35”). The top of the page says the 35 were saved, with Z to undo; “All papers” in the sidebar now reads 35 and “Screening” 908.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-04-include.jpg" width="1372" height="870" loading="lazy" alt="Title pass: the field holds single-cell arabidopsis, “35 of 943 pending”, every row checked, all single-cell transcriptome studies of Arabidopsis; at the bottom “Exclude 35” and “Include 35”.">
+          <figcaption><b>Figure 4.</b> The three unclear ones decided, the other 35 included together.</figcaption>
+        </figure>
+
+        <p>That makes 77 decisions: 35 included, 41 excluded, 1 uncertain. 908 are left. You could go on finding words for batches, but which words help and which ones catch the wrong papers is for you to try, one at a time.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Learn: what the decisions show</h2>
+        <p>Switch to “Learn”. It sets the included papers beside the excluded ones and lists where they differ most, in four kinds: Authors, Teams (authors who always publish together), Terms (words and phrases of titles and abstracts) and Journal. Its first line says what it rests on: “From 35 included and 41 excluded papers. 908 still pending.” The uncertain paper does not count as evidence.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-05-learn.jpg" width="1372" height="870" loading="lazy" alt="The Learn page: at the top “From 35 included and 41 excluded papers. 908 still pending.”, at the right “Count again” and “Ask assistant to summarise”. Authors: Theodore Price, included 0, excluded 8, see 9 pending; Ishwarya Sankaranarayanan, 0 and 7, see 4 pending. Teams: the two of them, excluded 6. Terms: plant, included 26, excluded 2, see 436 pending; arabidopsis 35 and 2; resolution, developmental, trajectories, stages; dorsal root 0 and 39, see 134 pending; root 16 and 40; DRG 0 and 32, see 87 pending; neurons 0 and 30.">
+          <figcaption><b>Figure 5.</b> Learn. Each row is one difference: how many included and excluded papers it appears in, and how many pending papers fit it too.</figcaption>
+        </figure>
+
+        <p>The green and red chips of a row are how many included and excluded papers it appears in; “See N pending” at the right is how many of the papers still waiting fit it. A few rows, read:</p>
+        <ul>
+          <li>Author Theodore Price: 8 of the excluded papers are his and none of the included; 9 more are pending. He works on pain and the dorsal root ganglion, nothing to do with this library.</li>
+          <li>Term plant: included 26, excluded 2; 436 pending papers mention it.</li>
+          <li>Term DRG (dorsal root ganglion): included 0, excluded 32; 87 pending.</li>
+          <li>Term root: included 16, excluded 40. Both sides have it, so it tells nothing apart: it is exactly where this query was broad.</li>
+        </ul>
+        <p>Further down are journals: <i>Plant communications</i> included 4, excluded 0; <i>bioRxiv</i> included 0, excluded 6, but only because a few preprints on the dorsal root ganglion appeared there, which is no reason to judge by the journal. Learn only counts; which rows are fit to decide by is yours to see.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>One difference, one batch</h2>
+        <p>Click “See 87 pending” on the row of the term DRG. You are back in “Title pass”, with a mark “Only: Terms DRG” at the top and only these 87 rows. Going down them: sensory neurons, dorsal root ganglia, neuropathic pain and itch in animals and people. Select all, “Exclude 87”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-06-drg.jpg" width="1372" height="870" loading="lazy" alt="Title pass: beside the field a blue mark “Only: Terms DRG” with ×, “87 of 908 pending”; every row checked, the titles about sensory neurons, dorsal root ganglia and neuropathic pain; at the bottom “Exclude 87” and “Include 87”.">
+          <figcaption><b>Figure 6.</b> The 87 that fit the term DRG, looked over once and excluded together.</figcaption>
+        </figure>
+
+        <p>Screening now reads 821. The × of the mark takes the range away and shows every pending paper again.</p>
+        <p>Not every row can be swept like this. Back in Learn, “See 436 pending” on plant: the first rows are plants, but some are microscopy, cell sorting, a bulk transcriptome or a gene family, with no single-cell data; further down are compounds from plants tested on mice or human cells (indole-3-acetic acid and liver ischemia, a pomegranate leaf extract), which mention plants too. These are for reading one by one, not for including together.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-07-plant.jpg" width="1372" height="870" loading="lazy" alt="Title pass: the mark “Only: Terms plant”, “436 of 821 pending”; nothing checked. The first rows include calcium imaging in Arabidopsis root cells, fluorescence-activated sorting of shoot apical meristem cell types, a tobacco pollen transcriptome and the Aux/IAA gene family of tomato.">
+          <figcaption><b>Figure 7.</b> The term plant covers too much: mentioning a plant is not a single-cell transcriptome.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>Learn counts the words of titles and abstracts, a word mentioned in passing included. So the excluded side is often the more useful: a word no included paper has and dozens of excluded ones do is likely to mark pending papers to exclude too. On the included side, look before you decide.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Ask the assistant to summarise</h2>
+        <p>“Ask assistant to summarise” at the top right of Learn hands these counts and the titles of both sides to the model (the one Settings › AI uses for questions, here codex/gpt-6.1-sol). A minute or so later, two things appear at the top of the page.</p>
+        <p>First, “The criteria could read”: a paragraph to screen each paper by. The model wrote it in the language of the library; in English it says:</p>
+        <blockquote><cite>The criteria could read</cite><p>Include studies of plants built on single-cell or single-nucleus transcriptomes: cell-type atlases, development and cell-fate trajectories, regeneration, stress and hormone responses, gene regulatory networks, and the related spatial transcriptomics, sample preparation methods, data resources, reanalyses and reviews. Arabidopsis is the focus of the papers included so far, but the species is not limited to it. Do not include studies of the nerves of animals or people, of pain and the like, even if they use single-cell, single-nucleus or spatial transcriptomes; studies unrelated to the plant topics above are not included either.</p></blockquote>
+        <p>Second, “Words from the assistant”: five groups, synonyms and abbreviations together, each already measured against your decisions and carrying the same numbers as the rows under it:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-08-ask.jpg" width="1372" height="870" loading="lazy" alt="The top of Learn: “From 35 included and 128 excluded papers. 821 still pending.” Then “The criteria could read” with its paragraph and the blue button “Use as criteria”, its reason in grey under it. “Words from the assistant”, five groups: Arabidopsis / Arabidopsis thaliana / A. thaliana, included 35, excluded 2, see 278 pending; developmental trajectory / … / cell fate differentiation, 11 and 0, see 74 pending; dorsal root ganglion / … / DRG, 0 and 126, see 52 pending; neuron / neuronal / sensory neuron / somatosensory neuron, 0 and 111, see 58 pending; pain / neuropathic pain / neuropathy / nociception / sciatica, 0 and 82, see 21 pending. Under each group a grey line gives the assistant's reason.">
+          <figcaption><b>Figure 8.</b> The assistant's summary: criteria rewritten, and five groups of words, each measured.</figcaption>
+        </figure>
+
+        <p>The numbers that count are the measured ones beside each group, not what the model says: the neuron group has 0 included, 111 excluded and 58 pending. “See 58 pending”, looked over: sensory nerves and glia of people and animals, and one general method for RNA sequencing from few cells, nothing about plants. Select all, exclude. Then the pain group: most of its 21 were excluded a moment ago, and the 7 left are excluded too.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-09-neuron.jpg" width="1372" height="870" loading="lazy" alt="Title pass: the mark “Only: Words neuron / neuronal / sensory neuron / som…”, “58 of 821 pending”; every row checked, the titles about sensory neurons, trigeminal ganglia and peripheral glia; at the bottom “Exclude 58” and “Include 58”.">
+          <figcaption><b>Figure 9.</b> The 58 pending papers one of the assistant's groups fits.</figcaption>
+        </figure>
+
+        <p>Back in Learn, “Use as criteria”: the assistant's paragraph replaces the screening criteria of “Batch”, and the top of the page says so: earlier suggestions are marked as made under previous criteria, and the assistant can screen the rest under the new ones.</p>
+        <p>So far you decided 77 papers by hand and excluded 152 more by Learn and its words (87 + 58 + 7): 756 are pending, down from 985.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>Measure the next query first</h2>
+        <p>With decisions made, a query can be judged by them. On the Search page, “New search”: one that asks for plants and leaves nerves out. Save it, do not run it:</p>
+        <blockquote><cite>Query</cite><p>("single-cell RNA" OR "single-nucleus RNA" OR scRNA-seq OR snRNA-seq) AND (plant* OR Arabidopsis OR rice OR maize OR tomato) NOT (ganglion OR ganglia OR neuron* OR pain)</p></blockquote>
+        <p>Click its “Preview search”. Beside the usual count and the latest 20 records there is a line “Against your decisions”:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-10-check.jpg" width="1372" height="870" loading="lazy" alt="The Search page: the second query, “单细胞 + 植物，去掉神经”, never run; its preview says “1439 results in the database. Retrieved the latest 20: 13 new, 7 already in the library.”, and under it “Against your decisions”: Included 35 / 35 (green), Excluded 2 / 193 (red), Pending 582 / 756, Not in library 819, and “Screen these 582 by title”. Under that the records retrieved; the first two are animal studies of a herbal formula and a plant sterol.">
+          <figcaption><b>Figure 10.</b> The preview set beside your decisions: it finds all 35 included papers and brings 2 of the 193 excluded.</figcaption>
+        </figure>
+
+        <p>Read it this way:</p>
+        <ul>
+          <li>“Included 35 / 35”: it finds every paper you included; it misses none.</li>
+          <li>“Excluded 2 / 193”: of the 193 you excluded, it brings back 2.</li>
+          <li>“Pending 582 / 756”: of the 756 still waiting it hits 582. The 174 it misses are most likely not worth reading.</li>
+          <li>“Not in library 819”: it would bring 819 papers this library does not hold. The first two retrieved are animal studies of a herbal formula and a plant sterol (such studies mention plants in their abstracts too), so it can still be improved.</li>
+        </ul>
+        <p>A preview writes nothing into the library. PubMed is compared by PMID over all its hits; Europe PMC, arXiv and Crossref only over their newest or best-ranked records, which the line says. Once there are decisions enough, every query “Suggest queries with AI” drafts carries the same line.</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>Hand the rest to the assistant</h2>
+        <p>The 756 left go to the assistant under the new criteria. In “Batch”, “Ask assistant to screen 756 papers”. Here Settings › AI › Tasks has claude/claude-haiku-5-5 for screening, reading 8 papers at a time.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-11-batch.jpg" width="1372" height="870" loading="lazy" alt="The Batch page: the criteria are the assistant's paragraph; “Round 1 · 756 → 35 included”; in the progress box the pixel researcher at a desk, the assistant reading 387 / 756, at the right “claude/claude-haiku-5-5 · 网关 · 8 at a time”; under it the groups by suggestion: All 756, Included 134, Uncertain 63, Excluded 190, No suggestion yet 369; the first rows are single-cell transcriptomes of poplar stems, lateral roots, leaf phloem and plant cell types, each suggested for inclusion at 98%.">
+          <figcaption><b>Figure 11.</b> The assistant reading the 756 under the new criteria, halfway.</figcaption>
+        </figure>
+
+        <p>Halfway through, the window was closed once: suggestions already made are kept, and on opening it again the button reads “Ask assistant to screen 92 papers”, only those without one. When it is done the box says the round is complete, 92 / 92, with “The assistant has finished. Review its suggestions” under it, and the 756 are in three groups: Included 354, Uncertain 90, Excluded 312.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/learn-12-done.jpg" width="1372" height="870" loading="lazy" alt="The Batch page: “756 pending papers, 756 with suggestions under the current criteria.”, the button “Confirm 756 suggestions” at the right; the progress box reads round complete, 92 / 92, and “The assistant has finished. Review its suggestions”; groups: All 756, Included 354, Uncertain 90, Excluded 312; the rows are single-cell transcriptomes of poplar, lateral roots, leaf phloem and cassava leaves, all suggested for inclusion at 98%.">
+          <figcaption><b>Figure 12.</b> Done: the 756 suggestions in three groups, waiting for you.</figcaption>
+        </figure>
+
+        <p>These are still suggestions; nothing has changed before they are written. Go over them group by group in “Confirm” and write them, as in <a href="start.html#s7">section 7 of Tutorial 01</a>.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>A broad query does no harm: what it brings waits in Screening and does not join the list.</li>
+          <li>Decide a small part by title, and open the unclear ones; with some included and some excluded, “Learn” has something to compare.</li>
+          <li>Learn lists differences of authors, teams, terms and journals; “See N pending” shows only the papers one fits, to look over and decide together. The excluded side is often the more useful.</li>
+          <li>“Ask assistant to summarise” rewrites the criteria and proposes words, each group measured against your decisions; “Use as criteria” puts them in place.</li>
+          <li>Preview a new query first: how many included papers it finds and how many excluded ones it brings tell how good it is, and nothing is written into the library.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="start.html"><small>Previous · 01</small><strong>Start from a topic</strong></a>
+    <a class="next" href="home.html"><small>Next · 03</small><strong>Talk first, build the library later</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, on November 30, 2026 on macOS with a development build after v0.25.0, against the real PubMed; the labels quoted here are those of the English interface. The library was made that day; the query of section 1 was saved and run with the command line <code>wisp</code>, and so was the query of section 6 saved; every decision after that was made in the window. “Ask assistant to summarise” used codex/gpt-6.1-sol and the screening of section 7 claude/claude-haiku-5-5, both through a model gateway on this machine. A model answers differently each time and PubMed changes every day, so the wording and numbers will differ when you follow along; the steps are the same.</p>
+      <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

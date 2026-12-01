@@ -788,6 +788,7 @@ impl Workspace {
                     "titles" => Cmd::ScreenMode(ScreenMode::Titles),
                     "tickall" => Cmd::Titles(crate::screen_titles::Do::TickAll(true)),
                     "include" => Cmd::Titles(crate::screen_titles::Do::Decide("included".into())),
+                    "exclude" => Cmd::Titles(crate::screen_titles::Do::Decide("irrelevant".into())),
                     "confirm" => Cmd::ScreenMode(ScreenMode::Confirm),
                     "batch" => Cmd::ScreenMode(ScreenMode::Batch),
                     "learn" => Cmd::ScreenMode(ScreenMode::Learn),
@@ -795,6 +796,13 @@ impl Workspace {
                     "criteria" => Cmd::Learn(crate::screen_learn::Do::UseCriteria),
                     "next" => Cmd::ScreenNextRound,
                     order if order.starts_with("order;") => Cmd::ScreenOrder(order[6..].to_string()),
+                    // `screen:proposed;<n>` or `screen:proposed;<words>`: the n-th group, or the first whose words hold these.
+                    proposed if proposed.starts_with("proposed;") => {
+                        let want = &proposed[9..];
+                        let at = want.parse().ok().or_else(|| self.lib.as_ref().and_then(|lib| lib.screen.learn.proposed.iter().position(|(_, signal)| signal.label.to_lowercase().contains(&want.to_lowercase()))));
+                        let Some(at) = at else { eprintln!("screen:proposed: no group holds {want}"); return };
+                        Cmd::Learn(crate::screen_learn::Do::OpenProposed(at))
+                    }
                     only if only.starts_with("only;") => {
                         let mut parts = only[5..].splitn(2, ';');
                         Cmd::Learn(crate::screen_learn::Do::Open(parts.next().unwrap_or("authors").to_string(), parts.next().and_then(|n| n.parse().ok()).unwrap_or(0)))

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/learn.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/learn.html">
+<title>检索结果太多：判断一部分，归纳其余 · Wisp Study 教程</title>
+<meta name="description" content="一条宽的检索式带回 985 篇，一大半不相干。先按题目判断一部分，再让「归纳」从这些判断里比出作者、主题词和期刊的差别，按一条差别一次判断一批；让助手把筛选目标写清楚、给出筛选词，下一条检索式先拿判断量一量，剩下的交给助手。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/learn.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>收集</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 02　·　收集</p>
+    <h1>检索结果太多：判断一部分，归纳其余</h1>
+    <p class="lead">检索式写得宽一点，就不会漏掉要的文献，代价是带回一大堆不相干的。不必一篇篇看完：先按题目判断一小部分，「归纳」会从这些判断里比出收和不收的文献差在哪里，按一条差别一次判断一批；再让助手把筛选目标写清楚，下一条检索式先拿你的判断量一量，剩下的交给助手读。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>一条宽的检索式带回 985 篇，其中一大半是动物的背根神经节（dorsal root ganglion），不是植物的根。</dd></div>
+      <div><dt>需要</dt><dd>一个文献库和一次带回很多文献的检索（<a href="start.html">教程 01</a> 讲怎么检索）；「让助手归纳」和最后一步要一个模型服务。</dd></div>
+      <div><dt>用时</dt><dd>约 15 分钟，加上助手读剩下文献的时间。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">一条宽的检索式</a></li>
+        <li><a href="#s2">先按题目判断一部分</a></li>
+        <li><a href="#s3">归纳：判断里看得出什么</a></li>
+        <li><a href="#s4">按一条差别，一次判断一批</a></li>
+        <li><a href="#s5">让助手归纳</a></li>
+        <li><a href="#s6">下一条检索式，先量一量</a></li>
+        <li><a href="#s7">剩下的交给助手</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>一条宽的检索式</h2>
+        <p>文献库「植物单细胞转录组」是新建的，还是空的。检索页上只有一条 PubMed 检索式，名字是「单细胞 + 根 / 叶 / 拟南芥」：</p>
+        <blockquote><cite>检索式</cite><p>("single-cell RNA" OR "single-nucleus RNA" OR scRNA-seq OR snRNA-seq) AND (root OR leaf OR Arabidopsis)</p></blockquote>
+        <p>它故意写得宽：只要提到单细胞或单核 RNA 测序，又提到根、叶或拟南芥，就检出来。点「运行」，PubMed 上命中 985 篇，全部取回。新文献先进「筛选」，不进文献列表，所以侧栏「筛选」旁边是 985，「全部文献」还是空的。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-01-search.jpg" width="1372" height="870" loading="lazy" alt="检索页：一条检索式「单细胞 + 根 / 叶 / 拟南芥」，下面写着「上次运行 11-30 19:01：命中 985 篇，取回 985 篇，新增 985 篇，跳过已有的 0 篇」「985 篇在筛选里等你判断」「过标题」，再下一行「新带来的 985 篇：待判断 985」；侧栏「筛选」旁边是 985。">
+          <figcaption><b>图 1</b>　运行之后：985 篇都在筛选里等着。</figcaption>
+        </figure>
+
+        <p>宽的代价很快就看得到：英文里神经的「背根神经节」也叫 root（dorsal root ganglion），牙齿也有 root。这 985 篇里有多少是植物，现在还不知道。</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>先按题目判断一部分</h2>
+        <p>进入「筛选」，切到「过标题」：每行一篇，只有题目、期刊和年份。上方的输入框按题目里的词缩小范围。先输入 <code>dorsal root</code>，剩下 39 篇，都是小鼠、大鼠或人的背根神经节，讲疼痛、瘙痒、神经再生。点右上角「全选」（或 <kbd>⌘</kbd> + <kbd>A</kbd>，Windows 上是 <kbd>Ctrl</kbd> + <kbd>A</kbd>），再点「排除所选 39 篇」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-02-dorsal-root.jpg" width="1372" height="870" loading="lazy" alt="过标题：输入框里是 dorsal root，旁边写着「39 篇，共 985 篇待判断」；每一行都勾上了，题目都是背根神经节的研究；底部「已勾选 39 篇。」和「排除所选 39 篇」「纳入所选 39 篇」两个按钮。">
+          <figcaption><b>图 2</b>　题目里有 dorsal root 的 39 篇，全选，一次排除。</figcaption>
+        </figure>
+
+        <p>再找一批该收的。输入 <code>single-cell arabidopsis</code>，剩下 38 篇。多数一看题目就是拟南芥的单细胞转录组：根的图谱、叶的胁迫应答、愈伤组织的形成。有三篇拿不准，各点一下，下方出现它的作者和摘要：</p>
+        <ul>
+          <li>一篇讲用红外激光在单个细胞里诱导 CRE/loxP 重组，是一种实验方法，摘要里没有转录组数据：按 <kbd>N</kbd> 排除。</li>
+          <li>一篇讲把一个荒漠植物的 PEPC 基因转进拟南芥，题目里的 single-cell 说的是「单细胞 C4 光合途径」，做的是代谢组和整体的转录组：按 <kbd>N</kbd> 排除。</li>
+          <li>一篇用毛细管电泳测单个细胞里两个基因的表达，是单细胞，但不是转录组：按 <kbd>U</kbd> 判为不确定，留到下一轮再说。</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../img/t/learn-03-abstract.jpg" width="1372" height="870" loading="lazy" alt="过标题：输入框里是 loxP，只剩一行，题目是 Targeted single-cell gene induction by optimizing the dually regulated CRE/loxP system…；列表下方是这一篇的作者 Tomoi, Takumi 等、期刊 Frontiers in plant science 2023 和摘要。">
+          <figcaption><b>图 3</b>　拿不准的点开看摘要：这一篇是诱导基因表达的方法，没有转录组数据。</figcaption>
+        </figure>
+
+        <p>回到 <code>single-cell arabidopsis</code>，剩下的 35 篇全选，「纳入所选 35 篇」。页面上方提示「已写入 35 篇：纳入 35。按 Z 撤销。」，侧栏「全部文献」变成 35，「筛选」变成 908。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-04-include.jpg" width="1372" height="870" loading="lazy" alt="过标题：输入框里是 single-cell arabidopsis，「35 篇，共 943 篇待判断」，每一行都勾上了，都是拟南芥的单细胞转录组研究；底部「排除所选 35 篇」「纳入所选 35 篇」。">
+          <figcaption><b>图 4</b>　拿不准的三篇判过之后，剩下的 35 篇一起纳入。</figcaption>
+        </figure>
+
+        <p>到这里判断了 77 篇：纳入 35，排除 41，不确定 1。还有 908 篇，照这样按题目一批批找下去也行，但哪些词能用、哪些词会误伤，得自己一个个试。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>归纳：判断里看得出什么</h2>
+        <p>切到「归纳」。它把纳入的和排除的文献放在一起比，列出两边差得最多的地方，分四类：作者、合作（总在一起发表的几位作者）、主题词（题目和摘要里的词和短语）、期刊。第一行写着依据：「依据：纳入 35 篇，排除 41 篇。还有 908 篇待判断。」不确定的那一篇不算依据。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-05-learn.jpg" width="1372" height="870" loading="lazy" alt="归纳页：顶部「依据：纳入 35 篇，排除 41 篇。还有 908 篇待判断。」，右边「重新统计」「让助手归纳」。作者一栏：Theodore Price 纳入 0、排除 8、看待判断的 9 篇；Ishwarya Sankaranarayanan 纳入 0、排除 7、看待判断的 4 篇。合作一栏是这两位，排除 6。主题词一栏：plant 纳入 26、排除 2、看待判断的 436 篇；arabidopsis 35 比 2；resolution、developmental、trajectories、stages；dorsal root 0 比 39、看待判断的 134 篇；root 16 比 40；DRG 0 比 32、看待判断的 87 篇；neurons 0 比 30。">
+          <figcaption><b>图 5</b>　归纳。每一行是一条差别：它在纳入、排除的文献里各出现在几篇，以及待判断的文献里有几篇也符合。</figcaption>
+        </figure>
+
+        <p>每一行的绿色和红色是它在纳入、排除的文献里各出现在几篇，右边的「看待判断的 N 篇」是还在等的文献里有几篇也符合这一条。几行读下来：</p>
+        <ul>
+          <li>作者 Theodore Price：排除的有 8 篇是他的，纳入的一篇没有，待判断里还有 9 篇。他做的是疼痛和背根神经节，和这个库无关。</li>
+          <li>主题词 plant：纳入 26、排除 2，待判断里有 436 篇提到它。</li>
+          <li>主题词 DRG（背根神经节的缩写）：纳入 0、排除 32，待判断里有 87 篇。</li>
+          <li>主题词 root：纳入 16、排除 40，两边都有，靠它分不开。这正是这条检索式宽的地方。</li>
+        </ul>
+        <p>往下翻还有期刊：<i>Plant communications</i> 纳入 4、排除 0；<i>bioRxiv</i> 纳入 0、排除 6，但那只是因为几篇背根神经节的预印本发在那里，不能拿期刊当理由。归纳只数数，哪一条能用来判断，要你来看。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>按一条差别，一次判断一批</h2>
+        <p>点主题词 DRG 那一行的「看待判断的 87 篇」，回到「过标题」，上方多了一个标记「只看：主题词 DRG」，列表只剩这 87 篇。一路看下去，都是动物或人的感觉神经元、背根神经节、神经痛、瘙痒。全选，「排除所选 87 篇」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-06-drg.jpg" width="1372" height="870" loading="lazy" alt="过标题：输入框旁边是蓝色的标记「只看：主题词 DRG」和 ×，写着「87 篇，共 908 篇待判断」；每一行都勾上了，题目讲的是感觉神经元、背根神经节、神经痛；底部「排除所选 87 篇」「纳入所选 87 篇」。">
+          <figcaption><b>图 6</b>　「只看：主题词 DRG」的 87 篇，看过一遍，一次排除。</figcaption>
+        </figure>
+
+        <p>排除之后，「筛选」旁边是 821。标记右边的 × 去掉这个范围，回到全部待判断的文献。</p>
+        <p>不是每一条都能这样一扫而过。回到归纳，点 plant 的「看待判断的 436 篇」：前面几行是植物，但做的是显微成像、荧光分选、整体的转录组或基因家族鉴定，没有单细胞数据；往下还有植物来源的化合物在小鼠或人的细胞上的实验（吲哚乙酸与肝缺血再灌注、石榴叶提取物），它们也提到了 plant。这一批要一篇篇看，不能一起纳入。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-07-plant.jpg" width="1372" height="870" loading="lazy" alt="过标题：标记「只看：主题词 plant」，「436 篇，共 821 篇待判断」；没有勾选。前几行有拟南芥根细胞钙信号的显微成像、茎尖分生组织细胞类型的荧光分选、烟草花粉的转录组、番茄 Aux/IAA 基因家族的鉴定。">
+          <figcaption><b>图 7</b>　plant 这一条范围太大：提到植物，不等于做了单细胞转录组。</figcaption>
+        </figure>
+
+        <aside class="note"><b>提示</b>归纳统计的是题目和摘要里的词，一篇摘要里顺带提到的词也算。所以排除的一边常常更好用：「一个都没纳入、排除了几十篇」的词，待判断里符合它的，多半也该排除。纳入的一边，看过再定。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>让助手归纳</h2>
+        <p>归纳页右上角的「让助手归纳」把这些统计和两边文献的题目交给模型（「设置 › AI」里提问用的模型，本例是 codex/gpt-6.1-sol）。一分多钟后，页面顶部多了两样东西。</p>
+        <p>一是「筛选目标可以这样写」，一段照着就能逐篇判断的话：</p>
+        <blockquote><cite>筛选目标可以这样写</cite><p>纳入以植物为对象、围绕单细胞或单核转录组的研究，包括细胞类型图谱、发育与细胞命运轨迹、再生、胁迫及激素应答、基因表达网络，以及相关空间转录组、样本制备方法、数据资源、再分析和综述。拟南芥是已纳入文献的重点，但不据此限定物种。不纳入动物或人类的神经、疼痛等研究，即使使用单细胞、单核或空间转录组；与上述植物主题无关的研究也不纳入。</p></blockquote>
+        <p>二是「助手给的筛选词」：五组，同义词和缩写放在一组，每组都先按你的判断量过，和下面的统计一样带着数字：</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-08-ask.jpg" width="1372" height="870" loading="lazy" alt="归纳页顶部：「依据：纳入 35 篇，排除 128 篇。还有 821 篇待判断。」下面是「筛选目标可以这样写」的一段话和蓝色按钮「用作筛选目标」，再下面一行灰字是理由。「助手给的筛选词」五组：Arabidopsis / Arabidopsis thaliana / A. thaliana 纳入 35、排除 2、看待判断的 278 篇；developmental trajectory / … / cell fate differentiation 纳入 11、排除 0、看待判断的 74 篇；dorsal root ganglion / … / DRG 纳入 0、排除 126、看待判断的 52 篇；neuron / neuronal / sensory neuron / somatosensory neuron 纳入 0、排除 111、看待判断的 58 篇；pain / neuropathic pain / neuropathy / nociception / sciatica 纳入 0、排除 82、看待判断的 21 篇。每组下面一行灰字是助手的理由。">
+          <figcaption><b>图 8</b>　让助手归纳：重写的筛选目标，和五组量过的筛选词。</figcaption>
+        </figure>
+
+        <p>模型说的数字不算数，算数的是旁边量出来的：neuron 那一组，纳入 0、排除 111，待判断里有 58 篇。点它的「看待判断的 58 篇」，过一遍：都是人或动物的感觉神经、胶质细胞，也有一篇讲低起始量 RNA 测序的通用方法，不是植物。全选排除。再点 pain 那一组，它的 21 篇里大半刚才已经排除，剩下 7 篇，也排除。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-09-neuron.jpg" width="1372" height="870" loading="lazy" alt="过标题：标记「只看：筛选词 neuron / neuronal / sensory neuron / som…」，「58 篇，共 821 篇待判断」；每一行都勾上了，题目讲感觉神经元、三叉神经节、外周胶质；底部「排除所选 58 篇」「纳入所选 58 篇」。">
+          <figcaption><b>图 9</b>　助手给的一组筛选词，在待判断里符合的 58 篇。</figcaption>
+        </figure>
+
+        <p>回到归纳，点「用作筛选目标」：助手写的那段话换进「批量」的筛选目标，上方提示「筛选目标已换成助手写的这一段。已有的建议标为「按旧目标」，可以让助手按新目标判断剩下的文献。」</p>
+        <p>到这里，你亲手判断了 77 篇，按归纳和筛选词又排除了 152 篇（87 + 58 + 7）；待判断从 985 篇降到 756 篇。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>下一条检索式，先量一量</h2>
+        <p>有了判断，还可以回头改检索式。在检索页「新建检索式」，写一条只要植物、去掉神经的，保存，不运行：</p>
+        <blockquote><cite>检索式</cite><p>("single-cell RNA" OR "single-nucleus RNA" OR scRNA-seq OR snRNA-seq) AND (plant* OR Arabidopsis OR rice OR maize OR tomato) NOT (ganglion OR ganglia OR neuron* OR pain)</p></blockquote>
+        <p>点它的「试检索」。除了平常的命中数和最新的 20 篇，下面还有一行「对照你的判断」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-10-check.jpg" width="1372" height="870" loading="lazy" alt="检索页：第二条检索式「单细胞 + 植物，去掉神经」，还没有运行过；试检索的结果写着「数据库中共命中 1439 篇。取回最新的 20 篇：13 篇是新的，7 篇已在文献库中。」，下面一行「对照你的判断」：纳入 35 / 35（绿）、排除 2 / 193（红）、待判断 582 / 756、库里没有 819，以及「过标题看这 582 篇」。再下面是取回的几篇，前两篇是中药方剂和植物甾醇的动物实验。">
+          <figcaption><b>图 10</b>　试检索的结果放在你的判断旁边：纳入的 35 篇全都检得出，排除的 193 篇只带进 2 篇。</figcaption>
+        </figure>
+
+        <p>这一行这样读：</p>
+        <ul>
+          <li>「纳入 35 / 35」：你纳入的 35 篇，它全都检得出，没有漏。</li>
+          <li>「排除 2 / 193」：你排除的 193 篇，它只带进 2 篇。</li>
+          <li>「待判断 582 / 756」：还在等的 756 篇里，它命中 582 篇。没命中的 174 篇，多半不用看了。</li>
+          <li>「库里没有 819」：它还会带来 819 篇这个库里没有的。取回的前两篇是一个中药方剂和一种植物甾醇的动物实验（这类研究的摘要里也写到植物），所以它还可以再改。</li>
+        </ul>
+        <p>试检索什么都不写进文献库。PubMed 按 PMID 对照全部命中；Europe PMC、arXiv 和 Crossref 只对照最新或最相关的一部分，那一行会写明。在「让助手拟检索式」里，判断够多之后，助手起草的每一条检索式下面也有这样一行。</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>剩下的交给助手</h2>
+        <p>剩下的 756 篇，按新的筛选目标交给助手读。回到「批量」，点「让助手判断 756 篇」。本例「设置 › AI › 任务」里筛选用的是 claude/claude-haiku-5-5，8 篇同时读。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-11-batch.jpg" width="1372" height="870" loading="lazy" alt="批量页：筛选目标是助手写的那段话；「第 1 轮 · 756 → 35 篇已纳入」；进度框里像素小人在书桌前，「助手正在阅读 387 / 756」，右边「claude/claude-haiku-5-5 · 网关 · 同时 8 篇」；下面按建议分组：全部 756、纳入 134、不确定 63、排除 190、还没有建议 369；列表前几篇是杨树茎、侧根形成、叶片韧皮部、植物细胞类型的单细胞转录组，都是「建议：纳入 · 把握 98%」。">
+          <figcaption><b>图 11</b>　助手按新目标读剩下的 756 篇，读到一半。</figcaption>
+        </figure>
+
+        <p>读到一半时窗口关了一次：已经给出的建议都留着，再打开时按钮是「让助手判断 92 篇」，只读还没有建议的那些。读完，进度框写着「这一轮判断完了 92 / 92」，下面一行「助手读完了，去确认它的建议」，756 篇的建议分成三组：纳入 354、不确定 90、排除 312。</p>
+
+        <figure class="shot">
+          <img src="../img/t/learn-12-done.jpg" width="1372" height="870" loading="lazy" alt="批量页：「待判断 756 篇，其中 756 篇已有按当前目标的建议。」右边按钮「确认 756 条建议」；进度框「这一轮判断完了 92 / 92」「助手读完了，去确认它的建议」；分组：全部 756、纳入 354、不确定 90、排除 312；列表里是杨树、侧根、叶片韧皮部、木薯叶片的单细胞转录组，都建议纳入，把握 98%。">
+          <figcaption><b>图 12</b>　读完了：756 篇的建议分成三组，等你确认。</figcaption>
+        </figure>
+
+        <p>这些都还只是建议，写进去之前什么都没变。</p>
+        <p>之后在「确认」里一组组过目、写入，和<a href="start.html#s7">教程 01 的第 7 节</a>一样。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>检索式写宽一点不怕：新带来的文献先在筛选里等，不进文献列表。</li>
+          <li>先按题目判断一小部分，拿不准的点开看摘要；纳入和排除各有几篇，「归纳」就有东西可比。</li>
+          <li>归纳列出作者、合作、主题词、期刊上的差别；「看待判断的 N 篇」只看符合这一条的文献，看过再一次判断。排除的一边往往更好用。</li>
+          <li>「让助手归纳」重写筛选目标、给出筛选词，每组词都按你的判断量过；「用作筛选目标」换上它。</li>
+          <li>新的检索式先「试检索」：它检得出几篇纳入的、带进几篇排除的，一眼看得出好坏，什么都不写进库。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="start.html"><small>上一篇 · 01</small><strong>从一个课题开始</strong></a>
+    <a class="next" href="home.html"><small>下一篇 · 03</small><strong>先聊，后建库</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月 30 日在 macOS 上用 v0.25.0 之后的开发版做的一次实际操作，检索的是真实的 PubMed。文献库是当天新建的，第 1 节的检索式用命令行 <code>wisp</code> 保存并运行，第 6 节的检索式也是用命令行保存的；之后的判断都在窗口里做。「让助手归纳」用的是 codex/gpt-6.1-sol，第 7 节的筛选用的是 claude/claude-haiku-5-5，都经由本机的一个模型网关。模型每次的回答不一样，PubMed 也每天在更新，你照做时措辞和数字会有出入，步骤是一样的。</p>
+      <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
