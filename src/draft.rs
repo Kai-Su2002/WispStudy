@@ -100,6 +100,9 @@ pub struct Home {
     pub exploring: bool,
     /// 审一份稿件 was chosen: the box's file is refereed, on the side and in the way set here (`referee.rs`).
     pub refereeing: Option<crate::referee::Setup>,
+    /// 审一份稿件: the journal the manuscript is sent to, written beside the two switches or left empty. With one,
+    /// the manuscript is measured by what that journal published of late on the same matter (`referee.rs`).
+    pub journal: Entity<TextInput>,
     /// The assistant's page is on show in place of the home page: the box, the starts and 最近对话 (`render_start_page`).
     /// No library is open meanwhile; what is in the box stays while the app runs.
     pub open: bool,
@@ -116,6 +119,7 @@ pub struct Home {
     /// 最近对话 beyond the home side's own conversations: the libraries' latest, and the search over the list (`talks.rs`).
     pub talks: crate::talks::Talks,
     _heard: Subscription,
+    _heard_journal: Subscription,
 }
 
 impl Home {
@@ -138,7 +142,14 @@ impl Home {
             input
         });
         let heard = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| this.home_input(*event, window, cx));
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, refereeing: None, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
+        let journal = cx.new(|cx| TextInput::new("投稿的期刊，可不填", cx));
+        // Enter in it goes on to the box; the line under the box says what the name was taken for as it is typed.
+        let heard_journal = cx.subscribe_in(&journal, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Submit => this.home.input.read(cx).focus(window),
+            InputEvent::Changed => cx.notify(),
+            _ => {}
+        });
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -377,7 +388,9 @@ impl Workspace {
             self.home.refereeing = None;
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             self.home.files.clear();
-            return self.referee_begin(file, setup, text, window, cx);
+            let journal = self.home.journal.read(cx).text().trim().to_string();
+            self.home.journal.update(cx, |input, cx| input.set_text("", cx));
+            return self.referee_begin(file, setup, journal, text, window, cx);
         }
         // 探索一个方向: the words are the keyword, and the conversation opens with its canvas.
         if self.home.exploring {
@@ -557,6 +570,7 @@ impl Workspace {
         let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty();
         let profile = self.chat_profile(crate::mention::Place::Home);
         let model = profile.title();
+        let journal = self.home.journal.read(cx).text().to_string();
         let send = div().id("home-send").flex().flex_none().items_center().justify_center().size(px(30.)).rounded(px(15.)).bg(if ready { Theme::accent() } else { Theme::groove() }).cursor_pointer().hover(|s| s.opacity(0.88)).child(ui::icon("send", 15., if ready { Theme::on_accent() } else { Theme::text_tertiary() })).on_click(self.on(Cmd::Draft(Do::Send), cx));
         let pasted_chips = self.render_pending_pastes(crate::mention::Place::Home, &self.home.pastes, cx);
         let card = div()
@@ -576,8 +590,9 @@ impl Workspace {
                     .child(ui::icon("git-branch", 12., Theme::accent())).child(t("探索一个方向"))
                     .child(ui::ghost_button("home-explore-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Exploring(false)), cx)))))
             })
-            // 审一份稿件: the chip, and beside it the two things to set before it starts.
+            // 审一份稿件: the chip, and beside it what is set before it starts: the side, the way, and the journal.
             .when_some(self.home.refereeing, |d, setup| {
+                let journal_focused = self.home.journal.focus_handle(cx).is_focused(window);
                 use wisp_core::referee::{Angle, Mode};
                 let switch = |id: &'static str, choices: Vec<(&'static str, Cmd)>, chosen: usize, this: &Self, cx: &mut Context<Self>| crate::settings::segmented(id, choices, chosen, this, cx).text_size(text_px(12.));
                 d.child(div().flex().flex_wrap().items_center().gap(px(8.)).px(px(2.)).pt(px(2.))
@@ -585,7 +600,12 @@ impl Workspace {
                         .child(ui::icon("scan-text", 12., Theme::accent())).child(t("审稿"))
                         .child(ui::ghost_button("home-referee-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Refereeing(false)), cx))))
                     .child(div().id("home-referee-angle").tooltip(ui::tip(t("我是审稿人：意见写成要作者回应什么。我是作者：投稿前自查，意见写成可以怎么改"))).child(switch("home-referee-as", vec![(t("我是审稿人"), Cmd::Draft(Do::RefereeAs(Angle::Referee))), (t("我是作者"), Cmd::Draft(Do::RefereeAs(Angle::Author)))], usize::from(setup.angle == Angle::Author), self, cx)))
-                    .child(div().id("home-referee-mode").tooltip(ui::tip(t("快速：三位专长不同的审稿人各自独立审，只看正文。挑刺：一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟"))).child(switch("home-referee-by", vec![(t("快速"), Cmd::Draft(Do::RefereeBy(Mode::Quick))), (t("挑刺"), Cmd::Draft(Do::RefereeBy(Mode::Picky)))], usize::from(setup.mode == Mode::Picky), self, cx))))
+                    .child(div().id("home-referee-mode").tooltip(ui::tip(t("快速：三位专长不同的审稿人各自独立审，只看正文。挑刺：一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟"))).child(switch("home-referee-by", vec![(t("快速"), Cmd::Draft(Do::RefereeBy(Mode::Quick))), (t("挑刺"), Cmd::Draft(Do::RefereeBy(Mode::Picky)))], usize::from(setup.mode == Mode::Picky), self, cx)))
+                    // A field as high as the switches, with its width in pixels.
+                    .child(div().id("home-referee-journal").flex().flex_none().items_center().gap(px(5.)).w(px(230.)).h(text_px(26.)).px(px(8.)).rounded(px(6.)).border_1().border_color(if journal_focused { Theme::accent() } else { Theme::line() }).text_size(text_px(12.)).text_color(Theme::text())
+                        .tooltip(ui::tip(t("写上投稿的期刊：先找出它近三年发表的同类文章，审稿人按它们的水平衡量这份稿件")))
+                        .child(ui::icon("book-open", 12., Theme::text_tertiary()))
+                        .child(div().flex_1().min_w_0().child(self.home.journal.clone()))))
             })
             .when(!self.home.files.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(self.home.files.iter().enumerate().map(|(n, path)| {
@@ -615,7 +635,7 @@ impl Workspace {
             .gap(px(6.))
             .when_some(mentioning, |d, popup| d.child(popup))
             .child(card)
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path))) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
     }

@@ -289,6 +289,13 @@ pub fn search_ranked(kind: &str, query: &str, limit: usize, fetch: Fetch) -> Res
     walked(kind, query, limit, fetch, None, Walk { ranked: true, ..Default::default() })
 }
 
+/// How many records Europe PMC holds for `query`, with none of them sent: asked for whole (`resultType=core`), the
+/// records of a query as wide as a journal's years take it half a minute to begin with, their ids under a second.
+pub fn europepmc_count(query: &str, fetch: Fetch) -> Result<u64, String> {
+    let body: Value = serde_json::from_str(&fetch(&format!("https://www.ebi.ac.uk/europepmc/webservices/rest/search?format=json&resultType=idlist&pageSize=1&query={}", encode(query)))?).map_err(|e| format!("无法解析返回内容：{e}"))?;
+    body["hitCount"].as_u64().ok_or_else(|| "Europe PMC 没有给出命中数。".to_string())
+}
+
 fn walked(kind: &str, query: &str, limit: usize, fetch: Fetch, known: Option<&Known>, mut walk: Walk) -> Result<Found, String> {
     let query = query.trim();
     if query.is_empty() { return Err("请填写检索式。".into()) }

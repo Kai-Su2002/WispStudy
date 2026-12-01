@@ -5,8 +5,14 @@
 //! would keep (`referee.json`, a `Refereeing`) and the text handed to a conversation (`referee.md`).
 //!
 //!     cargo run -p wisp_net --example referee_probe -- --base http://127.0.0.1:3425/v1 --key … --model m FILE.pdf
-//!         [--picky] [--author] [--note "…"] [--referees 3] [--entries 80] [--claims 12] [--language zh]
+//!         [--picky] [--author] [--journal "Nature Genetics"] [--note "…"] [--referees 3] [--entries 80]
+//!         [--claims 12] [--language zh]
 //!         [--parallel 4] [--out dir] [--protocol openai|anthropic|responses] [--effort low]
+//!
+//! `--journal` names the journal the manuscript is sent to: what Europe PMC holds of it from the last three years
+//! on the same matter is looked for, an editor of the journal sets the manuscript beside it, and the referees (or
+//! the strict referee's verdict) are told to measure by it. A published paper standing in for a manuscript is
+//! itself among the journal's articles and is left out by its title.
 //!
 //! `--list` asks nothing of a model: it prints how the reference list was cut and what the text cites of it;
 //! `--grep "words"` shows where some words stand in the text as it was read. Nothing of a library is read or written.
@@ -29,7 +35,7 @@ fn main() {
     let number = |name: &str, or: usize| value(name).and_then(|text| text.parse().ok()).unwrap_or(or);
     let file = args.iter().find(|arg| arg.to_lowercase().ends_with(".pdf") || arg.to_lowercase().ends_with(".md")).cloned();
     let (Some(file), true) = (file, flag("--list") || value("--grep").is_some() || (value("--base").is_some() && value("--model").is_some())) else {
-        eprintln!("usage: referee_probe --base <url> --model <m> FILE.pdf|FILE.md [--key …] [--picky] [--author] [--note …] [--referees 3] [--entries 80] [--claims 12] [--language zh] [--parallel 4] [--out dir] [--protocol openai|anthropic|responses] [--effort low]\n       referee_probe --list FILE.pdf\n       referee_probe --grep <words> FILE.pdf");
+        eprintln!("usage: referee_probe --base <url> --model <m> FILE.pdf|FILE.md [--key …] [--picky] [--author] [--journal …] [--note …] [--referees 3] [--entries 80] [--claims 12] [--language zh] [--parallel 4] [--out dir] [--protocol openai|anthropic|responses] [--effort low]\n       referee_probe --list FILE.pdf\n       referee_probe --grep <words> FILE.pdf");
         std::process::exit(2);
     };
     let fail = |err: String| -> ! {
@@ -65,6 +71,7 @@ fn main() {
         entries: number("--entries", first.entries),
         claims: number("--claims", first.claims),
         sources: first.sources,
+        journal: value("--journal").unwrap_or_default(),
     };
     let mut run = Refereeing::new(&script, plan);
     println!("=== {file}\n    《{}》 {} 页，{} 字", run.title, pages.len(), script.pages.iter().map(|page| page.chars().count()).sum::<usize>());
@@ -125,8 +132,8 @@ fn main() {
     let (major, minor) = run.counts();
     let (looked, found, differs, missing, failed) = run.looked();
     let stats = format!(
-        "{} 位审稿人，重要意见 {major} 条，次要 {minor} 条；引句 {} 句，原文里找到 {}。参考文献核对 {looked} 条：相符 {found}，不符 {differs}，没查到 {missing}，没查成 {failed}。引用对照 {} 句，相关工作 {} 篇。请求 {} 次，发出约 {} 字，收到约 {} 字，用时 {:.0} 秒。",
-        run.referees.len(), comments.len(), comments.iter().filter(|comment| comment.found).count(), run.refs.claims.len(), run.novelty.related.len(), run.spent.requests, run.spent.sent, run.spent.received, started.elapsed().as_secs_f32()
+        "{} 位审稿人，重要意见 {major} 条，次要 {minor} 条；引句 {} 句，原文里找到 {}。参考文献核对 {looked} 条：相符 {found}，不符 {differs}，没查到 {missing}，没查成 {failed}。引用对照 {} 句，相关工作 {} 篇，同刊同类文章 {} 篇。请求 {} 次，发出约 {} 字，收到约 {} 字，用时 {:.0} 秒。",
+        run.referees.len(), comments.len(), comments.iter().filter(|comment| comment.found).count(), run.refs.claims.len(), run.novelty.related.len(), run.peers.articles.len(), run.spent.requests, run.spent.sent, run.spent.received, started.elapsed().as_secs_f32()
     );
     println!("\n··· {stats}");
     let _ = std::fs::create_dir_all(&out);
@@ -170,8 +177,16 @@ fn said(job: &Job, outcome: &Outcome) {
             for ran in &novelty.searched { println!("    查 {}：{} → {}", ran.source, ran.query, if ran.error.is_empty() { format!("共 {}，取 {}", ran.total.map_or("?".into(), |n| n.to_string()), ran.got) } else { format!("!!! {}", ran.error) }) }
             for related in &novelty.related { println!("    {} {}｜{} ({}) {}\n        {} {} “{}”", related.bearing.label(), if related.listed { "已引用" } else { "未引用" }, related.paper.authors.chars().take(30).collect::<String>(), related.paper.year.unwrap_or(0), related.paper.title, related.note, mark(related.found), related.quote) }
         }
+        Came::Journal(Ok(peers)) => {
+            println!("《{}》{} {}–{}：Europe PMC 里有 {} 篇", peers.journal, peers.metrics, peers.years.0, peers.years.1, peers.held.map_or("?".into(), |n| n.to_string()));
+            for ran in &peers.searched { println!("    查 {}：{} → {}", ran.source, ran.query, if ran.error.is_empty() { format!("共 {}，取 {}", ran.total.map_or("?".into(), |n| n.to_string()), ran.got) } else { format!("!!! {}", ran.error) }) }
+            for (n, peer) in peers.articles.iter().enumerate() { println!("    J{} {} ({}) {}\n        {} {} “{}”", n + 1, peer.paper.authors.chars().take(30).collect::<String>(), peer.paper.year.unwrap_or(0), peer.paper.title, peer.note, mark(peer.found), peer.quote) }
+            println!("对照 → {}：{}", peers.standing.label(), peers.summary);
+            for lack in &peers.lacks { println!("    - {lack}") }
+            for add in &peers.adds { println!("    + {add}") }
+        }
         Came::Verdict(Ok(verdict)) => println!("总评 → {}：{}\n    {}\n    去掉重复的：{:?}", verdict.verdict.label(), verdict.reason, verdict.summary, verdict.drop),
-        Came::Read(Err(error)) | Came::Review(Err(error)) | Came::Lens(Err(error)) | Came::Claims(Err(error)) | Came::Novelty(Err(error)) | Came::Verdict(Err(error)) => println!("!!! {:?}:{} {error}", job.kind, job.of),
+        Came::Read(Err(error)) | Came::Review(Err(error)) | Came::Lens(Err(error)) | Came::Claims(Err(error)) | Came::Novelty(Err(error)) | Came::Verdict(Err(error)) | Came::Journal(Err(error)) => println!("!!! {:?}:{} {error}", job.kind, job.of),
     }
     if job.kind == Kind::Read { println!() }
 }
