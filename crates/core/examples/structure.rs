@@ -31,10 +31,11 @@ fn main() {
     // Where the file shows its figures, and where its text speaks of them: what the reader makes of a click on a number.
     if mode == "figures" {
         let Some(pages) = std::fs::read(&path).ok().and_then(wisp_core::pdftext::file_drawn) else { return println!("cannot read {}", path.display()) };
+        // What the file sets its text in first: a page does not say by itself what on it is the running head.
+        let frame = wisp_core::figfind::Frame::of(&pages.iter().map(|(marks, _, size)| (*size, wisp_core::figfind::text_box(marks))).collect::<Vec<_>>());
         let mut index = wisp_core::figref::Index::default();
-        for (at, (marks, shapes, size)) in pages.iter().enumerate() {
-            let shown = wisp_core::figref::shown(marks, shapes, *size);
-            let loose = wisp_core::figref::unclaimed(shapes, &shown, *size);
+        for (at, (marks, drawings, size)) in pages.iter().enumerate() {
+            let (shown, loose) = wisp_core::figref::seen(marks, drawings, *size, frame.as_ref());
             index.add(at, shown, loose, size.1);
         }
         index.settle();

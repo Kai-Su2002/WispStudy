@@ -85,6 +85,7 @@ pub mod excerpt;
 pub mod extension;
 pub mod extract;
 pub mod facing;
+pub mod figfind;
 pub mod figref;
 pub mod follow;
 pub mod figure;
