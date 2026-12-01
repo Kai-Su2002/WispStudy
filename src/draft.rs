@@ -30,14 +30,21 @@ const STACK_UNDER: f32 = 640.;
 
 /// The quiet starts under the box: an icon, the words on the line, and what they put in the box. The second and
 /// the fourth pick a Word file first: a manuscript is what they are about.
-const STARTS: [(&str, &str, &str, bool); 6] = [
+const STARTS: [(&str, &str, &str, bool); 7] = [
     ("search", "调研一个想法", "帮我调研一下这个想法：", false),
     ("file-text", "审一份稿件", "帮我审一下这份稿件：逻辑、论据和表述，意见作为批注留在稿件上。", true),
     ("library", "找几篇文献", "帮我找几篇文献：", false),
     ("list", "从 Word 建文献库", "把这份 Word 文件参考文献表里的文献都收进来，建成一个文献库。", true),
     ("library", "问我的文献库", "在我的文献库里查一查：", false),
     ("pen-line", "写一篇稿件", "", false),
+    ("git-branch", "探索一个方向", "", false),
 ];
+/// The starts in the order they are shown, by where one is in the work: no idea yet, an idea, a manuscript, papers.
+/// Their places in `STARTS` stay as they were, which scripted steps name (`homestart`).
+const SHOWN: [usize; 7] = [EXPLORE, 0, 1, 2, 3, 4, 5];
+/// The start that explores a direction (`explore.rs`): what the box holds is then the keyword, and sending it opens
+/// a conversation with its canvas instead of asking the assistant.
+const EXPLORE: usize = 6;
 /// The start that asks the libraries on the shelf (跨库提问): not offered while there is none.
 const ACROSS: usize = 4;
 /// The start that begins a manuscript in no library (`Do::Write`): it opens that manuscript, and puts no words in the box.
@@ -83,6 +90,8 @@ pub struct Home {
     pub waiting: Option<(String, usize)>,
     /// The box is to have the keyboard when it is next drawn (a file was dropped, which brings no window along).
     pub focus: bool,
+    /// 探索一个方向 was chosen: what is sent is a keyword to explore, said by a chip in the box.
+    pub exploring: bool,
     /// The assistant's page is on show in place of the home page: the box, the starts and 最近对话 (`render_start_page`).
     /// No library is open meanwhile; what is in the box stays while the app runs.
     pub open: bool,
@@ -119,7 +128,7 @@ impl Home {
             input
         });
         let heard = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| this.home_input(*event, window, cx));
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, _heard: heard }
     }
 }
 
@@ -136,6 +145,8 @@ pub enum Do {
     Send,
     /// A start line under the box, by its place in `STARTS`.
     Start(usize),
+    /// The box's chip of 探索一个方向 closed: what is sent is a question again.
+    Exploring(bool),
     /// Pick a Word file or a PDF for the box.
     Pick,
     RemoveFile(usize),
@@ -154,6 +165,12 @@ pub enum Do {
     Write,
     /// The manuscript beside the conversation: shown (稿件 in the conversation's header), or closed (its ×) so the conversation has the page.
     Manuscript(bool),
+}
+
+/// Under the box while 探索一个方向 is chosen: what sending the keyword sets going, and that it is the person's to steer.
+fn explore_line() -> String {
+    let plan = wisp_core::explore::Plan::default();
+    tf!("写一个关键词或方向，发送后模型先提出 {} 个思路，逐个查文献；随时可以停下、剪掉一支", "Write a keyword; the model proposes {} ideas and looks each up. Stop or cut a branch at any time", plan.seeds)
 }
 
 /// Whether a file can start a conversation: a Word file (a manuscript to review), a PDF (a paper to talk about) or
@@ -188,6 +205,11 @@ impl Workspace {
                 }
             }
             Do::Start(WRITE) => return self.run_draft(Do::Write, window, cx),
+            Do::Start(EXPLORE) => return self.run_draft(Do::Exploring(true), window, cx),
+            Do::Exploring(on) => {
+                self.home.exploring = on;
+                self.home.input.read(cx).focus(window);
+            }
             Do::Start(n) => {
                 let Some((_, _, words, pick)) = STARTS.get(n) else { return };
                 self.home.collect = n == COLLECT;
@@ -299,6 +321,13 @@ impl Workspace {
         let files = self.home.files.clone();
         let has_pastes = !self.home.pastes.is_empty();
         if text.is_empty() && files.is_empty() && !has_pastes { return }
+        // 探索一个方向: the words are the keyword, and the conversation opens with its canvas.
+        if self.home.exploring {
+            if text.is_empty() { return }
+            self.home.exploring = false;
+            self.home.input.update(cx, |input, cx| input.set_text("", cx));
+            return self.explore_begin(text, window, cx);
+        }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("提问需要一个模型服务（{}）。在设置 › AI 里配置后再问。", "Asking needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
@@ -477,6 +506,12 @@ impl Workspace {
             .bg(Theme::bg_body())
             .shadow(theme::shadow_card())
             .children(pasted_chips)
+            // 探索一个方向: what the box holds is a keyword, and this is where that is said and taken back.
+            .when(self.home.exploring, |d| {
+                d.child(div().flex().px(px(2.)).pt(px(2.)).child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
+                    .child(ui::icon("git-branch", 12., Theme::accent())).child(t("探索一个方向"))
+                    .child(ui::ghost_button("home-explore-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Exploring(false)), cx)))))
+            })
             .when(!self.home.files.is_empty(), |d| {
                 d.child(div().flex().flex_wrap().gap(px(6.)).px(px(2.)).pt(px(2.)).children(self.home.files.iter().enumerate().map(|(n, path)| {
                     crate::chat::document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("home-file-remove-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::RemoveFile(n)), cx)))
@@ -495,7 +530,7 @@ impl Workspace {
         let model_button = self.model_button("home-model".into(), &model, cx);
         let effort_button = self.effort_button("home-effort".into(), crate::mention::Place::Home, &profile.effort, cx);
         let shelved = self.libraries.iter().any(|info| !info.draft);
-        let starts = STARTS.iter().enumerate().filter(|(n, _)| *n != ACROSS || shelved).map(|(n, (icon, label, ..))| {
+        let starts = SHOWN.iter().map(|n| (*n, &STARTS[*n])).filter(|(n, _)| *n != ACROSS || shelved).map(|(n, (icon, label, ..))| {
             div().id(("home-start", n)).flex().flex_none().items_center().gap(px(6.)).h(text_px(28.)).px(px(8.)).rounded(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).cursor_pointer().hover(|s| s.bg(Theme::hover()).text_color(Theme::text())).active(|s| s.bg(Theme::pressed())).on_click(self.on(Cmd::Draft(Do::Start(n)), cx)).child(ui::icon(icon, 13., Theme::text_tertiary())).child(t(label))
         });
         div()
@@ -505,7 +540,7 @@ impl Workspace {
             .gap(px(6.))
             .when_some(mentioning, |d, popup| d.child(popup))
             .child(card)
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文"))).child(model_button).child(effort_button))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
     }
@@ -565,6 +600,8 @@ impl Workspace {
     /// handed in, the conversation with the manuscript at its right and, where the page has room, its comments.
     pub(crate) fn render_draft(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // A manuscript closed with its × leaves the conversation the page; 稿件 in the conversation's header brings it back.
+        // A canvas of ideas beside the conversation (`explore.rs`) has the page before a manuscript does.
+        if self.explore_on_show() { return self.render_with_exploration(width, window, cx) }
         let reviewing = self.draft_manuscript() && self.lib.as_ref().is_some_and(|lib| !lib.writing.away);
         if !reviewing { return self.render_chat(Talk::Library, window, cx) }
         // A manuscript handed in to be reviewed has its comments beside it from the start; one being written, once there is a comment to read.

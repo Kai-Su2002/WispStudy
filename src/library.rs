@@ -506,6 +506,7 @@ impl Workspace {
         let main = match page {
             _ if self.in_draft() => self.render_draft(main_width, window, cx),
             Page::Papers => self.render_papers(main_width, window, cx),
+            Page::Ask if self.explore_on_show() => self.render_with_exploration(main_width, window, cx),
             Page::Ask => self.render_chat(crate::app::Talk::Library, window, cx),
             Page::Trash => self.render_trash(cx),
             Page::Sources => self.render_searches(cx),
