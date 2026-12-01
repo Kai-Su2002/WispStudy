@@ -831,18 +831,7 @@ impl Rich {
         let mut now = vec![0; self.text.len() + 1];
         for (at, ch) in self.text.char_indices() {
             for place in &mut now[at..at + ch.len_utf8()] { *place = text.len() }
-            text.push(match ch {
-                _ if !raised(at) => ch,
-                '0' => '⁰',
-                '1' => '¹',
-                '2' => '²',
-                '3' => '³',
-                '4'..='9' => char::from_u32(0x2070 + ch as u32 - '0' as u32).unwrap_or(ch),
-                '-' | '–' | '−' => '⁻',
-                '(' => '⁽',
-                ')' => '⁾',
-                _ => ch,
-            });
+            text.push(if raised(at) { crate::markdown::raised_char(ch).unwrap_or(ch) } else { ch });
         }
         now[self.text.len()] = text.len();
         let moved = |range: &Range<usize>| now.get(range.start).copied().unwrap_or(text.len())..now.get(range.end).copied().unwrap_or(text.len());

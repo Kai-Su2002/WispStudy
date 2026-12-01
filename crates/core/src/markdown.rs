@@ -22,6 +22,8 @@ pub struct Marks {
     pub color: Option<String>,
     pub background: Option<String>,
     pub underline: bool,
+    /// Raised off the line, `^words^` as Pandoc writes it: the number a Word file cites by, an exponent.
+    pub sup: bool,
 }
 
 /// Text with marks: `runs` are (byte length, marks), cover `text` exactly,
@@ -1077,7 +1079,8 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
         }
         // `[@Key]`, `[@A; @B, p. 5]`, `[-@Key]`: a citation, as it is written.
         if c == '[' && (rest.starts_with("[@") || rest.starts_with("[-@")) && let Some(end) = rest.find(']').filter(|end| !rest[1..*end].contains('[')) {
-            push(out, i..i + end + 1, marks.clone(), Part::Text, true);
+            // How a citation is set is its style's to say: carets around one do not raise it.
+            push(out, i..i + end + 1, Marks { sup: false, ..marks.clone() }, Part::Text, true);
             i += end + 1;
             continue;
         }
@@ -1090,6 +1093,16 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
                 i += url.len();
                 continue;
             }
+        }
+        // `^words^`: raised. A Word file taken in has its raised words so, which tells `29` of a gene's name from the `72` it is cited by.
+        if c == '^' && let Some(end) = raised_close(&rest[1..]) {
+            let inside = Marks { sup: true, ..marks.clone() };
+            syntax(out, i..i + 1);
+            read.nests.push(Nest { whole: base + i..base + i + end + 2, inner: base + i + 1..base + i + 1 + end, bracketed: false, tint: false });
+            pieces_of(&rest[1..1 + end], base + i + 1, &inside, out, read);
+            syntax(out, i + 1 + end..i + end + 2);
+            i += end + 2;
+            continue;
         }
         if matches!(c, '*' | '_' | '~') {
             let run = rest.bytes().take_while(|&b| b == c as u8).count();
@@ -1136,6 +1149,46 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
         text(out, i..i + c.len_utf8());
         i += c.len_utf8();
     }
+}
+
+/// Where the `^` that closes raised words stands in `s`, what follows the one that opens them. Raised words have
+/// no space in them, as Pandoc has it, and nothing a formula is written with (`{`, `}`, `$`, `_`, a backslash before
+/// a letter): `x^2 + y^2` and `$a^{b}c^{d}$` stay as written.
+fn raised_close(s: &str) -> Option<usize> {
+    let mut chars = s.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '^' => return (at > 0).then_some(at),
+            '\\' => {
+                chars.next().filter(|(_, next)| next.is_ascii_punctuation())?;
+            }
+            c if c.is_whitespace() || "{}$_".contains(c) => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A character as its raised form (`¹²³`, a dash as `⁻`), for a place that draws nothing raised.
+pub fn raised_char(c: char) -> Option<char> {
+    Some(match c {
+        '0' => '⁰',
+        '1' => '¹',
+        '2' => '²',
+        '3' => '³',
+        '4'..='9' => char::from_u32(0x2070 + c as u32 - '0' as u32)?,
+        '-' | '–' | '−' => '⁻',
+        '+' => '⁺',
+        '(' => '⁽',
+        ')' => '⁾',
+        _ => return None,
+    })
+}
+
+/// Raised words in raised characters, when each of them has one (a comma stays a comma): `83,84` is `⁸³,⁸⁴`.
+pub fn raised(words: &str) -> Option<String> {
+    let out: Option<String> = words.chars().map(|c| if c == ',' { Some(c) } else { raised_char(c) }).collect();
+    out.filter(|out| out != words)
 }
 
 /// Where in `s` a run of `ch` exactly as long as `delim` stands (not part of
@@ -1249,6 +1302,22 @@ mod tests {
 
     fn bold() -> Marks {
         Marks { bold: true, ..Marks::default() }
+    }
+
+    #[test]
+    fn raised_words_are_read_between_carets() {
+        let said = |text: &str| -> Vec<(String, bool)> { lines(text)[0].pieces.iter().filter(|piece| piece.part == Part::Text).map(|piece| (text[piece.range.clone()].to_string(), piece.marks.sup)).collect() };
+        assert_eq!(said("MYB28/29^72^; and"), [("MYB28/29".to_string(), false), ("72".to_string(), true), ("; and".to_string(), false)]);
+        assert_eq!(plain("TGG4/5^83,^ ^84^. Ca^2+^ in 10 µm^2^"), "TGG4/583, 84. Ca2+ in 10 µm2");
+        // Emphasis inside is read as anywhere; a citation is not raised by carets, which its style alone does; a caret written with its backslash is a caret.
+        assert_eq!(said("x^*1*^ ^[@Zhang2024]^"), [("x".to_string(), false), ("1".to_string(), true), (" ".to_string(), false), ("[@Zhang2024]".to_string(), false)]);
+        assert_eq!(plain(r"a\^b\^c ^1,2,\*^"), "a^b^c 1,2,*");
+        // Not raised: a space inside, nothing inside, no caret to close, and what a formula is written with.
+        for text in ["x^2 + y^2", "2^10 and 3^5", "a^^b", "x^2", "$a^{b}c^{d}$", "x_i^2+y_i^2", r"\alpha^2\beta^3"] {
+            assert!(said(text).iter().all(|(_, sup)| !sup), "{text}");
+        }
+        assert_eq!(plain("x^2 + y^2"), "x^2 + y^2");
+        assert_eq!((raised("83,84").as_deref(), raised("2+").as_deref(), raised("n"), raised(",")), (Some("⁸³,⁸⁴"), Some("²⁺"), None, None));
     }
 
     #[test]
