@@ -1270,7 +1270,6 @@ impl Store {
         let mut last = last.unwrap_or_default();
         // Each file: the record to write and its fingerprint, or the file the paper already holds.
         let mut plan: Vec<(PaperFile, String, NewFile)> = vec![];
-        let mut held: Vec<String> = vec![];
         let mut order: Vec<Result<usize, String>> = vec![];
         for file in files {
             let own = file.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "附件".into());
@@ -1297,8 +1296,7 @@ impl Store {
             };
             if let Some(same) = same {
                 let _ = std::fs::remove_file(&target);
-                order.push(Err(same.clone()));
-                held.push(same);
+                order.push(Err(same));
                 continue;
             }
             copied.push(target);

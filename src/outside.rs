@@ -32,7 +32,8 @@ impl Workspace {
 /// look for `wisp` themselves.
 fn announce_wisp() {
     std::thread::spawn(|| {
-        let wisp = std::env::current_exe().ok().and_then(|exe| extension::wisp_beside(&exe.canonicalize().unwrap_or(exe)));
+        // As the system gives it: resolved on macOS and Linux, and on Windows without the `\\?\` a canonical path would have.
+        let wisp = std::env::current_exe().ok().and_then(|exe| extension::wisp_beside(&exe));
         let found = Discovery { wisp, app_version: env!("CARGO_PKG_VERSION").into(), contract: extension::CONTRACT };
         if let Err(err) = extension::announce(&extension::discovery_file(), &found) { eprintln!("{}: {err}", extension::discovery_file().display()) }
     });

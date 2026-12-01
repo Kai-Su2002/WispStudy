@@ -4116,6 +4116,14 @@ pub(crate) mod tests {
         let held = call(&root, "add_paper", &json!({"doi": "10.1000/wait"})).unwrap();
         assert_eq!((held["outcome"].as_str(), held["paper"]["inInbox"].as_bool()), (Some("held"), Some(true)));
         assert!(store.in_inbox(&waiting).unwrap());
+        // Known here by its DOI, asked for by a PMID the databases turn into that DOI: the same paper, still waiting.
+        let europepmc = |url: &str| -> Result<String, String> {
+            if url.contains("europepmc") && url.contains("777") { return Ok(json!({"resultList": {"result": [{"title": "Waiting for a decision", "doi": "10.1000/wait", "pmid": "777"}]}}).to_string()) }
+            Err("404 Not Found".into())
+        };
+        let by_pmid = super::call(&root, "add_paper", &json!({"pmid": "777"}), &europepmc, &no_download).unwrap();
+        assert_eq!((by_pmid["outcome"].as_str(), by_pmid["paper"]["id"].as_str()), (Some("held"), Some(waiting.as_str())));
+        assert!(store.in_inbox(&waiting).unwrap());
         // A paper in the trash takes no file.
         store.trash_paper(&waiting).unwrap();
         assert!(call(&root, "add_files", &json!({"paperId": waiting, "files": [{"path": pdf, "kind": "fulltext"}]})).unwrap_err().contains("回收站"));

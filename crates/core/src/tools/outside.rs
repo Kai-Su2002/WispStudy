@@ -78,7 +78,9 @@ pub(super) fn add_paper(store: &mut Store, args: &Value, fetch: Fetch) -> Result
         None if page.title.is_empty() => bail!("没有题目：请给出 title，或让 lookup 按 DOI / PMID 联网查询题录。"),
         None => (page, "page", None),
     };
-    // The databases may know it by a number the library holds it under (a PMID that turned out a DOI held).
+    // The databases may know it by a number the library holds it under (a PMID that turned out a DOI held): that paper
+    // as it is, left where it is (`import_papers` would take one waiting in 筛选 into the list).
+    if let Some((held, _)) = held(store, &normalize_doi(&paper.doi), &normalize_pmid(&paper.pmid), &paper.title)? { return held_answer(store, &held) }
     let mut result = store.import_papers(vec![paper])?;
     let paper = match (result.added.pop(), result.skipped.pop()) {
         (Some(added), _) => store.get_paper(&added.id)?,
