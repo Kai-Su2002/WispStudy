@@ -77,6 +77,7 @@ impl Workspace {
             Modal::Headings(_) => self.render_headings_dialog(cx)?,
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,
             Modal::Bind { .. } => self.render_bind_dialog(cx)?,
+            Modal::Template { .. } => self.render_template_dialog(window, cx)?,
             Modal::CiteStyle { .. } => self.render_cite_style_dialog(window, cx)?,
             Modal::FileInto { .. } => self.render_file_into_dialog(cx)?,
             Modal::CompleteMany => self.render_complete_many_dialog(cx)?,

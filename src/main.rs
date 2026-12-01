@@ -93,6 +93,7 @@ mod tutorial;
 mod collected;
 mod written;
 mod tagging;
+mod templates;
 mod transfer;
 mod translate;
 mod ui;

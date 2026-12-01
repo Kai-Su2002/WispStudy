@@ -1832,13 +1832,16 @@ impl Store {
     }
 
     /// Whether a manuscript is still the empty one 写作 opens a library
-    /// with: no title, the sections a new one starts with and not a word
-    /// in them, and nothing kept of it (a version, a comment, a
-    /// conversation, a file it came from).
+    /// with: no title, the sections it was made with (IMRaD's, or the
+    /// template's it was made from) and not a word in them, and nothing
+    /// kept of it (a version, a comment, a conversation, a file it came from).
     pub fn manuscript_blank(&self, id: &str) -> Result<bool> {
         let Some(manuscript) = self.manuscript(id)? else { return Ok(false) };
-        let shape: Vec<(String, &str)> = manuscript.sections.iter().map(|section| (section.name.clone(), section.kind.as_str())).collect();
-        let untouched = manuscript.title.is_empty() && manuscript.sections.iter().all(|section| section.body.trim().is_empty() && section.level == 1) && LANGUAGES.iter().any(|(code, _)| imrad(code) == shape);
+        // The outline it was made with: a template's (`template`), else IMRaD.
+        let started: String = self.db.query_row("SELECT started FROM manuscripts WHERE id = ?1", [id], |r| r.get(0))?;
+        let made_as = if started.is_empty() { crate::template::imrad_shape() } else { started };
+        let shape = crate::template::shape(manuscript.sections.iter().map(|section| (section.name.as_str(), section.kind.as_str(), section.level, section.bare)));
+        let untouched = manuscript.title.is_empty() && manuscript.sections.iter().all(|section| section.body.trim().is_empty()) && shape == made_as;
         if !untouched { return Ok(false) }
         let kept = |sql: &str| -> Result<bool> { Ok(self.db.query_row(sql, [id], |_| Ok(())).optional()?.is_some()) };
         Ok(!(kept("SELECT 1 FROM section_snapshots WHERE section_id IN (SELECT id FROM manuscript_sections WHERE manuscript_id = ?1)")?

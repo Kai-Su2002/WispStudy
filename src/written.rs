@@ -108,9 +108,10 @@ impl Workspace {
                         self.run(Cmd::OpenLibrary(id.clone()), window, cx);
                         if self.lib.as_ref().is_none_or(|lib| lib.info.id != id) { return }
                         self.run(Cmd::SetPage(Page::Write), window, cx);
-                        // The empty manuscript 写作 opens a library with is the new one; beside any other, one is made.
+                        // The empty manuscript 写作 opens a library with is the new one, unless which template is asked;
+                        // beside any other, one is made.
                         let blank = self.lib.as_ref().is_some_and(|lib| lib.store.manuscript_blank(&lib.writing.manuscript).unwrap_or(false));
-                        if !blank { self.run(Cmd::NewManuscript, window, cx) }
+                        if !blank || !self.settings.write_template_remembered { self.run(Cmd::NewManuscript, window, cx) }
                     }
                     None => self.write_unbound(String::new(), window, cx),
                 }

@@ -262,17 +262,39 @@ impl Workspace {
 
     // ---- which manuscript and section
 
-    /// Make sure the library has a manuscript to write in.
+    /// Make sure the library has a manuscript to write in: an empty one of the default template, which gives way to
+    /// the first real one (`write_retire_blank`).
     pub(crate) fn write_ensure(&mut self, cx: &mut Context<Self>) {
         let default_lang = self.settings.default_write_language();
+        let template = self.settings.default_template();
         let Some(lib) = self.lib.as_mut().filter(|l| l.writing.manuscripts.is_empty()) else { return };
-        match lib.store.create_manuscript("", default_lang) {
+        match lib.store.create_from_template("", default_lang, template) {
             Ok(made) => {
-                let (id, section) = (made.id.clone(), made.sections.get(1).map(|s| s.id.clone()).unwrap_or_default());
+                let (id, section) = (made.id.clone(), first_to_write(&made));
                 lib.writing.manuscripts.push(made);
                 self.write_show(id, section, cx);
             }
             Err(err) => self.fail(tf!("稿件没有建好：{err:#}", "Cannot create manuscript: {err:#}"), cx),
+        }
+    }
+
+    /// 新建稿件 from the template `key` (`templates.rs`), in the language a new one starts in: shown, its title to be typed.
+    pub(crate) fn write_new(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let configured = (!self.settings.write_language.is_empty()).then(|| self.settings.default_write_language().to_string());
+        let template = wisp_core::template::chosen(key, &self.settings.write_templates);
+        let Some(lib) = self.lib.as_mut() else { return };
+        let language = configured.unwrap_or_else(|| lib.writing.language().to_string());
+        match lib.store.create_from_template("", &language, template) {
+            Ok(made) => {
+                let (id, section) = (made.id.clone(), first_to_write(&made));
+                lib.writing.manuscripts.push(made);
+                lib.writing.reading = false;
+                // A new one beside an empty one nothing was done with: the empty one goes.
+                self.write_retire_blank(&id);
+                self.write_show(id, section, cx);
+                if let Some(lib) = self.lib.as_ref() { lib.writing.title.read(cx).focus(window) }
+            }
+            Err(err) => self.fail(format!("{err:#}"), cx),
         }
     }
 
@@ -474,23 +496,7 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { lib.writing.reading = false }
                 self.write_show(id, section, cx);
             }
-            Cmd::NewManuscript => {
-                let configured = (!self.settings.write_language.is_empty()).then(|| self.settings.default_write_language().to_string());
-                let Some(lib) = self.lib.as_mut() else { return };
-                let language = configured.unwrap_or_else(|| lib.writing.language().to_string());
-                match lib.store.create_manuscript("", &language) {
-                    Ok(made) => {
-                        let (id, section) = (made.id.clone(), made.sections.get(1).map(|s| s.id.clone()).unwrap_or_default());
-                        lib.writing.manuscripts.push(made);
-                        lib.writing.reading = false;
-                        // A new one beside an empty one nothing was done with: the empty one goes.
-                        self.write_retire_blank(&id);
-                        self.write_show(id, section, cx);
-                        if let Some(lib) = self.lib.as_ref() { lib.writing.title.read(cx).focus(window) }
-                    }
-                    Err(err) => self.fail(format!("{err:#}"), cx),
-                }
-            }
+            Cmd::NewManuscript => self.ask_template(window, cx),
             Cmd::AskRemoveManuscript(id) => {
                 let Some(m) = self.lib.as_ref().and_then(|l| l.writing.manuscripts.iter().find(|m| m.id == id)) else { return };
                 let title = crate::i18n::manuscript_title(m).to_string();
@@ -1753,6 +1759,11 @@ impl Workspace {
     }
 }
 
+
+/// The section a new manuscript is shown at: the first that is not its abstract (IMRaD's 导言), else its first.
+fn first_to_write(made: &Manuscript) -> String {
+    made.sections.iter().find(|section| section.kind != "abstract").or(made.sections.first()).map(|section| section.id.clone()).unwrap_or_default()
+}
 
 #[cfg(test)]
 mod answer_import_tests {
