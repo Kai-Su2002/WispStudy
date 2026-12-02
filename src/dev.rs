@@ -167,8 +167,17 @@ impl Workspace {
                 // `explorepick:i3` / `p2` / (nothing) points at an idea, a paper or nothing; `explorecut:3`, `explorestar:3`
                 // and `exploreown:<words>` (`exploreown:3;<words>` under idea 3) are the card's; `exploredo:stop|go|more|keep|hand|copy|close|show` the head's.
                 "explore" => {
-                    self.explore_begin(arg.to_string(), window, cx);
+                    self.explore_begin(arg.to_string(), Default::default(), window, cx);
                     None
+                }
+                // The home box's chip of 探索一个方向 and its two switches: `exploreset:on|off|seeds=6|at=1`.
+                "exploreset" => {
+                    use crate::draft::Do;
+                    match arg.split_once('=') {
+                        Some(("seeds", n)) => Some(Do::ExploreSeeds(n.parse().unwrap_or(4))),
+                        Some(("at", n)) => Some(Do::ExploreAtOnce(n.parse().unwrap_or(3))),
+                        _ => Some(Do::Exploring(arg != "off")),
+                    }.map(Cmd::Draft)
                 }
                 "exploreload" => {
                     match std::fs::read_to_string(arg).map_err(|err| err.to_string()).and_then(|body| serde_json::from_str::<wisp_core::explore::Exploration>(&body).map_err(|err| err.to_string())) {

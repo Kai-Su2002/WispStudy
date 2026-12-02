@@ -96,8 +96,9 @@ pub struct Home {
     pub waiting: Option<(String, usize)>,
     /// The box is to have the keyboard when it is next drawn (a file was dropped, which brings no window along).
     pub focus: bool,
-    /// 探索一个方向 was chosen: what is sent is a keyword to explore, said by a chip in the box.
-    pub exploring: bool,
+    /// 探索一个方向 was chosen: what is sent is a keyword to explore, said by a chip in the box, with the first
+    /// ideas and how many are looked for at once set beside it (`explore.rs`).
+    pub exploring: Option<crate::explore::Setup>,
     /// 审一份稿件 was chosen: the box's file is refereed, on the side and in the way set here (`referee.rs`).
     pub refereeing: Option<crate::referee::Setup>,
     /// 审一份稿件: the journal the manuscript is sent to, written beside the two switches or left empty. With one,
@@ -149,7 +150,7 @@ impl Home {
             InputEvent::Changed => cx.notify(),
             _ => {}
         });
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: false, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: None, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -168,6 +169,8 @@ pub enum Do {
     Start(usize),
     /// The box's chip of 探索一个方向 closed: what is sent is a question again.
     Exploring(bool),
+    ExploreSeeds(usize),
+    ExploreAtOnce(usize),
     /// 审一份稿件 chosen, or its chip closed; the side the person is on and the way of reviewing, set in the box.
     Refereeing(bool),
     RefereeAs(wisp_core::referee::Angle),
@@ -197,9 +200,21 @@ pub enum Do {
 }
 
 /// Under the box while 探索一个方向 is chosen: what sending the keyword sets going, and that it is the person's to steer.
-fn explore_line() -> String {
-    let plan = wisp_core::explore::Plan::default();
-    tf!("写一个关键词或方向，发送后模型先提出 {} 个思路，逐个查文献；随时可以停下、剪掉一支", "Write a keyword; the model proposes {} ideas and looks each up. Stop or cut a branch at any time", plan.seeds)
+fn explore_line(setup: crate::explore::Setup) -> String {
+    if setup.at_once <= 1 { return tf!("写一个关键词或方向，发送后模型先提出 {} 个思路，逐个查文献；随时可以停下、剪掉一支", "Write a keyword; the model proposes {} ideas and looks each up in turn. Stop or cut a branch at any time", setup.seeds) }
+    tf!("写一个关键词或方向，发送后模型先提出 {} 个思路，同时查 {} 个；随时可以停下、剪掉一支", "Write a keyword; the model proposes {} ideas and looks {} up at once. Stop or cut a branch at any time", setup.seeds, setup.at_once)
+}
+
+/// A switch of the box's options: its choices kept on one line, whatever room the row around it leaves. `segmented`
+/// wraps, and in a wrapping row it is measured at its narrowest, a choice to a line.
+fn switch(id: &'static str, choices: Vec<(&'static str, Cmd)>, chosen: usize, this: &Workspace, cx: &mut Context<Workspace>) -> Div {
+    crate::settings::segmented(id, choices, chosen, this, cx).flex_nowrap().text_size(text_px(12.))
+}
+
+/// A count as a switch's label, which lasts as long as the window.
+fn number(n: usize) -> &'static str {
+    const DIGITS: [&str; 13] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
+    DIGITS.get(n).copied().unwrap_or("?")
 }
 
 /// Whether a file can start a conversation: a Word file (a manuscript to review), a PDF (a paper to talk about) or
@@ -257,18 +272,20 @@ impl Workspace {
             Do::Start(EXPLORE) => return self.run_draft(Do::Exploring(true), window, cx),
             Do::Start(REVIEW) => return self.run_draft(Do::Refereeing(true), window, cx),
             Do::Exploring(on) => {
-                self.home.exploring = on;
+                self.home.exploring = on.then(|| self.home.exploring.unwrap_or_default());
                 if on { self.home.refereeing = None }
                 self.home.input.read(cx).focus(window);
             }
             Do::Refereeing(on) => {
                 self.home.refereeing = on.then(|| self.home.refereeing.unwrap_or_default());
-                if on { (self.home.exploring, self.home.collect) = (false, false) }
+                if on { (self.home.exploring, self.home.collect) = (None, false) }
                 // The opening words a dropped file left in the box are a question's, not what the referees are to mind.
                 if on && STARTS.iter().map(|start| start.2).chain(OPENINGS).any(|words| !words.is_empty() && self.home.input.read(cx).text().trim() == t(words)) { self.home.input.update(cx, |input, cx| input.set_text("", cx)) }
                 if on && !self.home.files.iter().any(|path| reviewed(path)) { return self.draft_pick(None, cx) }
                 self.home.input.read(cx).focus(window);
             }
+            Do::ExploreSeeds(seeds) => if let Some(setup) = self.home.exploring.as_mut() { setup.seeds = seeds.clamp(1, 12) },
+            Do::ExploreAtOnce(at_once) => if let Some(setup) = self.home.exploring.as_mut() { setup.at_once = at_once.clamp(1, 12) },
             Do::RefereeAs(angle) => if let Some(setup) = self.home.refereeing.as_mut() { setup.angle = angle },
             Do::RefereeBy(mode) => if let Some(setup) = self.home.refereeing.as_mut() { setup.mode = mode },
             Do::Start(n) => {
@@ -393,11 +410,11 @@ impl Workspace {
             return self.referee_begin(file, setup, journal, text, window, cx);
         }
         // 探索一个方向: the words are the keyword, and the conversation opens with its canvas.
-        if self.home.exploring {
+        if let Some(setup) = self.home.exploring {
             if text.is_empty() { return }
-            self.home.exploring = false;
+            self.home.exploring = None;
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
-            return self.explore_begin(text, window, cx);
+            return self.explore_begin(text, setup, window, cx);
         }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("提问需要一个模型服务（{}）。在设置 › AI 里配置后再问。", "Asking needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
@@ -586,23 +603,32 @@ impl Workspace {
             .bg(Theme::bg_body())
             .shadow(theme::shadow_card())
             .children(pasted_chips)
-            // 探索一个方向: what the box holds is a keyword, and this is where that is said and taken back.
-            .when(self.home.exploring, |d| {
-                d.child(div().flex().px(px(2.)).pt(px(2.)).child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
-                    .child(ui::icon("git-branch", 12., Theme::accent())).child(t("探索一个方向"))
-                    .child(ui::ghost_button("home-explore-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Exploring(false)), cx)))))
+            // 探索一个方向: what the box holds is a keyword, and this is where that is said and taken back, with
+            // how many ideas come first and how many are looked for at once beside it.
+            .when_some(self.home.exploring, |d, setup| {
+                use crate::explore::{AT_ONCE, SEEDS};
+                let counted = |id: &'static str, label: &'static str, tip: &'static str, counts: &[usize], chosen: usize, does: fn(usize) -> Do, this: &Self, cx: &mut Context<Self>| {
+                    let choices = counts.iter().map(|n| (number(*n), Cmd::Draft(does(*n)))).collect();
+                    let at = counts.iter().position(|n| *n == chosen).unwrap_or(usize::MAX);
+                    div().id(id).flex().flex_none().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_secondary()).tooltip(ui::tip(t(tip))).child(t(label)).child(switch(id, choices, at, this, cx))
+                };
+                d.child(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(2.)).pt(px(2.))
+                    .child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
+                        .child(ui::icon("git-branch", 12., Theme::accent())).child(t("探索一个方向"))
+                        .child(ui::ghost_button("home-explore-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Exploring(false)), cx))))
+                    .child(counted("home-explore-seeds", "起始思路", "发送后模型先提出几个思路。之后每个思路查到的文献还会引出新的思路", &SEEDS, setup.seeds, Do::ExploreSeeds, self, cx))
+                    .child(counted("home-explore-at-once", "同时查", "同时查几个思路的文献。多了快一些，也同时向数据库和模型服务发更多请求，容易碰到限流", &AT_ONCE, setup.at_once, Do::ExploreAtOnce, self, cx)))
             })
             // 审一份稿件: the chip, and beside it what is set before it starts: the side, the way, and the journal.
             .when_some(self.home.refereeing, |d, setup| {
                 let journal_focused = self.home.journal.focus_handle(cx).is_focused(window);
                 use wisp_core::referee::{Angle, Mode};
-                let switch = |id: &'static str, choices: Vec<(&'static str, Cmd)>, chosen: usize, this: &Self, cx: &mut Context<Self>| crate::settings::segmented(id, choices, chosen, this, cx).text_size(text_px(12.));
                 d.child(div().flex().flex_wrap().items_center().gap(px(8.)).px(px(2.)).pt(px(2.))
                     .child(div().flex().flex_none().items_center().gap(px(5.)).h(text_px(24.)).pl(px(8.)).pr(px(2.)).rounded(px(6.)).bg(Theme::accent_soft()).text_size(text_px(12.)).text_color(Theme::accent())
                         .child(ui::icon("scan-text", 12., Theme::accent())).child(t("审稿"))
                         .child(ui::ghost_button("home-referee-off", Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::Refereeing(false)), cx))))
-                    .child(div().id("home-referee-angle").tooltip(ui::tip(t("我是审稿人：意见写成要作者回应什么。我是作者：投稿前自查，意见写成可以怎么改"))).child(switch("home-referee-as", vec![(t("我是审稿人"), Cmd::Draft(Do::RefereeAs(Angle::Referee))), (t("我是作者"), Cmd::Draft(Do::RefereeAs(Angle::Author)))], usize::from(setup.angle == Angle::Author), self, cx)))
-                    .child(div().id("home-referee-mode").tooltip(ui::tip(t("快速：三位专长不同的审稿人各自独立审，只看正文。挑刺：一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟"))).child(switch("home-referee-by", vec![(t("快速"), Cmd::Draft(Do::RefereeBy(Mode::Quick))), (t("挑刺"), Cmd::Draft(Do::RefereeBy(Mode::Picky)))], usize::from(setup.mode == Mode::Picky), self, cx)))
+                    .child(div().id("home-referee-angle").flex().flex_none().tooltip(ui::tip(t("我是审稿人：意见写成要作者回应什么。我是作者：投稿前自查，意见写成可以怎么改"))).child(switch("home-referee-as", vec![(t("我是审稿人"), Cmd::Draft(Do::RefereeAs(Angle::Referee))), (t("我是作者"), Cmd::Draft(Do::RefereeAs(Angle::Author)))], usize::from(setup.angle == Angle::Author), self, cx)))
+                    .child(div().id("home-referee-mode").flex().flex_none().tooltip(ui::tip(t("快速：三位专长不同的审稿人各自独立审，只看正文。挑刺：一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟"))).child(switch("home-referee-by", vec![(t("快速"), Cmd::Draft(Do::RefereeBy(Mode::Quick))), (t("挑刺"), Cmd::Draft(Do::RefereeBy(Mode::Picky)))], usize::from(setup.mode == Mode::Picky), self, cx)))
                     // A field as high as the switches, with its width in pixels.
                     .child(div().id("home-referee-journal").flex().flex_none().items_center().gap(px(5.)).w(px(230.)).h(text_px(26.)).px(px(8.)).rounded(px(6.)).border_1().border_color(if journal_focused { Theme::accent() } else { Theme::line() }).text_size(text_px(12.)).text_color(Theme::text())
                         .tooltip(ui::tip(t("写上投稿的期刊：先找出它近三年发表的同类文章，审稿人按它们的水平衡量这份稿件")))
@@ -637,7 +663,7 @@ impl Workspace {
             .gap(px(6.))
             // The list stands by the box itself: near the top of its page it opens under the box, over the lines that follow.
             .child(div().relative().child(card).children(mentioning))
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if self.home.exploring { explore_line() } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
     }

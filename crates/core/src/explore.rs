@@ -47,6 +47,9 @@ pub struct Plan {
     pub seeds: usize,
     /// Ideas that are asked what new idea their papers open. The others are only looked for.
     pub expand: usize,
+    /// Ideas looked for at once: each is a search and a model's reading, so more at once is sooner and asks the
+    /// databases and the model service more at a time.
+    pub at_once: usize,
     /// Papers the model may tie to one idea.
     pub papers: usize,
     /// The databases searched, keys of `sources::KINDS`.
@@ -59,7 +62,7 @@ pub struct Plan {
 
 impl Default for Plan {
     fn default() -> Self {
-        Plan { seeds: 4, expand: 8, papers: 5, sources: vec!["europepmc".into()], fulltext: true, language: "zh".into() }
+        Plan { seeds: 4, expand: 8, at_once: 3, papers: 5, sources: vec!["europepmc".into()], fulltext: true, language: "zh".into() }
     }
 }
 
