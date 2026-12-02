@@ -148,6 +148,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("无法读取文件：{}", "The file could not be read: {0}"),
     // Pages drawn as pictures and read by the system (`wisp_net::pages`, `wisp_net::sight`).
     ("无法解析这个 PDF（{}）。", "Cannot parse this PDF ({0})."),
+    ("这个 PDF 的页面结构不完整，两种读法得到的页数不一样（{n} 和 {n}）。", "This PDF’s list of pages is not whole: two ways of reading it give {0} and {1} pages."),
+    ("无法写入 {}：{}", "{0} could not be written: {1}"),
     ("页面图像写不出来：{}", "Cannot write page image: {0}"),
     ("系统文字识别没有读成：{}", "The system's text recognition could not read it: {0}"),
     ("不支持提取 .{} 文件的文字。", "Extracting text from .{0} files is not supported."),

@@ -58,8 +58,18 @@ pub fn shrink(data: &[u8]) -> Result<Shrunk> {
     if doc.trailer.get(b"Encrypt").is_ok() { bail!("这个 PDF 带有密码或权限保护，压缩会去掉它的保护，所以没有压缩。") }
     let pages = doc.get_pages().len();
     if pages == 0 { bail!("这个 PDF 里找不到页面。") }
-    let images = shrink_images(&mut doc);
-    for id in unused(&doc) { doc.objects.remove(&id); }
+    let shrunk = shrink_read(&mut doc, data, pages)?;
+    let parsed = Document::load_mem(&shrunk.bytes).map_err(|_| anyhow!(BROKEN))?;
+    if parsed.get_pages().len() != pages { bail!(BROKEN) }
+    Ok(shrunk)
+}
+
+const BROKEN: &str = "压缩后的文件和原文件读起来不一样，没有保存。";
+
+/// The same of a file read already, of `pages` pages: one `pdfpages` has just put together. Its objects are not read again.
+pub(crate) fn shrink_read(doc: &mut Document, data: &[u8], pages: usize) -> Result<Shrunk> {
+    let images = shrink_images(doc);
+    for id in unused(doc) { doc.objects.remove(&id); }
     doc.compress();
     let mut bytes = vec![];
     doc.save_to(&mut bytes).context("无法写出压缩后的 PDF")?;
@@ -68,12 +78,8 @@ pub fn shrink(data: &[u8]) -> Result<Shrunk> {
     Ok(shrunk)
 }
 
-/// Whether the new file reads as the old one: the same number of pages to
-/// both readers, and the same text on each page.
+/// Whether the new file reads as the old one: the same number of pages, and the same text on each of them.
 fn check(before: &[u8], after: &[u8], pages: usize) -> Result<()> {
-    const BROKEN: &str = "压缩后的文件和原文件读起来不一样，没有保存。";
-    let parsed = Document::load_mem(after).map_err(|_| anyhow!(BROKEN))?;
-    if parsed.get_pages().len() != pages { bail!(BROKEN) }
     let read = |data: &[u8]| std::panic::catch_unwind(|| crate::pdftext::pages(data.to_vec())).unwrap_or_else(|_| Err(String::new()));
     match (read(before), read(after)) {
         (Ok(old), Ok(new)) if old == new => Ok(()),

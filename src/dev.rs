@@ -128,6 +128,11 @@ impl Workspace {
                 "recent" => self.talks_step(arg, cx),
                 // 写作 from the home page: `written` opens it as the pen does, `written:all` / `written:unbound` / `written:library:<n>` show a place, `written:go:<n>` goes to the n-th row, `written:new` is 新稿件, `written:bind:<n>` opens the dialog that binds the n-th row (in a conversation's window: that conversation), `written:to:<n>` picks the n-th library in it (`submit` binds).
                 "written" => self.written_step(arg, cx),
+                // PDF 模式: `pdfmode` opens its page as the sheets on the home page do, `pdfmode:add=<a.pdf>|<b.pdf>` puts files in, and the rest is in `pdf_mode_step`.
+                "pdfmode" => {
+                    self.pdf_mode_step(arg, window, cx);
+                    None
+                }
                 "starask" => {
                     self.star_ask = true;
                     cx.notify();
