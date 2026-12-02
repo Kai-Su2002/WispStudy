@@ -3,10 +3,13 @@
 //! hayro, the renderer the window shows pages with, so `wisp` draws what the
 //! window draws.
 
-use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::page::Page;
+use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
+use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render, render_into};
 use std::path::Path;
 
 /// A page as it was drawn: its pixels (RGBA, on white, so every one is opaque) and the page's size in points.
@@ -31,6 +34,35 @@ pub fn draw(data: Vec<u8>, wanted: impl Fn(usize) -> bool, limit: usize, scale: 
         each(index, Drawn { width: pixmap.width() as u32, height: pixmap.height() as u32, rgba: pixmap.data_as_u8_slice().to_vec(), size: (w, h) })?;
     }
     Ok(count)
+}
+
+/// The pixels `[left, top, right, bottom]` of a page as it is drawn whole `scale` pixels to the point and turned
+/// `turn` quarter turns clockwise, drawn by themselves on white, and upright: turned as the whole page's picture
+/// is turned, they are those pixels. The page is moved by the part's corner onto a pixmap of the part's size, so
+/// each pixel is the very one the whole page has there. The window's PDF view draws so the part of a page in view
+/// where the whole page at that scale would be too large a picture. Drawn upright, its text is hinted as the whole
+/// page's is: hayro hints no glyph drawn on its side.
+pub fn draw_part<'a>(page: &'a Page<'a>, cache: &RenderCache<'a>, interpreter: &InterpreterSettings, settings: &RenderSettings, scale: f32, turn: u8, [left, top, right, bottom]: [u32; 4]) -> Pixmap {
+    let (w, h) = page.render_dimensions();
+    let (s, w, h) = (scale as f64, w as f64 * scale as f64, h as f64 * scale as f64);
+    let (x0, y0, x1, y1) = (left as f64, top as f64, right as f64, bottom as f64);
+    let (across, down) = (right.saturating_sub(left), bottom.saturating_sub(top));
+    // Where the part's corner is on the page upright, in its pixels, and how wide and high the part is there: the
+    // window's `turned_point` undone.
+    let (corner, across, down) = match turn % 4 {
+        1 => ((y0, h - x1), down, across),
+        2 => ((w - x1, h - y1), across, down),
+        3 => ((w - y1, x0), down, across),
+        _ => ((x0, y0), across, down),
+    };
+    let transform = Affine::translate((-corner.0, -corner.1)) * Affine::scale(s) * page.initial_transform(true).to_kurbo();
+    let side = |n: u32| n.clamp(1, u16::MAX as u32) as u16;
+    let mut ctx = RenderContext::new(side(across), side(down));
+    render_into(page, cache, interpreter, settings, &mut ctx, transform);
+    ctx.flush();
+    let mut pixmap = Pixmap::new(ctx.width(), ctx.height());
+    ctx.render_with(&mut pixmap, &mut Resources::default(), RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() });
+    pixmap
 }
 
 /// A drawn page as a PNG without its transparency: on white, the colour kept is the colour itself.
@@ -119,5 +151,38 @@ pub(crate) mod tests {
         assert_eq!(pictures_at(&path, &[2]).unwrap().len(), 1);
         assert!(pictures_at(&path, &[7]).is_err() && pictures(&path, 9, 40).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_part_of_a_page_is_drawn_as_the_whole_page_has_it() {
+        let pdf = Pdf::new(pdf_saying(&[&["Root hairs grow at their tips", "by a flux of vesicles", "and of calcium"]])).unwrap();
+        let page = &pdf.pages()[0];
+        let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings::default(), RenderSettings::default());
+        let scale = 3.;
+        let whole = render(page, &cache, &interpreter, &settings, &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE });
+        // The pixel at (x, y) of a picture `w` by `h` turned so many quarter turns clockwise, as the window turns its pictures.
+        let turned = |pixels: &[u8], (w, h): (usize, usize), turn: u8, (x, y): (usize, usize)| -> [u8; 4] {
+            let (x, y) = match turn { 1 => (y, h - 1 - x), 2 => (w - 1 - x, h - 1 - y), 3 => (w - 1 - y, x), _ => (x, y) };
+            pixels[(y * w + x) * 4..][..4].try_into().unwrap()
+        };
+        let size = (whole.width() as usize, whole.height() as usize);
+        // The three lines stand between 72 and 300 points across and 78 and 140 down; each part takes them in as turned.
+        for (turn, rect) in [(0, [150, 200, 950, 450]), (1, [1900, 150, 2200, 950]), (2, [900, 1900, 1650, 2200]), (3, [200, 900, 450, 1650])] {
+            let part = draw_part(page, &cache, &interpreter, &settings, scale, turn, rect);
+            let (across, down) = ((rect[2] - rect[0]) as usize, (rect[3] - rect[1]) as usize);
+            // Drawn upright: a quarter turn from the page as read, it is as wide as the part is high.
+            let upright = (part.width() as usize, part.height() as usize);
+            assert_eq!(upright, if turn % 2 == 1 { (down, across) } else { (across, down) });
+            let (mut inked, mut apart, mut worst) = (0, 0, 0);
+            for (x, y) in (0..down).flat_map(|y| (0..across).map(move |x| (x, y))) {
+                let mine = turned(part.data_as_u8_slice(), upright, turn, (x, y));
+                let theirs = turned(whole.data_as_u8_slice(), size, turn, (rect[0] as usize + x, rect[1] as usize + y));
+                let off = mine.iter().zip(theirs).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+                if mine[0] < 128 { inked += 1 }
+                if off > 2 { apart += 1 }
+                worst = worst.max(off);
+            }
+            assert!(inked > 2000 && apart == 0, "turn {turn}: {inked} pixels inked, {apart} apart from the whole page's (by {worst} at most)");
+        }
     }
 }

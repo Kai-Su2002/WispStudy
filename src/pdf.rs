@@ -530,13 +530,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
 
-/// Rendered pages kept in memory at most, and the bytes they may take together:
-/// a page at reading width is about 18 MB, one enlarged four times close to 100.
+/// Rendered pages kept in memory at most, and the bytes they and the sharp parts of pages (`Patch`) may take
+/// together: a page at reading width is about 18 MB, one enlarged four times close to 100.
 const KEEP_PAGES: usize = 10;
 const KEEP_BYTES: usize = 240 << 20;
 /// The pixels of one rendered page at most. Past this an enlarged page is
-/// drawn softer rather than larger.
+/// drawn whole softer rather than larger, and the part of it in view sharp over that (`Patch`).
 const MAX_PAGE_PIXELS: f32 = 24_000_000.;
+/// The pixels the sharp parts of the pages one view shows take together at most (`patch_rect`): with two
+/// pages at `MAX_PAGE_PIXELS`, within `KEEP_BYTES` (192 MB and 56 of 251). A full screen of a 5K display
+/// at twice its points is 14.7 million: such a view has its middle sharp, 85 % of it each way.
+const PATCH_PIXELS: f32 = 14_000_000.;
+/// How far round what a view shows of a page its sharp part reaches, as a share of the view each way: the view
+/// is scrolled a while before the next part is drawn. Less in a large view, `PATCH_ROOM_MIN` at the least.
+const PATCH_ROOM: f32 = 0.25;
+const PATCH_ROOM_MIN: f32 = 0.05;
+/// The sharp parts kept at most, and the latest of them asked for that the worker draws.
+const KEEP_PATCHES: usize = 4;
+const KEEP_PATCH_REQUESTS: usize = 4;
 /// Device pixels per point of the first, quick picture of a page: a quarter of the work of one for a dense display.
 const PREVIEW_SCALE: f32 = 1.5;
 const PAGE_GAP: f32 = 12.;
@@ -858,6 +869,40 @@ fn picture_serves(at: f32, wanted: f32) -> bool {
     (at - wanted).abs() <= wanted * 1e-4
 }
 
+/// Whether a page `page` points as drawn, shown at `wanted` device pixels per point, is drawn whole at less
+/// (`render_scale`), so that what a view shows of it is drawn again at `wanted` over that (`Patch`).
+fn wants_patch(page: (f32, f32), wanted: f32) -> bool {
+    !picture_serves(render_scale(page, wanted), wanted)
+}
+
+/// The sharp part a view wants of a page `page` points as drawn, at `scale` device pixels per point, when it shows
+/// `seen` of it (left, top, right, bottom, in device pixels from the page's corner) and is `view` device pixels
+/// across and down: what a part must hold to serve, and the part to ask for, both in pixels of the page drawn
+/// whole at `scale`. The part is what is seen, with room round it of `PATCH_ROOM` of the view each way, within
+/// the page. Two pages in view at once (one ending, the next beginning) take `(1 + 2r)(1 + 4r)` of the view
+/// with room `r`, and that is kept within `PATCH_PIXELS`: a large view has less room, and in one too large even
+/// for `PATCH_ROOM_MIN`, the middle of what it sees. Nothing when nothing of the page is seen.
+fn patch_rect(page: (f32, f32), scale: f32, seen: [f32; 4], view: (f32, f32)) -> Option<([u32; 4], [u32; 4])> {
+    let (right, bottom) = ((page.0 * scale).ceil(), (page.1 * scale).ceil());
+    let [x0, y0, x1, y1] = [seen[0].max(0.), seen[1].max(0.), seen[2].min(right), seen[3].min(bottom)];
+    if x1 - x0 < 1. || y1 - y0 < 1. { return None }
+    let area = (view.0 * view.1).max(1.);
+    let fits = (PATCH_PIXELS / (area * (1. + 2. * PATCH_ROOM_MIN) * (1. + 4. * PATCH_ROOM_MIN))).sqrt().min(1.);
+    // The room `r` for which (1 + 2r)(1 + 4r) of the view (cut to `fits`) is `PATCH_PIXELS`.
+    let room = (((4. + 32. * PATCH_PIXELS / (area * fits * fits)).sqrt() - 6.) / 16.).clamp(PATCH_ROOM_MIN, PATCH_ROOM);
+    let (mid_x, mid_y, half_w, half_h) = ((x0 + x1) / 2., (y0 + y1) / 2., (x1 - x0) * fits / 2., (y1 - y0) * fits / 2.);
+    let held = [(mid_x - half_w).floor().max(0.), (mid_y - half_h).floor().max(0.), (mid_x + half_w).ceil().min(right), (mid_y + half_h).ceil().min(bottom)];
+    // No side longer than a whole page's picture may be.
+    let (dx, dy) = ((view.0 * fits * room).min((8000. - (held[2] - held[0])).max(0.) / 2.), (view.1 * fits * room).min((8000. - (held[3] - held[1])).max(0.) / 2.));
+    let asked = [(held[0] - dx).max(0.).floor(), (held[1] - dy).max(0.).floor(), (held[2] + dx).min(right).ceil(), (held[3] + dy).min(bottom).ceil()];
+    Some((held.map(|v| v as u32), asked.map(|v| v as u32)))
+}
+
+/// Whether the pixels `outer` hold all of `inner`.
+fn holds(outer: [u32; 4], inner: [u32; 4]) -> bool {
+    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
+}
+
 /// The size a picture `pixels` wide and high is painted at for each of its pixels to fall on one of a screen
 /// with `device` pixels to the logical one. GPUI rounds a picture's size up to whole device pixels: a hundredth
 /// short of its own size keeps a size that comes out a hair over it (`n / 1.75 * 1.75`) from being stretched
@@ -866,12 +911,59 @@ fn pixel_size(pixels: Size<DevicePixels>, device: f32) -> Size<Pixels> {
     size(px((pixels.width.0 as f32 - 0.01) / device), px((pixels.height.0 as f32 - 0.01) / device))
 }
 
+/// A part of a page drawn at the very scale it is shown at, where the whole page at that scale would be more than
+/// one picture may hold (`render_scale`): what a view shows of it and some way round (`patch_rect`), drawn over
+/// the whole page's picture stretched, so that the text in view is as sharp at 1000 % as at 100 % (#521).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Patch {
+    page: usize,
+    /// Device pixels per point.
+    scale: f32,
+    /// Quarter turns clockwise, as the page is drawn.
+    turn: u8,
+    /// Its pixels of the page drawn whole at `scale` and turned: left, top, right, bottom.
+    rect: [u32; 4],
+}
+
+/// What a page enlarged past one picture has drawn sharp, for its sheet in one view (`sheet_picture`): the parts
+/// at the scale it is shown at, and those asked for, with what it takes to ask for another.
+struct Sharp {
+    patches: Vec<([u32; 4], Arc<RenderImage>)>,
+    asked: Vec<[u32; 4]>,
+    page: usize,
+    /// The page's size in points, as turned.
+    size: (f32, f32),
+    scale: f32,
+    turn: u8,
+    /// The view's size in device pixels.
+    view: (f32, f32),
+    viewer: WeakEntity<PdfView>,
+}
+
 /// A page's picture on a sheet `width` by `height`: at its own pixels when it was made for this size (`exact`),
-/// stretched over the sheet when it was made for another and stands in for the one asked for.
-fn sheet_picture(image: Arc<RenderImage>, width: f32, height: f32, exact: bool) -> impl IntoElement {
-    canvas(|_, _, _| (), move |bounds, _, window, _| {
-        let bounds = if exact { Bounds::new(bounds.origin, pixel_size(image.size(0), window.scale_factor())) } else { bounds };
-        let _ = window.paint_image(bounds, Corners::default(), image, 0, false);
+/// stretched over the sheet when it was made for another and stands in for the one asked for, or when the page is
+/// larger than one picture may be. Over that the parts of such a page drawn sharp (`sharp`), each at its own
+/// pixels where it stands on the page, and when none holds what is in view, one that does is asked for: what is in
+/// view is known only as the sheet is painted, the list placing its pages after it has made them.
+fn sheet_picture(image: Arc<RenderImage>, width: f32, height: f32, exact: bool, sharp: Option<Sharp>) -> impl IntoElement {
+    canvas(|_, _, _| (), move |bounds, _, window, cx| {
+        let device = window.scale_factor();
+        let whole = if exact { Bounds::new(bounds.origin, pixel_size(image.size(0), device)) } else { bounds };
+        let _ = window.paint_image(whole, Corners::default(), image, 0, false);
+        let Some(sharp) = sharp else { return };
+        // GPUI puts a picture's corner on the device pixel at or before where it is painted: a part stands that
+        // many pixels from the page's own corner, half a pixel in, so that no rounding moves it off them.
+        let corner = bounds.origin.map(|at| (f32::from(at) * device).floor());
+        for ([x0, y0, ..], patch) in &sharp.patches {
+            let at = point(px((corner.x + *x0 as f32 + 0.5) / device), px((corner.y + *y0 as f32 + 0.5) / device));
+            let _ = window.paint_image(Bounds::new(at, pixel_size(patch.size(0), device)), Corners::default(), patch.clone(), 0, false);
+        }
+        let seen = window.content_mask().bounds.intersect(&bounds);
+        let seen = [seen.left() - bounds.left(), seen.top() - bounds.top(), seen.right() - bounds.left(), seen.bottom() - bounds.top()].map(|at| f32::from(at) * device);
+        let Some((held, asked)) = patch_rect(sharp.size, sharp.scale, seen, sharp.view) else { return };
+        if sharp.patches.iter().map(|(rect, _)| *rect).chain(sharp.asked.iter().copied()).any(|rect| holds(rect, held)) { return }
+        let (viewer, patch) = (sharp.viewer, Patch { page: sharp.page, scale: sharp.scale, turn: sharp.turn, rect: asked });
+        cx.defer(move |cx| { let _ = viewer.update(cx, |this, _| this.ask_patch(patch, held)); });
     })
     .w(px(width))
     .h(px(height))
@@ -1015,6 +1107,8 @@ pub(crate) enum Request {
     Page(usize, f32, u8),
     /// The same, small, for the overview of all pages (`PdfView::overview`).
     Thumb(usize, f32, u8),
+    /// A part of a page alone, at the scale it is shown at, where the whole page would be too large a picture.
+    Patch(Patch),
     /// Look for a quoted sentence, starting at this 0-based page.
     Find(u64, Option<usize>, String),
     /// Look for words typed into the find bar, on every page.
@@ -1037,6 +1131,10 @@ pub(crate) enum Reply {
     Page(usize, f32, u8, u32, u32, Vec<u8>),
     /// A page whose render was dropped for newer ones: ask again when it is in view.
     Skipped(usize),
+    /// A part of a page drawn, its pixels as wide and high as its `rect`; none when it could not be drawn.
+    Patch(Patch, Vec<u8>),
+    /// A part not drawn, for newer ones: asked again while it is in view.
+    PatchSkipped(Patch),
     /// A page drawn small for the overview: its index, its turn, its size in pixels and the pixels; none of them when it could not be drawn.
     Thumb(usize, u8, u32, u32, Vec<u8>),
     /// A small page not drawn, for newer ones: asked again when its row is in view.
@@ -1155,7 +1253,7 @@ pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: 
         // Of several quotations asked for in a row, only the last still matters.
         let find = waiting.iter().rev().find_map(|request| match request {
             Request::Find(request, page, quote) => Some((*request, *page, quote.clone())),
-            Request::Page(..) | Request::Thumb(..) | Request::Marks(_) | Request::Search(..) | Request::Spoken(..) | Request::Figures(_) => None,
+            Request::Page(..) | Request::Thumb(..) | Request::Patch(_) | Request::Marks(_) | Request::Search(..) | Request::Spoken(..) | Request::Figures(_) => None,
         });
         // Reading aloud moves on a sentence at a time: only the latest is looked for.
         let spoken = waiting.iter().rev().find_map(|request| match request {
@@ -1182,6 +1280,18 @@ pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: 
         }
         for (skipped, ..) in small.split_off(small.len().min(KEEP_THUMB_REQUESTS)) {
             if replies.send_blocking(Reply::ThumbSkipped(skipped)).is_err() { return }
+        }
+        // The sharp parts of pages enlarged past one picture, the latest first. A zoom moving on asks at every step:
+        // of one page only the parts at the scale and turn asked for last are drawn.
+        let (mut patches, mut passed): (Vec<Patch>, Vec<Patch>) = (vec![], vec![]);
+        for request in waiting.iter().rev() {
+            let Request::Patch(patch) = request else { continue };
+            if patches.contains(patch) || passed.contains(patch) { continue }
+            let older = patches.iter().chain(&passed).any(|p| p.page == patch.page && (p.turn != patch.turn || !picture_serves(p.scale, patch.scale)));
+            if older || patches.len() >= KEEP_PATCH_REQUESTS { passed.push(*patch) } else { patches.push(*patch) }
+        }
+        for patch in passed {
+            if replies.send_blocking(Reply::PatchSkipped(patch)).is_err() { return }
         }
 
         if let Some((request, start, quote)) = find {
@@ -1239,6 +1349,19 @@ pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: 
                 Err(_) => (0, 0, vec![]),
             })
         };
+        // The part looked at first: the page's whole picture under it stands in meanwhile. It is drawn upright and
+        // turned as the page is.
+        for patch in patches {
+            let drawn = pages.get(patch.page).and_then(|page| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wisp_net::pages::draw_part(page, &cache, &interpreter, &settings, patch.scale, patch.turn, patch.rect))).ok());
+            let bytes = drawn.map(|pixmap| {
+                let mut bytes = pixmap.data_as_u8_slice().to_vec();
+                for pixel in bytes.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                turn_pixels(patch.turn, pixmap.width() as u32, pixmap.height() as u32, bytes).2
+            });
+            if replies.send_blocking(Reply::Patch(patch, bytes.unwrap_or_default())).is_err() { return }
+        }
         for (index, scale, turn) in wanted {
             let Some((width, height, bytes)) = draw(index, scale, turn) else { continue };
             if replies.send_blocking(Reply::Page(index, scale, turn, width, height, bytes)).is_err() { return }
@@ -1303,6 +1426,13 @@ pub struct PdfView {
     /// Most recently shown last.
     recent: VecDeque<usize>,
     pending: HashSet<usize>,
+    /// The sharp parts of pages enlarged past one picture (`Patch`): each with its picture, the bytes it takes and the
+    /// frame it was last drawn in (`frame`, counted by `render`); those asked of the worker; and the pages none
+    /// could be drawn of, which are shown whole as they are.
+    patches: Vec<(Patch, Arc<RenderImage>, usize, u64)>,
+    patches_pending: Vec<Patch>,
+    unpatched: HashSet<usize>,
+    frame: u64,
     /// 页面总览: all pages small, in place of the pages read, to go to one of them. The pictures are its own
     /// (`thumbs`, the latest looked at last in `thumbs_recent`, those asked for in `thumbs_pending`).
     overview: bool,
@@ -1522,6 +1652,7 @@ impl PdfView {
         // A page's picture stays in the window's atlas until it is let go of there: dropping the view alone would leave every page it drew.
         cx.on_release(|this: &mut Self, cx| {
             for (_, (image, ..)) in this.images.drain() { cx.drop_image(image, None) }
+            for (_, image, ..) in this.patches.drain(..) { cx.drop_image(image, None) }
             for (_, image) in this.foreign.drain(..) { cx.drop_image(image, None) }
             for image in this.gallery.drain() { cx.drop_image(image, None) }
         })
@@ -1533,6 +1664,10 @@ impl PdfView {
             broken: HashSet::new(),
             recent: VecDeque::new(),
             pending: HashSet::new(),
+            patches: vec![],
+            patches_pending: vec![],
+            unpatched: HashSet::new(),
+            frame: 0,
             overview: false,
             overview_scroll: UniformListScrollHandle::new(),
             thumbs: HashMap::new(),
@@ -2014,6 +2149,7 @@ impl PdfView {
             self.pending.remove(page);
             self.thumbs_pending.remove(page);
             self.broken.remove(page);
+            self.unpatched.remove(page);
         }
         // A card or menu stands by what it is about: drawn again where the turn takes that.
         let tops = [0, 1, 2].map(|pane| self.panes[pane].list.logical_scroll_top());
@@ -2853,6 +2989,8 @@ impl PdfView {
             Reply::ThumbSkipped(index) => {
                 self.thumbs_pending.remove(&index);
             }
+            Reply::PatchSkipped(patch) => self.patches_pending.retain(|asked| *asked != patch),
+            Reply::Patch(patch, bytes) => self.keep_patch(patch, bytes, cx),
             // One drawn at a turn the page has not now is let go of: the one asked for since is on its way.
             Reply::Thumb(index, turn, ..) | Reply::Page(index, _, turn, ..) if turn != self.turn_of(index) => {}
             Reply::Thumb(index, _, width, height, bytes) => {
@@ -2956,14 +3094,7 @@ impl PdfView {
                         // A page rendered again at another size takes the place of the one it had.
                         if let Some((old, ..)) = self.images.insert(index, (Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])), scale, size)) { cx.drop_image(old, None) }
                         self.touch(index);
-                        // Views scrolled apart show other pages: each group of them more to keep.
-                        let shown = self.shown();
-                        let keep = KEEP_PAGES + 6 * (0..shown.len()).filter(|&at| at > 0 && shown[at].group as usize == at).count();
-                        while self.recent.len() > keep || (self.recent.len() > 2 && self.images.values().map(|(.., size)| size).sum::<usize>() > KEEP_BYTES) {
-                            if let Some(old) = self.recent.pop_front() && let Some((image, ..)) = self.images.remove(&old) {
-                                cx.drop_image(image, None);
-                            }
-                        }
+                        self.fit_pictures(cx);
                     }
                     None => {
                         self.broken.insert(index);
@@ -2972,6 +3103,69 @@ impl PdfView {
             }
         }
         cx.notify();
+    }
+
+    /// A sharp part of a page asked for as its sheet was painted (`sheet_picture`), unless one kept or asked for since
+    /// (by another view of the page) holds `held` as well.
+    fn ask_patch(&mut self, patch: Patch, held: [u32; 4]) {
+        let same = |p: &Patch| p.page == patch.page && p.turn == patch.turn && picture_serves(p.scale, patch.scale);
+        if self.patches.iter().map(|(p, ..)| p).chain(&self.patches_pending).any(|p| same(p) && holds(p.rect, held)) { return }
+        self.patches_pending.push(patch);
+        let _ = self.requests.send(Request::Patch(patch));
+    }
+
+    /// A sharp part drawn by the worker, kept while the page is still shown at its scale and turn; the parts of the
+    /// page at another scale or turn are let go of. A page no part could be drawn of is shown whole from then on.
+    fn keep_patch(&mut self, patch: Patch, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.patches_pending.retain(|asked| *asked != patch);
+        let [x0, y0, x1, y1] = patch.rect;
+        let Some(buffer) = image::RgbaImage::from_raw(x1 - x0, y1 - y0, bytes).filter(|_| x1 > x0 && y1 > y0) else {
+            self.unpatched.insert(patch.page);
+            return;
+        };
+        let wanted = patch.page < self.sizes.len() && patch.turn == self.turn_of(patch.page) && picture_serves(patch.scale, self.scale_of(patch.page) * self.device_scale);
+        if !wanted { return }
+        let serves = |p: &Patch| p.page != patch.page || (p.turn == patch.turn && picture_serves(p.scale, patch.scale));
+        for (_, image, ..) in self.patches.extract_if(.., |(p, ..)| !serves(p)) { cx.drop_image(image, None) }
+        self.patches.push((patch, Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])), (x1 - x0) as usize * (y1 - y0) as usize * 4, self.frame));
+        self.fit_pictures(cx);
+    }
+
+    /// The pictures kept within what may be kept, those looked at longest ago let go of first. The sharp parts: at
+    /// most `KEEP_PATCHES`, and fewer while they and the pages take more than `KEEP_BYTES`, but none drawn in the
+    /// latest frame, which would only be asked for again. Then the pages: at most so many (views scrolled apart show
+    /// other pages: each group of them more), and fewer while all take more than `KEEP_BYTES`, two at the least.
+    fn fit_pictures(&mut self, cx: &mut Context<Self>) {
+        let bytes = |this: &Self| this.images.values().map(|(.., size)| size).sum::<usize>() + this.patches.iter().map(|(_, _, size, _)| size).sum::<usize>();
+        while self.patches.len() > KEEP_PATCHES || bytes(self) > KEEP_BYTES {
+            let Some(oldest) = (0..self.patches.len()).filter(|at| self.patches[*at].3 < self.frame).min_by_key(|at| self.patches[*at].3) else { break };
+            cx.drop_image(self.patches.remove(oldest).1, None);
+        }
+        let shown = self.shown();
+        let keep = KEEP_PAGES + 6 * (0..shown.len()).filter(|&at| at > 0 && shown[at].group as usize == at).count();
+        while self.recent.len() > keep || (self.recent.len() > 2 && bytes(self) > KEEP_BYTES) {
+            if let Some(old) = self.recent.pop_front() && let Some((image, ..)) = self.images.remove(&old) {
+                cx.drop_image(image, None);
+            }
+        }
+    }
+
+    /// What of a page enlarged past one picture is drawn sharp, for its sheet in one of the views (`Sharp`), the
+    /// parts of it drawn in this frame; nothing for a page drawn whole at `scale`, the device pixels per point it
+    /// is shown at. The page's parts at another scale or turn, or of a page drawn whole, are let go of.
+    fn sharp(&mut self, index: usize, size: (f32, f32), scale: f32, turn: u8, cx: &mut Context<Self>) -> Option<Sharp> {
+        let wants = wants_patch(size, scale) && !self.unpatched.contains(&index);
+        let serves = |p: &Patch| p.turn == turn && picture_serves(p.scale, scale);
+        for (_, image, ..) in self.patches.extract_if(.., |(p, ..)| p.page == index && !(wants && serves(p))) { cx.drop_image(image, None) }
+        if !wants { return None }
+        let frame = self.frame;
+        let patches = self.patches.iter_mut().filter(|(p, ..)| p.page == index).map(|(p, image, _, drawn)| {
+            *drawn = frame;
+            (p.rect, image.clone())
+        }).collect();
+        let asked = self.patches_pending.iter().filter(|p| p.page == index && serves(p)).map(|p| p.rect).collect();
+        let (width, height) = self.pane_size();
+        Some(Sharp { patches, asked, page: index, size, scale, turn, view: (width * self.device_scale, height * self.device_scale), viewer: cx.entity().downgrade() })
     }
 
     /// Whether 页面总览 is on show.
@@ -3053,10 +3247,15 @@ impl PdfView {
         let (w, h) = turned_size(turn, size);
         let scale = self.scale_of(index);
         let (width, height) = (w * scale, h * scale);
-        // The picture this size wants. One made for another size is shown, stretched, until its own arrives.
-        let wanted = render_scale((w, h), scale * self.device_scale);
+        // The picture this size wants. One made for another size is shown, stretched, until its own arrives. One
+        // made smaller than the page is shown (past `MAX_PAGE_PIXELS`) is stretched over it too, and the part in
+        // view drawn sharp over that (`sharp`).
+        let shown_at = scale * self.device_scale;
+        let wanted = render_scale((w, h), shown_at);
         let image = self.images.get(&index).map(|(image, at, _)| (image.clone(), *at));
         let stale = image.as_ref().is_none_or(|(_, at)| !picture_serves(*at, wanted));
+        let exact = image.as_ref().is_some_and(|(_, at)| picture_serves(*at, shown_at));
+        let sharp = self.sharp(index, (w, h), shown_at, turn, cx);
         if image.is_some() { self.touch(index) }
         if stale && !self.broken.contains(&index) && self.pending.insert(index) {
             // A page not drawn yet comes quickly and coarse first, then at the size it is shown at.
@@ -3215,13 +3414,13 @@ impl PdfView {
                 }
             });
             let sheet = match image {
-                Some((image, _)) => sheet.child(sheet_picture(image, width, height, !stale)).children(pieces),
+                Some((image, _)) => sheet.child(sheet_picture(image, width, height, exact, sharp)).children(pieces),
                 None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(tf!("第 {} 页", "Page {}", index + 1)),
             };
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
         }
         let sheet = match image {
-            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, !stale)).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing),
+            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, exact, sharp)).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing),
             None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(if self.broken.contains(&index) { tf!("第 {} 页无法渲染", "Cannot render page {}", index + 1) } else { tf!("第 {} 页", "Page {}", index + 1) }),
         };
         // Draw over the image without changing its size or covering the text.
@@ -4871,6 +5070,7 @@ impl Render for PdfView {
             return ui::empty_state("file-text", t("正在打开 PDF…"), "").size_full().into_any_element();
         }
         self.device_scale = window.scale_factor();
+        self.frame += 1;
         // A field put away (a text box left with Esc, a note saved with its button) gives the keyboard back to the
         // viewer: a focus left on a field no longer drawn would keep ⌘Z and Delete from the viewer.
         let put_away = |input: &Entity<TextInput>, drawn: bool| !drawn && input.focus_handle(cx).is_focused(window);
@@ -5078,7 +5278,7 @@ fn same_place(a: [f32; 4], b: [f32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, pixel_size, render_scale, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, zoom_step};
+    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, PATCH_PIXELS, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, holds, page_scale, pane_at, pane_origin, pane_size, patch_rect, spare, views, picture_serves, pixel_size, render_scale, wants_patch, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, zoom_step};
     use gpui::{size, DevicePixels};
 
     #[test]
@@ -5393,6 +5593,51 @@ mod tests {
         assert!(picture_serves(render_scale(a4, 1.3 * 2.), render_scale(a4, 1.3 * 2.)));
         // Enlarged past what a picture may take, the capped one serves, and is stretched.
         assert!(picture_serves(render_scale(a4, 13.3), render_scale(a4, 14.)));
+    }
+
+    #[test]
+    fn a_page_past_one_picture_is_drawn_sharp_where_it_is_seen() {
+        let a4 = (595., 842.);
+        // An A4 page is drawn whole at the scale it is shown at up to about 6.9 device pixels per point (260 % on a
+        // dense display, 520 % on a plain one); past that the whole picture is stretched, and the part in view drawn
+        // again at the very scale shown. At 1000 % on a dense display that is 26.7.
+        let at = 10. * POINT_PX * 2.;
+        assert!(!wants_patch(a4, 6.9) && wants_patch(a4, 7.) && wants_patch(a4, at));
+        assert!(!picture_serves(render_scale(a4, at), at));
+        // A view of 1200 by 800 on a dense display, in the middle of the page: what it sees is held, with a quarter
+        // of the view of room each way, and all its pixels are the page's at that scale.
+        let view = (2400., 1600.);
+        assert_eq!(patch_rect(a4, at, [5000., 8000., 7400., 9600.], view), Some(([5000, 8000, 7400, 9600], [4400, 7600, 8000, 10000])));
+        // Seen in parts of a pixel, what is held takes in the whole of each pixel seen.
+        assert_eq!(patch_rect(a4, at, [5000.4, 8000.6, 7399.5, 9599.2], view).map(|(held, _)| held), Some([5000, 8000, 7400, 9600]));
+        // At the page's corner and its foot the part stops at the page: its last pixel is the last the page covers.
+        let foot = (842. * at).ceil() as u32;
+        assert_eq!(patch_rect(a4, at, [-200., -50., 2200., 1550.], view), Some(([0, 0, 2200, 1550], [0, 0, 2800, 1950])));
+        assert_eq!(patch_rect(a4, at, [5000., foot as f32 - 600., 7400., foot as f32 + 1000.], view).map(|(held, asked)| (held[3], asked[3])), Some((foot, foot)));
+        // Nothing of the page in view, or less than a pixel: nothing asked for.
+        assert_eq!(patch_rect(a4, at, [5000., 8000., 4990., 9600.], view), None);
+        assert_eq!(patch_rect(a4, at, [20000., 8000., 22000., 9600.], view), None);
+        // A larger view has less room round what it sees: two pages in view at once (the foot of one, the head of
+        // the next) take no more than `PATCH_PIXELS` together, and each still holds what is seen of it.
+        let view = (3400., 2000.);
+        let area = |[x0, y0, x1, y1]: [u32; 4]| ((x1 - x0) * (y1 - y0)) as f32;
+        let ending = patch_rect(a4, at, [3000., foot as f32 - 900., 6400., foot as f32], view).unwrap();
+        let starting = patch_rect(a4, at, [3000., 0., 6400., 1100.], view).unwrap();
+        assert!(holds(ending.1, ending.0) && holds(starting.1, starting.0) && ending.0 == [3000, foot - 900, 6400, foot] && starting.0 == [3000, 0, 6400, 1100]);
+        assert!(area(ending.1) + area(starting.1) <= PATCH_PIXELS && ending.1[0] < 3000 && ending.1[1] < foot - 900);
+        // The same two in the middle of a taller page, room on every side, are within it but for the pixels their
+        // edges are rounded out to.
+        let tall = (595., 5000.);
+        let (one, two) = (patch_rect(tall, at, [3000., 20000., 6400., 20900.], view).unwrap(), patch_rect(tall, at, [3000., 21000., 6400., 22100.], view).unwrap());
+        assert!(area(one.1) + area(two.1) <= PATCH_PIXELS * 1.005);
+        // A view too large even for the least room is held in its middle, within what its parts may take.
+        let (held, asked) = patch_rect(a4, at, [0., 0., 8000., 5000.], (8000., 5000.)).unwrap();
+        assert!(area(asked) <= PATCH_PIXELS && holds(asked, held) && held[0] > 0 && held[2] < 8000 && (held[0] + held[2]) / 2 == 4000 && (held[1] + held[3]) / 2 == 2500);
+        // No side longer than a whole picture's.
+        let (_, asked) = patch_rect((5000., 400.), at, [10000., 0., 17800., 800.], (7800., 800.)).unwrap();
+        assert!(asked[2] - asked[0] <= 8000);
+        // Held is held: a part holds every part of itself, and no part that reaches past it.
+        assert!(holds([10, 10, 50, 50], [10, 10, 50, 50]) && holds([10, 10, 50, 50], [20, 20, 30, 30]) && !holds([10, 10, 50, 50], [9, 10, 50, 50]) && !holds([10, 10, 50, 50], [10, 10, 50, 51]));
     }
 
     #[test]
