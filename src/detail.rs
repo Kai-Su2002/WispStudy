@@ -122,7 +122,7 @@ impl Workspace {
                     .child(div().when(mode.is_some(), |d| d.text_color(Theme::text_tertiary())).child(t("版面")))
                     .children(mode.map(|mode| t(mode.label())))
                     .child(ui::icon("chevron-down", 11., Theme::text_tertiary())))
-                .tooltip(ui::tip(t("版面：阅读、对照译文、提问、精读")))
+                .tooltip(ui::tip(t("版面：阅读、图库、对照译文、提问、精读")))
                 .on_click(self.on_menu(MenuKind::Layout, cx))
         };
         let tab_button = |id: &'static str, label: &'static str, value: Tab, this: &Self, cx: &mut Context<Self>| {

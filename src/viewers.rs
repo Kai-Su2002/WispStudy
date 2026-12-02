@@ -136,6 +136,7 @@ impl Library {
         use wisp_core::panes::Mode;
         self.selected.as_ref()?;
         match (self.tab, self.split, self.facing) {
+            (Tab::Pdf, _, false) if self.figure_layout => Some(Mode::Figures),
             (Tab::Pdf, _, false) => Some(Mode::Read),
             (Tab::Pdf, _, true) => Some(Mode::Translate),
             (Tab::Ask, true, false) => Some(Mode::Ask),
@@ -230,6 +231,8 @@ impl Workspace {
         let Some(file) = lib.selected.as_deref().and_then(|id| lib.pdf_file(id)).cloned() else { return };
         let Some((pdf, events)) = self.pdf_view(&file, cx) else { return };
         let Some(lib) = self.lib.as_mut() else { return };
+        // 图库: the paper opens on its figures.
+        if lib.layout_mode() == Some(wisp_core::panes::Mode::Figures) { pdf.update(cx, |pdf, cx| pdf.figures_only(true, cx)) }
         (lib.pdf, lib.pdf_events) = (Some(pdf), Some(events));
     }
 
@@ -310,7 +313,8 @@ impl Workspace {
     /// Read the papers on show in a layout of 版面 (#194): the tab, the PDF beside the conversation and 译文 as the
     /// mode says, and the widths of the list and the conversation from its units in this window (they are dragged
     /// as before afterwards). 提问 has the list at the left and the conversation before the papers; 精读 has the
-    /// window, the papers with their translations, and the conversation at the right.
+    /// window, the papers with their translations, and the conversation at the right. 图库 is 阅读 with every paper on
+    /// show by its figures (`Library::figure_layout`); leaving it for another layout brings the pages back.
     pub(crate) fn set_layout(&mut self, mode: wisp_core::panes::Mode, window: &mut Window, cx: &mut Context<Self>) {
         use wisp_core::panes::{self, Mode, Pane, Placement};
         let Some(lib) = self.lib.as_mut() else { return };
@@ -340,7 +344,18 @@ impl Workspace {
         }
         self.run(Cmd::SetTab(if asking { Tab::Ask } else { Tab::Pdf }), window, cx);
         if self.lib.as_ref().is_some_and(|lib| lib.facing != mode.translates()) { self.toggle_facing(cx) }
+        self.show_figures_only(mode == Mode::Figures, cx);
         cx.notify();
+    }
+
+    /// 图库 on or off: the viewers of the papers on show, and of those kept beside, show their figures alone, or
+    /// their pages again. Chosen again while on, it brings the figures back to a paper whose pages were looked at.
+    fn show_figures_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if !on && !lib.figure_layout { return }
+        lib.figure_layout = on;
+        let views: Vec<Entity<PdfView>> = lib.pdf.iter().cloned().chain(lib.pins.iter().map(|pin| pin.view.clone())).collect();
+        for view in views { view.update(cx, |pdf, cx| pdf.figures_only(on, cx)) }
     }
 
     /// 留在旁边 on the PDF's bar: the paper on show is marked to stay (`Library::keep`), and the next paper chosen
