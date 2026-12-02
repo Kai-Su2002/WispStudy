@@ -112,6 +112,16 @@ pub(crate) fn way(run: &Exploration, id: usize) -> Vec<usize> {
     way
 }
 
+/// What came of an idea: the ideas it opened and those they opened, itself not among them.
+pub(crate) fn branch(run: &Exploration, id: usize) -> Vec<usize> {
+    let mut branch = vec![];
+    // An idea is written after the one it came from, so one pass finds them all.
+    for idea in &run.ideas {
+        if idea.parent.is_some_and(|parent| parent == id || branch.contains(&parent)) { branch.push(idea.id) }
+    }
+    branch
+}
+
 /// An arrow key on the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Step {
@@ -368,7 +378,7 @@ fn edge(id: &'static str, left: f32, which: Edge, held: bool, cx: &mut Context<W
 
 #[cfg(test)]
 mod tests {
-    use super::{arrange, fits_three, step, way, Arrange, Step, Under, DETAIL_MIN};
+    use super::{arrange, branch, fits_three, step, way, Arrange, Step, Under, DETAIL_MIN};
     use crate::explore::{CANVAS_MIN, CHAT_MIN};
     use wisp_core::explore::{Exploration, Idea, Plan};
 
@@ -422,6 +432,15 @@ mod tests {
         let mut ring = tree();
         ring.ideas[0].parent = Some(5);
         assert!(way(&ring, 5).len() <= ring.ideas.len() + 1);
+    }
+
+    #[test]
+    fn what_came_of_an_idea_is_its_branch_without_itself() {
+        let run = tree();
+        assert_eq!(branch(&run, 1), vec![3, 4, 5]);
+        assert_eq!(branch(&run, 3), vec![5]);
+        assert!(branch(&run, 2).is_empty());
+        assert!(branch(&run, 5).is_empty());
     }
 
     #[test]
