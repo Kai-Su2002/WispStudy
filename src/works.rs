@@ -38,11 +38,13 @@ pub(crate) enum Kind {
     Explore,
     /// 审稿: the steps of a manuscript's review (`referee.rs`).
     Referee,
+    /// 核查: the steps of a check of a paper's data (`audit.rs`).
+    Audit,
 }
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 10] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee];
+    pub(crate) const ALL: [Kind; 11] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee, Kind::Audit];
 
     /// The run's name, a key of `locales/en.json`.
     pub(crate) fn label(self) -> &'static str {
@@ -57,6 +59,7 @@ impl Kind {
             Kind::Complete => "补全题录",
             Kind::Explore => "探索",
             Kind::Referee => "审稿",
+            Kind::Audit => "数据核查",
         }
     }
 
@@ -67,7 +70,7 @@ impl Kind {
             Kind::Translate => "条",
             Kind::Facing | Kind::Version => "段",
             Kind::Explore => "个思路",
-            Kind::Referee => "步",
+            Kind::Referee | Kind::Audit => "步",
         }
     }
 }
@@ -132,12 +135,19 @@ impl Library {
         // The canvas's ideas looked for, once something was since the window has it.
         if let Some(ex) = self.exploring.as_ref().filter(|ex| ex.ran || ex.busy()) {
             let (done, total) = ex.counts();
+            // The full texts being held against the ideas are steps of it too.
+            let (done, total) = if ex.run.checking() > 0 { (done + ex.checks.0, total + ex.checks.1) } else { (done, total) };
             works.push(Work { kind: Kind::Explore, done, total, failed: 0, running: ex.busy(), error: ex.error.clone() });
         }
         // The steps of a review, once one was done since the window has it.
         if let Some(rv) = self.refereeing.as_ref().filter(|rv| rv.ran || rv.busy()) {
             let (done, total) = rv.run.progress();
             works.push(Work { kind: Kind::Referee, done, total: total.max(1), failed: rv.run.failed().len(), running: rv.busy(), error: rv.error.clone() });
+        }
+        // The steps of a check, likewise.
+        if let Some(ck) = self.auditing.as_ref().filter(|ck| ck.ran || ck.busy()) {
+            let (done, total) = ck.run.progress();
+            works.push(Work { kind: Kind::Audit, done, total: total.max(1), failed: ck.run.failed().len(), running: ck.busy(), error: ck.error.clone() });
         }
         // The searches going and those over since none was: one run.
         let searching = &self.searching;

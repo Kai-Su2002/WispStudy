@@ -63,6 +63,8 @@ struct PdfBar {
     facing: bool,
     /// The paper's mind map stands in a column of the viewer.
     map: bool,
+    /// 图片 is on show: a view shows the file's figures.
+    figures: bool,
     /// The tools float at the page's edge (`Settings::pdf_tools_floating`).
     floating: bool,
     /// 分屏 自由 (`Settings::pdf_split_free`): the halves are dragged wider or narrower, each zoomed on its own.
@@ -120,7 +122,7 @@ impl Workspace {
                     .child(div().when(mode.is_some(), |d| d.text_color(Theme::text_tertiary())).child(t("版面")))
                     .children(mode.map(|mode| t(mode.label())))
                     .child(ui::icon("chevron-down", 11., Theme::text_tertiary())))
-                .tooltip(ui::tip(t("版面：阅读、对照译文、提问、精读")))
+                .tooltip(ui::tip(t("版面：阅读、图库、对照译文、提问、精读")))
                 .on_click(self.on_menu(MenuKind::Layout, cx))
         };
         let tab_button = |id: &'static str, label: &'static str, value: Tab, this: &Self, cx: &mut Context<Self>| {
@@ -621,7 +623,7 @@ impl Workspace {
                     // (`MenuKind::PaperMore`), so the row stays one line and the PDF and attachments stay in sight.
                     .child(ui::ghost_button("detail-more", Some("ellipsis"), None).h(text_px(32.)).min_w(text_px(32.)).tooltip(ui::tip(t("更多操作"))).on_click(self.on_menu(MenuKind::PaperMore(id.clone()), cx))),
             )
-            // Each tag is a menu (only its papers, or off this one); the + after them opens 添加标签 for this paper, where
+            // Each tag is a menu (only its papers, or off this one); the + after them opens 管理标签 for this paper, where
             // the library's tags are to be taken with a click (#412). With no tag yet the entrance says what it is.
             .child(section(t("标签")).child(
                 div()
@@ -629,8 +631,8 @@ impl Workspace {
                     .flex_wrap()
                     .items_center()
                     .gap(px(4.))
-                    .children(p.tags.iter().enumerate().map(|(i, tag)| ui::chip(format!("#{tag}"), Theme::accent(), Theme::accent_soft()).id(("detail-tag", i)).cursor_pointer().hover(|s| s.opacity(0.8)).on_click(self.on_menu(MenuKind::PaperTag(id.clone(), tag.clone()), cx))))
-                    .child(ui::ghost_button("detail-tag-add", Some("plus"), p.tags.is_empty().then(|| t("添加标签").into())).h(text_px(22.)).min_w(text_px(22.)).rounded(px(11.)).when(!p.tags.is_empty(), |d| d.tooltip(ui::tip(t("添加标签")))).on_click(self.on(Cmd::TagPapers(vec![id.clone()]), cx))),
+                    .children(p.tags.iter().enumerate().map(|(i, tag)| { let (text, fill) = crate::tag_list::ink(&lib.info.tag_look, tag); ui::chip(format!("#{tag}"), text, fill).id(("detail-tag", i)).cursor_pointer().hover(|s| s.opacity(0.8)).on_click(self.on_menu(MenuKind::PaperTag(id.clone(), tag.clone()), cx)) }))
+                    .child(ui::ghost_button("detail-tag-add", Some("plus"), p.tags.is_empty().then(|| t("添加标签").into())).h(text_px(22.)).min_w(text_px(22.)).rounded(px(11.)).when(!p.tags.is_empty(), |d| d.tooltip(ui::tip(t("管理标签")))).on_click(self.on(Cmd::TagPapers(vec![id.clone()]), cx))),
             ))
             .child(section(t("自定义词条")).child(if has_fields {
                 div().flex().flex_col().gap(px(8.)).children(field_rows)
@@ -774,8 +776,16 @@ impl Workspace {
         let Some(file) = lib.pdf_file(&p.id) else {
             let looking = lib.fetching.as_ref().is_some_and(|run| run.running() && (run.working.contains(&p.id)));
             let last = lib.fetching.as_ref().and_then(|run| run.rows.iter().rev().find(|row| row.paper_id == p.id)).map(|row| row.detail.clone()).filter(|detail| !detail.is_empty());
-            return ui::empty_state("file-text", t("这篇文献还没有 PDF"), t("添加后可以在这里预览，全文也会用于提问。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。"))
-                .child(div().flex().flex_wrap().gap(px(8.)).child(ui::primary_button("pdf-attach", t("添加 PDF")).on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx))).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }))
+            // Another library may hold it already: that comes before a search on the network, and the file picker steps back.
+            let near = self.pdf_elsewhere(&p.id);
+            let about = match &near {
+                Some((library, _)) => tf!("文献库「{library}」里有这篇的 PDF，可以在这里也放一份：在同一块磁盘上不多占空间，标注和笔记留在那边。", "The library “{library}” has this paper's PDF. You can put it here too: on the same disk it takes no extra space, and the marks and notes stay there."),
+                None => t("添加后可以在这里预览，全文也会用于提问。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。").to_string(),
+            };
+            let attach = if near.is_some() { ui::secondary_button("pdf-attach", t("添加 PDF")) } else { ui::primary_button("pdf-attach", t("添加 PDF")) }.on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx));
+            let take = near.map(|(library, taking)| if taking { ui::primary_button("pdf-near", t("正在放…")).opacity(0.5) } else { ui::primary_button("pdf-near", tf!("用「{library}」里的 PDF", "Use the PDF in “{library}”")).on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::Take(p.id.clone())), cx)) });
+            return ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
+                .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
                 .size_full()
                 .into_any_element();
@@ -878,7 +888,8 @@ impl Workspace {
         // The tools stand in the toolbar, or float at the page's right edge: a habit, kept for every paper.
         let floating = self.settings.pdf_tools_floating;
         let pdf_map = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).map_shown());
-        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
+        let pdf_figures = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).figures_shown());
+        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, figures: pdf_figures, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
         // One line whatever the width: what it has no room for gives way level by level, the last of them under ⋯.
         let mut level = 0;
         let parts = loop {
@@ -968,6 +979,9 @@ impl Workspace {
             // The paper's mind map, a column more beside the pages: made by hand, or drafted by the model and then changed.
             let (map, width) = button("pdf-map", Some("git-branch"), "git-branch", t("导图"), bar.map, Some(if bar.map { t("收起思维导图") } else { t("思维导图：在旁边一栏整理这篇文献的要点，节点可以连回原文") }.to_string()), named);
             put((map.on_click(self.on(Cmd::PdfMap, cx)), width));
+            // The file's figures, a column more beside the pages as the map is: a click on one goes to it, and its star keeps it in 图片库.
+            let (figures, width) = button("pdf-figures", Some("images"), "images", t("图片"), bar.figures, Some(if bar.figures { t("收起图片") } else { t("图片：在旁边一栏列出这篇 PDF 里的所有图，点一张就跳到它所在的位置，也可以收藏到图片库") }.to_string()), named);
+            put((figures.on_click(self.on(Cmd::PdfFigures, cx)), width));
         }
         drop(put);
         if has && keeps { parts.extend(self.facing_controls(level >= BAR_BRIEF_FACING, window, cx)) }

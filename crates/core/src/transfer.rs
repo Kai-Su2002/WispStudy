@@ -45,7 +45,7 @@ pub struct Taken {
 }
 
 /// The rows of `table` whose `column` is `key`: the names of the columns and each row's values.
-fn rows(db: &Connection, table: &str, column: &str, key: &str) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
+pub(crate) fn rows(db: &Connection, table: &str, column: &str, key: &str) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
     let mut statement = db.prepare(&format!("SELECT * FROM {table} WHERE {column} = ?1"))?;
     let names: Vec<String> = statement.column_names().into_iter().map(String::from).collect();
     let count = names.len();
@@ -54,7 +54,7 @@ fn rows(db: &Connection, table: &str, column: &str, key: &str) -> Result<(Vec<St
 }
 
 /// The value of a column of a row read by `rows`, as text.
-fn text(names: &[String], row: &[Value], column: &str) -> String {
+pub(crate) fn text(names: &[String], row: &[Value], column: &str) -> String {
     match names.iter().position(|name| name == column).map(|at| &row[at]) {
         Some(Value::Text(value)) => value.clone(),
         Some(Value::Integer(value)) => value.to_string(),
@@ -65,7 +65,7 @@ fn text(names: &[String], row: &[Value], column: &str) -> String {
 /// Write rows into `table`, each changed first by `change` (a column's name, its value); a row whose key is
 /// already there stays as it is, or, with `over`, takes the values that come (updated, not deleted and written
 /// again, so nothing hanging from it goes). How many were written.
-fn put(tx: &Transaction, table: &str, names: &[String], rows: Vec<Vec<Value>>, over: bool, change: impl Fn(&str, &mut Value)) -> Result<usize> {
+pub(crate) fn put(tx: &Transaction, table: &str, names: &[String], rows: Vec<Vec<Value>>, over: bool, change: impl Fn(&str, &mut Value)) -> Result<usize> {
     let marks: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
     let sql = if over {
         let set: Vec<String> = names.iter().map(|name| format!("{name} = excluded.{name}")).collect();
@@ -82,7 +82,7 @@ fn put(tx: &Transaction, table: &str, names: &[String], rows: Vec<Vec<Value>>, o
 }
 
 /// The rows of each table a file's id keys, from one library to another under the file's new id.
-fn put_by_file(from: &Connection, tx: &Transaction, old: &str, new: &str) -> Result<()> {
+pub(crate) fn put_by_file(from: &Connection, tx: &Transaction, old: &str, new: &str) -> Result<()> {
     for table in ["fulltext_text", "structures", "sentences", "file_origins", "reading_places", "ocr_pages"] {
         let (names, found) = rows(from, table, "resource_id", old)?;
         put(tx, table, &names, found, false, |name, value| if name == "resource_id" { *value = Value::Text(new.into()) })?;
@@ -338,7 +338,7 @@ impl Store {
     /// not on the shelf) into this library. Its papers come as `take_paper` brings them, one it already holds
     /// joined, and a paper in its trash that a manuscript cites comes too, since the reference list names it. Its
     /// manuscripts come with their sections and earlier versions, the file each began from, their comments and
-    /// the passages their citations rest on; its conversations, the manuscripts' among them. A citation keeps the
+    /// the passages their citations rest on; its conversations, the manuscripts' among them; its canvases of 探索. A citation keeps the
     /// key it was written with where that key is free here or is the same paper's; where another paper has it,
     /// the citation is written with the key the paper has here (`TakenAll::rekeyed`). A picture a manuscript
     /// shows is kept in this library's figures, once by its bytes, and the line that shows it points there.
@@ -476,6 +476,13 @@ impl Store {
                 Ok(())
             };
             talks(&tx, "")?;
+            // The canvases of 探索: a paper is known there by its own record, not by an id of either library.
+            let canvases: Vec<String> = from.db.prepare("SELECT id FROM explorations ORDER BY updated_at")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for canvas in &canvases {
+                let (names, found) = rows(&from.db, "explorations", "id", canvas)?;
+                put(&tx, "explorations", &names, found, false, |_, _| {})?;
+            }
+            taken.explorations = canvases.len();
             for (manuscript, (source_names, source_rows)) in manuscripts.iter().zip(sources) {
                 let (names, found) = rows(&from.db, "manuscripts", "id", &manuscript.id)?;
                 put(&tx, "manuscripts", &names, found, false, |_, _| {})?;
@@ -545,6 +552,8 @@ pub struct TakenAll {
     pub manuscripts: Vec<String>,
     /// The conversations brought: its own, and those about its manuscripts.
     pub conversations: usize,
+    /// The canvases of 探索 brought.
+    pub explorations: usize,
     /// The citation keys another paper has here, each with the key its citations are written with now.
     pub rekeyed: Vec<(String, String)>,
     /// Custom fields with values that this library has no field of the same name and kind for.
@@ -775,8 +784,11 @@ mod tests {
         let mut plain = Store::open(&dir.join("plain")).unwrap();
         let piece = plain.create_piece("", "zh").unwrap();
         plain.save_section_body(&piece.sections[0].id, "写给公众号的一篇。").unwrap();
+        // So does a canvas of 探索, a conversation without a manuscript being bound for it.
+        plain.save_exploration(&crate::explore::Exploration::new("根毛", Default::default())).unwrap();
         to.restore_paper(&here.id).unwrap();
         let taken = to.take_all(&mut plain).unwrap();
+        assert_eq!((taken.explorations, to.explorations().unwrap()[0].keyword.as_str()), (1, "根毛"));
         assert_eq!((taken.papers, taken.manuscripts.len(), taken.conversations, taken.rekeyed.len()), (0, 1, 0, 0));
         assert_eq!(to.manuscript(&piece.id).unwrap().unwrap().sections[0].body, "写给公众号的一篇。");
         std::fs::remove_dir_all(dir).ok();

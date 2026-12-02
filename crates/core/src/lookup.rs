@@ -304,6 +304,9 @@ mod tests {
         let p = europepmc_paper(&body).unwrap();
         // Names written family name first get their comma, so the family name is not taken for CR.
         assert_eq!((p.title.as_str(), p.authors.as_str(), p.pmid.as_str()), ("Array programming with NumPy", "Harris, CR; Millman, KJ", "32939066"));
+        // Europe PMC writes a title's italics as entities, which are no part of the title.
+        let escaped = europepmc_hit(&json!({"title": "Transcriptional dynamics in adult &lt;i&gt;Drosophila&lt;/i&gt; neurons."})).unwrap();
+        assert_eq!(escaped.title, "Transcriptional dynamics in adult Drosophila neurons");
         assert_eq!(p.citation(), "Harris and Millman, 2020");
         assert_eq!((p.volume.as_str(), p.issue.as_str(), p.pages.as_str()), ("585", "7825", "357-362"));
         // The short record keeps them beside the title.

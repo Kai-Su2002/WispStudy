@@ -575,6 +575,11 @@ impl Platform for WindowsPlatform {
         read_from_clipboard()
     }
 
+    // quiet.md: the clipboard's `HTML Format`.
+    fn read_html_from_clipboard(&self) -> Option<String> {
+        read_html_from_clipboard()
+    }
+
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
         let mut password = password.to_vec();
         let mut username = username.encode_utf16().chain(Some(0)).collect_vec();

@@ -1113,6 +1113,31 @@ impl Platform for MacPlatform {
         }
     }
 
+    // quiet.md: `public.html` of the pasteboard, as text. Word writes it in UTF-8; a
+    // byte-order mark of UTF-16 is honoured.
+    fn read_html_from_clipboard(&self) -> Option<String> {
+        let state = self.0.lock();
+        unsafe {
+            let data = state.pasteboard.dataForType(ns_string("public.html"));
+            if data == nil || data.bytes().is_null() {
+                return None;
+            }
+            let bytes = slice::from_raw_parts(data.bytes() as *mut u8, data.length() as usize);
+            let wide = |big: bool| {
+                let units: Vec<u16> = bytes[2..]
+                    .chunks_exact(2)
+                    .map(|pair| if big { u16::from_be_bytes([pair[0], pair[1]]) } else { u16::from_le_bytes([pair[0], pair[1]]) })
+                    .collect();
+                String::from_utf16_lossy(&units)
+            };
+            Some(match bytes {
+                [0xFF, 0xFE, ..] => wide(false),
+                [0xFE, 0xFF, ..] => wide(true),
+                _ => String::from_utf8_lossy(bytes).into_owned(),
+            })
+        }
+    }
+
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
         let pasteboard = state.pasteboard;

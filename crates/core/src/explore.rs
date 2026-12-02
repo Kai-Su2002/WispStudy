@@ -15,6 +15,11 @@
 //! (`cut`), and what the model is asked for is evidence: the papers nearest to the idea and a sentence of each,
 //! kept as found only when it stands in the text (`ai::locate_quote`). And an idea may leave the direction it
 //! came from: the model says so (`Idea::far`) and is not told to stay.
+//!
+//! What the person's libraries hold takes part (`explore_shelf`): their papers are looked through for an idea beside
+//! the databases, a full text that is there is read before an open one is looked for, and an exploration may begin
+//! from papers of a library. What was judged from an abstract alone can be read again in full once the text is there,
+//! and each judgement resting on it held against it (`explore_check`).
 
 use crate::ai;
 use crate::model::{Paper, title_key};
@@ -33,6 +38,10 @@ pub const NOTHING_READ: &str = "检索没有命中带摘要的文献：没有读
 /// Records asked of a database for one query, and hits of an idea handed to the model.
 const PER_QUERY: usize = 8;
 const MOST_HITS: usize = 12;
+/// Papers of the person's own handed over besides, for an idea: they take no database's place.
+const OF_SHELF: usize = 4;
+/// What a search among the person's own papers is called where a database's key stands.
+pub const SHELF: &str = "library";
 /// Characters of an abstract and of a full text handed over.
 const ABSTRACT: usize = 1800;
 const TEXT: usize = 60_000;
@@ -47,6 +56,9 @@ pub struct Plan {
     pub seeds: usize,
     /// Ideas that are asked what new idea their papers open. The others are only looked for.
     pub expand: usize,
+    /// Ideas looked for at once: each is a search and a model's reading, so more at once is sooner and asks the
+    /// databases and the model service more at a time.
+    pub at_once: usize,
     /// Papers the model may tie to one idea.
     pub papers: usize,
     /// The databases searched, keys of `sources::KINDS`.
@@ -59,7 +71,7 @@ pub struct Plan {
 
 impl Default for Plan {
     fn default() -> Self {
-        Plan { seeds: 4, expand: 8, papers: 5, sources: vec!["europepmc".into()], fulltext: true, language: "zh".into() }
+        Plan { seeds: 4, expand: 8, at_once: 3, papers: 5, sources: vec!["europepmc".into()], fulltext: true, language: "zh".into() }
     }
 }
 
@@ -99,6 +111,14 @@ pub enum Status {
     Refuted,
 }
 
+impl Status {
+    /// The status in words, for what a model reads (the record, 复核's question): a key such as `alive` in a Chinese
+    /// record is echoed into a Chinese answer.
+    pub fn said(self) -> &'static str {
+        match self { Status::Alive => "仍然值得做", Status::Done => "核心已有人做", Status::Refuted => "前提被否定" }
+    }
+}
+
 /// What a paper means for an idea.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -124,6 +144,11 @@ pub enum Role {
 pub const ROLES: [(Role, &str, &str); 5] = [(Role::Done, "done", "已经做了"), (Role::Partial, "partial", "做了一部分"), (Role::Ground, "ground", "提供了基础"), (Role::Against, "against", "与前提相反"), (Role::Gap, "gap", "指出了空白")];
 
 impl Role {
+    /// Whether it was said of a paper's full text, not of its abstract.
+    pub fn of_fulltext(self) -> bool {
+        matches!(self, Role::Open | Role::Covers)
+    }
+
     /// What a paper of this role is called beside an idea.
     pub fn label(self) -> &'static str {
         match self {
@@ -193,13 +218,26 @@ pub struct Idea {
     pub status: Status,
     pub verdict: String,
     pub links: Vec<Link>,
+    /// What the full texts read afterwards said of what was judged from their abstracts (`explore_check`).
+    pub corrections: Vec<crate::explore_check::Correction>,
     /// The person ended this branch. What comes from a cut idea is cut with it (`Exploration::is_cut`).
     pub cut: bool,
     /// The person put it first.
     pub starred: bool,
+    /// The person asked for it, or for what else it opens (`Exploration::again`, `take_another`): it is looked for
+    /// first and asked for a new idea whatever the plan has left, until a round of it came.
+    pub wanted: bool,
     /// How far the person moved it on the canvas from where it is placed (`Exploration::layout`), in the canvas's
     /// own points at its own size. What came from it moves with it (`Exploration::moved`).
     pub moved: (f32, f32),
+}
+
+impl Idea {
+    /// What is known of it: an idea that was read for and waits for another round (`Exploration::again`, a star)
+    /// still says what the last round read, so it stands as looked for wherever the record is told.
+    pub fn known(&self) -> State {
+        if matches!(self.state, State::Waiting | State::Working) && !self.links.is_empty() { State::Checked } else { self.state }
+    }
 }
 
 /// A paper of the record.
@@ -209,6 +247,9 @@ pub struct Held {
     pub paper: Paper,
     /// Its full text was read.
     pub fulltext: bool,
+    /// Whether its full text is to be held against what was judged from its abstract (`explore_check`), and why that did not come.
+    pub check: crate::explore_check::Check,
+    pub trouble: String,
 }
 
 /// What an exploration cost so far, in requests to the model and in characters.
@@ -234,6 +275,8 @@ pub struct Exploration {
     pub keyword: String,
     pub created_at: String,
     pub plan: Plan,
+    /// The papers of the library the person began it from, by their ids there. Empty: from the keyword.
+    pub from: Vec<String>,
     pub ideas: Vec<Idea>,
     pub papers: Vec<Held>,
     /// The summary written at the end, when one was.
@@ -263,6 +306,8 @@ pub struct Job {
     /// The titles of the ideas there are, so that a new one repeats none.
     pub others: Vec<String>,
     pub queries: Vec<Query>,
+    /// The papers whose full text was read for it in an earlier round: another is read this time, when one can be had.
+    pub read: Vec<Paper>,
     pub plan: Plan,
 }
 
@@ -271,8 +316,11 @@ pub struct Outside<'a> {
     pub fetch: Fetch<'a>,
     /// The model: instructions and a question in, its answer out.
     pub ask: &'a dyn Fn(&str, &str) -> Result<String, String>,
-    /// The pages of a paper's full text, when it can be had (`open_pages`, or the library's own text).
+    /// The pages of a paper's full text, when it can be had (a library's own, or `open_pages`).
     pub pages: &'a dyn Fn(&Paper) -> Option<Vec<String>>,
+    /// The person's own papers that say what a query asks, at most so many, and how many there are
+    /// (`explore_shelf::Shelf::search`). None when there are no papers to look through.
+    pub shelf: &'a dyn Fn(&str, usize) -> Option<(usize, Vec<Paper>)>,
 }
 
 /// Where the work on an idea stands, for whoever shows it.
@@ -342,6 +390,14 @@ pub struct Outcome {
     pub spent: Spent,
 }
 
+impl Outcome {
+    /// Why nothing came, when that is of the moment (`sources::not_now`: the network, a busy service) and says
+    /// nothing of the idea: the caller has it wait and tries again (`Exploration::put_back`) in place of writing it down.
+    pub fn unreached(&self) -> Option<&str> {
+        self.judged.as_ref().err().map(String::as_str).filter(|error| sources::not_now(error))
+    }
+}
+
 impl Exploration {
     pub fn new(keyword: &str, plan: Plan) -> Exploration {
         Exploration { id: crate::model::new_id("X"), keyword: keyword.trim().to_string(), created_at: crate::time::now_iso(), plan, ..Default::default() }
@@ -355,19 +411,80 @@ impl Exploration {
         )
     }
 
+    /// `seed_prompt` in a library: the model is shown papers of it (`papers`, numbered), and an idea may be opened by a
+    /// sentence of one. `chosen`: the person began from these papers, and every idea is to come of one.
+    pub fn seed_prompt_from(&self, papers: &[Paper], chosen: bool) -> String {
+        if papers.is_empty() { return self.seed_prompt() }
+        let mut shown = String::new();
+        for (n, paper) in papers.iter().enumerate() {
+            shown.push_str(&format!("[{}] {}（{}，{}，{}）\n", n + 1, paper.title, first_author(paper), paper.year.map_or("年份不详".into(), |year| year.to_string()), paper.journal));
+            if !paper.abstract_text.trim().is_empty() { shown.push_str(&format!("{}\n", paper.abstract_text.trim().chars().take(ABSTRACT).collect::<String>())) }
+        }
+        let rule = if chosen { "用户要从这些文献出发：每个思路都由其中一篇里的一句话引出" } else { "这些是用户的文献库里已有的文献，用户熟悉它们。思路可以由其中一篇里的一句话引出，与方向无关的不必理会；也可以不从它们来，但不要提出它们已经做过的事" };
+        format!(
+            "方向：{}\n\n用户文献库里的文献：\n\n{shown}\n就这个方向提出 {} 个研究思路，彼此取向明显不同（不同的问题，不是同一个问题的几种说法）。{rule}。由一篇文献引出的，from 写它的编号，quote 是引出它的那句原文，逐字摘自上面那一篇的题目或摘要（不翻译、不改写、不拼接）；不是从它们来的，from 写 0，quote 留空。之后会逐个去查有没有人做过，所以不必求稳。title 和 statement 用{}写。\n\n{}\n\n输出：\n{{\"ideas\": [{{\"title\": \"不超过 20 个字的名称\", \"statement\": \"两三句：做什么、怎么做、预期看到什么\", \"from\": 0, \"quote\": \"\", \"queries\": [{{\"source\": \"数据库的键\", \"query\": \"检索式\"}}]}}]}}",
+            self.keyword, self.plan.seeds, ai::language_name(&self.plan.language), queries_note(&self.plan.sources)
+        )
+    }
+
     /// Take the first ideas from the model's answer. The ids of those taken.
     pub fn take_seeds(&mut self, reply: &str) -> Result<Vec<usize>, String> {
+        self.take_seeds_from(reply, &[])
+    }
+
+    /// `take_seeds` of the answer to `seed_prompt_from`: an idea one of `papers` opened has that paper and its sentence.
+    pub fn take_seeds_from(&mut self, reply: &str, papers: &[Paper]) -> Result<Vec<usize>, String> {
         let reply = object(reply)?;
         let mut taken = vec![];
         for item in reply["ideas"].as_array().into_iter().flatten().take(self.plan.seeds) {
             let (title, statement, queries) = (text(item, "title"), text(item, "statement"), queries_of(item, &self.plan.sources));
             if title.is_empty() || statement.is_empty() || queries.is_empty() { continue }
             let id = self.ideas.len() + 1;
-            self.ideas.push(Idea { id, title, statement, queries, ..Default::default() });
+            let mut idea = Idea { id, title, statement, queries, ..Default::default() };
+            if let Some(hit) = item["from"].as_u64().and_then(|n| (n as usize).checked_sub(1)).filter(|hit| *hit < papers.len()) {
+                let spark = text(item, "quote");
+                (idea.basis, idea.spark_found) = (Basis::Abstract, ai::locate_quote(&spark, &papers[hit], None).is_some());
+                (idea.paper, idea.spark) = (place(&mut self.papers, papers, hit), spark);
+            }
+            self.ideas.push(idea);
             taken.push(id);
         }
         if taken.is_empty() { return Err("模型没有给出可以去查的思路。".into()) }
         Ok(taken)
+    }
+
+    /// The question that asks for one more idea beside those there are, when the person wants another to start
+    /// from: it is told what each came to, and which the person put down, so the new one is neither of them again.
+    pub fn another_prompt(&self) -> String {
+        let mut have = String::new();
+        for idea in &self.ideas {
+            let came = match (self.is_cut(idea.id), idea.known(), idea.status) {
+                (true, ..) => "（用户放下了）",
+                (_, State::Checked, Status::Done) => "（查过：已有人做）",
+                (_, State::Checked, Status::Refuted) => "（查过：前提被文献否定）",
+                _ => "",
+            };
+            have.push_str(&format!("- {}{came}\n", idea.title));
+        }
+        if have.is_empty() { have.push_str("（还没有）\n") }
+        format!(
+            "方向：{}\n\n这个方向已经有下面这些思路：\n{have}\n再提出 1 个研究思路，取向与已有的每一个都明显不同（另一个问题，不是其中某一个换个说法，也不是用户放下的那些换个样子）。这是查文献之前的想法，之后会去查有没有人做过，所以不必求稳。title 和 statement 用{}写。\n\n{}\n\n输出：\n{{\"ideas\": [{{\"title\": \"不超过 20 个字的名称\", \"statement\": \"两三句：做什么、怎么做、预期看到什么\", \"queries\": [{{\"source\": \"数据库的键\", \"query\": \"检索式\"}}]}}]}}",
+            self.keyword, ai::language_name(&self.plan.language), queries_note(&self.plan.sources)
+        )
+    }
+
+    /// Take the one more idea from the model's answer to `another_prompt`: the first it gives that can be looked
+    /// for and is none of those there are. It stands beside the seeds and is the person's ask (`Idea::wanted`).
+    pub fn take_another(&mut self, reply: &str) -> Result<usize, String> {
+        let reply = object(reply)?;
+        let fresh = reply["ideas"].as_array().into_iter().flatten().find_map(|item| {
+            let (title, statement, queries) = (text(item, "title"), text(item, "statement"), queries_of(item, &self.plan.sources));
+            (!title.is_empty() && !statement.is_empty() && !queries.is_empty() && !self.ideas.iter().any(|idea| title_key(&idea.title) == title_key(&title))).then_some((title, statement, queries))
+        });
+        let Some((title, statement, queries)) = fresh else { return Err("模型没有给出一个新的、可以去查的思路。".into()) };
+        let id = self.ideas.len() + 1;
+        self.ideas.push(Idea { id, title, statement, queries, wanted: true, ..Default::default() });
+        Ok(id)
     }
 
     pub fn idea(&self, id: usize) -> Option<&Idea> {
@@ -406,6 +523,15 @@ impl Exploration {
         let Some(idea) = id.checked_sub(1).and_then(|at| self.ideas.get_mut(at)) else { return };
         idea.starred = starred;
         if starred && !idea.asked && matches!(idea.state, State::Checked | State::Unread) { idea.state = State::Waiting }
+    }
+
+    /// Another round from an idea that was looked for: it goes back into the queue, first, and is asked what else
+    /// its papers open whatever the plan has left, even when it was asked before. What the last round read stays
+    /// with it until the new one comes. Whether it took: not an idea that waits or is being looked for already.
+    pub fn again(&mut self, id: usize) -> bool {
+        let Some(idea) = id.checked_sub(1).and_then(|at| self.ideas.get_mut(at)).filter(|idea| matches!(idea.state, State::Checked | State::Unread)) else { return false };
+        (idea.state, idea.wanted) = (State::Waiting, true);
+        true
     }
 
     /// An idea of the person's own, under the idea it goes on from (or beside the seeds). It is starred: what the
@@ -454,10 +580,12 @@ impl Exploration {
                 Some((paper, held)) => out.push_str(&format!("来历：由 I{}「{}」读 {}《{}》的{}想到{}，那句话是：“{}”{}\n", parent.id, parent.title, labels[paper], held.paper.title, if idea.basis == Basis::Fulltext { "全文" } else { "摘要" }, if idea.far { "（离开了原来的方向）" } else { "" }, idea.spark, if idea.spark_found { "" } else { "（这句话在原文里没有找到）" })),
                 None => out.push_str(&format!("来历：用户在 I{}「{}」之下自己写的。\n", parent.id, parent.title)),
             }
+        } else if let Some((paper, held)) = idea.paper.and_then(|paper| self.papers.get(paper).map(|held| (paper, held))) {
+            out.push_str(&format!("来历：起点，由用户文献库里的 {}《{}》的摘要想到，那句话是：“{}”{}\n", labels[paper], held.paper.title, idea.spark, if idea.spark_found { "" } else { "（这句话在原文里没有找到）" }));
         } else {
             out.push_str(if idea.basis == Basis::Own { "来历：用户自己写的。\n" } else { "来历：起点，查文献之前由模型提出。\n" });
         }
-        match idea.state {
+        match idea.known() {
             State::Waiting | State::Working => out.push_str("还没有查文献。\n"),
             State::Unread => out.push_str(&format!("没有读到文献：{}\n", idea.verdict)),
             State::Checked => out.push_str(&format!("读过文献之后（模型的看法，不是定论）：{}\n", in_words(&idea.verdict, &labels))),
@@ -465,7 +593,11 @@ impl Exploration {
         if self.is_cut(idea.id) { out.push_str("用户剪掉了这一支。\n") }
         let mut named_papers: Vec<usize> = idea.paper.into_iter().chain(idea.links.iter().map(|link| link.paper)).collect();
         for link in &idea.links {
-            out.push_str(&format!("- {} {}（依据{}{}{}）：{} “{}”\n", labels[link.paper], link.role.label(), if matches!(link.role, Role::Open | Role::Covers) { "全文" } else { "摘要" }, link.page.map_or(String::new(), |page| format!(" p.{page}")), if link.found { "" } else { "，引文没有找到" }, in_words(&link.note, &labels), link.quote));
+            out.push_str(&format!("- {} {}（依据{}{}{}）：{} “{}”\n", labels[link.paper], link.role.label(), if link.role.of_fulltext() { "全文" } else { "摘要" }, link.page.map_or(String::new(), |page| format!(" p.{page}")), if link.found { "" } else { "，引文没有找到" }, in_words(&link.note, &labels), link.quote));
+        }
+        for said in &idea.corrections {
+            named_papers.push(said.paper);
+            out.push_str(&format!("- {}\n", said.told(&labels)));
         }
         named_papers.sort_unstable();
         named_papers.dedup();
@@ -536,12 +668,12 @@ impl Exploration {
         placed
     }
 
-    /// The ideas that wait and whose branch was not ended, in the order they will be looked for: the starred,
-    /// then those nearest the seeds, of those the ones whose opening sentence was found, one of each parent before
+    /// The ideas that wait and whose branch was not ended, in the order they will be looked for: the starred and
+    /// those the person asked for, then those nearest the seeds, of those the ones whose opening sentence was found, one of each parent before
     /// a second of any.
     pub fn queue(&self) -> Vec<usize> {
         let mut waiting: Vec<&Idea> = self.ideas.iter().filter(|idea| idea.state == State::Waiting && !self.is_cut(idea.id)).collect();
-        waiting.sort_by_key(|idea| (!idea.starred, self.depth(idea.id), idea.parent.is_some() && !idea.spark_found, self.ideas[..idea.id - 1].iter().filter(|other| other.parent == idea.parent).count(), idea.id));
+        waiting.sort_by_key(|idea| (!(idea.starred || idea.wanted), self.depth(idea.id), idea.parent.is_some() && !idea.spark_found, self.ideas[..idea.id - 1].iter().filter(|other| other.parent == idea.parent).count(), idea.id));
         waiting.iter().map(|idea| idea.id).collect()
     }
 
@@ -553,16 +685,18 @@ impl Exploration {
     /// The next idea to look for, marked as being worked on. None when nothing waits.
     pub fn next_job(&mut self) -> Option<Job> {
         let id = *self.queue().first()?;
-        let expand = self.ideas[id - 1].starred || self.left() > 0;
+        let expand = self.ideas[id - 1].starred || self.ideas[id - 1].wanted || self.left() > 0;
         let (lineage, others) = (self.lineage(id), self.ideas.iter().map(|idea| idea.title.clone()).collect());
+        let before = &self.ideas[id - 1];
+        let read = before.links.iter().filter(|link| link.role.of_fulltext()).map(|link| link.paper).chain(before.corrections.iter().map(|said| said.paper)).filter_map(|paper| self.papers.get(paper)).map(|held| held.paper.clone()).collect();
         let idea = &mut self.ideas[id - 1];
         (idea.state, idea.asked) = (State::Working, expand);
-        Some(Job { idea: id, expand, keyword: self.keyword.clone(), title: idea.title.clone(), statement: idea.statement.clone(), lineage, others, queries: idea.queries.clone(), plan: self.plan.clone() })
+        Some(Job { idea: id, expand, keyword: self.keyword.clone(), title: idea.title.clone(), statement: idea.statement.clone(), lineage, others, queries: idea.queries.clone(), read, plan: self.plan.clone() })
     }
 
-    /// Whether nothing waits and nothing is being looked for.
+    /// Whether nothing waits and nothing is being looked for, nor a full text to be held against an idea.
     pub fn done(&self) -> bool {
-        self.queue().is_empty() && !self.ideas.iter().any(|idea| idea.state == State::Working)
+        self.queue().is_empty() && !self.ideas.iter().any(|idea| idea.state == State::Working) && self.checking() == 0
     }
 
     /// A record read back after the program was closed while it worked: what was being looked for waits again.
@@ -570,7 +704,35 @@ impl Exploration {
         for idea in self.ideas.iter_mut().filter(|idea| idea.state == State::Working) {
             (idea.state, idea.asked) = (State::Waiting, false);
         }
+        for held in self.papers.iter_mut().filter(|held| held.check == crate::explore_check::Check::Working) { held.check = crate::explore_check::Check::Waiting }
         self
+    }
+
+    /// An idea that was handed out and could not be looked for (`Outcome::unreached`) waits again, as if it had
+    /// not been handed out: nothing is written of it but the queries composed for it, which need not be asked for twice.
+    pub fn put_back(&mut self, id: usize, outcome: Outcome) {
+        self.spent.add(outcome.spent);
+        let Some(idea) = id.checked_sub(1).and_then(|at| self.ideas.get_mut(at)).filter(|idea| idea.state == State::Working) else { return };
+        (idea.state, idea.asked) = (State::Waiting, false);
+        if idea.queries.is_empty() { idea.queries = outcome.queries }
+    }
+
+    /// The ideas whose branch stands and that were looked for without it coming to anything to read for a reason
+    /// other than an empty shelf: a search that failed, an answer that could not be read.
+    pub fn failed(&self) -> Vec<usize> {
+        self.ideas.iter().filter(|idea| idea.state == State::Unread && idea.verdict != NOTHING_READ && !self.is_cut(idea.id)).map(|idea| idea.id).collect()
+    }
+
+    /// Have every idea that did not come (`failed`) wait again. Whether there was one.
+    pub fn retry(&mut self) -> bool {
+        let failed = self.failed();
+        for id in &failed {
+            let idea = &mut self.ideas[id - 1];
+            (idea.state, idea.asked) = (State::Waiting, false);
+            idea.verdict.clear();
+            idea.searched.clear();
+        }
+        !failed.is_empty()
     }
 
     /// Where an idea came from, for the model that is asked about it.
@@ -579,6 +741,7 @@ impl Exploration {
         match (idea.parent.and_then(|parent| self.idea(parent)), idea.paper.and_then(|paper| self.papers.get(paper))) {
             (Some(parent), Some(held)) => format!("它是从思路「{}」来的，读《{}》里这句话时想到：“{}”", parent.title, held.paper.title, idea.spark),
             (Some(parent), None) => format!("它是用户在思路「{}」之下自己写的。", parent.title),
+            (None, Some(held)) => format!("它是读用户文献库里的《{}》这句话时想到的：“{}”", held.paper.title, idea.spark),
             _ => String::new(),
         }
     }
@@ -617,7 +780,19 @@ impl Exploration {
         }
         let idea = &mut self.ideas[id - 1];
         if idea.queries.is_empty() { idea.queries = outcome.queries }
+        if state == State::Checked {
+            // A further round reads another full text: what the earlier ones said of theirs stays with the idea.
+            let earlier: Vec<Link> = idea.links.iter().filter(|link| link.role.of_fulltext() && !links.iter().any(|now| now.role.of_fulltext() && now.paper == link.paper)).cloned().collect();
+            links.extend(earlier);
+            // The round the person asked for came.
+            idea.wanted = false;
+        } else {
+            // A round that did not come takes nothing from what an earlier one read.
+            links = std::mem::take(&mut idea.links);
+        }
         (idea.state, idea.status, idea.verdict, idea.links, idea.searched) = (state, status, verdict.trim().to_string(), links, outcome.searched);
+        // What a full text said before this round still has the last word on its own paper.
+        if idea.state == State::Checked { crate::explore_check::hold_to(idea) }
         let mut ids = vec![];
         for mut child in born {
             child.id = self.ideas.len() + 1;
@@ -641,17 +816,18 @@ impl Exploration {
         let labels = self.labels(named);
         let mut record = format!("方向：{}\n\n思路（按提出的先后）：\n", self.keyword);
         for idea in &self.ideas {
-            let origin = match (idea.parent, idea.paper) {
+            let origin = match (idea.parent, idea.paper.filter(|paper| *paper < labels.len())) {
                 (Some(parent), Some(paper)) => format!("由 I{parent} 读 {} 的{}引出{}{}：“{}”", labels[paper], if idea.basis == Basis::Fulltext { "全文" } else { "摘要" }, if idea.far { "，离开了原来的方向" } else { "" }, if idea.spark_found { "" } else { "（这句话在原文里没有找到）" }, idea.spark),
                 (Some(parent), None) => format!("用户在 I{parent} 之下自己写的"),
+                (None, Some(paper)) => format!("起点，由用户文献库里的 {} 的摘要引出{}：“{}”", labels[paper], if idea.spark_found { "" } else { "（这句话在原文里没有找到）" }, idea.spark),
                 _ if idea.basis == Basis::Own => "用户自己写的".into(),
                 _ => "起点，查文献之前提出".into(),
             };
-            let standing = match (self.is_cut(idea.id), idea.state) {
+            let standing = match (self.is_cut(idea.id), idea.known()) {
                 (true, _) => "用户剪掉了这一支".to_string(),
                 (_, State::Waiting | State::Working) => "还没有查文献".to_string(),
                 (_, State::Unread) => format!("没有读到文献。{}", idea.verdict),
-                (_, State::Checked) => format!("{}。{}", match idea.status { Status::Alive => "alive", Status::Done => "done", Status::Refuted => "refuted" }, in_words(&idea.verdict, &labels)),
+                (_, State::Checked) => format!("{}。{}", idea.status.said(), in_words(&idea.verdict, &labels)),
             };
             record.push_str(&format!("\nI{} {}{}（{origin}）\n  {}\n  状态：{standing}\n", idea.id, idea.title, if idea.starred { "（用户标了星）" } else { "" }, idea.statement));
             for searched in &idea.searched {
@@ -659,8 +835,9 @@ impl Exploration {
                 record.push_str(&format!("  检索 {}：{} → {came}\n", searched.source, searched.query));
             }
             for link in &idea.links {
-                record.push_str(&format!("  {} {}（依据{}{}）：{} “{}”\n", labels[link.paper], link.role.label(), if matches!(link.role, Role::Open | Role::Covers) { "全文" } else { "摘要" }, if link.found { "" } else { "，引文没有找到" }, in_words(&link.note, &labels), link.quote));
+                record.push_str(&format!("  {} {}（依据{}{}）：{} “{}”\n", labels[link.paper], link.role.label(), if link.role.of_fulltext() { "全文" } else { "摘要" }, if link.found { "" } else { "，引文没有找到" }, in_words(&link.note, &labels), link.quote));
             }
+            for said in &idea.corrections { record.push_str(&format!("  {}\n", said.told(&labels))) }
         }
         record.push_str("\n文献：\n");
         for (n, held) in self.papers.iter().enumerate() { record.push_str(&reference(&labels[n], &held.paper)) }
@@ -674,6 +851,23 @@ impl Exploration {
             self.record(), ai::language_name(&self.plan.language)
         )
     }
+}
+
+/// Papers of the library a model is shown when it is asked for the first ideas: with their abstracts when they are
+/// near the keyword or the person began from them, by their titles alone when none is.
+const STARTS: usize = 8;
+const TITLES: usize = 40;
+/// The papers an exploration may be begun from.
+pub const MOST_FROM: usize = 12;
+
+/// What the first ideas are asked for beside (`seed_prompt_from`): the papers the person began from, those of the
+/// library nearest the keyword, or the titles of what it holds where the words say nothing to it (a Chinese keyword
+/// over English abstracts).
+pub fn starts(shelf: &crate::explore_shelf::Shelf, run: &Exploration) -> Vec<Paper> {
+    if !run.from.is_empty() { return shelf.these(&run.from).into_iter().take(MOST_FROM).collect() }
+    let near = shelf.near(&run.keyword, STARTS);
+    if !near.is_empty() { return near }
+    shelf.some(TITLES).into_iter().map(|paper| Paper { abstract_text: String::new(), ..paper }).collect()
 }
 
 /// Look for one idea: run its searches, hand the hits' abstracts to the model, and read the full text of one.
@@ -701,17 +895,27 @@ pub fn work(job: &Job, outside: &Outside, report: &dyn Fn(Progress)) -> Outcome 
         searched.push(ran);
         lists.push(found.map(|found| found.papers).unwrap_or_default());
     }
-    // The first of each query before the second of any; a record without an abstract says nothing to read.
+    // Searches that all failed are a failure whatever the person's own papers say: nothing was seen of what others did.
+    let failed = !searched.is_empty() && searched.iter().all(|ran| !ran.error.is_empty());
+    // The person's own papers first, then the first of each query before the second of any; a record without an abstract says nothing to read.
     let mut hits: Vec<Paper> = vec![];
+    if !failed {
+        for query in job.queries.iter().chain(&composed) {
+            let Some((total, found)) = (outside.shelf)(&query.query, OF_SHELF) else { break };
+            searched.push(Searched { source: SHELF.into(), query: query.query.clone(), total: Some(total as u64), got: found.len(), error: String::new() });
+            for paper in found {
+                if hits.len() < OF_SHELF && !hits.iter().any(|held| same(held, &paper)) { hits.push(paper) }
+            }
+        }
+    }
+    let most = hits.len() + MOST_HITS;
     for rank in 0..PER_QUERY {
         for paper in lists.iter().filter_map(|list| list.get(rank)) {
-            if !paper.abstract_text.trim().is_empty() && hits.len() < MOST_HITS && !hits.iter().any(|held| same(held, paper)) { hits.push(paper.clone()) }
+            if !paper.abstract_text.trim().is_empty() && hits.len() < most && !hits.iter().any(|held| same(held, paper)) { hits.push(paper.clone()) }
         }
     }
     if hits.is_empty() {
-        // Searches that all failed are a failure, not an empty shelf.
-        let failed: Vec<&str> = searched.iter().filter(|ran| !ran.error.is_empty()).map(|ran| ran.error.as_str()).collect();
-        let why = if !failed.is_empty() && failed.len() == searched.len() { format!("检索没有成功：{}", failed[0]) } else { NOTHING_READ.to_string() };
+        let why = if failed { format!("检索没有成功：{}", searched[0].error) } else { NOTHING_READ.to_string() };
         return Outcome { queries: composed, searched, hits, judged: Err(why), reading: None, spent: spent.get() };
     }
     report(Progress::Judging(hits.len()));
@@ -721,14 +925,20 @@ pub fn work(job: &Job, outside: &Outside, report: &dyn Fn(Progress)) -> Outcome 
         // While a new idea is wanted, the paper that says something is open first; otherwise the one nearest to having done it.
         let order = if job.expand { [Role::Gap, Role::Against, Role::Partial, Role::Done, Role::Ground] } else { [Role::Done, Role::Partial, Role::Against, Role::Gap, Role::Ground] };
         let mut picked: Vec<&Tie> = judged.ties.iter().collect();
-        picked.sort_by_key(|tie| order.iter().position(|role| *role == tie.role));
+        // A paper whose full text an earlier round read comes after those not read yet.
+        picked.sort_by_key(|tie| (job.read.iter().any(|read| same(read, &hits[tie.hit])), order.iter().position(|role| *role == tie.role)));
         for tie in picked.iter().take(TEXTS_TRIED) {
             let paper = &hits[tie.hit];
             report(Progress::Opening(paper.title.clone()));
             let Some(pages) = (outside.pages)(paper) else { continue };
             report(Progress::Reading(paper.title.clone()));
             let prompt = if job.expand { read_prompt(job, paper, &pages) } else { check_prompt(job, paper, &pages) };
-            reading = twice(|| ask(&prompt), |reply| read_reading(reply, tie.hit, paper, &pages, job)).ok();
+            match twice(|| ask(&prompt), |reply| read_reading(reply, tie.hit, paper, &pages, job)) {
+                // The model was not reached for the text that has the last word: the idea did not come, and is not
+                // written down as judged by the abstracts alone.
+                Err(error) if sources::not_now(&error) => return Outcome { queries: composed, searched, hits, judged: Err(error), reading: None, spent: spent.get() },
+                read => reading = read.ok(),
+            }
             break;
         }
     }
@@ -834,7 +1044,7 @@ pub fn read_reading(reply: &str, hit: usize, paper: &Paper, pages: &[String], jo
     Ok(Reading { hit, ties, verdict: (!job.expand).then(|| (status_of(&reply), text(&reply, "verdict"))), child })
 }
 
-fn status_of(reply: &Value) -> Status {
+pub(crate) fn status_of(reply: &Value) -> Status {
     match text(reply, "status").to_lowercase().as_str() {
         "done" => Status::Done,
         "refuted" => Status::Refuted,
@@ -874,7 +1084,7 @@ pub(crate) fn same(a: &Paper, b: &Paper) -> bool {
 }
 
 /// A text with the record's `[P3]` written as that paper is called (`Exploration::labels`).
-fn in_words(text: &str, labels: &[String]) -> String {
+pub(crate) fn in_words(text: &str, labels: &[String]) -> String {
     let (mut out, mut rest) = (String::new(), text);
     while let Some(open) = rest.find("[P") {
         out.push_str(&rest[..open]);
@@ -911,7 +1121,8 @@ pub(crate) fn first_author(paper: &Paper) -> String {
 fn place(papers: &mut Vec<Held>, hits: &[Paper], hit: usize) -> Option<usize> {
     let paper = hits.get(hit)?;
     Some(papers.iter().position(|held| same(&held.paper, paper)).unwrap_or_else(|| {
-        papers.push(Held { paper: paper.clone(), fulltext: false });
+        // A database may write a title with markup in it (`<i>ZmEXPB7</i>`), which is for a page and not for here.
+        papers.push(Held { paper: Paper { title: crate::model::strip_markup(&paper.title), ..paper.clone() }, ..Default::default() });
         papers.len() - 1
     }))
 }
@@ -937,7 +1148,7 @@ fn relabel(words: &str, papers: &mut Vec<Held>, hits: &[Paper]) -> String {
 }
 
 /// A full text as it is handed over: page by page, without its reference list, the middle left out when it is too long.
-fn text_of(pages: &[String]) -> String {
+pub(crate) fn text_of(pages: &[String]) -> String {
     let end = pages.iter().rposition(|page| page.lines().any(|line| matches!(line.trim().to_lowercase().as_str(), "references" | "reference" | "literature cited" | "参考文献"))).filter(|at| *at > pages.len() / 2).map_or(pages.len(), |at| at + 1);
     let marked: Vec<String> = pages[..end].iter().enumerate().map(|(n, page)| format!("[p.{}]\n{}\n", n + 1, page.trim())).collect();
     let size = |page: &String| page.chars().count();
@@ -1080,7 +1291,7 @@ mod tests {
             assert!(url.ends_with("query=rice%20AND%20b"), "{url}");
             Ok(EPMC.into())
         };
-        let done = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &|_| None }, &|_| {});
+        let done = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &|_| None, shelf: &|_, _| None }, &|_| {});
         assert_eq!((done.queries.len(), done.spent.requests), (1, 2));
         run.finish(3, done);
         assert_eq!((run.ideas[2].queries[0].query.as_str(), run.ideas[2].state), ("rice AND b", State::Checked));
@@ -1092,9 +1303,54 @@ mod tests {
         run.add_own(None, "另一个", "");
         let job = run.next_job().unwrap();
         let mute = |_: &str, _: &str| -> Result<String, String> { Ok(r#"{"queries": []}"#.into()) };
-        let none = work(&job, &Outside { fetch: &fetch, ask: &mute, pages: &|_| None }, &|_| {});
+        let none = work(&job, &Outside { fetch: &fetch, ask: &mute, pages: &|_| None, shelf: &|_, _| None }, &|_| {});
         run.finish(4, none);
         assert_eq!((run.ideas[3].state, run.ideas[3].verdict.as_str()), (State::Unread, "模型没有给出可以运行的检索式。"));
+    }
+
+    #[test]
+    fn one_more_idea_is_asked_for_and_an_idea_goes_another_round() {
+        let mut run = seeded(2);
+        for id in [1, 2] {
+            run.next_job();
+            let mut came = outcome(id, Some((if id == 1 { "甲一" } else { "乙一" }, true)));
+            // The second hit's full text was read for it.
+            came.reading = Some(Reading { hit: 1, ties: vec![Tie { hit: 1, role: Role::Open, quote: "Nothing else.".into(), found: true, page: Some(2), note: "没做别的".into() }], verdict: None, child: None });
+            run.finish(id, came);
+        }
+        run.cut(2, true);
+        assert_eq!((run.queue(), run.left()), (vec![3], 0));
+        // One more is asked for with what there is, and what the person put down said so.
+        let prompt = run.another_prompt();
+        assert!(prompt.starts_with("方向：root cells") && prompt.contains("- 甲\n- 乙（用户放下了）\n- 甲一\n- 乙一（用户放下了）\n") && prompt.contains("再提出 1 个研究思路") && prompt.contains("europepmc："), "{prompt}");
+        assert!(Exploration::new("x", Plan::default()).another_prompt().contains("（还没有）"));
+        // The first that is new and can be looked for is taken; it goes first and is asked for a new idea past the plan.
+        let reply = r#"{"ideas": [{"title": " 甲", "statement": "又是甲。", "queries": [{"source": "europepmc", "query": "a"}]}, {"title": "空", "statement": "没有检索式。", "queries": []}, {"title": "己", "statement": "做己。", "queries": [{"source": "europepmc", "query": "e"}]}]}"#;
+        assert_eq!((run.take_another(reply), run.take_another(reply).is_err(), run.take_another("嗯").is_err()), (Ok(5), true, true));
+        assert_eq!((run.ideas[4].parent, run.ideas[4].basis, run.ideas[4].wanted, run.queue()), (None, Basis::Seed, true, vec![5, 3]));
+        assert_eq!(run.next_job().map(|job| (job.idea, job.expand)), Some((5, true)));
+        run.finish(5, outcome(5, None));
+        assert!(!run.ideas[4].wanted);
+
+        // Another round from an idea that was asked before: not one that waits, nor one that is none.
+        assert_eq!((run.again(3), run.again(9), run.again(1)), (false, false, true));
+        assert_eq!((run.queue(), run.ideas[0].state, run.ideas[0].known()), (vec![1, 3], State::Waiting, State::Checked));
+        // While it waits, the record tells what the last round read.
+        assert!(run.record().contains("状态：仍然值得做。[P1] 做了一部分，[P2] 无关。") && run.about(1).contains("读过文献之后"), "{}", run.record());
+        let job = run.next_job().unwrap();
+        assert_eq!((job.idea, job.expand, job.read.iter().map(|paper| paper.title.as_str()).collect::<Vec<_>>()), (1, true, vec!["Paper 101"]));
+        // A round that did not come takes nothing from the idea, and it is still wanted when it is tried again.
+        run.finish(1, Outcome { queries: vec![], searched: vec![], hits: vec![], judged: Err("模型的回答不是要求的格式。".into()), reading: None, spent: Spent::default() });
+        assert_eq!((run.ideas[0].state, run.ideas[0].links.len(), run.ideas[0].wanted, run.failed()), (State::Unread, 2, true, vec![1]));
+        assert!(run.retry());
+        assert_eq!(run.next_job().map(|job| (job.idea, job.expand)), Some((1, true)));
+        // This round read the first hit's text: what the earlier one said of the second stays, and the idea it opens is new.
+        let mut came = outcome(1, Some(("甲二", true)));
+        came.reading = Some(Reading { hit: 0, ties: vec![Tie { hit: 0, role: Role::Open, quote: "Cell walls remain unexplored".into(), found: true, page: Some(1), note: "没看细胞壁".into() }], verdict: None, child: None });
+        assert_eq!(run.finish(1, came), vec![6]);
+        let idea = &run.ideas[0];
+        assert_eq!((idea.state, idea.wanted, idea.links.iter().map(|link| (link.paper, link.role)).collect::<Vec<_>>()), (State::Checked, false, vec![(0, Role::Gap), (0, Role::Open), (1, Role::Open)]));
+        assert_eq!((run.ideas[5].parent, run.left()), (Some(1), 0));
     }
 
     #[test]
@@ -1119,8 +1375,8 @@ mod tests {
         assert!(run.tidy() && !run.tidy() && run.moved(3) == (0., 0.));
         // Told to a conversation, a paper is called by its author and year, the two of one year apart; the record's own labels stay P1, P2.
         let (own, told) = (run.record(), run.record_named());
-        assert!(own.contains("状态：alive。[P1] 做了一部分，[P2] 无关。") && own.contains("P1 Li (2025) Paper 1."), "{own}");
-        assert!(told.contains("状态：alive。〔Li 2025a〕 做了一部分，〔Li 2025b〕 无关。") && told.contains("由 I1 读 〔Li 2025a〕 的摘要引出") && told.contains("〔Li 2025c〕 Li (2025) Paper 2.") && !told.contains("P1"), "{told}");
+        assert!(own.contains("状态：仍然值得做。[P1] 做了一部分，[P2] 无关。") && own.contains("P1 Li (2025) Paper 1."), "{own}");
+        assert!(told.contains("状态：仍然值得做。〔Li 2025a〕 做了一部分，〔Li 2025b〕 无关。") && told.contains("由 I1 读 〔Li 2025a〕 的摘要引出") && told.contains("〔Li 2025c〕 Li (2025) Paper 2.") && !told.contains("P1"), "{told}");
         let about = run.about_named(3);
         assert!(about.contains("读 〔Li 2025a〕《Paper 1》的摘要想到") && about.contains("〔Li 2025a〕 Li (2025) Paper 1. Plant Cell. doi:10.1000/p1"), "{about}");
         // The plan used up, more is asked of it: those only looked for go back into the queue, the starred first.
@@ -1191,7 +1447,7 @@ mod tests {
         };
         let pages = |paper: &Paper| (paper.doi == "10.1000/walls").then(|| vec!["Methods.".to_string(), "Rice was not tested.".to_string()]);
         let seen = RefCell::new(vec![]);
-        let done = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages }, &|progress| seen.borrow_mut().push(progress));
+        let done = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages, shelf: &|_, _| None }, &|progress| seen.borrow_mut().push(progress));
         assert!(asked.borrow()[0].contains("resultType=core&pageSize=8&") && asked.borrow()[0].ends_with("query=a%20AND%20b"), "{}", asked.borrow()[0]);
         assert_eq!((done.hits.len(), done.searched[0].total, done.searched[0].got, done.spent.requests), (1, Some(31), 2, 3));
         assert!(matches!(seen.borrow().as_slice(), [Progress::Searching(_), Progress::Searched(_), Progress::Judging(1), Progress::Opening(_), Progress::Reading(_)]));
@@ -1199,13 +1455,99 @@ mod tests {
         let (idea, child) = (&run.ideas[0], &run.ideas[2]);
         assert_eq!((idea.state, idea.verdict.as_str(), idea.links.iter().map(|link| (link.role, link.found, link.page)).collect::<Vec<_>>()), (State::Checked, "还值得做，见 [P1]。", vec![(Role::Gap, true, None), (Role::Open, true, Some(2))]));
         assert_eq!((child.parent, child.basis, child.spark_found, child.spark_page, run.papers[0].fulltext), (Some(1), Basis::Fulltext, true, Some(2), true));
+        // Another round: the one text there is was read before, and is read again for want of another.
+        assert!(run.again(1));
+        let again = run.next_job().unwrap();
+        assert_eq!((again.expand, again.read.len()), (true, 1));
+        prompts.borrow_mut().clear();
+        prompts.borrow_mut().push(String::new());
+        let done = work(&again, &Outside { fetch: &fetch, ask: &ask, pages: &pages, shelf: &|_, _| None }, &|_| {});
+        assert!(done.reading.is_some() && prompts.borrow().iter().any(|prompt| prompt.contains("- 水稻的细胞壁")));
+        // The child it gave is there already, so nothing new opens; what was read stays as it was.
+        assert!(run.finish(1, done).is_empty());
+        assert_eq!(run.ideas[0].links.len(), 2);
 
         // Searches that fail are said to have failed; searches that find nothing say nothing was read.
         let offline = |_: &str| -> Result<String, String> { Err("网络请求失败".into()) };
         let job = run.next_job().unwrap();
-        let failed = work(&job, &Outside { fetch: &offline, ask: &ask, pages: &pages }, &|_| {});
+        let failed = work(&job, &Outside { fetch: &offline, ask: &ask, pages: &pages, shelf: &|_, _| None }, &|_| {});
         assert_eq!(failed.judged, Err("检索没有成功：网络请求失败".to_string()));
         let empty = |_: &str| -> Result<String, String> { Ok(r#"{"hitCount":0,"resultList":{"result":[]}}"#.into()) };
-        assert_eq!(work(&job, &Outside { fetch: &empty, ask: &ask, pages: &pages }, &|_| {}).judged, Err(NOTHING_READ.to_string()));
+        let nothing = work(&job, &Outside { fetch: &empty, ask: &ask, pages: &pages, shelf: &|_, _| None }, &|_| {});
+        assert_eq!(nothing.judged, Err(NOTHING_READ.to_string()));
+
+        // The network gone is nothing said of the idea: it waits again as if it had not been handed out, where an
+        // empty shelf is what looking for it came to.
+        assert_eq!((failed.unreached(), nothing.unreached()), (Some("检索没有成功：网络请求失败"), None));
+        let id = job.idea;
+        run.put_back(id, failed.clone());
+        assert_eq!((run.ideas[id - 1].state, run.ideas[id - 1].asked, run.next_job().map(|job| job.idea)), (State::Waiting, false, Some(id)));
+        // A model that is not reached for the full text leaves the idea not looked for, not judged by half.
+        let calls = RefCell::new(0);
+        let cut_off = |_: &str, prompt: &str| -> Result<String, String> {
+            *calls.borrow_mut() += 1;
+            if prompt.contains("下面是与它有关的一篇文献的全文") { return Err("连接中断：unexpected end of file".into()) }
+            ask(SYSTEM, prompt)
+        };
+        prompts.borrow_mut().push(String::new());
+        assert_eq!(work(&job, &Outside { fetch: &fetch, ask: &cut_off, pages: &pages, shelf: &|_, _| None }, &|_| {}).unreached(), Some("连接中断：unexpected end of file"));
+        // Written down all the same (the caller had tried long enough), it is taken up again by `retry`; the empty shelf is not.
+        run.finish(id, failed);
+        assert_eq!((run.ideas[id - 1].state, run.failed(), run.done()), (State::Unread, vec![id], false));
+        let other = run.next_job().unwrap().idea;
+        run.finish(other, nothing);
+        assert_eq!((run.failed(), run.retry(), run.queue(), run.retry()), (vec![id], true, vec![id], false));
+    }
+
+    #[test]
+    fn the_persons_own_papers_open_the_first_ideas_and_stand_beside_the_databases() {
+        let mut run = Exploration::new("root cells", Plan { seeds: 3, ..Default::default() });
+        let own = vec![paper(1, "Cell walls remain unexplored in this system."), paper(2, "Roots bend.")];
+        let asked = run.seed_prompt_from(&own, true);
+        assert!(asked.contains("[2] Paper 2（Li，2025，Plant Cell）\nWe studied roots. Roots bend.") && asked.contains("用户要从这些文献出发") && !run.seed_prompt_from(&own, false).contains("用户要从这些文献出发"));
+        assert_eq!(run.seed_prompt_from(&[], true), run.seed_prompt());
+        let reply = r#"{"ideas": [{"title": "甲", "statement": "做甲。", "from": 2, "quote": "Roots bend.", "queries": [{"source": "europepmc", "query": "a"}]}, {"title": "乙", "statement": "做乙。", "from": 0, "quote": "", "queries": [{"source": "europepmc", "query": "b"}]}, {"title": "丙", "statement": "做丙。", "from": 1, "quote": "Walls bend.", "queries": [{"source": "europepmc", "query": "c"}]}]}"#;
+        assert_eq!(run.take_seeds_from(reply, &own), Ok(vec![1, 2, 3]));
+        assert_eq!(run.ideas.iter().map(|idea| (idea.parent, idea.paper, idea.basis, idea.spark_found)).collect::<Vec<_>>(), vec![(None, Some(0), Basis::Abstract, true), (None, None, Basis::Seed, false), (None, Some(1), Basis::Abstract, false)]);
+        assert!(run.about(1).contains("来历：起点，由用户文献库里的 P1《Paper 2》的摘要想到，那句话是：“Roots bend.”") && run.record().contains("I1 甲（起点，由用户文献库里的 P1 的摘要引出：“Roots bend.”）"), "{}", run.record());
+
+        // Looked for, an idea is set beside what the library holds and what the database does, a paper both have once.
+        let job = run.next_job().unwrap();
+        assert!(job.lineage.contains("用户文献库里的《Paper 2》"));
+        let held = Paper { title: "Walls of root cells".into(), doi: "10.1000/walls".into(), abstract_text: "Cell walls remain unexplored in this system.".into(), ..Default::default() };
+        let shelf = |query: &str, limit: usize| Some((7, if query == "a" { vec![held.clone(), own[0].clone()].into_iter().take(limit).collect() } else { vec![] }));
+        let ask = |_: &str, _: &str| -> Result<String, String> { Ok(r#"{"papers": [], "status": "alive", "verdict": "可做。", "children": []}"#.into()) };
+        let fetch = |_: &str| -> Result<String, String> { Ok(EPMC.into()) };
+        let done = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &|_| None, shelf: &shelf }, &|_| {});
+        assert_eq!(done.hits.iter().map(|paper| paper.title.as_str()).collect::<Vec<_>>(), ["Walls of root cells", "Paper 1"]);
+        assert_eq!(done.searched.iter().map(|ran| (ran.source.as_str(), ran.total, ran.got)).collect::<Vec<_>>(), [("europepmc", Some(31), 2), (SHELF, Some(7), 2)]);
+        // With no database reached, what the library holds does not stand for what others did.
+        let offline = |_: &str| -> Result<String, String> { Err("连接中断：unexpected end of file".into()) };
+        assert!(work(&job, &Outside { fetch: &offline, ask: &ask, pages: &|_| None, shelf: &shelf }, &|_| {}).unreached().is_some());
+    }
+
+    #[test]
+    fn a_text_read_before_gives_way_to_one_that_was_not() {
+        const TWO: &str = r#"{"hitCount":2,"resultList":{"result":[{"title":"Walls of root cells.","pubYear":"2025","doi":"10.1000/walls","authorString":"Li N.","abstractText":"Cell walls remain unexplored in this system."},{"title":"Walls of rice roots.","pubYear":"2024","doi":"10.1000/rice","authorString":"Wang B.","abstractText":"Rice walls remain unexplored as well."}]}}"#;
+        let fetch = |_: &str| -> Result<String, String> { Ok(TWO.to_string()) };
+        let ask = |_: &str, prompt: &str| -> Result<String, String> {
+            Ok(if prompt.contains("下面是与它有关的一篇文献的全文") {
+                r#"{"open": [{"quote": "Nothing was tested.", "page": 1, "note": "没做"}], "children": []}"#.into()
+            } else {
+                r#"{"papers": [{"n": 1, "role": "gap", "quote": "Cell walls remain unexplored in this system.", "note": "空白"}, {"n": 2, "role": "gap", "quote": "Rice walls remain unexplored as well.", "note": "空白"}], "status": "alive", "verdict": "还值得做。", "children": []}"#.into()
+            })
+        };
+        let opened = RefCell::new(vec![]);
+        let pages = |paper: &Paper| {
+            opened.borrow_mut().push(paper.doi.clone());
+            Some(vec!["Nothing was tested.".to_string()])
+        };
+        // Two papers stand alike beside the idea: the first is read, and in a round after that the other.
+        let mut job = seeded(8).next_job().unwrap();
+        let first = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages, shelf: &|_, _| None }, &|_| {});
+        job.read = vec![Paper { doi: "10.1000/WALLS".into(), ..Default::default() }];
+        let second = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages, shelf: &|_, _| None }, &|_| {});
+        assert_eq!(*opened.borrow(), ["10.1000/walls", "10.1000/rice"]);
+        assert_eq!((first.hits.len(), first.reading.map(|reading| reading.hit), second.reading.map(|reading| reading.hit)), (2, Some(0), Some(1)));
     }
 }

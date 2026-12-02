@@ -125,7 +125,7 @@ impl Render for Workspace {
             // wherever it goes: an element only hears the moves made over it.
             .children(self.resizing.map(|edge| {
                 // The band between halves one over the other is dragged up and down.
-                let rows = edge == Edge::Halves && self.lib.as_ref().and_then(|lib| lib.beside.as_ref()).is_some_and(|beside| beside.split == crate::pdf::Split::Stacked);
+                let rows = edge == Edge::Tags || edge == Edge::Halves && self.lib.as_ref().and_then(|lib| lib.beside.as_ref()).is_some_and(|beside| beside.split == crate::pdf::Split::Stacked);
                 div()
                     .id("resize-layer")
                     .absolute()
@@ -142,7 +142,9 @@ impl Render for Workspace {
                         Edge::Manuscript => this.drag_manuscript(event, window, cx),
                         Edge::Column => this.drag_column(event, cx),
                         Edge::Halves => this.drag_halves(event, cx),
+                        Edge::Tags => this.drag_tags(event, cx),
                         Edge::Canvas => this.drag_canvas(event, window, cx),
+                        Edge::CanvasDetail => this.drag_canvas_detail(event, window, cx),
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
             }))
@@ -225,6 +227,8 @@ impl Workspace {
         }
         let mut rows: Vec<AnyElement> = vec![];
         for (i, item) in menu.items.iter().enumerate() {
+            // A tag's colours stand under what it is named and where it stands, over what takes it off.
+            if let crate::menus::MenuKind::Tag(tag) = &menu.kind && menu.breaks.last() == Some(&i) { rows.push(self.render_tag_colors(tag, cx)) }
             // A line between two groups of a longer menu.
             if menu.breaks.contains(&i) { rows.push(div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element()) }
             rows.push(ui::menu_row(("menu", i), item.label.clone(), item.checked, item.note.clone()).when(menu.active == Some(i), |d| d.bg(Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element());
@@ -279,6 +283,10 @@ impl Workspace {
                         .child(div().min_w_0().child(toast.message.clone()))
                         // What was just done, taken back or followed from where it is said.
                         .when_some(toast.action.clone(), |d, (label, cmd)| d.child(div().id("toast-action").flex_none().ml(px(4.)).px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
+                            this.toast = None;
+                            this.run(cmd.clone(), window, cx);
+                        }))))
+                        .when_some(toast.also.clone(), |d, (label, cmd)| d.child(div().id("toast-also").flex_none().px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
                             this.toast = None;
                             this.run(cmd.clone(), window, cx);
                         })))),

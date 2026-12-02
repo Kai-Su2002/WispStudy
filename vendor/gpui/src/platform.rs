@@ -267,6 +267,12 @@ pub(crate) trait Platform: 'static {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
+    // quiet.md: what a word processor puts on the clipboard beside the plain text: the
+    // copied words as HTML, which says what is raised, in italics or coloured. None where
+    // the platform or the clipboard has none.
+    fn read_html_from_clipboard(&self) -> Option<String> {
+        None
+    }
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>>;
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>>;

@@ -167,8 +167,17 @@ impl Workspace {
                 // `explorepick:i3` / `p2` / (nothing) points at an idea, a paper or nothing; `explorecut:3`, `explorestar:3`
                 // and `exploreown:<words>` (`exploreown:3;<words>` under idea 3) are the card's; `exploredo:stop|go|more|keep|hand|copy|close|show` the head's.
                 "explore" => {
-                    self.explore_begin(arg.to_string(), window, cx);
+                    self.explore_begin(arg.to_string(), Default::default(), window, cx);
                     None
+                }
+                // The home box's chip of 探索一个方向 and its two switches: `exploreset:on|off|seeds=6|at=1`.
+                "exploreset" => {
+                    use crate::draft::Do;
+                    match arg.split_once('=') {
+                        Some(("seeds", n)) => Some(Do::ExploreSeeds(n.parse().unwrap_or(4))),
+                        Some(("at", n)) => Some(Do::ExploreAtOnce(n.parse().unwrap_or(3))),
+                        _ => Some(Do::Exploring(arg != "off")),
+                    }.map(Cmd::Draft)
                 }
                 "exploreload" => {
                     match std::fs::read_to_string(arg).map_err(|err| err.to_string()).and_then(|body| serde_json::from_str::<wisp_core::explore::Exploration>(&body).map_err(|err| err.to_string())) {
@@ -191,13 +200,16 @@ impl Workspace {
                     Some(Cmd::Explore(Do::Pick(pick)))
                 }
                 "explorecut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Cut(id, !arg.starts_with('-')))),
+                "exploreagain" => arg.parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Again(id))),
                 "explorestar" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Star(id, !arg.starts_with('-')))),
                 "exploreown" => {
                     let (under, words) = match arg.split_once(';') {
                         Some((id, words)) if id.parse::<usize>().is_ok() => (id.parse().ok(), words),
                         _ => (None, arg),
                     };
-                    self.run(Cmd::Explore(crate::explore::Do::Own(Some(under))), window, cx);
+                    // A field a right click on the ground opened is written into as it stands: its idea has a place already.
+                    let open = under.is_none() && self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()).is_some_and(|ex| ex.under == Some(None));
+                    if !open { self.run(Cmd::Explore(crate::explore::Do::Own(Some(under))), window, cx) }
                     if let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) { ex.own.update(cx, |input, cx| input.set_text(words, cx)) }
                     (!words.is_empty()).then_some(Cmd::Explore(crate::explore::Do::AddOwn))
                 }
@@ -213,35 +225,85 @@ impl Workspace {
                         "copy" => Some(Do::Copy),
                         "close" => Some(Do::Show(false)),
                         "show" => Some(Do::Show(true)),
+                        "think" => Some(Do::Think(None)),
                         _ => None,
                     }.map(Cmd::Explore)
                 }
-                // 审稿 (`referee.rs`). `referee:<file>[;picky][;author][;<what the referees are to mind>]` starts one as the home
-                // box's 审一份稿件 does (it asks the model); `refereeset:on|off|author|referee|quick|picky` is the box's chip and its
-                // two switches; `refereeload:<referee.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with
+                // 探索 and the library (`explore_library.rs`): `explorestart` is the button that begins a canvas in a library
+                // (`explorestart:<n>;<n>` from the n-th papers of the list, from 0), `explorebegin:<direction>` writes the
+                // direction and begins, `exploretake:<n>` opens the n-th canvas kept there, `explorepapers` is the list of
+                // the canvas's papers, `explorefill[:<p>]` and `explorecheck[:<p>]` are 补全文 and 读全文复核 of all or of
+                // one, `exploreopen:<p>[;page]` opens one where it is held, and `exploreadopt:<idea>;<n>` /
+                // `exploreleave:<idea>;<n>` answer the n-th correction of an idea, from 0.
+                "explorestart" => {
+                    let papers = self.lib.as_ref().map(|lib| arg.split(';').filter_map(|n| n.parse::<usize>().ok()).filter_map(|n| lib.shown.get(n)).map(|&i| lib.papers[i].id.clone()).collect()).unwrap_or_default();
+                    Some(Cmd::Explore(crate::explore::Do::Start(papers)))
+                }
+                "explorebegin" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.explore_side.keyword.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    Some(Cmd::Explore(crate::explore::Do::Begin))
+                }
+                "exploretake" => self.lib.as_ref().and_then(|lib| lib.explore_side.start.as_ref()).and_then(|start| start.kept.get(arg.parse::<usize>().unwrap_or(0))).map(|(id, ..)| Cmd::Explore(crate::explore::Do::Take(id.clone()))),
+                "explorepapers" => Some(Cmd::Explore(crate::explore::Do::Pick(Some(crate::explore::Pick::Papers)))),
+                "explorefill" => Some(Cmd::Explore(crate::explore::Do::Fill(arg.parse::<usize>().ok().map(|n| n.saturating_sub(1))))),
+                "explorecheck" => Some(Cmd::Explore(crate::explore::Do::Check(arg.parse::<usize>().ok().map(|n| n.saturating_sub(1))))),
+                "exploreopen" => {
+                    let (paper, page) = arg.split_once(';').unwrap_or((arg, ""));
+                    paper.parse::<usize>().ok().map(|n| Cmd::Explore(crate::explore::Do::Open(n.saturating_sub(1), page.parse().ok(), String::new())))
+                }
+                "exploreadopt" | "exploreleave" => arg.split_once(';').and_then(|(id, n)| Some((id.parse().ok()?, n.parse().ok()?))).map(|(id, n)| Cmd::Explore(if name == "exploreadopt" { crate::explore::Do::Adopt(id, n) } else { crate::explore::Do::Leave(id, n) })),
+                // 探索's page (`explore_detail.rs`): `explorefold:on|off` is the canvas head's button, `exploreask:<words>`
+                // sends them from the box under a canvas whose conversation is folded, `explorehover:i3|p2|` has the
+                // pointer over an idea or a paper (nothing: off what it was over), `explorekey:left|right|up|down` an
+                // arrow key on the canvas.
+                "explorefold" => Some(Cmd::Explore(crate::explore::Do::Fold(arg != "off"))),
+                "exploreask" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.explore_side.ask.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    Some(Cmd::Explore(crate::explore::Do::Ask))
+                }
+                "explorehover" => {
+                    use crate::explore::{Do, Pick};
+                    let pick = arg.strip_prefix('i').and_then(|n| n.parse().ok()).map(Pick::Idea).or_else(|| arg.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()).map(|n| Pick::Paper(n.saturating_sub(1))));
+                    pick.or_else(|| self.lib.as_ref().and_then(|lib| lib.explore_side.hover)).map(|on| Cmd::Explore(Do::Hover(on, pick.is_some())))
+                }
+                "explorekey" => {
+                    use crate::explore_detail::Step;
+                    let to = match arg { "left" => Some(Step::Left), "right" => Some(Step::Right), "up" => Some(Step::Up), "down" => Some(Step::Down), _ => None };
+                    if let (Some(to), Some(ex)) = (to, self.lib.as_ref().and_then(|lib| lib.exploring.as_ref())) { ex.view.update(cx, |view, cx| view.step(to, cx)) }
+                    None
+                }
+                // 审稿 (`referee.rs`). `referee:<file>[;picky][;author][;journal=<name>][;<what the referees are to mind>]` starts
+                // one as the home box's 审一份稿件 does (it asks the model); `refereeset:on|off|author|referee|quick|picky` is the
+                // box's chip and its two switches, and `refereeset:journal=<name>` writes the journal beside them; `refereeload:<referee.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with
                 // nothing asked (the PDF is taken in as its paper, and `refereebind` then ties the record to it, so a comment's page
-                // opens); `refereeshow:<n>|checks` chooses the part read, `refereecut:5` / `refereecut:-5` strikes a comment out or
-                // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence, and
+                // opens); `refereeshow:<n>|checks|journal` chooses the part read, `refereecut:5` / `refereecut:-5` strikes a comment out or
+                // takes it up, `refereeown:<who>` asks for a referee, `refereegoto:<comment>` goes to a comment's sentence and
+                // marks its card, `refereedetail:<comment>` unfolds a comment's detail or folds it again, and
                 // `refereedo:stop|go|hand|digest|copy|close|show` are the head's and the foot's.
                 "referee" => {
                     use wisp_core::referee::{Angle, Mode};
                     let mut parts = arg.split(';');
                     let file = parts.next().unwrap_or("");
-                    let (mut setup, mut note) = (crate::referee::Setup::default(), vec![]);
+                    let (mut setup, mut note, mut journal) = (crate::referee::Setup::default(), vec![], "");
                     for part in parts {
                         match part {
                             "picky" => setup.mode = Mode::Picky,
                             "author" => setup.angle = Angle::Author,
-                            words => note.push(words),
+                            words => match words.strip_prefix("journal=") {
+                                Some(name) => journal = name,
+                                None => note.push(words),
+                            },
                         }
                     }
-                    self.referee_begin(file.into(), setup, note.join(";"), window, cx);
+                    self.referee_begin(file.into(), setup, journal.into(), note.join(";"), window, cx);
                     None
                 }
                 "refereeset" => {
                     use crate::draft::Do;
                     use wisp_core::referee::{Angle, Mode};
+                    if let Some(name) = arg.strip_prefix("journal=") { self.home.journal.update(cx, |input, cx| input.set_text(name, cx)) }
                     match arg {
+                        _ if arg.starts_with("journal=") => None,
                         "off" => Some(Do::Refereeing(false)),
                         "author" => Some(Do::RefereeAs(Angle::Author)),
                         "referee" => Some(Do::RefereeAs(Angle::Referee)),
@@ -277,14 +339,15 @@ impl Workspace {
                     }
                     None
                 }
-                "refereeshow" => Some(Cmd::Referee(crate::referee::Do::Show(arg.parse().map_or(crate::referee::Shown::Checks, crate::referee::Shown::Referee)))),
+                "refereeshow" => Some(Cmd::Referee(crate::referee::Do::Show(arg.parse().map_or(if arg == "journal" { crate::referee::Shown::Journal } else { crate::referee::Shown::Checks }, crate::referee::Shown::Referee)))),
                 "refereecut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Referee(crate::referee::Do::Cut(id, !arg.starts_with('-')))),
                 "refereeown" => {
                     self.run(Cmd::Referee(crate::referee::Do::Own(true)), window, cx);
                     self.referee_own_words(arg, cx);
                     (!arg.is_empty()).then_some(Cmd::Referee(crate::referee::Do::AddOwn))
                 }
-                "refereegoto" => arg.parse::<usize>().ok().and_then(|id| self.lib.as_ref()?.refereeing.as_ref()?.run.comments().find(|comment| comment.id == id).and_then(|comment| comment.page.map(|page| Cmd::Referee(crate::referee::Do::Goto(page, comment.quote.clone()))))),
+                "refereegoto" => arg.parse::<usize>().ok().map(|id| Cmd::Referee(crate::referee::Do::Place(id))),
+                "refereedetail" => arg.parse::<usize>().ok().map(|id| Cmd::Referee(crate::referee::Do::Detail(id))),
                 "refereedo" => {
                     use crate::referee::Do;
                     match arg {
@@ -297,6 +360,84 @@ impl Workspace {
                         "show" => Some(Do::Beside(true)),
                         _ => None,
                     }.map(Cmd::Referee)
+                }
+                // 核查 (`audit.rs`). `audit:<table>[+<table>…][;paper=<file.pdf>][;rules][;<what to mind>]` starts one as the home
+                // box's 核查一份数据 does (with `rules` no model is asked); `auditset:on|off|rules|model` is the box's chip and its
+                // switch; `auditload:<audit.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with nothing
+                // asked (the PDF is taken in as its paper, and `auditbind` then ties the record to it, so a note's page opens);
+                // `auditshow:leads|tables|paper` chooses the part read, `auditcut:5` / `auditcut:-5` strikes a lead out or takes it
+                // up again, `auditdetail:5` unfolds its cells, `auditdo:stop|go|hand|digest|copy|close|show` is the rest.
+                "audit" => {
+                    let mut parts = arg.split(';');
+                    let tables: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split('+').filter(|path| !path.is_empty()).map(Into::into).collect();
+                    let (mut setup, mut note, mut paper) = (crate::audit::Setup::default(), vec![], None);
+                    for part in parts {
+                        match part {
+                            "rules" => setup.review = false,
+                            words => match words.strip_prefix("paper=") {
+                                Some(file) => paper = Some(std::path::PathBuf::from(file)),
+                                None => note.push(words),
+                            },
+                        }
+                    }
+                    self.audit_begin(paper, tables, setup, note.join(";"), window, cx);
+                    None
+                }
+                "auditset" => {
+                    use crate::draft::Do;
+                    Some(Cmd::Draft(match arg {
+                        "off" => Do::Auditing(false),
+                        "rules" => Do::AuditReview(false),
+                        "model" => Do::AuditReview(true),
+                        _ => Do::Auditing(true),
+                    }))
+                }
+                "auditload" => {
+                    let (record, file) = arg.split_once(';').map_or((arg, None), |(record, file)| (record, Some(file)));
+                    match std::fs::read_to_string(record).map_err(|err| err.to_string()).and_then(|body| serde_json::from_str::<wisp_core::audit::Auditing>(&body).map_err(|err| err.to_string())) {
+                        Ok(run) => match libraries::create_draft(&self.root, &run.title) {
+                            Ok(info) => {
+                                let saved = wisp_core::store::Store::open(&info.dir).and_then(|mut store| store.save_auditing(&run.resumed()));
+                                if let Err(err) = saved { eprintln!("auditload: {err:#}") }
+                                self.libraries = libraries::list(&self.root);
+                                self.open_library(&info.id, window, cx);
+                                if let Some(file) = file { self.draft_take_pdf(info.id.clone(), file.into(), cx) }
+                            }
+                            Err(err) => eprintln!("auditload: {err:#}"),
+                        },
+                        Err(err) => eprintln!("auditload: {record}: {err}"),
+                    }
+                    None
+                }
+                "auditbind" => {
+                    if let Some(lib) = self.lib.as_mut() {
+                        let paper = lib.papers.first().map(|paper| paper.id.clone()).unwrap_or_default();
+                        if let Some(ck) = lib.auditing.as_mut() {
+                            ck.run.paper = paper;
+                            if let Err(err) = lib.store.save_auditing(&ck.run) { eprintln!("auditbind: {err:#}") }
+                        }
+                    }
+                    None
+                }
+                "auditshow" => Some(Cmd::Audit(crate::audit::Do::Show(match arg {
+                    "tables" => crate::audit::Shown::Tables,
+                    "paper" => crate::audit::Shown::Paper,
+                    _ => crate::audit::Shown::Leads,
+                }))),
+                "auditcut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Cut(id, !arg.starts_with('-')))),
+                "auditdetail" => arg.parse::<usize>().ok().map(|id| Cmd::Audit(crate::audit::Do::Detail(id))),
+                "auditdo" => {
+                    use crate::audit::Do;
+                    match arg {
+                        "stop" => Some(Do::Stop),
+                        "go" => Some(Do::Go),
+                        "hand" => Some(Do::Hand(None)),
+                        "digest" => Some(Do::Digest),
+                        "copy" => Some(Do::Copy),
+                        "close" => Some(Do::Beside(false)),
+                        "show" => Some(Do::Beside(true)),
+                        _ => None,
+                    }.map(Cmd::Audit)
                 }
                 "homeask" => {
                     if !arg.is_empty() { self.home.input.update(cx, |input, cx| input.set_text(arg, cx)) }
@@ -462,14 +603,34 @@ impl Workspace {
                 "fileto" => self.file_targets(cx).get(arg.parse::<usize>().unwrap_or(0)).map(|id| Cmd::ChooseFileTarget(id.clone())),
                 // `toastbutton` presses the button of whatever toast is up (打开 after 移到文献库); like a click, the toast goes.
                 "undofiling" | "undotagging" | "toastbutton" => self.toast.take().and_then(|toast| toast.action).map(|(_, cmd)| cmd),
-                // 给这 N 篇加标签 for the papers on show (`tagshown`) and 去掉标签 for the marked ones (`untag`): `tagtext:<tags>` writes
-                // in the first dialog's box, `offertag:<tag>` is a click on a tag offered under it, `chooseuntag:<tag>` one on a tag of
-                // the second; `submit` writes, `undotagging` is the toast's 撤销. `renametag:<tag>` is the sidebar's 重命名… for a tag,
-                // its box written with `tagtext:` too.
+                // 管理标签 for the papers on show (`tagshown`), the marked ones (`tagmarked`) or the selected one (`tagone`):
+                // `tagtext:<tags>` writes in the dialog's box and `submit` is Enter there (it joins what is to be added, and with
+                // the box empty ends the dialog), `offertag:<tag>` is a click on a tag offered, `picktag:<tag>` one on a tag held,
+                // `picktag:+<tag>` with Shift, `picktags:all|none` 全部去掉 / 全部留下, `tagsdone` is 确定, `undotagging` the toast's
+                // 撤销. `renametag:<tag>` is the sidebar's 重命名… for a tag, its box written with `tagtext:` too.
                 "tagshown" => Some(Cmd::TagShown),
+                "tagmarked" => self.lib.as_ref().map(|lib| Cmd::TagPapers(lib.marked.clone())),
+                "tagone" => self.lib.as_ref().and_then(|lib| lib.selected.clone()).map(|id| Cmd::TagPapers(vec![id])),
+                "picktag" => Some(Cmd::TagForm(crate::tag_form::Do::Pick(arg.trim_start_matches('+').to_string(), arg.starts_with('+')))),
+                "picktags" => Some(Cmd::TagForm(crate::tag_form::Do::PickAll(arg == "all"))),
+                "tagsdone" => Some(Cmd::TagForm(crate::tag_form::Do::Done)),
                 "renametag" => Some(Cmd::RenameTag(arg.to_string())),
                 // The sidebar's tree of tags: `removetag:<tag>` is 去掉这个标签… (the question, `submit` answers it), `foldtag:<tag>` a click
-                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it).
+                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it), `tagmenu:<tag>` its right
+                // click's menu, `pintag:<tag>` 置顶, `painttag:<color>;<tag>` a colour, `tagorder:count|name` the order, `foldtags` a
+                // click on the caption, `tagsheight:<px>` the height its edge is dragged to.
+                "tagmenu" => {
+                    self.open_menu(MenuKind::Tag(arg.to_string()), point(px(120.), px(420.)), cx);
+                    None
+                }
+                "pintag" => Some(Cmd::TagList(crate::tag_list::Do::Pin(arg.to_string(), true))),
+                "painttag" => arg.split_once(';').map(|(color, tag)| Cmd::TagList(crate::tag_list::Do::Paint(tag.to_string(), color.to_string()))),
+                "tagorder" => Some(Cmd::TagList(crate::tag_list::Do::ByCount(arg == "count"))),
+                "foldtags" => Some(Cmd::TagList(crate::tag_list::Do::Fold)),
+                "tagsheight" => {
+                    self.settings.tags_height = arg.parse().unwrap_or(0.);
+                    None
+                }
                 "removetag" => Some(Cmd::AskRemoveTag(arg.to_string())),
                 "foldtag" => Some(Cmd::FoldTag(wisp_core::filter::branch_key(arg))),
                 "findtag" => {
@@ -477,12 +638,12 @@ impl Workspace {
                     None
                 }
                 "tagtext" => {
-                    if let Some(Modal::TagPapers { name, .. } | Modal::Tag { name, .. }) = &self.modal { name.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    let name = match &self.modal { Some(Modal::TagPapers(form)) => Some(form.name.clone()), Some(Modal::Tag { name, .. }) => Some(name.clone()), _ => None };
+                    if let Some(name) = name { name.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    self.tag_typed(cx);
                     None
                 }
                 "offertag" => Some(Cmd::OfferTag(arg.to_string())),
-                "untag" => self.lib.as_ref().map(|lib| Cmd::UntagPapers(lib.marked.clone())),
-                "chooseuntag" => Some(Cmd::ChooseUntag(arg.to_string())),
                 "files" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::UnfoldFiles(l.papers[i].id.clone()))),
                 "importdoc" => {
                     self.import_manuscript_files(vec![PathBuf::from(arg)], cx);
@@ -712,6 +873,12 @@ impl Workspace {
                 // `findpdf` asks about the papers of the list on show, `findpdf:one` about the selected paper; `fetched` shows what came of it.
                 "findpdf" => Some(Cmd::FindPdfs(if arg == "one" { self.lib.as_ref().and_then(|lib| lib.selected.clone()) } else { None })),
                 "fetched" => Some(Cmd::ShowFetch),
+                // The PDFs other libraries hold (elsewhere.rs): `elsewhere` brings those the list offers, `elsewhere:one` the selected paper's, `elsewhere:decline` is 不用.
+                "elsewhere" => match arg {
+                    "decline" => Some(Cmd::Elsewhere(crate::elsewhere::Do::Decline)),
+                    "one" => self.lib.as_ref().and_then(|lib| lib.selected.clone()).map(|id| Cmd::Elsewhere(crate::elsewhere::Do::Take(id))),
+                    _ => Some(Cmd::Elsewhere(crate::elsewhere::Do::TakeOffered)),
+                },
                 // 批量补全 (complete_many.rs): `completemany` is the marked rows' menu item, `completemany:show|write|undo|stop|clear`,
                 // `completemany:tick;<n>` / `look;<n>` the n-th row of the table as it lists them, `completemany:dump;<file>` its rows as JSON.
                 "completemany" => {
@@ -1135,7 +1302,7 @@ impl Workspace {
                     }
                     return;
                 }
-                // `pdfview:<n>;pages|theirs|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
+                // `pdfview:<n>;pages|theirs|map|figures|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
                 // it shows the pages / their translation, changes places with the view before / after it, is closed, or opens its menu.
                 // `pdfmap`: 导图 on the PDF's bar. `pdfmap:add` makes what is selected a node (after `pdfpick:`), `pdfmap:draft`
                 // asks the model for a draft, and anything else is a step in the map (`MindMapView::script`: `child:<words>`,
@@ -1161,6 +1328,7 @@ impl Workspace {
                             "pages" => pdf.show_in_view(view, Shows::Pages, cx),
                             "theirs" => pdf.show_in_view(view, Shows::Theirs, cx),
                             "map" => pdf.show_in_view(view, Shows::Map, cx),
+                            "figures" => pdf.show_in_view(view, Shows::Figures, cx),
                             "before" => pdf.move_view(view, view.saturating_sub(1), cx),
                             "after" => pdf.move_view(view, view + 1, cx),
                             "close" => pdf.close_view(view, cx),
@@ -1189,6 +1357,36 @@ impl Workspace {
                 }),
                 "wide" => Some(Cmd::ToggleWide),
                 "cut" => Some(Cmd::PdfCut),
+                // `gallery` shows or hides 图片, the column of the figures of the PDF on show (as its button does); `gallery:go;<n>`
+                // is a click on its n-th picture (from 0), `gallery:keep;<n>` that figure's star, `gallery:keepall` 全部收藏,
+                // `gallery:only` / `gallery:pages` 只看图片 and back.
+                "gallery" if arg.is_empty() => Some(Cmd::PdfFigures),
+                // `gallery:report;<path>` writes 反馈's report there without the panel; `gallery:wrong;<n>;<too_wide|cut_short|
+                // not_a_figure|wrong_caption|none>` marks the n-th figure wrong for that reason (as its menu does), `gallery:menu;<n>` opens that menu.
+                "gallery" if arg.starts_with("report;") => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { self.write_figure_report(&pdf, Some(std::path::PathBuf::from(&arg["report;".len()..])), cx) }
+                    return;
+                }
+                "gallery" => {
+                    let (what, n) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (n, reason) = n.split_once(';').unwrap_or((n, ""));
+                    let n = n.parse::<usize>().ok();
+                    let reason = wisp_core::figreport::Wrong::ALL.into_iter().find(|wrong| wrong.key() == reason);
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) {
+                        pdf.update(cx, |pdf, cx| match (what, n) {
+                            // As a click does: from 只看图片, the pages come back for it.
+                            ("go", Some(n)) => { pdf.figures_only(false, cx); pdf.go_to_gallery(n, cx) }
+                            ("keep", Some(n)) => pdf.keep_from_gallery(Some(n), cx),
+                            ("keepall", _) => pdf.keep_from_gallery(None, cx),
+                            ("only", _) => pdf.figures_only(true, cx),
+                            ("pages", _) => pdf.figures_only(false, cx),
+                            ("wrong", Some(n)) => pdf.mark_wrong(n, reason, cx),
+                            ("menu", Some(n)) => pdf.open_wrong_menu(n, cx),
+                            _ => {}
+                        })
+                    }
+                    return;
+                }
                 // `readaloud` reads the PDF on show aloud from the page in view (again stops it); `readaloud:selection` reads what is selected on it.
                 "readaloud" if arg == "selection" => {
                     if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.read_selection_aloud(cx)) }
@@ -1228,10 +1426,15 @@ impl Workspace {
                 "paneclose" => self.lib.as_ref().and_then(|l| l.pins.get(arg.parse::<usize>().unwrap_or(0)).map(|pin| Cmd::ClosePane(pin.paper.clone()))),
                 "pdfbeside" => self.lib.as_ref().and_then(|lib| lib.selected.as_deref().and_then(|paper| lib.pdf_choices(paper).into_iter().nth(arg.parse::<usize>().unwrap_or(0)))).map(|(id, _)| Cmd::PdfBeside(id)),
                 // `pdfcut:<page>;<x0>;<y0>;<x1>;<y1>` marks a piece of a 1-based page of the PDF on show as cut out, in the page's
-                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does.
+                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does, and
+                // `markcut` leaves it as a dashed frame on its page, as 标记 does.
                 "pdfcut" => {
                     let numbers: Vec<f32> = arg.split(';').filter_map(|n| n.parse().ok()).collect();
                     if let (Some(pdf), [page, x0, y0, x1, y1]) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), numbers.as_slice()) { pdf.update(cx, |pdf, cx| pdf.set_cut((*page as usize).saturating_sub(1), [*x0, *y0, *x1, *y1], cx)) }
+                    return;
+                }
+                "markcut" => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.mark_cut(cx)) }
                     return;
                 }
                 "collect" => {
@@ -1332,11 +1535,11 @@ impl Workspace {
                     "triple" => Split::Triple,
                     _ => Split::Off,
                 })),
-                // `pdfnext`: 下一页 beside the pages of the PDF on show, on or off. `pdfshow:<view>;<pages|theirs|next|map>` is a view's label told what to show.
+                // `pdfnext`: 下一页 beside the pages of the PDF on show, on or off. `pdfshow:<view>;<pages|theirs|next|map|figures>` is a view's label told what to show.
                 "pdfnext" => Some(Cmd::PdfNext),
                 "pdfshow" => {
                     let (view, what) = arg.split_once(';').unwrap_or((arg, "pages"));
-                    let shows = match what { "theirs" => crate::pdf::Shows::Theirs, "next" => crate::pdf::Shows::Next, "map" => crate::pdf::Shows::Map, _ => crate::pdf::Shows::Pages };
+                    let shows = match what { "theirs" => crate::pdf::Shows::Theirs, "next" => crate::pdf::Shows::Next, "map" => crate::pdf::Shows::Map, "figures" => crate::pdf::Shows::Figures, _ => crate::pdf::Shows::Pages };
                     if let (Some(pdf), Ok(view)) = (self.lib.as_ref().and_then(|lib| lib.pdf.clone()), view.parse::<usize>()) { pdf.update(cx, |pdf, cx| pdf.show_in_view(view, shows, cx)) }
                     None
                 }
@@ -1501,6 +1704,14 @@ impl Workspace {
                         lib.library_chat.input.read(cx).focus(window);
                         lib.library_chat.input.update(cx, |input, cx| input.paste_text(&text, cx));
                     }
+                    None
+                }
+                // `pasteword:<file.html>` pastes into the section being written what a word processor copied: the HTML of
+                // the file, and as plain text the file of the same name ending in `.txt` (the two things a clipboard holds).
+                "pasteword" => {
+                    let html = std::fs::read_to_string(arg).unwrap_or_default();
+                    let text = std::fs::read_to_string(std::path::Path::new(arg).with_extension("txt")).unwrap_or_default();
+                    if let Some(lib) = self.lib.as_ref() { lib.writing.editor.update(cx, |input, cx| input.paste_copied(&text, Some(&html), cx)) }
                     None
                 }
                 // `typewrite:/jo` does the same in the box of the assistant that writes the manuscript on show.

@@ -258,6 +258,11 @@ impl Workspace {
                 if !lib.info.draft { self.run(Cmd::SetPage(Page::Ask), window, cx) }
                 self.run(Cmd::Referee(crate::referee::Do::Beside(true)), window, cx);
             }
+            // The check of a paper's data, beside the library's conversation.
+            Spot::Run { kind: Kind::Audit, .. } => {
+                if !lib.info.draft { self.run(Cmd::SetPage(Page::Ask), window, cx) }
+                self.run(Cmd::Audit(crate::audit::Do::Beside(true)), window, cx);
+            }
             // A manuscript's version: 写作, where it is read beside its manuscript.
             Spot::Run { kind: Kind::Version, .. } => self.run(Cmd::SetPage(Page::Write), window, cx),
             Spot::Run { kind: Kind::Facing, paper } => {

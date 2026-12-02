@@ -12,6 +12,7 @@ use crate::i18n::t;
 use crate::app::{Chat, ChatImage, ChatItem, Cmd, Consent, MenuKind, Place, ScopeDo, Talk, Workspace};
 use crate::input::TextInput;
 use crate::mascot::Activity;
+use crate::offer::{choice_row, choices};
 use crate::reflect::Then;
 use crate::settings::SettingsPage;
 use crate::theme::{self, Theme, text_px};
@@ -1036,7 +1037,7 @@ impl Workspace {
         };
         let (scope, brief) = if draft {
             let kept = lib.papers.len();
-            let line = if kept == 0 { t("还没有文献库：需要文献时，助手到文献数据库里检索").to_string() } else { tf!("这次对话收进了 {kept} 篇文献", "{kept} papers kept in this conversation") };
+            let line = if kept == 0 { t("还没有文献库：需要文献时，助手到文献数据库里检索").to_string() } else { tn!("这次对话收进了 {n} 篇文献", "{n} kept in this conversation", kept, "paper") };
             (line.clone(), line)
         } else {
             (scope, brief)
@@ -1137,8 +1138,12 @@ impl Workspace {
                     .when(draft && !self.home.listing, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-new-{side}")), Some("plus"), Some(t("新对话").into())).on_click(self.on(Cmd::Draft(crate::draft::Do::New), cx))))
                     // So is a canvas closed beside it (`explore.rs`), in a conversation or in a library's 助手.
                     .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话右边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
+                    // With none, where one begins (`explore_library.rs`): a library has its own way into 探索.
+                    .when(talk == Talk::Library && !listing && !draft && lib.exploring.is_none() && lib.explore_side.start.is_none(), |d| d.child(ui::ghost_button("explore-start", Some("git-branch"), None).tooltip(ui::tip(t("探索一个方向：从这个文献库出发"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx))))
                     // And the report of a review (`referee.rs`).
                     .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话右边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
+                    // And the record of a check of its data (`audit.rs`).
+                    .when(talk == Talk::Library && !self.home.listing && lib.auditing.as_ref().is_some_and(|ck| ck.away), |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
                     .when(draft && !self.home.listing && self.draft_manuscript() && lib.writing.away, |d| d.child(ui::ghost_button("draft-manuscript-show", Some("file-text"), Some(t("稿件").into())).tooltip(ui::tip(t("把稿件放回对话右边"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(true)), cx))))
                     // What it holds can go into a library there already (绑定到文献库, `written.rs`), or become a new one.
@@ -1212,13 +1217,15 @@ impl Workspace {
             /// A file is picked to go with the next question: a Word file, or a PowerPoint file as the reference for slides.
             /// Its line ends in "…", as a line that opens a file dialog does; that the file can be dropped instead is its tooltip.
             Pick(&'static str, &'static str),
+            /// 探索 begun from this library, in a column beside the conversation (`explore_library.rs`).
+            Explore(&'static str, &'static str),
         }
         use Start::*;
         // In the order a library is worked through (find, sort, read, write), which a row of two reads left to right and one column top to bottom.
         // Inside a card the sentences come first and the commands last, so every card ends the same way.
         // `/search` looks inside the library (its full texts and records), so it is reading, not finding.
         let groups: [(&str, &str, &[Start]); 4] = [
-            ("search", "找文献", &[Say("按这个文献库的主题在 PubMed 和 Europe PMC 试检索，看看还有哪些文献没有收进来。"), Say("给还没有 PDF 的文献查找开放全文。")]),
+            ("search", "找文献", &[Say("按这个文献库的主题在 PubMed 和 Europe PMC 试检索，看看还有哪些文献没有收进来。"), Say("给还没有 PDF 的文献查找开放全文。"), Explore("从这个文献库出发，探索一个方向…", "模型提出研究思路，逐个去数据库和这个文献库里查，思路和文献画在一张画布上")]),
             ("list-todo", "整理", &[Say("给这些文献按主题打上标签，优先用已有的标签。"), Say("把我还没读的文献里最值得先读的几篇加上星标。"), Say("读一遍这些文献，为自定义词条提出取值。")]),
             ("file-text", "读文献", &[Say("这些文献主要在研究哪些问题？按主题归类。"), Say("哪些文献的结论相互支持或矛盾？"), Say("我还没读的文献里，哪几篇最值得先读？为什么？"), Command("search"), Command("compare")]),
             ("pen-line", "写", &[Pick("给写好的 Word 文件换引用格式…", "选一个 .docx 文件，或把它拖进来"), Pick("照自己的一份幻灯片做汇报…", "选一个 .pptx 文件，或把它拖进来"), Command("review"), Command("write"), Command("cite")]),
@@ -1226,7 +1233,10 @@ impl Workspace {
         // A width of its own: a card that shares the row's width is measured before its lines wrap, and is then too short for them.
         // So the page's width is worked out here (less its padding, edge lines and a scroll bar): two cards to a row while each keeps a readable width, else one, as wide as reads well.
         const GAP: f32 = 12.;
-        let room = f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.detail_width(window) - 60.;
+        let page = f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.detail_width(window);
+        // Beside a canvas or a report the conversation is a column of the page.
+        let column = self.lib.as_ref().map_or(0., |lib| if self.referee_on_show() { lib.library_chat.drawn_width } else if self.explore_on_show() { lib.explore_side.chat } else { 0. });
+        let room = if column > 0. { column.min(page) } else { page } - 60.;
         let paired = room >= 2. * 270. + GAP;
         let width = if paired { ((room - GAP) / 2.).min(348.) } else { room.clamp(240., 520.) };
         let mut cards: Vec<Div> = groups.into_iter().map(|(icon, title, starts)| {
@@ -1242,6 +1252,7 @@ impl Workspace {
                         let lit = HighlightStyle { color: Some(Theme::accent()), font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
                         line.text_color(Theme::text_secondary()).child(StyledText::new(format!("{command} {}", t(about))).with_highlights([(0..command.len(), lit)])).on_click(self.on(Cmd::StartCommand(name), cx))
                     }
+                    Explore(text, tip) => line.child(t(text)).tooltip(ui::tip(t(tip))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx)),
                     Pick(text, tip) => line.child(t(text)).tooltip(ui::tip(t(tip))).on_click(self.on(Cmd::AttachImages(Talk::Library), cx)),
                 }
             });
@@ -2119,7 +2130,7 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let count = lib.papers.len();
         if count == 0 || self.home.later.as_ref().is_some_and(|(id, at)| *id == lib.info.id && *at >= count) { return None }
-        let words = tf!("这次对话收进了 {count} 篇文献。建成文献库后，它会出现在首页。", "This conversation has taken in {count} papers. Make it a library to see it on the home page.");
+        let words = tn!("这次对话收进了 {n} 篇文献。建成文献库后，它会出现在首页。", "This conversation has taken in {n}. Make it a library to see it on the home page.", count, "paper");
         Some(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken())
             .child(div().flex_1().min_w(px(240.)).line_height(theme::body_line(21.)).child(words))
             .child(div().flex().flex_none().items_center().gap(px(8.))
@@ -2451,8 +2462,10 @@ impl Workspace {
         // A list over the box stands where the box's text begins and stays inside the conversation's column, however narrow (beside a paper, 助手写).
         let pad = reading_pad(chat.drawn_width);
         let room = if chat.drawn_width > 0. { chat.drawn_width - 2. * pad } else { 0. };
-        let mentioning = self.render_mentions(Place::Chat(talk), pad, room, window, cx);
+        let mentioning = self.render_mentions(Place::Chat(talk), pad, 0., room, window, cx);
         let mentioning_none = mentioning.is_none();
+        // With no list at the box being written in, the next one opens at its top.
+        if focused && mentioning_none && commands.is_empty() { self.offer.rest() }
         // Something to send: what the box holds, or, with no answer on its way, the first question that still waits (`Workspace::ask`).
         let ready = !chat.input.read(cx).text().trim().is_empty() || !chat.attachments.is_empty() || !chat.quotes.is_empty() || !chat.documents.is_empty() || !chat.pastes.is_empty() || (!chat.busy && !chat.queued.is_empty());
         let lib = self.lib.as_ref().unwrap();
@@ -2480,8 +2493,11 @@ impl Workspace {
             .when_some(mentioning, |d, popup| d.child(popup))
             .when(mentioning_none && !commands.is_empty(), |d| {
                 d.child(choices(
+                    &self.offer,
                     pad,
+                    0.,
                     room,
+                    chat.slash.min(commands.len() - 1),
                     commands.iter().enumerate().map(|(n, command)| {
                         let about = if command.custom { ui::one_line(&command.about) } else { t(&command.about).to_string() };
                         let hint = t(&command.hint).to_string();
@@ -2936,26 +2952,6 @@ fn place_key(place: Place) -> &'static str {
         Place::Home => "home",
         Place::Chat(talk) => talk.side(),
     }
-}
-
-/// A list to choose from over a question box, as the slash commands and what `@` names are offered: its rows (each a
-/// `choice_row`), and a line under them saying the keys. `left` is where the box's text begins, `room` how wide it may
-/// be there (a narrow column, the paper's conversation beside its PDF), 0 for no bound.
-pub(crate) fn choices(left: f32, room: f32, rows: impl IntoIterator<Item = AnyElement>) -> Div {
-    let room = if room > 0. { room.clamp(200., 560.) } else { 560. };
-    ui::popover()
-        .absolute()
-        .left(px(left))
-        .bottom_full()
-        .min_w(px(room.min(340.)))
-        .max_w(px(room))
-        .children(rows)
-        .child(div().px(px(8.)).pt(px(5.)).pb(px(2.)).mt(px(3.)).border_t_1().border_color(Theme::line()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("↑↓ 选择 · Enter 或 Tab 确认 · Esc 关闭")))
-}
-
-/// A row of such a list: lit while it is the one Enter or Tab takes.
-pub(crate) fn choice_row(id: SharedString, picked: bool) -> Stateful<Div> {
-    div().id(id).flex().items_center().gap(px(10.)).h(text_px(32.)).px(px(8.)).rounded(px(6.)).cursor_pointer().when(picked, |d| d.bg(Theme::hover())).hover(|s| s.bg(Theme::hover()))
 }
 
 /// The window's words for a button of the assistant's card that came without its own.

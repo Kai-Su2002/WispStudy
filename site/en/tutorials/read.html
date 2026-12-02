@@ -6,7 +6,7 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/read.html">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/read.html">
 <title>Read one paper closely · Wisp Study tutorials</title>
-<meta name="description" content="Read one paper from start to finish: read the abstract and paragraphs next to a translation, highlight and underline, ask the assistant about this paper and check where its answer comes from, save an answer as a note, and cut the key figures into the Figures page. Click a figure number in the text to see the figure, write text boxes on the page, and read in columns: a free split, original · translation · original, and a label for each column. Get around a long paper with the scrollbar, a page number, all pages at a glance and two pages across, and undo a change to an annotation.">
+<meta name="description" content="Read one paper from start to finish: read the abstract and paragraphs next to a translation, highlight and underline, ask the assistant about this paper and check where its answer comes from, save an answer as a note, and cut the key figures into the Figures page. Click a figure number in the text to see the figure, write text boxes on the page, and read in columns: a free split, original · translation · original, and a label for each column. Get around a long paper with the scrollbar, a page number, all pages at a glance and two pages across, and undo a change to an annotation; go through all of this paper's figures in the “Figures” column and keep them in Figures in one go.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
@@ -38,7 +38,7 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 07 · Read</p>
     <h1>Read one paper closely: read, mark, ask, note</h1>
-    <p class="lead">Next week it is your turn to present a paper at the lab meeting, so you need to understand this one thoroughly. This tutorial reads it from start to finish in Wisp Study: the abstract and the hard paragraphs next to a translation, highlights and underlines as you go, questions to the assistant about this paper wherever you are stuck with a check of the sentences it quotes, good answers saved as notes, and the figures you will present cut into the Figures page. The last two sections go back to the same paper, to try clicking a figure number in the text to see the figure, finding the text again from a figure, and writing text boxes on the page. Section 9 goes back to the split: one half widened and zoomed on its own, then three columns of original · translation · original. The last section gets around the 17 pages: the scrollbar, a jump to a page, all pages at a glance, two pages across, and an undo of a highlight removed by mistake.</p>
+    <p class="lead">Next week it is your turn to present a paper at the lab meeting, so you need to understand this one thoroughly. This tutorial reads it from start to finish in Wisp Study: the abstract and the hard paragraphs next to a translation, highlights and underlines as you go, questions to the assistant about this paper wherever you are stuck with a check of the sentences it quotes, good answers saved as notes, and the figures you will present cut into the Figures page. The last two sections go back to the same paper, to try clicking a figure number in the text to see the figure, finding the text again from a figure, and writing text boxes on the page. Section 9 goes back to the split: one half widened and zoomed on its own, then three columns of original · translation · original. The last section gets around the 17 pages: the scrollbar, a jump to a page, all pages at a glance, two pages across, and an undo of a highlight removed by mistake. Section 11 goes through the 8 figures of the paper in the “Figures” column and keeps them all in Figures in one go.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Close reading of a paper on cell-type-specific immune programs in the Arabidopsis leaf epidermis, in preparation for a lab meeting.</dd></div>
       <div><dt>Needs</dt><dd>A paper with its PDF, and a model provider set up in “Settings › AI”.</dd></div>
@@ -60,6 +60,7 @@
         <li><a href="#s8">Write on the page: text boxes and boxes</a></li>
         <li><a href="#s9">Read in columns: a free split, three columns, and each column's label</a></li>
         <li><a href="#s10">Get around a long paper, and take marks back</a></li>
+        <li><a href="#s11">All of a paper's figures: the Figures column</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -354,6 +355,48 @@
         <p>Click it again and click “Remove highlight”: the sentence is plain again and the top right reads “Annotations (0)”. Now press <kbd>⌘</kbd> + <kbd>Z</kbd> (<kbd>Ctrl</kbd> + <kbd>Z</kbd> on Windows): the highlight comes back where it was, still red, and the count is “Annotations (1)” again. Press it once more and what is undone is the change of color, so the highlight is yellow again. <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> redoes it, and it is red once more.</p>
 
         <aside class="note"><b>Tip</b>Underlines, boxes, sticky notes, text boxes and screenshot marks can be undone the same way, and so can changes to a note, a text, a position or a size; this example only tried a highlight. According to the feature list, each PDF keeps its own history, so an undo only changes the file in front of you; the history lasts while the library is open and is cleared when it closes; and while you type in a text field, <kbd>⌘</kbd> + <kbd>Z</kbd> undoes the typing there.</aside>
+
+        <h3>Turn a page: a table printed sideways</h3>
+        <p>From v0.26.0, the rotate icon right of “Fit page” in the toolbar turns the page you are reading 90° clockwise, so a long table printed sideways on an upright page can be read the right way up; click again to keep turning, and a full turn puts it back. Only that page turns, and the PDF file itself is not changed; the page's highlights, sticky notes and search results turn with it, and the PDF opens turned the next time too. When the toolbar has no room for it, it is in the “⋯” menu as “Rotate page clockwise”.</p>
+      </section>
+
+      <section id="s11">
+        <h2><i>11</i>All of a paper's figures: the Figures column</h2>
+        <p>Section 5 cut one figure into Figures, and section 7 looked at one figure by its number. To go through a paper's figures from first to last, v0.26.0 has “Figures”: the icon of two stacked pictures in the PDF toolbar, right of the mind map's. Click it and a column opens at the right of the page with every figure found in this PDF, one under another, each with its number, its page and the first sentence of its caption. This paper has “8 figures”, the first “Fig. 1 Page 3”: as with the card of section 7, the caption is on page 4, and the column gives the page the figure itself is on.</p>
+        <p>Click a figure and the page goes there. Here Fig. 3 was clicked: the left goes to page 7 with the top of the figure at the top of the view, and “Back to where you were Page 1” at the bottom left. The column stays open, so you can click one figure after another.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-27-gallery.jpg" width="1372" height="870" loading="lazy" alt="Reading mode: at the left Fig. 3 on page 7 (UMAPs, a heat map, expression bar charts and photographs of ligules), with “Back to where you were Page 1” at the bottom left; at the right a column labelled “Figures”, its head reading “8 figures” and “Keep all”, then the whole of Fig. 1, with “Fig. 1 Page 3” and the first sentence of its caption under it, and a triangle and a star at its right. The Figures icon in the toolbar is lit.">
+          <figcaption><b>Figure 27.</b> The “Figures” column: Fig. 3 clicked, the left goes to page 7 where it is; the column runs down from Fig. 1, each with its number, page and the start of its caption.</figcaption>
+        </figure>
+
+        <h3>Figures only</h3>
+        <p>The icon of four outward corners at the right end of the column's head shows the figures only: they fill the whole reading area, several to a row as all pages do, four to a row here, so the 8 figures fit on one screen. Click one to go back to the page at that figure; the folding icon in the same place, or <kbd>Esc</kbd>, goes back to the page you were on.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-28-only.jpg" width="1372" height="870" loading="lazy" alt="Figures only: two rows of four figures fill the reading area, from Fig. 1 Page 3 to Fig. 8 Page 15, each with its number, page and the start of its caption, and a triangle and a star at its right; at the top left “8 figures” and “Keep all”, at the top right a triangle and a folding icon.">
+          <figcaption><b>Figure 28.</b> Figures only: the paper's 8 figures on one screen; Fig. 8 is the model figure on page 15.</figcaption>
+        </figure>
+
+        <h3>Keep them in Figures</h3>
+        <p>The star at the bottom right of each figure is “Save to figures”, and “Keep all” in the head keeps every figure not yet in Figures. Here “Keep all” was clicked: the message “Kept 8 figures in the figure library.” appears, the head reads “8 figures, all in the figure library”, and every star becomes a green tick. A figure kept this way is like one cut in section 5: it keeps a green dashed outline and its number on the page (“✓ Fig. 3” at the top left of page 7), and its number, caption and tags can be edited under Favorites › Figures in the sidebar. The numbers and captions are read off the page, with no model.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-29-kept.jpg" width="1372" height="870" loading="lazy" alt="The message “Kept 8 figures in the figure library.” at the top of the window; at the left Fig. 3 on page 7 with a green dashed outline and a small green tag “✓ Fig. 3” at its top left; at the right the column's head reads “8 figures, all in the figure library” (its start hidden under the “Figures” label of the column), and Fig. 1 has a green tick at its bottom right.">
+          <figcaption><b>Figure 29.</b> After “Keep all”: all 8 are in Figures, and the kept figure has a green dashed outline on the page.</figcaption>
+        </figure>
+
+        <p>Only opening the column and clicking figures keeps nothing. A figure already in Figures, cut or kept from here, shows the green tick and is not kept twice. No figure of this paper had been kept in the library used here, so all 8 were.</p>
+
+        <h3>The “Figures” layout: leafing through several papers' figures</h3>
+        <p>To leaf through the figures of several papers quickly, use “Layout” on the paper's title row and choose “Figures”: then whichever paper you open, its PDF page shows its figures, not its text. Here, after this paper, a search above the list for <code>cross-species annotations</code> found a single-cell and spatial atlas of the wheat root (Cell Reports, 2025), and the right opened on its “6 figures” at once; the first is the graphical abstract on page 1, which has no caption and is marked “No number”. Click a figure to go to its page for the context; choose another layout to go back to the pages.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-30-layout.jpg" width="1372" height="870" loading="lazy" alt="The list holds one paper: A single-cell and spatial wheat root atlas with cross-species annotations…, Ke, Yuji et al., Cell reports, 2025, PDF saved; on its PDF tab at the right “Layout Figures” at the top right, then “6 figures” and “Keep all”, and first a boxed graphical abstract reading Cross-species annotation pipeline and scRNA-seq atlas of the soil-grown wheat root meristem, with “No number Page 1” under it.">
+          <figcaption><b>Figure 30.</b> The “Figures” layout: another paper, and what opens is still its figures. A large picture without a caption is listed too, marked “No number”.</figcaption>
+        </figure>
+
+        <aside class="note"><b>Tip</b>A figure's box is drawn from what is painted on the page, and some layouts get it wrong: two figures side by side with only a narrow gap become one; tables are not listed. If a box looks wrong, the triangle under that figure says what is wrong (“Box too large”, “Box cuts it short”, “Not a figure”, “Wrong number or legend”), and the triangle in the column's head then makes a zip with the whole PDF and where every figure was found, to attach to a GitHub issue. The app itself sends nothing; the zip holds the whole PDF, so whether it can be made public is yours to judge.</aside>
       </section>
 
       <section id="recap" class="recap">
@@ -366,7 +409,8 @@
           <li>Clicking a figure number in the text shows the figure and its caption. “Pin beside” puts it in the other half, and after “Go to figure” you use “Back to where you were” to return. A supplementary figure number points to the supplementary material attached to this paper, and “Related text” shows which paragraphs of the text mention a figure.</li>
           <li>“Text box” writes on the page, and text boxes and boxes both have eight handles for resizing.</li>
           <li>Switch the split to “Free” to drag the line between the halves (a double click evens them) and zoom a chosen half on its own. “Translation” while the view is split gives three columns, original · translation · original, the right one scrolled on its own. Each column's label at its top left changes what the column shows, moves it or closes it; dragging a label swaps columns too, and a translation follows the original right next to it.</li>
-          <li>Dragging the scrollbar shows the page beside it, the page number jumps to a page, and “All pages” shows every page at once; “Two pages across” with “Fit page” reads like an open book; <kbd>⌘</kbd> + <kbd>Z</kbd> undoes a change to an annotation, bringing a removed highlight back as it was, and highlights have red and orange too.</li>
+          <li>Dragging the scrollbar shows the page beside it, the page number jumps to a page, and “All pages” shows every page at once; “Two pages across” with “Fit page” reads like an open book; <kbd>⌘</kbd> + <kbd>Z</kbd> undoes a change to an annotation, bringing a removed highlight back as it was, and highlights have red and orange too; a page with a table printed sideways turns 90° to be read.</li>
+          <li>The “Figures” column lists every figure of the paper and a click goes to it; “Figures only” shows them on one screen; “Keep all” keeps them in Figures at once, kept ones with a green tick; the “Figures” layout opens another paper on its figures too.</li>
           <li>Next: widen the questions to the whole library, see <a href="ask.html">Ask the whole library, and check the answers</a>. To read the key information of a batch of papers into a table, see <a href="extract.html">Read a batch of papers into one table</a>.</li>
         </ul>
       </section>
@@ -391,7 +435,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> A model answers differently each time, so wording and numbers will differ when you follow along, but the steps are the same. Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 15 still shows the Chinese interface and the earlier run. Figures 18 to 21 are from a separate v0.18.0 run with the English interface, on the maize ligular region paper, with a real model (codex/gpt-6-luna, called through a local gateway) for the translation. Figures 22 to 26 were taken in November 2026 with v0.19.0 and the English interface, on the same maize paper; that section used no model. The folding of long abstracts (section 1) and the conversation that stays with its paper (section 4) were checked on November 29, 2026 with v0.24.0, in the run for the Chinese version of this page; Figures 1 and 6 here are from before.</p>
+      <p><b>About this tutorial.</b> A model answers differently each time, so wording and numbers will differ when you follow along, but the steps are the same. Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 15 still shows the Chinese interface and the earlier run. Figures 18 to 21 are from a separate v0.18.0 run with the English interface, on the maize ligular region paper, with a real model (codex/gpt-6-luna, called through a local gateway) for the translation. Figures 22 to 26 were taken in November 2026 with v0.19.0 and the English interface, on the same maize paper; that section used no model. The folding of long abstracts (section 1) and the conversation that stays with its paper (section 4) were checked on November 29, 2026 with v0.24.0, in the run for the Chinese version of this page; Figures 1 and 6 here are from before. Figures 27 to 30 were taken on December 2, 2026 with v0.26.0 and the English interface, on the same maize paper in a library of 43 papers; that section used no model.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>

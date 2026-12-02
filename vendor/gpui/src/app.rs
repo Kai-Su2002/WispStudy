@@ -1054,6 +1054,11 @@ impl App {
         self.platform.read_from_clipboard()
     }
 
+    /// quiet.md: the copied words as HTML, when what copied them put that on the clipboard.
+    pub fn read_html_from_clipboard(&self) -> Option<String> {
+        self.platform.read_html_from_clipboard()
+    }
+
     /// Writes credentials to the platform keychain.
     pub fn write_credentials(
         &self,

@@ -109,10 +109,8 @@ pub enum Modal {
     Range { key: FilterKey, low: Entity<TextInput>, high: Entity<TextInput> },
     /// 跳到第几页: the page of the PDF on show to go to, of `count`.
     PdfPage { page: Entity<TextInput>, count: usize },
-    /// Tags for several papers at once: the ones marked in the list, or all that a search and the filters left (`tagging.rs`).
-    TagPapers { ids: Vec<String>, name: Entity<TextInput> },
-    /// Tags taken off several papers at once: the ones chosen among those they hold.
-    UntagPapers { ids: Vec<String>, chosen: Vec<String> },
+    /// 管理标签: the tags of one paper, of the ones marked in the list, or of all that a search and the filters left (`tag_form.rs`).
+    TagPapers(Box<crate::tag_form::TagForm>),
     /// 清空回收站: the papers in the trash deleted from disk, once the phrase is typed.
     EmptyTrash { phrase: Entity<TextInput> },
     /// What came of each PDF of the last import (`Library::import`).
@@ -683,22 +681,7 @@ impl Workspace {
             Modal::EmptyTrash { phrase } => {
                 if crate::dialogs::phrase_typed(&text(phrase, cx)) { self.run(Cmd::EmptyTrash, window, cx) }
             }
-            Modal::TagPapers { ids, name } => {
-                let (ids, tags): (_, Vec<String>) = (ids.clone(), wisp_core::model::split_list(&text(name, cx)).iter().map(|tag| wisp_core::model::clean_tag(tag)).filter(|tag| !tag.is_empty()).collect());
-                if tags.is_empty() {
-                    self.modal_error = t("写上要添加的标签，多个用逗号或分号隔开。").into();
-                    return;
-                }
-                self.tag_papers(ids, tags, vec![], window, cx);
-            }
-            Modal::UntagPapers { ids, chosen } => {
-                let (ids, chosen) = (ids.clone(), chosen.clone());
-                if chosen.is_empty() {
-                    self.modal_error = t("点一下要去掉的标签。").into();
-                    return;
-                }
-                self.tag_papers(ids, vec![], chosen, window, cx);
-            }
+            Modal::TagPapers(_) => self.submit_tag_form(window, cx),
             Modal::FileNote { file, text: input } => {
                 let (file, note) = (file.clone(), text(input, cx));
                 if self.change(cx, |lib| lib.store.set_file_note(&file, &note)) { self.run(Cmd::CloseModal, window, cx) }

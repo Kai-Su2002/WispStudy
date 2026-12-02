@@ -1,23 +1,26 @@
 //! 审稿 in the window: the record of `wisp_core::referee` as a column beside the conversation. It begins on the
-//! home page (the start 审一份稿件: a file, the side the person is on and the way of reviewing, `Setup`), which makes
+//! home page (the start 审一份稿件: a file, the side the person is on, the way of reviewing (`Setup`) and, when one
+//! is written, the journal the manuscript is sent to), which makes
 //! a conversation, takes the file in as its paper (a PDF) or its manuscript (a Word file) and hands the steps to the
 //! background as `Refereeing::next_job` gives them (`referee_pump`). `referee_back` writes what came of one and
 //! hands out the next; the record is kept after every step (`Store::save_refereeing`), so the column is there again
 //! when its library is opened.
 //!
-//! The column is read by parts (`Shown`): one referee's report at a time, and what a strict review looked up. What
+//! The column is read by parts (`Shown`): one referee's report at a time, what the journal named published of late
+//! with the manuscript set beside it, and what a strict review looked up. What
 //! the person does is `Cmd::Referee(Do)`: strike a comment out, go to the sentence it is about in the PDF, hand a
 //! comment or the whole record to the conversation, ask for a referee of their own.
 
 use crate::app::{Cmd, Library, Talk, Workspace};
+use crate::explore::Held;
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::theme::{text_px, Theme};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
 use wisp_core::ai;
-use wisp_core::referee::{self, Angle, Comment, Differ, Entry, Kind, Looked, Mode, Outcome, Outside, Plan, Progress, Referee, Refereeing, Script, State, Support, Verdict};
+use wisp_core::referee::{self, Angle, Comment, Differ, Entry, Kind, Looked, Mode, Outcome, Outside, Plan, Progress, Referee, Refereeing, Script, Standing, State, Support, Verdict};
 use wisp_core::settings::Task;
 
 /// Steps done at once: the readings of a strict review and the parts of its reference list go side by side, one
@@ -25,6 +28,8 @@ use wisp_core::settings::Task;
 const AT_ONCE: usize = 6;
 /// How wide the report is read at most, in its column.
 const READ_W: f32 = 720.;
+/// How wide a comment's number is, at the type's size: the same for C3 and C12, so every title starts at one line.
+const NUMBER_W: f32 = 34.;
 
 /// What the home page's box holds of a review before it starts: the side the person is on, and the way of reviewing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +47,8 @@ pub enum Shown {
     Referee(usize),
     /// What a strict review looked up: the reference list, citing sentences, earlier work.
     Checks,
+    /// The journal the manuscript is sent to: its articles of the manuscript's kind, and the manuscript beside them.
+    Journal,
 }
 
 /// What the person can do with a review.
@@ -60,6 +67,10 @@ pub enum Do {
     AddOwn,
     /// Go to a page of the manuscript, at a sentence.
     Goto(usize, String),
+    /// Go to the sentence a comment is about, by the comment's number: that comment is the one marked as at.
+    Place(usize),
+    /// A comment's detail (the sentence it is about, what would answer it) unfolded, or folded again.
+    Detail(usize),
     /// Hand a comment, or the whole record, to the conversation: a chip at its box.
     Hand(Option<usize>),
     /// Hand the whole record over and ask for what the person's side wants of it.
@@ -86,7 +97,15 @@ pub(crate) struct Reviewing {
     doing: HashMap<usize, String>,
     /// How many entries each part of the reference list under way has looked up so far.
     looking: HashMap<usize, usize>,
+    /// Steps that did not come (the network) and wait to be tried again.
+    held: Held<Outcome>,
     shown: Option<Shown>,
+    /// The comment whose sentence was gone to last: its card is marked, so the PDF beside says which one it shows.
+    at: Option<usize>,
+    /// That card is to be scrolled to in the next frame: opening the PDF beside narrows the report and moves it.
+    reach: bool,
+    /// The comments whose detail is unfolded.
+    open: HashSet<usize>,
     /// Closed with its ×: the conversation has the page, and its header brings the column back.
     pub away: bool,
     own: Entity<TextInput>,
@@ -107,12 +126,21 @@ impl Reviewing {
         });
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), shown: None, away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
+        Reviewing { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), looking: HashMap::new(), held: Held::default(), shown: None, at: None, reach: false, open: HashSet::new(), away: false, own, adding: false, ran: false, scroll: ScrollHandle::new(), _heard: heard }
     }
 
-    /// Whether it is at work: its file being taken in, steps under way, or the next about to be handed out.
+    /// Whether it is at work: its file being taken in, steps under way, the next about to be handed out, or steps
+    /// waiting to be tried again that the network kept from coming.
     pub fn busy(&self) -> bool {
-        self.error.is_empty() && (self.pending.is_some() || self.out > 0 || (!self.stopped && !self.run.queue().is_empty()))
+        self.error.is_empty() && (self.pending.is_some() || self.out > 0 || !self.held.waiting.is_empty() || (!self.stopped && !self.run.queue().is_empty()))
+    }
+
+    /// What was held goes back into the queue.
+    fn put_back(&mut self, held: Vec<(usize, Outcome)>) {
+        for (step, outcome) in held {
+            self.doing.remove(&step);
+            self.run.put_back(step, outcome);
+        }
     }
 
     /// The part on show: the one chosen; else the first report that has something to read, and until one has, the
@@ -122,6 +150,7 @@ impl Reviewing {
             Shown::Brief => true,
             Shown::Referee(id) => self.run.referee(*id).is_some(),
             Shown::Checks => self.run.plan.mode == Mode::Picky,
+            Shown::Journal => referee::venue(&self.run.plan.journal).is_some(),
         });
         let written = |referee: &&Referee| referee.report.verdict != Verdict::Unsaid || !referee.report.comments.is_empty();
         chosen.or_else(|| self.run.referees.iter().find(written).map(|referee| Shown::Referee(referee.id))).unwrap_or(Shown::Brief)
@@ -166,6 +195,7 @@ fn step_label(kind: Kind, of: usize) -> &'static str {
         Kind::Claims => "引用对照",
         Kind::Novelty => "已有工作",
         Kind::Verdict => "总评",
+        Kind::Journal => "期刊对照",
     }
 }
 
@@ -180,9 +210,21 @@ fn differ_words(differ: &Differ) -> String {
     }
 }
 
-/// Under the home page's box while 审稿 is chosen: what sending sets going.
-pub(crate) fn setup_line(setup: Setup, has_file: bool) -> String {
-    if !has_file { return t("先附上要审的稿件（PDF 或 Word 文件）；框里可以写目标期刊或想让审稿人特别看的地方，也可以不写").into() }
+/// A journal as the window names it: its name, and its metrics when the table of journals has them.
+fn journal_words(name: &str) -> String {
+    let Some(venue) = referee::venue(name) else { return String::new() };
+    let metrics = wisp_core::journals::find(name).map(crate::library::journal_line).unwrap_or_default();
+    if metrics.is_empty() { venue.name } else { format!("{} · {metrics}", venue.name) }
+}
+
+/// Under the home page's box while 审稿 is chosen: what sending sets going, and what a journal's name was taken for.
+pub(crate) fn setup_line(setup: Setup, has_file: bool, journal: &str) -> String {
+    if !has_file { return t("先附上要审的稿件（PDF 或 Word 文件）；框里可以写想让审稿人特别看的地方，也可以不写").into() }
+    if let Some(venue) = referee::venue(journal) {
+        // The line has room for a name and one number: the rest of the journal's metrics are on the review's own page.
+        let impact = wisp_core::journals::find(journal).and_then(|journal| journal.impact_text()).map_or(String::new(), |impact| format!(" · IF {impact}"));
+        return if venue.known { tf!("{}{}：先找它近三年发表的同类文章，审稿人按它们的水平衡量稿件", "{}{}: its articles of the last three years on the same matter are looked for, and the referees measure the manuscript by them", venue.name, impact) } else { tf!("期刊表里没有「{}」：照这个名字到 Europe PMC 找它近三年的文章", "The journal table has no “{}”: Europe PMC is asked for its last three years under this name", venue.name) };
+    }
     match setup.mode {
         Mode::Quick => tf!("发送后先通读稿件，再请 {} 位专长不同的审稿人各自独立审，一两分钟出报告", "On send the manuscript is read, then {} referees of different fields review it independently; a minute or two", Plan::default().referees),
         Mode::Picky => t("发送后请一位严格的审稿人分几遍细读，并核对参考文献、引用和已有工作，要几分钟").into(),
@@ -204,7 +246,7 @@ impl Workspace {
 
     /// From the home page's box: a conversation is made for the manuscript and the file taken into it; the review
     /// starts once it is in (`referee_start`).
-    pub(crate) fn referee_begin(&mut self, file: PathBuf, setup: Setup, note: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn referee_begin(&mut self, file: PathBuf, setup: Setup, journal: String, note: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("审稿需要一个模型服务（{}）。在设置 › AI 里配置后再开始。", "Refereeing needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
@@ -216,7 +258,7 @@ impl Workspace {
         self.libraries = wisp_core::libraries::list(&self.root);
         self.open_library(&info.id, window, cx);
         let language = if crate::i18n::is_english() { "en" } else { "zh" };
-        let plan = Plan { angle: setup.angle, mode: setup.mode, language: language.into(), note: ui::one_line(&note), ..Default::default() };
+        let plan = Plan { angle: setup.angle, mode: setup.mode, language: language.into(), note: ui::one_line(&note), journal: ui::one_line(&journal), ..Default::default() };
         let reviewing = Reviewing::new(Refereeing::default(), Some(plan), window, cx);
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
         lib.refereeing = Some(reviewing);
@@ -335,7 +377,41 @@ impl Workspace {
         rv.out = rv.out.saturating_sub(1);
         rv.doing.remove(&step);
         rv.looking.remove(&step);
+        // Not come because the network or the service was not there: that says nothing of the manuscript. The step
+        // waits and is tried again, and what waits for it (the verdict) is not written without it; stopped, it waits
+        // for the person.
+        let outcome = match outcome.unreached().map(String::from) {
+            Some(_) if rv.stopped => {
+                rv.run.put_back(step, outcome);
+                return self.referee_keep(cx);
+            }
+            Some(why) => match rv.held.hold(step, &why, outcome) {
+                Ok(wait) => {
+                    rv.doing.insert(step, t("没有做成，等一会儿再试").into());
+                    if let Some((wait, turn)) = wait {
+                        let (library, run) = (self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default(), run.to_string());
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(wait).await;
+                            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.referee_wake(&run, turn, cx)));
+                        }).detach();
+                    }
+                    return self.referee_pump(cx);
+                }
+                Err(outcome) => outcome,
+            },
+            None => outcome,
+        };
+        rv.held.came(step);
         rv.run.finish(step, outcome);
+        self.referee_pump(cx);
+    }
+
+    /// The wait for the network is over: what was held goes back into the queue and is handed out again.
+    fn referee_wake(&mut self, run: &str, turn: usize, cx: &mut Context<Self>) {
+        let Some(rv) = self.lib.as_mut().and_then(|lib| lib.refereeing.as_mut()).filter(|rv| rv.run.id == run) else { return };
+        let back = rv.held.wake(turn);
+        if back.is_empty() { return }
+        rv.put_back(back);
         self.referee_pump(cx);
     }
 
@@ -351,9 +427,16 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(rv) = lib.refereeing.as_mut() else { return };
         match what {
-            Do::Stop => rv.stopped = true,
+            Do::Stop => {
+                rv.stopped = true;
+                let held = rv.held.let_go(false);
+                rv.put_back(held);
+            }
             Do::Go => {
                 (rv.stopped, rv.error) = (false, String::new());
+                // What waits for the network is tried now, and what did not come is done again.
+                let held = rv.held.let_go(true);
+                rv.put_back(held);
                 rv.run.retry();
                 return self.referee_pump(cx);
             }
@@ -376,7 +459,22 @@ impl Workspace {
                 (rv.shown, rv.stopped) = (Some(Shown::Referee(id)), false);
                 return self.referee_pump(cx);
             }
+            Do::Place(id) => {
+                let Some((page, quote)) = rv.run.comments().find(|comment| comment.id == id).and_then(|comment| Some((comment.page?, comment.quote.clone()))) else { return };
+                self.run_referee(Do::Goto(page, quote), window, cx);
+                let Some(rv) = self.lib.as_mut().and_then(|lib| lib.refereeing.as_mut()) else { return };
+                rv.at = Some(id);
+                rv.open.insert(id);
+                rv.reach = true;
+                return cx.notify();
+            }
+            Do::Detail(id) => {
+                if !rv.open.remove(&id) { rv.open.insert(id); }
+                return cx.notify();
+            }
             Do::Goto(page, quote) => {
+                // A place that is no comment's (a row of 核对): no card is the one shown beside any more.
+                rv.at = None;
                 let paper = rv.run.paper.clone();
                 // A PDF: its page, at the sentence. A Word file: the manuscript, which stands where the report did.
                 if !paper.is_empty() { return self.run(Cmd::GotoFile(paper, None, Some(page), quote), window, cx) }
@@ -435,6 +533,8 @@ impl Workspace {
             t("没有开始").to_string()
         } else if rv.stopped && rv.out > 0 {
             t("正在停下：等正在做的做完").to_string()
+        } else if !rv.held.waiting.is_empty() {
+            tn!("{n} 步没有做成，等着再试", "{n} did not come and will be tried again", rv.held.waiting.len(), "step")
         } else if busy && !read {
             t("编辑正在通读稿件，安排审稿人").to_string()
         } else if busy && run.plan.mode == Mode::Quick {
@@ -447,7 +547,7 @@ impl Workspace {
             tf!("重要 {} · 次要 {}", "{} major · {} minor", major, minor)
         };
         let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Referee(cmd), cx));
-        let waiting = !run.queue().is_empty() || !run.failed().is_empty();
+        let waiting = !run.queue().is_empty() || run.retriable();
         let title = if run.title.is_empty() { t("审稿").to_string() } else { run.title.clone() };
         let head = ui::column_head()
             .child(ui::icon("scan-text", 15., Theme::text_secondary()))
@@ -465,7 +565,13 @@ impl Workspace {
                 .child(ui::icon_action("referee-own-close", "x", Theme::text_tertiary(), t("不请了")).on_click(self.on(Cmd::Referee(Do::Own(false)), cx)))
         });
         let tabs = self.referee_tabs(cx);
-        let rows = self.referee_rows(cx);
+        let (rows, marked) = self.referee_rows(cx);
+        // The card whose sentence was just gone to: scrolled to the top once this frame has laid the report out at its
+        // width beside the PDF.
+        if let Some(rv) = self.lib.as_mut().and_then(|lib| lib.refereeing.as_mut()).filter(|rv| rv.reach) {
+            rv.reach = false;
+            if let Some(at) = marked { rv.scroll.scroll_to_top_of_item(at) }
+        }
         let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return div() };
         // The column of text has its width in pixels, in a row that centres it: wrapping text nested in a wider column
         // is measured at the wider width and would run past both edges.
@@ -476,7 +582,9 @@ impl Workspace {
             .children(own)
             // The parts to read stay in sight over the part chosen.
             .when(!tabs.is_empty(), |d| d.child(div().flex_none().px(px(20.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(column(div().flex().flex_wrap().items_center().gap(px(6.)).children(tabs)))))
-            .child(div().id("referee-report").flex_1().min_h_0().overflow_y_scroll().track_scroll(&rv.scroll).px(px(20.)).py(px(14.)).child(column(div().flex().flex_col().gap(px(8.)).children(rows))))
+            // Each row is a child of the scrolled element itself, so the card gone to can be scrolled to by its place.
+            .child(div().id("referee-report").flex_1().min_h_0().overflow_y_scroll().track_scroll(&rv.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
+                .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row)))))
     }
 
     /// The parts of the record as tabs: the editor's reading, a referee each, and what a strict review looked up.
@@ -491,6 +599,17 @@ impl Workspace {
                 .on_click(this.on(Cmd::Referee(cmd), cx))
         };
         let mut tabs: Vec<AnyElement> = vec![tab("referee-tab-brief".into(), showing == Shown::Brief, t("稿件").into(), None, Do::Show(Shown::Brief), self, cx).into_any_element()];
+        // The journal before the referees, who are handed what it published.
+        if referee::venue(&run.plan.journal).is_some() {
+            let mark: Option<AnyElement> = match run.state_of(Kind::Journal) {
+                Some(State::Working) => Some(ui::spinner("referee-tab-journal", 11., Theme::accent()).into_any_element()),
+                Some(State::Waiting) if !rv.stopped => Some(ui::spinner("referee-tab-journal", 11., Theme::text_tertiary()).into_any_element()),
+                Some(State::Failed) => Some(ui::icon("triangle-alert", 11., Theme::warning()).into_any_element()),
+                _ if !run.peers.articles.is_empty() => Some(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(run.peers.articles.len().to_string()).into_any_element()),
+                _ => None,
+            };
+            tabs.push(tab("referee-tab-journal-part".into(), showing == Shown::Journal, t("期刊对照").into(), mark, Do::Show(Shown::Journal), self, cx).into_any_element());
+        }
         for referee in &run.referees {
             let id = referee.id;
             let own_step = run.step(Kind::Review, id);
@@ -522,8 +641,15 @@ impl Workspace {
         tabs
     }
 
-    /// What the part of the record on show reads, top to bottom.
-    fn referee_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// What the part of the record on show reads, top to bottom, and which of its rows is the card whose sentence was
+    /// gone to last.
+    fn referee_rows(&self, cx: &mut Context<Self>) -> (Vec<AnyElement>, Option<usize>) {
+        let mut marked = None;
+        let rows = self.referee_rows_in(&mut marked, cx);
+        (rows, marked)
+    }
+
+    fn referee_rows_in(&self, marked: &mut Option<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return vec![] };
         let run = &rv.run;
         let caption = |words: String| ui::caption(SharedString::from(words)).pt(px(10.));
@@ -538,6 +664,12 @@ impl Workspace {
             rows.push(ui::error_line(&rv.error).into_any_element());
             rows.push(div().flex().child(ui::secondary_button("referee-retry", t("继续")).on_click(self.on(Cmd::Referee(Do::Go), cx))).into_any_element());
             return rows;
+        }
+        // Why steps wait, and the way not to: they are tried again by themselves, at longer and longer waits.
+        if !rv.held.waiting.is_empty() {
+            rows.push(div().flex().items_center().gap(px(10.))
+                .child(ui::error_line(&format!("{}{} {}", crate::i18n::reasons(&rv.held.why).trim_end_matches(['。', '.']), tf!("。", "."), t("过一会儿自动再试。"))).flex_1().min_w_0())
+                .child(ui::secondary_button("referee-now", t("现在再试")).on_click(self.on(Cmd::Referee(Do::Go), cx))).into_any_element());
         }
         // The editor's reading: under way, failed, or the brief.
         let reading = run.step(Kind::Read, 0);
@@ -569,8 +701,9 @@ impl Workspace {
                 // Until a report is in, what is under way is said under the brief.
                 if rv.busy() { rows.push(div().flex().items_center().gap(px(8.)).pt(px(14.)).text_size(text_px(12.5)).text_color(Theme::text_secondary()).child(ui::spinner("referee-brief-working", 12., Theme::accent())).child(if run.plan.mode == Mode::Picky { t("审稿人正在细读，并核对参考文献和已有工作…") } else { t("审稿人正在各自读稿、写意见…") }).into_any_element()) }
             }
-            Shown::Referee(id) => self.referee_report_rows(id, &mut rows, cx),
+            Shown::Referee(id) => *marked = self.referee_report_rows(id, &mut rows, cx),
             Shown::Checks => self.referee_check_rows(&mut rows, cx),
+            Shown::Journal => self.referee_journal_rows(&mut rows, cx),
         }
 
         // Where the record ends, once nothing is under way: what the person's side wants of it.
@@ -585,10 +718,11 @@ impl Workspace {
     }
 
     /// One referee's report.
-    fn referee_report_rows(&self, id: usize, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
-        let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return };
+    fn referee_report_rows(&self, id: usize, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) -> Option<usize> {
+        let rv = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref())?;
         let run = &rv.run;
-        let Some(referee) = run.referee(id) else { return };
+        let referee = run.referee(id)?;
+        let mut marked = None;
         let report = &referee.report;
         let body = |d: Div| d.text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text());
         let quiet = |words: String| div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(words);
@@ -640,41 +774,131 @@ impl Workspace {
             let comments: Vec<&&Comment> = ordered.iter().filter(|comment| comment.major == major).collect();
             if comments.is_empty() { continue }
             rows.push(ui::caption(SharedString::from(format!("{} {}", t(name), comments.iter().filter(|comment| !comment.cut).count()))).pt(px(14.)).into_any_element());
-            for comment in comments { rows.push(self.referee_comment(run, comment, cx)) }
+            for comment in comments {
+                if rv.at == Some(comment.id) { marked = Some(rows.len()) }
+                rows.push(self.referee_comment(run, comment, cx));
+            }
         }
+        marked
     }
 
-    /// One comment: what it says, the sentence it is about with the way to it, and what would answer it.
+    /// One comment as a card: its number and title, what it says, then a row with the way to its sentence and what can
+    /// be done with it. The sentence itself and what would answer it are its detail, folded until asked for or until
+    /// the PDF beside is opened at it; the card whose sentence was gone to last has a rail in the margin.
     fn referee_comment(&self, run: &Refereeing, comment: &Comment, cx: &mut Context<Self>) -> AnyElement {
         let id = comment.id;
+        let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return div().into_any_element() };
+        let (at, open) = (rv.at == Some(id), rv.open.contains(&id));
         let act = |key: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(SharedString::from(format!("{key}-{id}")), icon, Theme::text_tertiary(), tip).on_click(this.on(Cmd::Referee(cmd), cx));
         let lens = referee::LENSES.iter().find(|lens| lens.0 == comment.lens).map(|lens| lens.1);
+        // The number the record and the conversation call it by; a major one's in the danger colour.
+        let number = div().flex_none().w(text_px(NUMBER_W)).h(text_px(22.)).flex().items_center().justify_center().rounded(px(5.)).bg(Theme::bg_sunken())
+            .text_size(text_px(11.5)).font_weight(FontWeight::MEDIUM).text_color(if comment.cut { Theme::text_tertiary() } else if comment.major { Theme::danger() } else { Theme::text_secondary() })
+            .child(format!("C{id}"));
         let head = div().flex().items_start().gap(px(8.))
-            .child(div().flex_none().mt(px(8.)).size(px(6.)).rounded(px(3.)).bg(if comment.cut { Theme::line_strong() } else if comment.major { Theme::danger() } else { Theme::text_tertiary() }))
+            .child(number)
             .child(self.selectable(format!("referee-comment-title-{id}"), comment.title.clone(), cx).flex_1().min_w_0().text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if comment.cut { Theme::text_tertiary() } else { Theme::text() }).when(comment.cut, |d| d.line_through()))
-            .children(lens.filter(|_| !comment.cut).map(|lens| ui::chip(t(lens), Theme::text_tertiary(), Theme::bg_sunken()).flex_none().mt(px(2.))))
-            .when(!comment.cut, |d| d.child(act("referee-comment-hand", "quote", t("把这条意见交给对话").into(), Do::Hand(Some(id)), self, cx)))
+            .children(lens.filter(|_| !comment.cut).map(|lens| ui::chip(t(lens), Theme::text_tertiary(), Theme::bg_sunken()).flex_none()))
             .child(act("referee-comment-cut", if comment.cut { "undo-2" } else { "x" }, if comment.cut { t("恢复这条意见").to_string() } else { t("划掉：不采纳这条，交给对话或复制时不带它").to_string() }, Do::Cut(id, !comment.cut), self, cx));
-        let card = div().flex().flex_col().gap(px(5.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(head);
+        // The rail stands in the margin left of the card, so nothing in it moves when it comes or goes.
+        let card = div().relative().flex().flex_col().gap(px(6.)).py(px(10.)).border_b_1().border_color(Theme::line()).child(head)
+            .when(at && !comment.cut, |d| d.child(div().absolute().left(px(-12.)).top(px(10.)).bottom(px(10.)).w(px(2.)).rounded(px(1.)).bg(Theme::accent())));
         if comment.cut { return card.into_any_element() }
         // Where the sentence stands: the way to it when it was found, said plainly when it was not.
         let place = match (comment.page, comment.found) {
-            (Some(page), true) => Some(div().id(("referee-goto", id)).flex().flex_none().items_center().gap(px(4.)).h(text_px(22.)).px(px(7.)).rounded(px(5.)).border_1().border_color(Theme::line()).text_size(text_px(11.5)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover()))
+            (Some(page), true) => Some(div().id(("referee-goto", id)).flex().flex_none().items_center().gap(px(4.)).h(text_px(24.)).px(px(8.)).rounded(px(6.)).border_1()
+                .border_color(if at { Theme::accent() } else { Theme::line() }).bg(if at { Theme::accent_soft() } else { Theme::bg_body() })
+                .text_size(text_px(12.)).text_color(Theme::accent()).cursor_pointer().hover(|s| s.bg(Theme::hover()))
                 .tooltip(ui::tip(if run.paper.is_empty() { t("回到稿件") } else { t("在 PDF 里打开这句话") }))
-                .child(ui::icon("file-text", 11., Theme::accent()))
+                .child(ui::icon("file-text", 12., Theme::accent()))
                 .child(match run.sections { true => tf!("第 {} 部分", "Part {}", page), false => tf!("第 {} 页", "Page {}", page) })
-                .on_click(self.on(Cmd::Referee(Do::Goto(page, comment.quote.clone())), cx)).into_any_element()),
+                .on_click(self.on(Cmd::Referee(Do::Place(id)), cx)).into_any_element()),
             (_, false) if !comment.quote.is_empty() => Some(div().flex().flex_none().items_center().gap(px(4.)).text_size(text_px(11.5)).text_color(Theme::warning()).child(ui::icon("triangle-alert", 11., Theme::warning())).child(t("原文里没有找到这句话")).into_any_element()),
             _ => None,
         };
-        card.pl(px(14.))
+        let detail = !comment.quote.is_empty() || !comment.ask.is_empty();
+        let answer = if run.plan.angle == Angle::Author { t("可以这样改") } else { t("需要作者回应") };
+        let foot = div().flex().items_center().gap(px(6.)).min_h(text_px(24.))
+            .children(place)
+            .child(div().flex_1())
+            .when(detail, |d| d.child(act("referee-comment-detail", if open { "chevron-up" } else { "chevron-down" }, (if open { t("收起") } else if run.plan.angle == Angle::Author { t("展开：针对的原文和可以这样改") } else { t("展开：针对的原文和需要作者回应") }).into(), Do::Detail(id), self, cx)))
+            .child(act("referee-comment-hand", "quote", t("把这条意见交给对话").into(), Do::Hand(Some(id)), self, cx));
+        card.child(div().flex().flex_col().gap(px(6.)).pl(text_px(NUMBER_W) + px(8.))
             .child(self.selectable(format!("referee-comment-body-{id}"), comment.body.clone(), cx).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text()))
-            .when(!comment.quote.is_empty(), |d| d.child(self.selectable(format!("referee-comment-quote-{id}"), comment.quote.clone(), cx).pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary())))
-            .children(place.map(|place| div().flex().child(place)))
-            .when(!comment.ask.is_empty(), |d| d.child(div().flex().items_start().gap(px(8.))
-                .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(if run.plan.angle == Angle::Author { t("可以这样改") } else { t("需要作者回应") }))
+            .when(open && !comment.quote.is_empty(), |d| d.child(self.selectable(format!("referee-comment-quote-{id}"), comment.quote.clone(), cx).pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary())))
+            .when(open && !comment.ask.is_empty(), |d| d.child(div().flex().items_start().gap(px(8.))
+                .child(div().flex_none().pt(px(1.)).text_size(text_px(11.5)).line_height(text_px(19.)).text_color(Theme::text_tertiary()).child(answer))
                 .child(self.selectable(format!("referee-comment-ask-{id}"), comment.ask.clone(), cx).flex_1().min_w_0().text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text()))))
+            .child(foot))
             .into_any_element()
+    }
+
+    /// The journal the manuscript is sent to: how the manuscript stands beside its articles of the same kind, what
+    /// they did that it does not, and the articles themselves, each with the sentence of its abstract gone by.
+    fn referee_journal_rows(&self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let Some(rv) = self.lib.as_ref().and_then(|lib| lib.refereeing.as_ref()) else { return };
+        let run = &rv.run;
+        let peers = &run.peers;
+        let caption = |words: String| ui::caption(SharedString::from(words)).pt(px(12.));
+        let quiet = |words: String| div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(words);
+        let body = |d: Div| d.text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text());
+        let line = |d: Div| d.text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text());
+        let quoted = |d: Div| d.pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary());
+        rows.push(div().pt(px(4.)).text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(journal_words(&run.plan.journal))).into_any_element());
+        let step = run.steps.iter().enumerate().find(|(_, step)| step.kind == Kind::Journal);
+        match step.map(|(_, step)| step.state) {
+            Some(State::Working) => rows.push(div().flex().items_center().gap(px(8.)).py(px(12.)).text_size(text_px(12.5)).text_color(Theme::text_secondary()).child(ui::spinner("referee-journal-working", 12., Theme::accent())).child(step.and_then(|(at, _)| rv.doing.get(&at).cloned()).unwrap_or_else(|| t("正在找这本期刊近三年发表的同类文章…").into())).into_any_element()),
+            Some(State::Waiting) => rows.push(quiet(if rv.stopped { t("还没有查。点上方的继续。").into() } else { t("排队中…").into() }).py(px(12.)).into_any_element()),
+            Some(State::Failed) => rows.push(div().flex().items_center().gap(px(10.)).child(ui::error_line(&crate::i18n::reasons(&step.map_or(String::new(), |(_, step)| step.error.clone()))).flex_1().min_w_0()).child(ui::secondary_button("referee-journal-again", t("再试一次")).on_click(self.on(Cmd::Referee(Do::Go), cx))).into_any_element()),
+            _ => {}
+        }
+        if step.is_none_or(|(_, step)| step.state != State::Done) { return }
+        let years = format!("{}–{}", peers.years.0, peers.years.1);
+        if peers.held == Some(0) {
+            rows.push(quiet(tf!("Europe PMC 里没有这本期刊 {} 年的文章（它主要收生命科学和医学的期刊），没有对照。审稿人照他们对这本期刊的了解来定结论。", "Europe PMC holds no article of this journal from {} (it mostly holds journals of the life sciences and medicine): nothing was compared, and the referees go by what they know of the journal.", years)).into_any_element());
+            return;
+        }
+        if peers.articles.is_empty() {
+            rows.push(quiet(tf!("在 Europe PMC 里检索了本刊 {} 年发表的文章，没有读到与稿件同类的，没有对照。", "The journal's articles of {} were searched in Europe PMC; none of the manuscript's kind was read, and nothing was compared.", years)).into_any_element());
+        } else {
+            let colour = match peers.standing {
+                Standing::Above => Theme::success(),
+                Standing::Below => Theme::warning(),
+                Standing::Level => Theme::text_secondary(),
+                Standing::Unclear => Theme::text_tertiary(),
+            };
+            rows.push(div().flex().items_start().gap(px(8.)).pt(px(6.))
+                .child(ui::chip(t(peers.standing.label()), colour, Theme::bg_sunken()).flex_none())
+                .into_any_element());
+            rows.push(body(self.selectable("referee-journal-summary", peers.summary.clone(), cx)).into_any_element());
+            for (key, name, items, icon, tint) in [("lack", "同刊同类文章做到了、稿件没有做到的", &peers.lacks, "minus", Theme::warning()), ("add", "稿件做到了、这些文章没有的", &peers.adds, "plus", Theme::success())] {
+                if items.is_empty() { continue }
+                rows.push(caption(t(name).into()).into_any_element());
+                for (n, item) in items.iter().enumerate() {
+                    rows.push(div().flex().items_start().gap(px(8.)).child(div().flex_none().pt(px(4.)).child(ui::icon(icon, 12., tint))).child(body(self.selectable(format!("referee-journal-{key}-{n}"), item.clone(), cx)).flex_1().min_w_0()).into_any_element());
+                }
+            }
+            rows.push(caption(tf!("本刊 {} 年发表的同类文章 {}", "The journal's articles of the same kind, {}: {}", years, peers.articles.len())).into_any_element());
+            for (n, peer) in peers.articles.iter().enumerate() {
+                let paper = &peer.paper;
+                let source: Vec<String> = [ui::one_line(&paper.authors).chars().take(60).collect::<String>(), paper.year.map_or(String::new(), |year| year.to_string())].into_iter().filter(|part| !part.is_empty()).collect();
+                rows.push(div().flex().flex_col().gap(px(3.)).py(px(6.)).border_b_1().border_color(Theme::line())
+                    .child(div().flex().items_start().gap(px(8.))
+                        .child(div().flex_none().pt(px(1.)).text_size(text_px(12.)).line_height(text_px(20.)).text_color(Theme::text_tertiary()).child(format!("J{}", n + 1)))
+                        .child(self.selectable(format!("referee-peer-title-{n}"), paper.title.clone(), cx).flex_1().min_w_0().text_size(text_px(13.)).line_height(text_px(20.)).font_weight(FontWeight::MEDIUM).text_color(Theme::text())))
+                    .child(quiet(source.join(" · ")))
+                    .when(!paper.doi.is_empty(), |d| d.child(self.selectable_link(format!("referee-peer-doi-{n}"), format!("doi:{}", paper.doi), format!("https://doi.org/{}", paper.doi), cx).text_size(text_px(12.))))
+                    .when(!peer.note.is_empty(), |d| d.child(line(self.selectable(format!("referee-peer-note-{n}"), peer.note.clone(), cx))))
+                    .when(!peer.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("referee-peer-quote-{n}"), peer.quote.clone(), cx))).when(!peer.found, |d| d.child(quiet(t("摘要里没有找到这句话").into()))))
+                    .into_any_element());
+            }
+            rows.push(quiet(t("只读了这些文章的摘要，对照是模型扮的编辑做的：下结论之前，请点开几篇自己看一眼。").into()).pt(px(4.)).into_any_element());
+        }
+        if let Some(held) = peers.held { rows.push(quiet(tf!("Europe PMC 里这本期刊 {} 年的文章共 {} 篇。", "Europe PMC holds {1} articles of this journal from {0}.", years, held)).pt(px(6.)).into_any_element()) }
+        for (n, ran) in peers.searched.iter().enumerate() {
+            let came = if ran.error.is_empty() { tf!("共 {} 条，读了前 {} 条", "{} hits, the first {} read", ran.total.map_or("?".to_string(), |n| n.to_string()), ran.got) } else { crate::i18n::reasons(&ran.error) };
+            rows.push(self.selectable(format!("referee-journal-searched-{n}"), format!("{} → {came}", ran.query), cx).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).into_any_element());
+        }
     }
 
     /// What a strict review looked up: the reference list, citing sentences, earlier work.
@@ -789,7 +1013,7 @@ fn comment_in_words(run: &Refereeing, referee: &Referee, comment: &Comment) -> S
         (Some(page), true) => format!("（第 {page} {}）", if run.sections { "部分" } else { "页" }),
         _ => "（原文里没有找到这句话）".into(),
     };
-    let mut words = format!("审稿人 R{}（{}）对稿件《{}》的一条{}意见：\n**{}**：{}", referee.id, referee.role, run.title, if comment.major { "重要" } else { "次要" }, comment.title, comment.body);
+    let mut words = format!("审稿人 R{}（{}）对稿件《{}》的一条{}意见 C{}：\n**{}**：{}", referee.id, referee.role, run.title, if comment.major { "重要" } else { "次要" }, comment.id, comment.title, comment.body);
     if !comment.quote.is_empty() { words.push_str(&format!("\n针对的原文{place}：“{}”", comment.quote)) }
     if !comment.ask.is_empty() { words.push_str(&format!("\n{}：{}", if run.plan.angle == Angle::Author { "审稿人建议" } else { "需要作者回应" }, comment.ask)) }
     words
@@ -798,7 +1022,7 @@ fn comment_in_words(run: &Refereeing, referee: &Referee, comment: &Comment) -> S
 #[cfg(test)]
 mod tests {
     use super::{comment_in_words, differ_words, doing_words, setup_line, step_label, verdict_label, Setup};
-    use wisp_core::referee::{self, Angle, Bearing, Comment, Differ, Kind, Mode, Plan, Progress, Referee, Refereeing, Verdict};
+    use wisp_core::referee::{self, Angle, Bearing, Comment, Differ, Kind, Mode, Plan, Progress, Referee, Refereeing, Standing, Verdict};
 
     #[test]
     fn what_is_being_done_is_said_in_a_few_words() {
@@ -806,7 +1030,10 @@ mod tests {
         assert_eq!(doing_words(Kind::Review, &Progress::Asking), "正在读稿、写意见…");
         assert_eq!(doing_words(Kind::References, &Progress::Entry(3, 10)), "核对参考文献 4 / 10");
         assert_eq!(differ_words(&Differ::Year(2019, 2022)), "年份写的是 2019，查到的记录是 2022");
-        assert!(setup_line(Setup::default(), false).starts_with("先附上要审的稿件") && setup_line(Setup { mode: Mode::Picky, ..Default::default() }, true).contains("严格的审稿人"));
+        assert!(setup_line(Setup::default(), false, "").starts_with("先附上要审的稿件") && setup_line(Setup { mode: Mode::Picky, ..Default::default() }, true, " ").contains("严格的审稿人"));
+        // A journal's name is said back as what it was taken for.
+        assert!(setup_line(Setup::default(), true, "nature genetics").starts_with("nature genetics · IF ") && setup_line(Setup::default(), true, "nature genetics").contains("：先找它近三年发表的同类文章"), "{}", setup_line(Setup::default(), true, "nature genetics"));
+        assert!(setup_line(Setup::default(), true, "Journal of Made Up Results").starts_with("期刊表里没有「Journal of Made Up Results」"));
     }
 
     #[test]
@@ -814,7 +1041,7 @@ mod tests {
         let run = Refereeing { title: "T".into(), ..Default::default() };
         let referee = Referee { id: 2, role: "统计学家".into(), ..Default::default() };
         let comment = Comment { id: 5, major: true, title: "样本量".into(), body: "太小。".into(), quote: "n = 3".into(), found: true, page: Some(4), ask: "补重复。".into(), ..Default::default() };
-        assert_eq!(comment_in_words(&run, &referee, &comment), "审稿人 R2（统计学家）对稿件《T》的一条重要意见：\n**样本量**：太小。\n针对的原文（第 4 页）：“n = 3”\n需要作者回应：补重复。");
+        assert_eq!(comment_in_words(&run, &referee, &comment), "审稿人 R2（统计学家）对稿件《T》的一条重要意见 C5：\n**样本量**：太小。\n针对的原文（第 4 页）：“n = 3”\n需要作者回应：补重复。");
     }
 
     #[test]
@@ -823,7 +1050,8 @@ mod tests {
         let mut labels: Vec<&str> = referee::LENSES.iter().map(|lens| lens.1).collect();
         labels.extend([Verdict::Accept, Verdict::Minor, Verdict::Major, Verdict::Reject].map(verdict_label));
         labels.extend([Bearing::Done, Bearing::Partial, Bearing::Related].map(Bearing::label));
-        labels.extend([Kind::Read, Kind::Review, Kind::References, Kind::Claims, Kind::Novelty, Kind::Verdict].map(|kind| step_label(kind, 0)));
+        labels.extend([Kind::Read, Kind::Review, Kind::References, Kind::Claims, Kind::Novelty, Kind::Verdict, Kind::Journal].map(|kind| step_label(kind, 0)));
+        labels.extend([Standing::Above, Standing::Level, Standing::Below, Standing::Unclear].map(Standing::label));
         // What the conversation is asked to make of a record, on either side.
         labels.extend([Angle::Referee, Angle::Author].map(|angle| Refereeing { plan: Plan { angle, ..Default::default() }, ..Default::default() }.digest_request()));
         for label in labels { assert!(english.contains_key(label), "{label}") }

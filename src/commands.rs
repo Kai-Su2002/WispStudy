@@ -118,6 +118,8 @@ pub enum Cmd {
     Explore(crate::explore::Do),
     /// 审稿: the review beside the conversation (`referee.rs`).
     Referee(crate::referee::Do),
+    /// 核查: the check of a paper's data beside the conversation (`audit.rs`).
+    Audit(crate::audit::Do),
     RevealFolder,
     OpenUrl(String),
     /// The home page's invitation to star the project, answered: true opens the project's page first; either way it is not made again.
@@ -284,6 +286,8 @@ pub enum Cmd {
     OpenImported(String),
     /// Look for the open full text of one paper, or of every paper of the current list that has no PDF.
     FindPdfs(Option<String>),
+    /// The PDFs other libraries hold of papers without one here (`elsewhere.rs`).
+    Elsewhere(crate::elsewhere::Do),
     StopFetch,
     ShowFetch,
     CloseFetch,
@@ -300,13 +304,15 @@ pub enum Cmd {
     ExcludeTag(String),
     /// A click on the arrow of a parent in the sidebar's tree of tags: the branch (by its `filter::branch_key`) unfolded or folded.
     FoldTag(String),
-    /// The keyboard to the sidebar's tag search; true empties it first (its ×).
-    FindTag(bool),
+    /// The × of the sidebar's tag search: it is emptied and has the keyboard.
+    FindTag,
+    /// The order and look of the sidebar's tags, and their fold (`tag_list.rs`).
+    TagList(crate::tag_list::Do),
     ClearFilters,
     SetSort(String),
     Select(String),
     /// What is done with several papers marked in the list (`src/context.rs`): a new conversation about
-    /// them alone, starred or not, a reading status, tags added (the dialog), their open full texts
+    /// them alone, starred or not, a reading status, 管理标签 (the dialog), their open full texts
     /// looked for, moved to the trash (after asking).
     AskPapers(Vec<String>),
     StarPapers(Vec<String>, bool),
@@ -314,13 +320,12 @@ pub enum Cmd {
     TagPapers(Vec<String>),
     /// 给这 N 篇加标签: that dialog for every paper the search and the filters left in the list (`tagging.rs`).
     TagShown,
-    /// A tag the library has, clicked under a box of tags (添加标签's, a paper's own 标签 field): it joins what is written there.
+    /// A tag the library has, clicked under a box of tags (管理标签's, a paper's own 标签 field): it joins what is written there.
     OfferTag(String),
     /// A tag taken off the one paper that holds it, from its menu in the detail panel: the paper, the tag.
     DropTag(String, String),
-    /// 去掉标签: the tags the marked papers hold (the dialog), and one of them chosen to go or let stay.
-    UntagPapers(Vec<String>),
-    ChooseUntag(String),
+    /// What is done in 管理标签 (`tag_form.rs`).
+    TagForm(crate::tag_form::Do),
     /// The toast's 撤销 after tags were put on several papers or taken off them.
     UndoTagging(wisp_core::organise::Tagged),
     FindPdfsOf(Vec<String>),
@@ -421,6 +426,8 @@ pub enum Cmd {
     Layout(wisp_core::panes::Mode),
     /// Cut a piece out of a page as a picture for a question, or stop doing so.
     PdfCut,
+    /// 图片 on the PDF's bar: the column of the file's figures beside the pages, or away again (`pdf_figures.rs`).
+    PdfFigures,
     /// Read the file on show aloud from the page in view; while it is read, pause or go on.
     ReadAloud,
     /// 播客: the podcast of the paper on show. While it plays, pause or go on; else the one kept (from
@@ -942,6 +949,7 @@ impl Workspace {
             Cmd::Draft(what) => self.run_draft(what, window, cx),
             Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::Referee(what) => self.run_referee(what, window, cx),
+            Cmd::Audit(what) => self.run_audit(what, window, cx),
             Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, cx),
             Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, cx),
             Cmd::ChooseMoveTarget(id) => self.choose_move_target(id),
@@ -1311,6 +1319,7 @@ impl Workspace {
                 self.select(Some(id), window, cx);
             }
             Cmd::FindPdfs(only) => self.fetch_start(only, cx),
+            Cmd::Elsewhere(what) => self.run_elsewhere(what, window, cx),
             Cmd::StopFetch => {
                 if let Some(run) = self.lib.as_mut().and_then(|lib| lib.fetching.as_mut()) {
                     run.stop();
@@ -1522,7 +1531,7 @@ impl Workspace {
             Cmd::ClickTag(tag, add) => {
                 if let Some(lib) = self.lib.as_mut() {
                     // Chosen from elsewhere (a paper's row, a mention), a tag is seen in the tree: what it stands under unfolds.
-                    lib.tags_open.extend(filter::branches_above(&tag));
+                    lib.show_tag(&tag, cx);
                     // Away from the list the tags are not lit, so a plain click chooses just this one.
                     if lib.page == Page::Papers || add { lib.filters.click_tag(&tag, add) } else { lib.filters.only_tag(tag) }
                     lib.refilter();
@@ -1532,7 +1541,7 @@ impl Workspace {
             }
             Cmd::ExcludeTag(tag) => {
                 if let Some(lib) = self.lib.as_mut() {
-                    lib.tags_open.extend(filter::branches_above(&tag));
+                    lib.show_tag(&tag, cx);
                     if lib.page == Page::Papers || !lib.filters.excluded(&tag) { lib.filters.exclude_tag(&tag) }
                     lib.refilter();
                 }
@@ -1543,9 +1552,10 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() && !lib.tags_open.remove(&branch) { lib.tags_open.insert(branch); }
                 self.keep_tags_open(cx);
             }
-            Cmd::FindTag(empty) => {
+            Cmd::TagList(what) => self.run_tag_list(what, cx),
+            Cmd::FindTag => {
                 if let Some(lib) = self.lib.as_ref() {
-                    if empty { lib.tag_find.update(cx, |input, cx| input.set_text("", cx)) }
+                    lib.tag_find.update(cx, |input, cx| input.set_text("", cx));
                     lib.tag_find.read(cx).focus(window);
                 }
             }
@@ -1564,8 +1574,9 @@ impl Workspace {
                 if let Err(err) = libraries::save(&lib.info) { self.fail(format!("{err:#}"), cx) }
             }
             Cmd::Select(id) => self.select(Some(id), window, cx),
+            Cmd::TagForm(what) => self.run_tag_form(what, window, cx),
             Cmd::AskPapers(_) | Cmd::StarPapers(..) | Cmd::ReadPapers(..) | Cmd::FindPdfsOf(_) | Cmd::AskTrashPapers(_) | Cmd::TrashPapers(_) => self.run_batch(cmd, window, cx),
-            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::UntagPapers(_) | Cmd::ChooseUntag(_) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
+            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
             Cmd::OpenPaper(id, tab) => {
                 self.select(Some(id), window, cx);
                 self.run(Cmd::SetTab(tab), window, cx);
@@ -1726,6 +1737,7 @@ impl Workspace {
             Cmd::PdfCut => {
                 if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.toggle_cutting(cx)) }
             }
+            Cmd::PdfFigures => self.toggle_pdf_figures(cx),
             Cmd::StopReading => {
                 if let Some(lib) = self.lib.as_mut() { lib.stop_reading(cx) }
                 cx.notify();
@@ -1827,7 +1839,7 @@ impl Workspace {
                 }
                 // 自由: the file again in a viewer of its own beside it (with 译文 on, the split says where the translation stands).
                 // (A viewer that shows the map beside its pages stays one viewer: its second half comes inside it.)
-                if split != Split::Off && self.settings.pdf_split_free && self.lib.as_ref().is_some_and(|lib| !lib.facing_shown() && !lib.pdf.as_ref().is_some_and(|pdf| pdf.read(cx).map_shown())) {
+                if split != Split::Off && self.settings.pdf_split_free && self.lib.as_ref().is_some_and(|lib| !lib.facing_shown() && !lib.pdf.as_ref().is_some_and(|pdf| pdf.read(cx).sheet_shown())) {
                     self.split_itself(split, None, false, cx);
                     return;
                 }

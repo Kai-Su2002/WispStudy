@@ -223,6 +223,11 @@ impl Workspace {
         self.home.listing = false;
         self.open_library(&to, window, cx);
         if self.lib.as_ref().is_none_or(|lib| lib.info.id != to) { return self.written_read(cx) }
+        // A canvas of 探索 it was bound for is what the person was looking at: it is beside the library's conversation.
+        if taken.manuscripts.is_empty() && taken.explorations > 0 {
+            self.run(Cmd::SetPage(Page::Ask), window, cx);
+            self.run(Cmd::Explore(crate::explore::Do::Show(true)), window, cx);
+        }
         if let Some(manuscript) = taken.manuscripts.first() {
             self.run(Cmd::SetPage(Page::Write), window, cx);
             self.run(Cmd::WriteManuscript(manuscript.clone()), window, cx);
