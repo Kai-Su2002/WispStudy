@@ -87,6 +87,7 @@ pub mod extract;
 pub mod facing;
 pub mod figfind;
 pub mod figref;
+pub mod figreport;
 pub mod follow;
 pub mod figure;
 pub mod filter;

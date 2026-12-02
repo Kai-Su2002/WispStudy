@@ -278,6 +278,10 @@ impl Workspace {
                         .when_some(toast.action.clone(), |d, (label, cmd)| d.child(div().id("toast-action").flex_none().ml(px(4.)).px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
                             this.toast = None;
                             this.run(cmd.clone(), window, cx);
+                        }))))
+                        .when_some(toast.also.clone(), |d, (label, cmd)| d.child(div().id("toast-also").flex_none().px(px(8.)).py(px(2.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).font_weight(FontWeight::MEDIUM).hover(|s| s.bg(Theme::hover())).child(label).on_click(cx.listener(move |this, _, window, cx| {
+                            this.toast = None;
+                            this.run(cmd.clone(), window, cx);
                         })))),
                 )
                 .into_any_element(),

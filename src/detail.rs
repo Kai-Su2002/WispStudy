@@ -36,8 +36,6 @@ pub const BAR_NO_KEEP: usize = 6;
 const BAR_LEVELS: usize = 7;
 /// What a bar keeps for its title at the least: the rest of a long title is cut with an ellipsis.
 const BAR_TITLE_MIN: f32 = 72.;
-/// What 一键提取's mark says when the pointer rests on it, on the bar and in the tools' column.
-const ALL_FIGURES_TIP: &str = "提取全部图片：列出这篇 PDF 里的所有图，过目后一起收藏到图片库";
 
 /// What the bar of the paper on show draws (`Workspace::pdf_bar`).
 struct PdfBar {
@@ -65,6 +63,8 @@ struct PdfBar {
     facing: bool,
     /// The paper's mind map stands in a column of the viewer.
     map: bool,
+    /// 图片 is on show: a view shows the file's figures.
+    figures: bool,
     /// The tools float at the page's edge (`Settings::pdf_tools_floating`).
     floating: bool,
     /// 分屏 自由 (`Settings::pdf_split_free`): the halves are dragged wider or narrower, each zoomed on its own.
@@ -880,7 +880,8 @@ impl Workspace {
         // The tools stand in the toolbar, or float at the page's right edge: a habit, kept for every paper.
         let floating = self.settings.pdf_tools_floating;
         let pdf_map = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).map_shown());
-        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
+        let pdf_figures = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).figures_shown());
+        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, figures: pdf_figures, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
         // One line whatever the width: what it has no room for gives way level by level, the last of them under ⋯.
         let mut level = 0;
         let parts = loop {
@@ -970,6 +971,9 @@ impl Workspace {
             // The paper's mind map, a column more beside the pages: made by hand, or drafted by the model and then changed.
             let (map, width) = button("pdf-map", Some("git-branch"), "git-branch", t("导图"), bar.map, Some(if bar.map { t("收起思维导图") } else { t("思维导图：在旁边一栏整理这篇文献的要点，节点可以连回原文") }.to_string()), named);
             put((map.on_click(self.on(Cmd::PdfMap, cx)), width));
+            // The file's figures, a column more beside the pages as the map is: a click on one goes to it, and its star keeps it in 图片库.
+            let (figures, width) = button("pdf-figures", Some("images"), "images", t("图片"), bar.figures, Some(if bar.figures { t("收起图片") } else { t("图片：在旁边一栏列出这篇 PDF 里的所有图，点一张就跳到它所在的位置，也可以收藏到图片库") }.to_string()), named);
+            put((figures.on_click(self.on(Cmd::PdfFigures, cx)), width));
         }
         drop(put);
         if has && keeps { parts.extend(self.facing_controls(level >= BAR_BRIEF_FACING, window, cx)) }
@@ -990,9 +994,6 @@ impl Workspace {
             // Cut a piece out of a page (a figure, a table): to keep in the figure library, or as a picture for the next question.
             let (cut, width) = button("pdf-cut", None, "scissors", if bar.cutting { t("取消截图") } else { t("截图") }, bar.cutting, None, named);
             put((cut.on_click(self.on(Cmd::PdfCut, cx)), width));
-            // 一键提取: what 截图 does for one piece, for every figure of the file at once, the list looked over first. Its
-            // mark alone at any width: it starts nothing on the page, only opens its dialog.
-            put((ui::ghost_button("pdf-all-figures", None, None).h(text_px(24.)).min_w(px(24.)).child(ui::icon("images", 16., Theme::text_secondary())).tooltip(ui::tip(t(ALL_FIGURES_TIP))).on_click(self.on(Cmd::AllFigures(crate::all_figures::Do::Open), cx)), 24.));
             // Marks placed on the page rather than its text: a box round a figure or a passage, a sticky note anywhere.
             let (boxed, width) = button("pdf-box", Some("square"), "square", t("方框"), bar.pen == Tool::Box, Some(t("在页面上拖出方框，框住图表或文字").to_string()), named);
             put((boxed.on_click(self.on(Cmd::PdfTool(Tool::Box), cx)), width));
@@ -1149,7 +1150,6 @@ impl Workspace {
                 tool("pdf-float-split-free", "lock", false, "固定：两边一样宽，缩放一起变。点此改为自由：分隔线可以拖动，两边各自缩放").on_click(self.on(Cmd::PdfSplitFree(true), cx))
             }))
             .child(tool("pdf-float-cut", "scissors", cutting, if cutting { "取消截图" } else { "截图" }).on_click(self.on(Cmd::PdfCut, cx)))
-            .child(tool("pdf-float-all-figures", "images", false, ALL_FIGURES_TIP).on_click(self.on(Cmd::AllFigures(crate::all_figures::Do::Open), cx)))
             .child(tool("pdf-float-box", "square", pen == Tool::Box, "在页面上拖出方框，框住图表或文字").on_click(self.on(Cmd::PdfTool(Tool::Box), cx)))
             .child(tool("pdf-float-note", "sticky-note", pen == Tool::Note, "点击页面任意位置添加便签").on_click(self.on(Cmd::PdfTool(Tool::Note), cx)))
             .child(tool("pdf-float-text", "type", pen == Tool::Text, "在页面上拖出文本框，直接在框里写字").on_click(self.on(Cmd::PdfTool(Tool::Text), cx)))

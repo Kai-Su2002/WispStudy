@@ -555,7 +555,7 @@ impl Workspace {
     /// which have no third column, so they become one viewer showing the file twice first, as for 译文 (`toggle_facing`),
     /// and the map stands to the right of both halves. `PdfEvent::MapGone` parts them again.
     pub(crate) fn join_for_map(&mut self, view: &Entity<PdfView>, cx: &mut Context<Self>) {
-        if view.read(cx).map_shown() || self.lib.as_ref().is_none_or(|lib| lib.pdf.as_ref() != Some(view) || !lib.beside_itself(cx)) { return }
+        if view.read(cx).sheet_shown() || self.lib.as_ref().is_none_or(|lib| lib.pdf.as_ref() != Some(view) || !lib.beside_itself(cx)) { return }
         self.join_itself(cx);
     }
 
@@ -823,10 +823,9 @@ impl Workspace {
                 if let Some(pdf) = self.read_in_panel(&file, cx) { pdf.update(cx, |pdf, cx| pdf.restore(back.clone(), Some(trail.clone()), cx)) }
             }
             // A file was read through for its figures: `@` in the paper's conversation offers them now.
-            PdfEvent::FiguresRead => {
-                self.want_figures(cx);
-                self.all_figures_read(&view, cx);
-            }
+            PdfEvent::FiguresRead => self.want_figures(cx),
+            PdfEvent::KeepFigures(keeps) => self.keep_pdf_figures(&view, keeps.clone(), cx),
+            PdfEvent::FigureReport => self.write_figure_report(&view, None, cx),
             PdfEvent::Reframe { page, bbox, png } => {
                 let resource = view.read(cx).resource_id().to_string();
                 self.reframe_piece(&resource, *page, *bbox, png, cx);
