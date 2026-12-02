@@ -330,8 +330,7 @@ pub fn prompt(job: &Job, pages: &[String]) -> String {
     let mut ideas = String::new();
     for rests in &job.ideas {
         ideas.push_str(&format!("思路 {}「{}」：{}\n", rests.idea, rests.title, rests.statement));
-        let status = match rests.status { Status::Alive => "仍然值得做", Status::Done => "核心已有人做", Status::Refuted => "前提被否定" };
-        ideas.push_str(&format!("  现在的看法：{status}。{}\n", rests.verdict.replace('\n', " ")));
+        ideas.push_str(&format!("  现在的看法：{}。{}\n", rests.status.said(), rests.verdict.replace('\n', " ")));
         if let Some((role, note, quote)) = &rests.tie {
             let key = ROLES.iter().find(|(known, ..)| known == role).map_or("", |(_, key, _)| key);
             ideas.push_str(&format!("  当时只看摘要，说这篇文献对它是 {key}（{}）：{note} 依据的是摘要里这句：“{quote}”\n", role.label()));
