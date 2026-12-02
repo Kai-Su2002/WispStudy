@@ -1138,6 +1138,8 @@ impl Workspace {
                     .when(draft && !self.home.listing, |d| d.child(ui::ghost_button(SharedString::from(format!("chat-new-{side}")), Some("plus"), Some(t("新对话").into())).on_click(self.on(Cmd::Draft(crate::draft::Do::New), cx))))
                     // So is a canvas closed beside it (`explore.rs`), in a conversation or in a library's 助手.
                     .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话右边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
+                    // With none, where one begins (`explore_library.rs`): a library has its own way into 探索.
+                    .when(talk == Talk::Library && !listing && !draft && lib.exploring.is_none() && lib.explore_side.start.is_none(), |d| d.child(ui::ghost_button("explore-start", Some("git-branch"), None).tooltip(ui::tip(t("探索一个方向：从这个文献库出发"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx))))
                     // And the report of a review (`referee.rs`).
                     .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话右边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
@@ -1213,13 +1215,15 @@ impl Workspace {
             /// A file is picked to go with the next question: a Word file, or a PowerPoint file as the reference for slides.
             /// Its line ends in "…", as a line that opens a file dialog does; that the file can be dropped instead is its tooltip.
             Pick(&'static str, &'static str),
+            /// 探索 begun from this library, in a column beside the conversation (`explore_library.rs`).
+            Explore(&'static str, &'static str),
         }
         use Start::*;
         // In the order a library is worked through (find, sort, read, write), which a row of two reads left to right and one column top to bottom.
         // Inside a card the sentences come first and the commands last, so every card ends the same way.
         // `/search` looks inside the library (its full texts and records), so it is reading, not finding.
         let groups: [(&str, &str, &[Start]); 4] = [
-            ("search", "找文献", &[Say("按这个文献库的主题在 PubMed 和 Europe PMC 试检索，看看还有哪些文献没有收进来。"), Say("给还没有 PDF 的文献查找开放全文。")]),
+            ("search", "找文献", &[Say("按这个文献库的主题在 PubMed 和 Europe PMC 试检索，看看还有哪些文献没有收进来。"), Say("给还没有 PDF 的文献查找开放全文。"), Explore("从这个文献库出发，探索一个方向…", "模型提出研究思路，逐个去数据库和这个文献库里查，思路和文献画在一张画布上")]),
             ("list-todo", "整理", &[Say("给这些文献按主题打上标签，优先用已有的标签。"), Say("把我还没读的文献里最值得先读的几篇加上星标。"), Say("读一遍这些文献，为自定义词条提出取值。")]),
             ("file-text", "读文献", &[Say("这些文献主要在研究哪些问题？按主题归类。"), Say("哪些文献的结论相互支持或矛盾？"), Say("我还没读的文献里，哪几篇最值得先读？为什么？"), Command("search"), Command("compare")]),
             ("pen-line", "写", &[Pick("给写好的 Word 文件换引用格式…", "选一个 .docx 文件，或把它拖进来"), Pick("照自己的一份幻灯片做汇报…", "选一个 .pptx 文件，或把它拖进来"), Command("review"), Command("write"), Command("cite")]),
@@ -1227,7 +1231,10 @@ impl Workspace {
         // A width of its own: a card that shares the row's width is measured before its lines wrap, and is then too short for them.
         // So the page's width is worked out here (less its padding, edge lines and a scroll bar): two cards to a row while each keeps a readable width, else one, as wide as reads well.
         const GAP: f32 = 12.;
-        let room = f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.detail_width(window) - 60.;
+        let page = f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.detail_width(window);
+        // Beside a canvas or a report the conversation is a column of the page.
+        let column = self.lib.as_ref().map_or(0., |lib| if self.referee_on_show() { lib.library_chat.drawn_width } else if self.explore_on_show() { lib.explore_side.chat } else { 0. });
+        let room = if column > 0. { column.min(page) } else { page } - 60.;
         let paired = room >= 2. * 270. + GAP;
         let width = if paired { ((room - GAP) / 2.).min(348.) } else { room.clamp(240., 520.) };
         let mut cards: Vec<Div> = groups.into_iter().map(|(icon, title, starts)| {
@@ -1243,6 +1250,7 @@ impl Workspace {
                         let lit = HighlightStyle { color: Some(Theme::accent()), font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
                         line.text_color(Theme::text_secondary()).child(StyledText::new(format!("{command} {}", t(about))).with_highlights([(0..command.len(), lit)])).on_click(self.on(Cmd::StartCommand(name), cx))
                     }
+                    Explore(text, tip) => line.child(t(text)).tooltip(ui::tip(t(tip))).on_click(self.on(Cmd::Explore(crate::explore::Do::Start(vec![])), cx)),
                     Pick(text, tip) => line.child(t(text)).tooltip(ui::tip(t(tip))).on_click(self.on(Cmd::AttachImages(Talk::Library), cx)),
                 }
             });

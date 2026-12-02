@@ -202,6 +202,7 @@ impl Workspace {
                 if pdf.is_some() { items.push(item(t("在新窗口中阅读"), Cmd::PaperWindow(id.clone()))) }
                 items.push(item(t("查看信息"), Cmd::OpenPaper(id.clone(), Tab::Info)));
                 items.push(item(t("就这篇提问"), Cmd::OpenPaper(id.clone(), Tab::Ask)));
+                items.push(item(t("从这篇出发探索…"), Cmd::Explore(crate::explore::Do::Start(vec![id.clone()]))));
                 // Beside another paper on show: this one in a pane of its own, to read the two side by side (#194).
                 if lib.pins.iter().any(|pin| &pin.paper == id) {
                     items.push(item(t("关掉旁边这一栏"), Cmd::ClosePane(id.clone())));
@@ -258,6 +259,7 @@ impl Workspace {
                 if papers.is_empty() { return (items, breaks) }
                 let count = papers.len();
                 items.push(item(&tf!("就这 {count} 篇提问", "Ask about these {count} papers"), Cmd::AskPapers(ids.clone())));
+                if count <= wisp_core::explore::MOST_FROM { items.push(item(&tf!("从这 {count} 篇出发探索…", "Explore from these {count} papers…"), Cmd::Explore(crate::explore::Do::Start(ids.clone())))) }
 
                 breaks.push(items.len());
                 let starred = papers.iter().all(|p| p.starred);

@@ -10,6 +10,8 @@
 //! take a paper into the library, hand an idea or the whole canvas to the conversation beside it. A right click
 //! says where it was (`MapEvent::Menu`): on the ground, the menu that has the model propose one more idea or the
 //! person write one, to stand where the click was; on an idea, the menu of that idea, with another round from it.
+//! What the canvas has to do with the person's libraries (begun in one, the texts they hold, 补全文 and 复核) is in
+//! `explore_library.rs`.
 
 use crate::app::{Cmd, Edge, MenuItem, MenuKind, Talk, Workspace};
 use crate::i18n::t;
@@ -20,7 +22,9 @@ use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 use wisp_core::ai;
+use wisp_core::explore_check;
 use wisp_core::explore::{self, Basis, Exploration, Idea, Outcome, Outside, Plan, Progress, Role, State, Status};
+use wisp_core::explore_shelf::Shelf;
 use wisp_core::model::Paper;
 use wisp_core::settings::Task;
 
@@ -75,6 +79,8 @@ pub(crate) const CANVAS_MIN: f32 = 420.;
 pub enum Pick {
     Idea(usize),
     Paper(usize),
+    /// The papers of the canvas as a list (`explore_library.rs`): nothing on the canvas itself.
+    Papers,
 }
 
 pub enum MapEvent {
@@ -136,6 +142,9 @@ pub struct ExploreView {
     marked: Option<Pick>,
     /// What is pointed at is to be brought into view once more in the next frame (`reveal`).
     reveal_again: bool,
+    /// The list of papers came beside the canvas or left it: one that follows its own growth is fitted into the room
+    /// it has, now and once more in the next frame, when the view has that width.
+    refit: u8,
 }
 
 impl EventEmitter<MapEvent> for ExploreView {}
@@ -148,15 +157,21 @@ impl Focusable for ExploreView {
 
 impl ExploreView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, thinking: None, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, dragged: false, follows: true, fit: true, reveal: false, marked: None, reveal_again: false }
+        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, thinking: None, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, dragged: false, follows: true, fit: true, reveal: false, marked: None, reveal_again: false, refit: 0 }
     }
 
     /// The record as it stands now.
     pub fn set(&mut self, run: Exploration, doing: HashMap<usize, String>, chosen: Option<Pick>, kept: Vec<bool>, seeding: bool, thinking: Option<Option<(f32, f32)>>, cx: &mut Context<Self>) {
         if self.follows && run.ideas.len() != self.run.ideas.len() { self.fit = true }
         if chosen.is_some() && chosen != self.chosen { self.reveal = true }
+        if self.follows && chosen != self.chosen && [chosen, self.chosen].contains(&Some(Pick::Papers)) { self.refit = 2 }
         (self.run, self.doing, self.chosen, self.kept, self.seeding, self.thinking) = (run, doing, chosen, kept, seeding, thinking);
         cx.notify();
+    }
+
+    /// Whether the library holds a paper of the record.
+    pub(crate) fn keeps(&self, paper: usize) -> bool {
+        self.kept.get(paper).copied().unwrap_or(false)
     }
 
     /// The person had an idea made at a place of the canvas: what they put somewhere stays there, so the canvas no
@@ -193,7 +208,7 @@ impl ExploreView {
         let from = match self.chosen {
             Some(Pick::Idea(id)) => Some(id),
             Some(Pick::Paper(paper)) => self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).map(|idea| idea.id),
-            None => None,
+            Some(Pick::Papers) | None => None,
         };
         let Some(next) = crate::explore_detail::step(&self.run, from, to) else { return };
         cx.emit(MapEvent::Pick(Some(Pick::Idea(next))));
@@ -285,6 +300,7 @@ impl ExploreView {
     fn standing(&self, idea: &Idea, cut: bool) -> String {
         if cut { return t("已剪掉").into() }
         match idea.state {
+            State::Waiting if idea.known() == State::Checked && idea.queries.is_empty() => t("改了说法，排队重新查").into(),
             State::Waiting if idea.known() == State::Checked => t("排队，等着再展开一轮").into(),
             State::Waiting => t("排队，还没查").into(),
             State::Working => self.doing.get(&idea.id).cloned().unwrap_or_else(|| t("正在查…").into()),
@@ -293,7 +309,9 @@ impl ExploreView {
                 let mut papers: Vec<usize> = idea.links.iter().map(|link| link.paper).collect();
                 papers.sort_unstable();
                 papers.dedup();
-                let read = tf!("连着 {} 篇文献", "{} papers tied", papers.len());
+                let mut read = tf!("连着 {} 篇文献", "{} papers tied", papers.len());
+                // A full text asks for other words: the person's to take.
+                if idea.corrections.iter().any(|said| said.open()) { read = t("读全文后建议修正").into() }
                 match idea.status {
                     Status::Alive => read,
                     Status::Done => format!("{read} · {}", t("模型：已有人做")),
@@ -325,6 +343,10 @@ impl Render for ExploreView {
         if let Some((x, y)) = ghost { (least, most) = ((least.0.min(x), least.1.min(y)), (most.0.max(x + NODE.0), most.1.max(y + NODE.1))) }
         if at.is_empty() && ghost.is_none() { (least, most) = ((0., 0.), (0., 0.)) }
         let own = (most.0 - least.0, most.1 - least.1);
+        if self.refit > 0 {
+            (self.refit, self.fit) = (self.refit - 1, true);
+            window.request_animation_frame();
+        }
         if self.fit && wide > 0. && own.0 > 0. {
             self.fit = false;
             let room = (wide - 2. * EDGE, high - 2. * EDGE - FOOT);
@@ -354,7 +376,7 @@ impl Render for ExploreView {
             let (shown, with_paper) = match self.chosen {
                 Some(Pick::Idea(id)) => (Some(id), false),
                 Some(Pick::Paper(paper)) => (self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).map(|idea| idea.id), true),
-                None => (None, false),
+                Some(Pick::Papers) | None => (None, false),
             };
             if let Some((id, (x, y))) = shown.and_then(|id| at.get(id.wrapping_sub(1)).map(|at| (id, *at))) {
                 let own = ((if with_paper { x - GAP.0 / 2. - PAPER.0 / 2. } else { x }, y), (x + NODE.0, y + NODE.1));
@@ -387,6 +409,11 @@ impl Render for ExploreView {
         // The lines, under everything: from an idea to the paper it was read in, and on to the idea that opened.
         let mut lines: Vec<(Point<Pixels>, Point<Pixels>, bool, Hsla, f32)> = vec![];
         for idea in &self.run.ideas {
+            // A first idea a paper of the person's own opened: that paper, and the line from it.
+            if let (None, Some(_), Some((x, y))) = (idea.parent, idea.paper, spot(idea.id)) {
+                let color = if way.contains(&idea.id) { Theme::accent() } else if self.run.is_cut(idea.id) || off(idea.id) { Theme::line() } else { Theme::line_strong() };
+                lines.push((point(px(paper_spot(x, y).0 + paper_w), px(y + node_h / 2.)), point(px(x), px(y + node_h / 2.)), false, color, if way.contains(&idea.id) { 2. } else { 1.25 }));
+            }
             let (Some(parent), Some((x, y))) = (idea.parent, spot(idea.id)) else { continue };
             let Some((from_x, from_y)) = spot(parent) else { continue };
             let on_way = way.contains(&idea.id);
@@ -633,6 +660,33 @@ pub enum Do {
     Ask,
     /// The pointer came onto an idea or a paper (on the canvas, or named in the column beside it), or left it.
     Hover(Pick, bool),
+    // What follows is in `explore_library.rs`.
+    /// Where a canvas begins, in the place of the one on show: from these papers of the library, or from a direction alone.
+    Start(Vec<String>),
+    StartOff,
+    StartSeeds(usize),
+    StartAtOnce(usize),
+    /// Not from this paper after all.
+    StartWithout(String),
+    /// Begin the canvas as it is set.
+    Begin,
+    /// A canvas the library keeps, in place of the one on show.
+    Take(String),
+    /// 补全文: take these papers in and look for their open full texts (all that lack one, or the one named).
+    Fill(Option<usize>),
+    /// 复核: hold the full texts at hand against what was judged from their abstracts (all of them, or the one named).
+    Check(Option<usize>),
+    /// Open a paper of the canvas where it is held, at the page a sentence stands on.
+    Open(usize, Option<usize>, String),
+    /// Take the new wording a full text asks for (the idea, the place of the correction), or leave the idea as it is.
+    Adopt(usize, usize),
+    Leave(usize, usize),
+}
+
+/// What came of a step that did not come for a reason of the moment: of an idea, or of a full text held against them.
+pub(crate) enum Came {
+    Idea(Box<Outcome>),
+    Text(explore_check::Outcome),
 }
 
 /// How long what did not come for a reason of the moment (the network, a busy service) waits before it is tried
@@ -700,7 +754,7 @@ impl<O> Held<O> {
 pub(crate) struct Exploring {
     pub run: Exploration,
     pub view: Entity<ExploreView>,
-    /// Ideas handed out and not yet back.
+    /// Ideas and full texts handed out and not yet back.
     pub out: usize,
     /// The person stopped it, or it was read back with ideas waiting: nothing is handed out until they go on.
     pub stopped: bool,
@@ -710,7 +764,14 @@ pub(crate) struct Exploring {
     pub error: String,
     pub doing: HashMap<usize, String>,
     /// Ideas that could not be looked for (the network) and wait to be tried again.
-    pub held: Held<Outcome>,
+    pub held: Held<Came>,
+    /// Where the papers of the record are held, read in the background (`explore_shelf_read`), and the count of those readings.
+    pub shelf: Vec<Option<wisp_core::explore_shelf::OnShelf>>,
+    pub shelf_asked: usize,
+    /// The round of 复核 last asked for: texts done, asked, and the judgements they correct.
+    pub checks: (usize, usize, usize),
+    /// The person stopped that round: a text that does not come now is not tried again by itself.
+    pub checks_off: bool,
     pub chosen: Option<Pick>,
     /// Closed with its ×: the conversation has the page, and its header brings the canvas back.
     pub away: bool,
@@ -728,7 +789,9 @@ pub(crate) struct Exploring {
 }
 
 impl Exploring {
-    fn new(run: Exploration, window: &mut Window, cx: &mut Context<Workspace>) -> Exploring {
+    pub(crate) fn new(mut run: Exploration, window: &mut Window, cx: &mut Context<Workspace>) -> Exploring {
+        // Texts asked about before the program was closed are not read by themselves either.
+        run.unask_checks();
         let view = cx.new(ExploreView::new);
         let own = cx.new(|cx| TextInput::new("写下你的想法，回车放到画布上", cx));
         let heard = vec![
@@ -748,13 +811,13 @@ impl Exploring {
         ];
         // Read back with ideas waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = !run.queue().is_empty();
-        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), chosen: None, away: false, own, under: None, own_at: None, thinking: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
+        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), shelf: vec![], shelf_asked: 0, checks: (0, 0, 0), checks_off: false, chosen: None, away: false, own, under: None, own_at: None, thinking: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
     }
 
     /// Whether it is at work: asking for the first ideas or for one more, looking for some, about to hand the next
     /// out, or waiting to try again what the network kept from coming.
     pub fn busy(&self) -> bool {
-        self.seeding || self.thinking.is_some() || self.out > 0 || !self.held.waiting.is_empty() || (!self.stopped && !self.run.queue().is_empty())
+        self.seeding || self.thinking.is_some() || self.out > 0 || !self.held.waiting.is_empty() || self.run.checking() > 0 || (!self.stopped && !self.run.queue().is_empty())
     }
 
     /// The ideas whose branch stands, and of those the ones that were looked for.
@@ -770,15 +833,20 @@ impl Exploring {
     }
 
     /// What was held goes back into the queue.
-    fn put_back(&mut self, held: Vec<(usize, Outcome)>) {
-        for (id, outcome) in held {
-            self.doing.remove(&id);
-            self.run.put_back(id, outcome);
+    fn put_back(&mut self, held: Vec<(usize, Came)>) {
+        for (id, came) in held {
+            match came {
+                Came::Idea(outcome) => {
+                    self.doing.remove(&id);
+                    self.run.put_back(id, *outcome);
+                }
+                Came::Text(outcome) => self.run.put_check_back(id - crate::explore_library::TEXTS, outcome),
+            }
         }
     }
 
     /// The papers tied to an idea whose branch stands, or that opened one.
-    fn tied(&self) -> Vec<usize> {
+    pub(crate) fn tied(&self) -> Vec<usize> {
         let mut tied: Vec<usize> = self.run.ideas.iter().filter(|idea| !self.run.is_cut(idea.id)).flat_map(|idea| idea.paper.into_iter().chain(idea.links.iter().map(|link| link.paper))).filter(|paper| *paper < self.run.papers.len()).collect();
         tied.sort_unstable();
         tied.dedup();
@@ -800,7 +868,7 @@ fn doing_words(progress: &Progress) -> String {
         Progress::Searched(ran) if !ran.error.is_empty() => t("检索没有成功").into(),
         Progress::Searched(ran) => tf!("命中 {} 条，取前 {} 条", "{} hits, the first {} taken", ran.total.map_or("?".to_string(), |n| n.to_string()), ran.got),
         Progress::Judging(hits) => tf!("读 {} 篇摘要…", "Reading {} abstracts…", hits),
-        Progress::Opening(_) => t("找开放全文…").into(),
+        Progress::Opening(_) => t("找全文…").into(),
         Progress::Reading(title) => tf!("读全文：{}", "Reading the full text: {}", title),
     }
 }
@@ -808,15 +876,18 @@ fn doing_words(progress: &Progress) -> String {
 impl Workspace {
     /// Whether the canvas stands beside the library's conversation.
     pub(crate) fn explore_on_show(&self) -> bool {
-        self.lib.as_ref().is_some_and(|lib| lib.exploring.as_ref().is_some_and(|ex| !ex.away))
+        self.lib.as_ref().is_some_and(|lib| lib.explore_side.start.is_some() || lib.exploring.as_ref().is_some_and(|ex| !ex.away))
     }
 
     /// The exploration a library just opened was last left with.
     pub(crate) fn explore_take_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(run) = self.lib.as_ref().filter(|lib| lib.exploring.is_none()).and_then(|lib| lib.store.explorations().ok()).and_then(|runs| runs.into_iter().next()) else { return };
-        let exploring = Exploring::new(run, window, cx);
+        let mut exploring = Exploring::new(run, window, cx);
+        // In a library of the person's own 助手 is for more than a canvas begun there once: it is a click away.
+        exploring.away = self.lib.as_ref().is_some_and(|lib| !lib.info.draft);
         if let Some(lib) = self.lib.as_mut() { lib.exploring = Some(exploring) }
         self.explore_show(cx);
+        self.explore_shelf_read(cx);
     }
 
     /// From the home page's box: a conversation is made for the keyword, with its canvas, and the first ideas are asked for.
@@ -832,29 +903,33 @@ impl Workspace {
         };
         self.libraries = wisp_core::libraries::list(&self.root);
         self.open_library(&info.id, window, cx);
-        let language = if crate::i18n::is_english() { "en" } else { "zh" };
-        let exploring = Exploring::new(Exploration::new(&keyword, Plan { seeds: setup.seeds, at_once: setup.at_once, language: language.into(), ..Default::default() }), window, cx);
+        let exploring = Exploring::new(Exploration::new(&keyword, crate::explore_library::plan(setup)), window, cx);
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
         lib.exploring = Some(exploring);
         self.explore_seed(cx);
     }
 
-    /// Ask the model for the first ideas.
-    fn explore_seed(&mut self, cx: &mut Context<Self>) {
+    /// Ask the model for the first ideas, with the papers of the library they may come of beside the question.
+    pub(crate) fn explore_seed(&mut self, cx: &mut Context<Self>) {
         let profile = self.settings.profile_for_or_default(Task::Chat);
+        let libraries = self.libraries.clone();
         let Some(lib) = self.lib.as_mut() else { return };
-        let library = lib.info.id.clone();
+        let (library, here) = (lib.info.id.clone(), lib.info.clone());
         let Some(ex) = lib.exploring.as_mut() else { return };
         (ex.seeding, ex.stopped, ex.ran) = (true, false, true);
         ex.error.clear();
-        let (id, prompt) = (ex.run.id.clone(), ex.run.seed_prompt());
-        let work = cx.background_executor().spawn(async move { ai::talk_request(&profile, explore::SYSTEM, &[&prompt]).and_then(|request| wisp_net::complete(request, profile.protocol)) });
+        let (id, run) = (ex.run.id.clone(), ex.run.clone());
+        let work = cx.background_executor().spawn(async move {
+            let starts = explore::starts(&Shelf::new(&libraries, &here), &run);
+            let prompt = run.seed_prompt_from(&starts, !run.from.is_empty());
+            ai::talk_request(&profile, explore::SYSTEM, &[&prompt]).and_then(|request| wisp_net::complete(request, profile.protocol)).map(|reply| (reply, starts))
+        });
         cx.spawn(async move |this, cx| {
             let reply = work.await;
             let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                 let Some(ex) = this.lib.as_mut().and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == id) else { return };
                 ex.seeding = false;
-                if let Err(error) = reply.and_then(|reply| ex.run.take_seeds(&reply)) { ex.error = error }
+                if let Err(error) = reply.and_then(|(reply, starts)| ex.run.take_seeds_from(&reply, &starts)) { ex.error = error }
                 this.explore_pump(cx);
             }));
         }).detach();
@@ -901,11 +976,14 @@ impl Workspace {
         self.explore_show(cx);
     }
 
-    /// Hand ideas to the background while the queue has some and fewer than the plan's `at_once` are out, and keep the record.
-    fn explore_pump(&mut self, cx: &mut Context<Self>) {
+    /// Hand ideas to the background while the queue has some and fewer than the plan's `at_once` are out, and keep the
+    /// record. The full texts the person asked to have held against the ideas go before them.
+    pub(crate) fn explore_pump(&mut self, cx: &mut Context<Self>) {
+        self.explore_hand_checks(cx);
         let profile = self.settings.profile_for_or_default(Task::Chat);
+        let libraries = self.libraries.clone();
         let Some(lib) = self.lib.as_mut() else { return };
-        let library = lib.info.id.clone();
+        let (library, here) = (lib.info.id.clone(), lib.info.clone());
         let Some(ex) = lib.exploring.as_mut() else { return };
         let mut jobs = vec![];
         while !ex.stopped && !ex.seeding && ex.out + jobs.len() < ex.run.plan.at_once.max(1) {
@@ -919,14 +997,17 @@ impl Workspace {
             let id = job.idea;
             ex.doing.insert(id, t("开始检索…").into());
             let (said, heard) = async_channel::unbounded::<Progress>();
-            let profile = profile.clone();
+            let (profile, libraries, here) = (profile.clone(), libraries.clone(), here.clone());
             let work = cx.background_executor().spawn(async move {
+                // What a library holds is read before an open text is looked for, and its papers stand beside the databases'.
+                let shelf = Shelf::new(&libraries, &here);
+                let own = |query: &str, limit: usize| (!shelf.is_empty()).then(|| shelf.search(query, limit));
                 let fetch = |url: &str| wisp_net::get_text(url);
                 let download = |url: &str| wisp_net::download(url);
-                let pages = |paper: &Paper| explore::open_pages(paper, &fetch, &download);
+                let pages = |paper: &Paper| shelf.text(paper).or_else(|| explore::open_pages(paper, &fetch, &download));
                 let ask = |system: &str, prompt: &str| ai::talk_request(&profile, system, &[prompt]).and_then(|request| wisp_net::complete(request, profile.protocol));
                 let report = |progress: Progress| { let _ = said.try_send(progress); };
-                explore::work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages }, &report)
+                explore::work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages, shelf: &own }, &report)
             });
             // What is being done for it, as it is said: on the node while the canvas is on show, kept for it when it is not.
             let (at, of) = (library.clone(), run.clone());
@@ -968,25 +1049,41 @@ impl Workspace {
                 ex.run.put_back(id, outcome);
                 return self.explore_keep(cx);
             }
-            Some(why) => match ex.held.hold(id, &why, outcome) {
-                Ok(wait) => {
-                    ex.doing.insert(id, t("没有查成，等一会儿再试").into());
-                    if let Some((wait, turn)) = wait {
-                        let (library, run) = (self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default(), run.to_string());
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(wait).await;
-                            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.explore_wake(&run, turn, cx)));
-                        }).detach();
-                    }
-                    return self.explore_pump(cx);
-                }
-                Err(outcome) => outcome,
+            Some(why) => match self.explore_hold(run, id, &why, Came::Idea(Box::new(outcome)), cx) {
+                Some(Came::Idea(outcome)) => *outcome,
+                _ => return self.explore_pump(cx),
             },
             None => outcome,
         };
+        let Some(ex) = self.lib.as_mut().and_then(|lib| lib.exploring.as_mut()) else { return };
         ex.held.came(id);
+        let papers = ex.run.papers.len();
         ex.run.finish(id, outcome);
+        let more = ex.run.papers.len() > papers;
         self.explore_pump(cx);
+        if more { self.explore_shelf_read(cx) }
+    }
+
+    /// A step that did not come for a reason of the moment is held, and the wait begun when none is under way. It is
+    /// given back when it was tried long enough, to be written down as it came.
+    pub(crate) fn explore_hold(&mut self, run: &str, step: usize, why: &str, came: Came, cx: &mut Context<Self>) -> Option<Came> {
+        let lib = self.lib.as_mut()?;
+        let library = lib.info.id.clone();
+        let ex = lib.exploring.as_mut()?;
+        match ex.held.hold(step, why, came) {
+            Ok(wait) => {
+                if step < crate::explore_library::TEXTS { ex.doing.insert(step, t("没有查成，等一会儿再试").into()); }
+                if let Some((wait, turn)) = wait {
+                    let run = run.to_string();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(wait).await;
+                        let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.explore_wake(&run, turn, cx)));
+                    }).detach();
+                }
+                None
+            }
+            Err(came) => Some(came),
+        }
     }
 
     /// The wait for the network is over: what was held goes back into the queue and is handed out again.
@@ -999,7 +1096,7 @@ impl Workspace {
     }
 
     /// Keep the record in the library as it stands, and draw it.
-    fn explore_keep(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn explore_keep(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ex) = lib.exploring.as_ref() else { return };
         if let Err(err) = lib.store.save_exploration(&ex.run) { self.fail(format!("{err:#}"), cx) }
@@ -1011,17 +1108,26 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return };
         let Some(ex) = lib.exploring.as_ref() else { return };
         // A paper of the record the library holds, told as an import tells it.
-        let kept: Vec<bool> = ex.run.papers.iter().map(|held| lib.store.existing_paper(&held.paper).ok().flatten().is_some()).collect();
+        let kept: Vec<bool> = ex.run.papers.iter().map(|held| {
+            let mut paper = held.paper.clone();
+            paper.normalize();
+            lib.store.existing_paper(&paper).ok().flatten().is_some()
+        }).collect();
         let (view, shown, doing, chosen, seeding, thinking) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding, ex.thinking);
         view.update(cx, |view, cx| view.set(shown, doing, chosen, kept, seeding, thinking, cx));
         cx.notify();
     }
 
     pub(crate) fn run_explore(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run_explore_library(&what, window, cx) { return }
+        // Where a canvas begins has the fold button too, before there is a canvas.
+        if let Do::Fold(folded) = what { return self.explore_fold(folded, cx) }
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ex) = lib.exploring.as_mut() else { return };
         match what {
             Do::Pick(pick) => {
+                // A file given to a paper meanwhile is seen when the papers are looked at.
+                if matches!(pick, Some(Pick::Papers | Pick::Paper(_))) { cx.defer_in(window, |this, _, cx| this.explore_shelf_read(cx)) }
                 if ex.chosen != pick { ex.card_scroll = ScrollHandle::new() }
                 ex.chosen = pick;
                 // A row clicked is gone from the column with what it named: its mark goes with it.
@@ -1032,6 +1138,8 @@ impl Workspace {
                 ex.stopped = true;
                 let held = ex.held.let_go(false);
                 ex.put_back(held);
+                ex.run.unask_checks();
+                ex.checks_off = true;
             }
             Do::Go => {
                 ex.stopped = false;
@@ -1061,6 +1169,12 @@ impl Workspace {
                 if !ex.run.again(id) { return }
                 return self.explore_pump(cx);
             }
+            Do::Adopt(id, at) => {
+                ex.asked();
+                if !ex.run.adopt(id, at) { return }
+                return self.explore_pump(cx);
+            }
+            Do::Leave(id, at) => { ex.run.leave(id, at); }
             Do::Think(spot) => return self.explore_think(spot, cx),
             Do::Own(under) => {
                 (ex.under, ex.own_at) = (under, None);
@@ -1097,6 +1211,7 @@ impl Workspace {
                     Ok(())
                 }) { return }
                 self.say(said, cx);
+                self.explore_shelf_read(cx);
                 return self.explore_show(cx);
             }
             Do::Hand(idea) => {
@@ -1124,9 +1239,10 @@ impl Workspace {
                 ex.away = !show;
                 return cx.notify();
             }
-            Do::Fold(folded) => return self.explore_fold(folded, cx),
             Do::Ask => return self.explore_ask(window, cx),
             Do::Hover(pick, on) => return self.explore_hover(pick, on, cx),
+            // Done above, or in `explore_library.rs`.
+            _ => return,
         }
         self.explore_keep(cx);
     }
@@ -1243,6 +1359,7 @@ impl Workspace {
     /// The canvas's column: its head, the canvas, what comes next on it, the field for an idea of one's own, and the
     /// box that asks a folded conversation.
     pub(crate) fn render_exploration(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        if let Some(start) = self.render_explore_start(window, cx) { return start }
         let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) else { return div() };
         let (looked, standing) = ex.counts();
         let busy = ex.busy();
@@ -1254,6 +1371,8 @@ impl Workspace {
             tn!("{n} 个思路没有查成，等着再试", "{n} did not come and will be tried again", ex.held.waiting.len(), "idea")
         } else if ex.thinking.is_some() && ex.out == 0 {
             t("模型正在想一个新思路").to_string()
+        } else if ex.run.checking() > 0 {
+            tf!("正在读全文复核：{} / {}", "Checking against the full texts: {} of {}", ex.checks.0, ex.checks.1)
         } else if busy {
             tf!("思路 {} · 查过 {} · 正在查 {}", "{} ideas · {} looked for · {} under way", standing, looked, ex.out)
         } else if ex.stopped && !ex.run.queue().is_empty() {
@@ -1263,9 +1382,9 @@ impl Workspace {
         };
         let waiting = !ex.run.queue().is_empty();
         // What stop and go are about: the queue. One more idea being asked for is neither stopped nor in their way.
-        let running = ex.out > 0 || !ex.held.waiting.is_empty() || (!ex.stopped && waiting);
+        let running = ex.out > 0 || ex.run.checking() > 0 || !ex.held.waiting.is_empty() || (!ex.stopped && waiting);
         let failed = ex.run.failed().len();
-        let unkept = ex.tied().into_iter().filter(|paper| !ex.view.read(cx).kept.get(*paper).copied().unwrap_or(false)).count();
+        let listed = ex.chosen == Some(Pick::Papers);
         // More can be asked of the plan once it is used up and something was only looked for.
         let more = !busy && ex.run.left() == 0 && ex.run.ideas.iter().any(|idea| idea.state == State::Checked && !idea.asked && !ex.run.is_cut(idea.id));
         let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Explore(cmd), cx));
@@ -1277,10 +1396,12 @@ impl Workspace {
             .when(running && !ex.seeding, |d| d.child(act("explore-stop", "pause", t("停下：正在查的做完，不再查下一个").into(), Do::Stop, self, cx)))
             .when(!running && !ex.seeding && (waiting || failed > 0 || (ex.run.ideas.is_empty() && !ex.error.is_empty())), |d| d.child(act("explore-go", "play", if failed > 0 && !waiting { t("把没有查成的再查一次").into() } else { t("继续").into() }, Do::Go, self, cx)))
             .child(act("explore-own", "pen-line", t("写一个自己的想法").into(), Do::Own(Some(None)), self, cx))
-            .when(unkept > 0, |d| d.child(act("explore-keep", "library", tn!("把连着思路的 {n} 篇文献收进来", "Take the {n} tied to an idea in", unkept, "paper"), Do::Keep(None), self, cx)))
+            // The papers as a list: what the libraries hold of them, the full texts, and taking them in.
+            .when(!ex.run.papers.is_empty(), |d| d.child(ui::icon_action("explore-papers", "library", if listed { Theme::accent() } else { Theme::text_secondary() }, t("画布上的文献：库里有哪些、补全文、读全文复核")).on_click(self.on(Cmd::Explore(Do::Pick((!listed).then_some(Pick::Papers))), cx))))
             .when(!ex.run.ideas.is_empty(), |d| d.child(act("explore-hand", "quote", t("把整张画布交给对话").into(), Do::Hand(None), self, cx)).child(act("explore-copy", "copy", t("复制为大纲").into(), Do::Copy, self, cx)))
             // Where the conversation is folded away and brought back: at the head's end, which stays put however the page is arranged.
             .child(div().flex_none().w(px(6.)))
+            .child(act("explore-start-new", "plus", t("另起一张画布，或打开这里以前的画布").into(), Do::Start(vec![]), self, cx))
             .child(self.explore_fold_button(cx))
             .child(act("explore-close", "x", t("收起画布，只留对话").into(), Do::Show(false), self, cx));
         // What comes next, where the canvas ends: said once the queue is through, or when the first ideas did not come.
@@ -1294,13 +1415,19 @@ impl Workspace {
                 .child(ui::secondary_button("explore-again", t("再试一次")).on_click(self.on(Cmd::Explore(Do::Go), cx)))
                 .child(ui::secondary_button("explore-summarize", t("让助手汇总")).on_click(self.on(Cmd::Explore(Do::Summarize), cx))))
         } else if !busy && !waiting && looked > 0 {
-            Some(div().child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("都查过了。")))
+            // What rests on abstracts alone comes before a summary of it: the list says which texts are here and which are not.
+            let sorted = ex.sorted();
+            let texts = if !sorted.ready.is_empty() { Some(tn!("{n} 篇有全文还没复核", "{n} to check", sorted.ready.len(), "paper")) } else if !sorted.lacking.is_empty() { Some(tn!("{n} 篇只读过摘要", "{n} by abstract only", sorted.lacking.len(), "paper")) } else { None };
+            Some(div()
+                .when(texts.is_none(), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(t("都查过了。"))))
+                .children(texts.filter(|_| !listed).map(|words| ui::secondary_button("explore-texts", words).tooltip(ui::tip(t("看这些文献：补全文，或读全文复核"))).on_click(self.on(Cmd::Explore(Do::Pick(Some(Pick::Papers))), cx))))
                 .child(ui::secondary_button("explore-summarize", t("让助手汇总")).on_click(self.on(Cmd::Explore(Do::Summarize), cx)))
                 .when(more, |d| d.child(ui::secondary_button("explore-more-here", tf!("再展开 {} 个", "{} more", MORE)).on_click(self.on(Cmd::Explore(Do::More), cx)))))
         } else {
             None
         };
-        let next = next.map(|row| row.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).absolute().left(px(10.)).bottom(px(10.)).flex().items_center().gap(px(8.)).px(px(8.)).py(px(5.)).rounded(px(8.)).bg(Theme::bg_body()).border_1().border_color(Theme::line()));
+        // It ends before the bar that sizes the canvas, going on under itself where the canvas is narrow.
+        let next = next.map(|row| div().absolute().left(px(10.)).right(px(160.)).bottom(px(10.)).flex().child(row.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).min_w_0().flex().flex_wrap().items_center().gap(px(8.)).px(px(8.)).py(px(5.)).rounded(px(8.)).bg(Theme::bg_body()).border_1().border_color(Theme::line())));
         let own = ex.under.map(|under| {
             let under_words = match under.and_then(|id| ex.run.idea(id)) {
                 Some(idea) => tf!("接在 I{} 之下", "Under I{}", idea.id),
@@ -1329,14 +1456,6 @@ impl Workspace {
         let caption = |words: &str| ui::caption(SharedString::from(words.to_string())).pt(px(6.));
         let body = |d: Div| d.text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text());
         let quoted = |d: Div| d.pl(px(10.)).border_l_2().border_color(Theme::line_strong()).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text_secondary());
-        let found = |found: bool, page: Option<usize>| {
-            let words = match (found, page) {
-                (true, Some(page)) => tf!("原文第 {} 页有这句话", "found on page {}", page),
-                (true, None) => t("摘要里有这句话").to_string(),
-                (false, _) => t("这句话在原文里没有找到").to_string(),
-            };
-            div().flex().items_center().gap(px(4.)).text_size(text_px(11.)).text_color(if found { Theme::text_tertiary() } else { Theme::warning() }).child(ui::icon(if found { "check" } else { "triangle-alert" }, 11., if found { Theme::success() } else { Theme::warning() })).child(words)
-        };
         let act = |id: SharedString, icon: &'static str, color: Hsla, tip: String, cmd: Do, cx: &mut Context<Self>| ui::icon_action(id, icon, color, tip).on_click(self.on(Cmd::Explore(cmd), cx));
         let close = act("explore-card-close".into(), "x", Theme::text_tertiary(), t("收起").into(), Do::Pick(None), cx);
         // The column's head: what is pointed at by its number, and what can be done with it.
@@ -1345,6 +1464,7 @@ impl Workspace {
         let mut rows: Vec<AnyElement> = vec![];
         let head;
         match ex.chosen? {
+            Pick::Papers => return self.explore_papers_parts(cx),
             Pick::Idea(id) => {
                 let idea = run.idea(id)?;
                 let cut = run.is_cut(id);
@@ -1371,10 +1491,16 @@ impl Workspace {
                                 .when(idea.far, |d| d.child(ui::chip(t("离开了原来的方向"), Theme::accent(), Theme::accent_soft())))
                                 .into_any_element());
                             rows.push(quoted(self.selectable(format!("explore-spark-{id}"), idea.spark.clone(), cx)).into_any_element());
-                            rows.push(found(idea.spark_found, idea.spark_page).into_any_element());
+                            rows.push(self.explore_found(format!("explore-spark-found-{id}"), paper, idea.spark_found, idea.spark_page, &idea.spark, cx));
                         }
                         None => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tf!("你在 I{} 之下写的。", "Written by you under I{}.", parent.id)).into_any_element()),
                     }
+                } else if let Some((paper, held)) = idea.paper.and_then(|paper| run.papers.get(paper).map(|held| (paper, held))) {
+                    // A first idea a paper of the person's own opened.
+                    rows.push(caption(t("来历")).into_any_element());
+                    rows.push(self.explore_named(div().id(("explore-from", id)).text_size(text_px(12.5)).child(tf!("起点：由你文献库里的 {} 想到", "A start: from {} in your library", explore::paper_name(&held.paper))), Pick::Paper(paper), cx).into_any_element());
+                    rows.push(quoted(self.selectable(format!("explore-spark-{id}"), idea.spark.clone(), cx)).into_any_element());
+                    rows.push(self.explore_found(format!("explore-spark-found-{id}"), paper, idea.spark_found, idea.spark_page, &idea.spark, cx));
                 } else {
                     rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if idea.basis == Basis::Own { t("你写的。") } else { t("起点：查文献之前由模型提出。") }).into_any_element());
                 }
@@ -1382,12 +1508,20 @@ impl Workspace {
                 // An idea going another round still says what the last one read.
                 let again = idea.known() == State::Checked;
                 match idea.state {
-                    State::Waiting => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if again { t("排队，等着再展开一轮：再查一遍，看它的文献还能引出什么。") } else { t("还在排队，没有查过文献。") }).into_any_element()),
-                    State::Working => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("正在检索和阅读。")).into_any_element()),
+                    State::Waiting => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if again && idea.queries.is_empty() { t("改了说法，排队重新查：下面是按原来的说法查到的。") } else if again { t("排队，等着再展开一轮：再查一遍，看它的文献还能引出什么。") } else { t("还在排队，没有查过文献。") }).into_any_element()),
+                    State::Working => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if again && idea.queries.is_empty() { t("正在按新的说法检索和阅读：下面是按原来的说法查到的。") } else { t("正在检索和阅读。") }).into_any_element()),
                     State::Unread | State::Checked => {}
                 }
+                // The last word first: the full texts read since, the latest before the others: what stands, what does not, and the words the idea might take.
+                let said = self.explore_corrections(id, None, cx);
+                if !said.is_empty() {
+                    rows.push(caption(t("读全文复核")).into_any_element());
+                    rows.extend(said);
+                }
                 if matches!(idea.state, State::Unread | State::Checked) || (again && !idea.verdict.is_empty()) {
-                    rows.push(caption(t("读过文献之后，模型的看法")).into_any_element());
+                    // A text that corrected something is later than what was made of the abstracts.
+                    let corrected = idea.corrections.iter().any(|said| !said.past && said.changes());
+                    rows.push(caption(if corrected { t("复核之前，模型的看法") } else { t("读过文献之后，模型的看法") }).into_any_element());
                     rows.push(body(self.selectable(format!("explore-verdict-{id}"), idea.verdict.clone(), cx)).into_any_element());
                 }
                 if !idea.links.is_empty() { rows.push(caption(t("连着的文献")).into_any_element()) }
@@ -1399,10 +1533,13 @@ impl Workspace {
                         let link = &idea.links[n];
                         let Some(held) = run.papers.get(link.paper) else { continue };
                         let paper = link.paper;
+                        // Its role is the full text's by now; the note and the sentence are still the abstract's.
+                        let corrected = !link.role.of_fulltext() && idea.corrections.iter().any(|said| said.paper == paper && !said.past && said.was != said.now);
                         rows.push(div().flex().flex_col().gap(px(3.)).py(px(2.)).pl(px(10.))
                             .child(self.explore_named(div().id(("explore-link", id * 100 + n)).text_size(text_px(12.5)).truncate().child(SharedString::from(format!("P{} {} · {}", paper + 1, explore::paper_name(&held.paper), ui::one_line(&held.paper.title)))), Pick::Paper(paper), cx))
+                            .when(corrected, |d| d.child(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("当时看摘要说的："))))
                             .when(!link.note.is_empty(), |d| d.child(self.selectable(format!("explore-note-{id}-{n}"), link.note.clone(), cx).text_size(text_px(12.5)).line_height(text_px(19.)).text_color(Theme::text())))
-                            .when(!link.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("explore-quote-{id}-{n}"), link.quote.clone(), cx))).child(found(link.found, link.page)))
+                            .when(!link.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("explore-quote-{id}-{n}"), link.quote.clone(), cx))).child(self.explore_found(format!("explore-found-{id}-{n}"), paper, link.found, link.page, &link.quote, cx)))
                             .into_any_element());
                     }
                 }
@@ -1419,22 +1556,24 @@ impl Workspace {
                 if !idea.searched.is_empty() { rows.push(caption(t("查过的检索式")).into_any_element()) }
                 for (n, ran) in idea.searched.iter().enumerate() {
                     let came = if ran.error.is_empty() { tf!("共 {} 条，读了前 {} 条", "{} hits, the first {} read", ran.total.map_or("?".to_string(), |n| n.to_string()), ran.got) } else { crate::i18n::reasons(&ran.error) };
-                    rows.push(self.selectable(format!("explore-searched-{id}-{n}"), format!("{}：{} → {came}", ran.source, ran.query), cx).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).into_any_element());
+                    rows.push(self.selectable(format!("explore-searched-{id}-{n}"), format!("{}：{} → {came}", if ran.source == explore::SHELF { t("文献库") } else { &ran.source }, ran.query), cx).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).into_any_element());
                 }
             }
             Pick::Paper(paper) => {
                 let held = run.papers.get(paper)?;
                 let record = &held.paper;
-                let kept = ex.view.read(cx).kept.get(paper).copied().unwrap_or(false);
+                let kept = ex.view.read(cx).keeps(paper);
+                let (acts, where_it_is) = self.explore_paper_actions(paper, cx);
                 head = div().flex_1().min_w_0().flex().items_center().gap(px(4.)).child(label("文献", format!("P{}", paper + 1)))
                     .when(!kept, |d| d.child(act("explore-card-keep".into(), "library", Theme::text_secondary(), t("收进文献").into(), Do::Keep(Some(paper)), cx)))
-                    .when(kept, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).pt(px(3.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(ui::icon("check", 11., Theme::success())).child(t("已在文献里"))))
+                    .when(kept, |d| d.child(div().flex().flex_none().items_center().gap(px(4.)).pr(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(ui::icon("check", 11., Theme::success())).child(t("已在文献里"))))
+                    .children(acts)
                     .child(close);
                 rows.push(title(format!("explore-paper-title-{paper}"), record.title.clone(), self, cx));
                 let source: Vec<String> = [ui::one_line(&record.authors), record.journal.clone(), record.year.map_or(String::new(), |year| year.to_string())].into_iter().filter(|part| !part.is_empty()).collect();
                 rows.push(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(SharedString::from(source.join(" · "))).into_any_element());
                 if !record.doi.is_empty() { rows.push(self.selectable_link(format!("explore-paper-doi-{paper}"), format!("doi:{}", record.doi), format!("https://doi.org/{}", record.doi), cx).text_size(text_px(12.)).into_any_element()) }
-                if held.fulltext { rows.push(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("读过它的开放全文。")).into_any_element()) }
+                rows.extend(where_it_is);
                 // The ideas it is tied to: what it opened, and what it means for each.
                 rows.push(caption(t("连着的思路")).into_any_element());
                 for idea in &run.ideas {
@@ -1444,8 +1583,14 @@ impl Workspace {
                     for (n, link) in idea.links.iter().enumerate().filter(|(_, link)| link.paper == paper) {
                         rows.push(div().flex().flex_col().gap(px(3.)).py(px(3.))
                             .child(div().flex().items_center().gap(px(6.)).child(ui::chip(t(role_label(link.role)), Theme::text_secondary(), Theme::bg_sunken())).child(jump(format!("I{id} {}", ui::one_line(&idea.title)), id * 1000 + n + 1, self, cx).flex_1().min_w_0().truncate()))
-                            .when(!link.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("explore-paper-quote-{paper}-{id}-{n}"), link.quote.clone(), cx))).child(found(link.found, link.page)))
+                            .when(!link.quote.is_empty(), |d| d.child(quoted(self.selectable(format!("explore-paper-quote-{paper}-{id}-{n}"), link.quote.clone(), cx))).child(self.explore_found(format!("explore-paper-found-{paper}-{id}-{n}"), paper, link.found, link.page, &link.quote, cx)))
                             .into_any_element());
+                    }
+                    // What its full text said of the idea since.
+                    let said = self.explore_corrections(id, Some(paper), cx);
+                    if !said.is_empty() {
+                        rows.push(div().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(tf!("读它的全文复核 I{}：", "Its full text on I{}:", id)).into_any_element());
+                        rows.extend(said);
                     }
                 }
                 if !record.abstract_text.trim().is_empty() {

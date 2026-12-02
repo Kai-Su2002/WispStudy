@@ -27,6 +27,9 @@ pub(crate) const DETAIL_MIN: f32 = 360.;
 pub(crate) struct Side {
     /// The box under the canvas while the conversation is folded.
     pub ask: Entity<TextInput>,
+    /// Where a canvas begins, while it is on show, and the field of its direction (`explore_library.rs`).
+    pub start: Option<crate::explore_library::Start>,
+    pub keyword: Entity<TextInput>,
     /// The idea or paper the pointer is over, on the canvas or named in the column beside it: marked on both.
     pub hover: Option<Pick>,
     /// The page as it was last drawn: how wide, whether the conversation was in it, and how wide it and the column
@@ -41,7 +44,8 @@ impl Side {
     pub fn new(subscriptions: &mut Vec<Subscription>, window: &mut Window, cx: &mut Context<Workspace>) -> Side {
         let ask = cx.new(|cx| TextInput::new("就这张画布提问…", cx));
         subscriptions.push(cx.subscribe_in(&ask, window, |this, _, event: &InputEvent, window, cx| if *event == InputEvent::Submit { this.run_explore(Do::Ask, window, cx) }));
-        Side { ask, hover: None, page: 0., chat_hidden: false, chat: 0., detail: 0. }
+        let keyword = crate::explore_library::keyword_input(subscriptions, window, cx);
+        Side { ask, start: None, keyword, hover: None, page: 0., chat_hidden: false, chat: 0., detail: 0. }
     }
 }
 
@@ -154,7 +158,8 @@ impl Workspace {
     /// 探索's page: the conversation (unless folded), the canvas, and the column of what is pointed at, as `arrange`
     /// lays them out for a page this wide.
     pub(crate) fn render_explore_page(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let detail = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()).is_some_and(|ex| match ex.chosen {
+        let detail = self.lib.as_ref().filter(|lib| lib.explore_side.start.is_none()).and_then(|lib| lib.exploring.as_ref()).is_some_and(|ex| match ex.chosen {
+            Some(Pick::Papers) => !ex.run.papers.is_empty(),
             Some(Pick::Idea(id)) => ex.run.idea(id).is_some(),
             Some(Pick::Paper(paper)) => paper < ex.run.papers.len(),
             None => false,
