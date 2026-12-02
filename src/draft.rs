@@ -490,9 +490,8 @@ impl Workspace {
         *left = left.saturating_sub(1);
         if *left > 0 { return cx.notify() }
         self.home.waiting = None;
-        // A conversation made to referee its file starts the review, one whose data is checked that check; any
-        // other asks its first question.
-        if self.referee_start(library, cx) || self.audit_start(library, cx) { return cx.notify() }
+        // A conversation made to referee its file starts the review; any other asks its first question.
+        if self.referee_start(library, cx) { return cx.notify() }
         if self.lib.as_ref().is_some_and(|lib| lib.info.id == library) { self.ask_library(cx) }
         cx.notify();
     }

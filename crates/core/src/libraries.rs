@@ -59,6 +59,9 @@ pub struct LibraryInfo {
     /// left it goes. Not written while there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glance: Option<crate::glance::Glance>,
+    /// A conversation the window made before anything was put in it: left with nothing in it, it goes (`glance::blank`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
     #[serde(skip)]
     pub dir: PathBuf,
     #[serde(skip)]
@@ -168,7 +171,7 @@ pub fn create_writing(root: &Path, name: &str, language: &str) -> Result<(Librar
 /// is copied or moved: its papers, conversations and manuscripts are the library's from now on.
 pub fn promote(info: &mut LibraryInfo, name: &str, topic: &str, color: &str) -> Result<()> {
     check(name, topic, &info.criteria, color)?;
-    let mut made = LibraryInfo { name: name.trim().into(), topic: topic.trim().into(), color: color.into(), draft: false, writing: false, glance: None, ..info.clone() };
+    let mut made = LibraryInfo { name: name.trim().into(), topic: topic.trim().into(), color: color.into(), draft: false, writing: false, glance: None, blank: false, ..info.clone() };
     made.dir = info.dir.clone();
     save(&made)?;
     *info = made;

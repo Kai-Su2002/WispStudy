@@ -55,6 +55,7 @@ diff -ru $R/lopdf-0.36.0/src vendor/lopdf/src
 | 33 | `platform.rs`、`platform/mac/platform.rs`、`platform/windows/platform.rs`、`platform/linux/platform.rs` | `PathPromptOptions.directory`：「打开」对话框从给定的文件夹开始（macOS `setDirectoryURL`，Windows `IFileOpenDialog::SetFolder`，Linux 门户的 `current_folder`）；不给或文件夹已不在时，仍由系统决定 | 每类选择（Zotero 数据库、导入、附件……）回到上次选的地方（`src/places.rs`，#459）；原来只有「保存」对话框能指定起始文件夹 |
 | 34 | `elements/div.rs` | `Div::prepaint`：先把容器自己的矩形告诉 `ScrollHandle`，再执行 `scroll_to_item` / `scroll_to_top_of_item` 要去的那一项。原来这个矩形在随后的 `Interactivity::prepaint` 里才写入，句柄第一次参与布局时还是零，要去的项就按「容器在窗口左上角」来算，滚过了头（多滚出容器顶边到窗口顶的距离） | 搜索找到的对话打开时停在说到那句话的那一轮（`Chat::goto`，`src/chat_run.rs` 的 `chat_goto`，#480）：对话换了一个新的滚动句柄，第一帧就要把那一行放到顶上 |
 | 35 | `platform.rs`、`app.rs`、`platform/mac/platform.rs`、`platform/windows/clipboard.rs`、`platform/windows/platform.rs` | 新增 `Platform::read_html_from_clipboard` / `App::read_html_from_clipboard`：读剪贴板里的 HTML（macOS 的 `public.html`，Windows 的 `HTML Format`，按它开头写明的字节位置取出复制的那一段）；别的平台返回 `None` | 从 Word 复制的文字带着格式（上标、斜体、颜色）粘贴进稿件，而不是只拿到纯文字 |
+| 36 | `interactive.rs` | `ExternalPaths::new` | 脚本驱动的调试窗口能模拟从系统拖进文件（`src/dev.rs` 的 `filedrag:`） |
 
 
 ## taffy 0.9.0

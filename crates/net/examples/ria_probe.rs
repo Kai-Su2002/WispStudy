@@ -39,7 +39,7 @@ fn main() {
     if files.is_empty() { return eprintln!("ria_probe FILE.pdf [PICTURE.png …] --out DIR [--find]") }
     let named: Vec<(PathBuf, Source)> = files.iter().map(|path| (path.clone(), Source { name: path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), ..Default::default() })).collect();
     let started = Instant::now();
-    let (sources, figures) = match pictured::find(&named, &out, &mut |at, of, name| eprintln!("读 {name}（{} / {of}）", at + 1)) {
+    let (sources, figures) = match pictured::find(&named, &out, "", &mut |at, of, name| eprintln!("读 {name}（{} / {of}）", at + 1)) {
         Ok(found) => found,
         Err(error) => return eprintln!("!!! {error}"),
     };
@@ -73,7 +73,9 @@ fn main() {
     if only_find { return }
     let started = Instant::now();
     let mut last = Instant::now();
-    let (leads, checks) = pictured::compare(&run, &out, "probe", &mut |progress| {
+    // What an earlier run compared is measured again.
+    let _ = std::fs::remove_file(out.join("compared.json"));
+    let came = pictured::compare(&run, &out, "probe", &|| false, &mut |progress| {
         if last.elapsed().as_secs() >= 5 {
             last = Instant::now();
             match progress {
@@ -83,7 +85,7 @@ fn main() {
             }
         }
     });
-    run.finish(leads, checks);
+    if let Ok(came) = came { run.finish(came) }
     println!("\n比对 {:.1} 秒", started.elapsed().as_secs_f32());
     for check in &run.checks { println!("  · {check}") }
     for lead in &run.leads { println!("{}  {}", run.lead_in_words(lead), lead.evidence) }

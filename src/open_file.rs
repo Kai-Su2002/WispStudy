@@ -80,15 +80,15 @@ impl Workspace {
     }
 
     /// A conversation made of a file to be read is left, and at rest: with nothing done in it, it goes; else it is like
-    /// any other from now on.
+    /// any other from now on. So does one made before anything was put in it (`LibraryInfo::blank`).
     pub(crate) fn let_glance_go(&mut self, mut lib: Library, cx: &App) {
-        if lib.info.glance.is_none() { return }
+        if lib.info.glance.is_none() && !lib.info.blank { return }
         // What is typed and not sent, or asked and not answered, is not in the database.
         let begun = lib.at_work() || [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| {
             let chat = lib.chat(talk);
             !chat.messages.is_empty() || !chat.input.read(cx).text().trim().is_empty() || !chat.pastes.is_empty() || !chat.attachments.is_empty() || !chat.documents.is_empty() || chat.attaching > 0
         });
-        if begun || !glance::untouched(&lib.info, &lib.store) {
+        if begun || !(glance::untouched(&lib.info, &lib.store) || glance::blank(&lib.info, &lib.store)) {
             let _ = glance::keep(&mut lib.info);
             return;
         }
@@ -103,7 +103,7 @@ impl Workspace {
 
     /// The window is put away: from a PDF only looked at it goes home, so it does not come back on it.
     pub(crate) fn leave_glance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some() && !lib.at_work() && glance::untouched(&lib.info, &lib.store)) { self.run(Cmd::GoHome, window, cx) }
+        if self.lib.as_ref().is_some_and(|lib| !lib.at_work() && (glance::untouched(&lib.info, &lib.store) || glance::blank(&lib.info, &lib.store))) { self.run(Cmd::GoHome, window, cx) }
     }
 
     /// Something is done with the conversation's copy of the file that its database does not say (shown in its folder,

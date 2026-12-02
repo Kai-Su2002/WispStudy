@@ -68,7 +68,7 @@ pub const CHECKER: &str = "你在帮一位研究者复核一篇论文数据表�
 /// Said wherever leads are shown or handed on.
 pub const DISCLAIMER: &str = "这里列出的是需要对照原始记录核对的线索，不是不端行为的结论。";
 /// What was not looked at, said in the record.
-pub const NOT_DONE: &str = "没有做：PDF 和 Word 文件里的表格。图片在「图片分析」里另查。";
+pub const NOT_DONE: &str = "没有做：PDF 和 Word 文件里的表格。图片在「图片」里另查。";
 
 /// Leads kept of one table, and in all.
 const PER_TABLE: usize = 40;
@@ -154,6 +154,8 @@ pub struct Material {
     /// The file among the paper's attachments.
     pub file: String,
     pub name: String,
+    /// Where it was handed in from.
+    pub from: String,
     /// How many tables were read of it, and why none when it could not be read.
     pub tables: usize,
     pub error: String,
@@ -190,13 +192,31 @@ pub struct Candidate {
     pub width: usize,
     /// How many of its columns are mostly numbers.
     pub numeric: usize,
-    /// The names of its first columns and its first rows under them, for a look before choosing.
+    /// Its first rows as a lead's part of a table is kept, each column under its letters and each row under its
+    /// number, for a look before choosing.
+    pub look: Excerpt,
+    /// The same without its places, in a record of an earlier build.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub columns: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub head: Vec<Vec<String>>,
     /// Whether it is to be screened: set by `likely` at first, then the person's.
     pub picked: bool,
     /// Why it was not picked at first, in a few words; empty when it was.
     pub why: String,
+}
+
+impl Candidate {
+    /// What it is told by when its files are read again: its file, its name, and where it stands.
+    fn key(&self, materials: &[Material]) -> (String, String, String) {
+        (materials.get(self.file).map_or(String::new(), |material| material.file.clone()), self.name.clone(), self.range.clone())
+    }
+
+    /// Its first rows: a record of an earlier build has them without their places.
+    pub fn opening(&self) -> Excerpt {
+        if !self.look.columns.is_empty() { return self.look.clone() }
+        Excerpt { columns: self.columns.iter().map(|name| screen::Headed { name: name.clone(), flagged: true, ..Default::default() }).collect(), rows: self.head.iter().map(|row| screen::Lined { cells: row.iter().map(|cell| (cell.clone(), 1)).collect(), ..Default::default() }).collect(), ..Default::default() }
+    }
 }
 
 /// How a model reads a lead.
@@ -259,14 +279,20 @@ pub struct Lead {
     pub note: usize,
     /// What to check against the original records, as the model put it.
     pub check: String,
-    /// The person struck it out.
+    /// The person struck it out, and went to it once.
     pub cut: bool,
+    pub seen: bool,
 }
 
 impl Lead {
     /// Whether it still counts: not struck out and not explained.
     pub fn open(&self) -> bool {
         !self.cut && self.reading != Reading::Explained
+    }
+
+    /// What it is told by when the tables are screened again.
+    fn key(&self, materials: &[Material]) -> String {
+        [self.kind.as_str(), materials.get(self.file).map_or("", |material| material.file.as_str()), &self.table, &self.target, &self.detail].join("\u{1f}")
     }
 }
 
@@ -301,6 +327,11 @@ pub struct Auditing {
     pub title: String,
     /// The library's paper the files hang on.
     pub paper: String,
+    /// The library's paper whose text the tables are held against, when it is another than that one: a PDF handed
+    /// in after the tables. The file's name, and where it was handed in from.
+    pub text: String,
+    pub pdf: String,
+    pub pdf_from: String,
     pub plan: Plan,
     /// How many pages the paper's text has (0 when only tables were handed in), and the last one a model was given.
     pub pages: usize,
@@ -316,6 +347,10 @@ pub struct Auditing {
     /// Leads past `PER_TABLE` or `MOST_LEADS` that are not kept.
     pub left_out: usize,
     pub brief: Option<Brief>,
+    /// The leads struck out of a screening that was put away (`choose_again`), each as `Lead::key` tells it: found
+    /// again, they are struck out still.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub struck: Vec<String>,
     pub steps: Vec<Step>,
     pub spent: Spent,
 }
@@ -466,10 +501,66 @@ impl Auditing {
     /// Back to the choice: what was screened and read is put away, and the tables wait to be chosen again.
     pub fn choose_again(&mut self) -> bool {
         if self.found.is_empty() || self.steps.iter().any(|step| step.state == State::Working) { return false }
+        self.put_away();
+        true
+    }
+
+    /// What was screened and read goes; what was struck out of it is remembered.
+    fn put_away(&mut self) {
+        for lead in self.leads.iter().filter(|lead| lead.cut) {
+            let key = lead.key(&self.materials);
+            if !self.struck.contains(&key) { self.struck.push(key) }
+        }
         self.steps.retain(|step| step.kind == Kind::Find);
         (self.sheets, self.leads, self.left_out, self.brief) = (vec![], vec![], 0, None);
         self.checks.retain(|check| check.contains("只读了前面这些"));
+    }
+
+    /// More table files are handed in: every file is read again for its tables, and what was chosen of those there
+    /// already stays chosen. Not while a step is being done.
+    pub fn add(&mut self, materials: Vec<Material>) -> bool {
+        if self.steps.iter().any(|step| step.state == State::Working) { return false }
+        self.put_away();
+        self.materials.extend(materials);
+        self.steps = vec![Step { kind: Kind::Find, ..Default::default() }];
         true
+    }
+
+    /// A table file is taken away, with its tables; the others wait to be chosen as they were. Not while a step is
+    /// being done.
+    pub fn drop_material(&mut self, at: usize) -> bool {
+        if at >= self.materials.len() || self.steps.iter().any(|step| step.state == State::Working) { return false }
+        self.put_away();
+        self.materials.remove(at);
+        self.found.retain(|table| table.file != at);
+        for table in self.found.iter_mut().filter(|table| table.file > at) { table.file -= 1 }
+        true
+    }
+
+    /// The paper the tables are held against: its text has so many pages, none when nothing could be read of it.
+    /// What was screened and read without it waits to be done again. Not while a step is being done.
+    pub fn set_paper(&mut self, paper: &str, name: &str, from: &str, script: Option<&Script>) -> bool {
+        if self.steps.iter().any(|step| step.state == State::Working) { return false }
+        self.put_away();
+        (self.text, self.pdf, self.pdf_from) = (paper.to_string(), name.to_string(), from.to_string());
+        self.pages = script.map_or(0, |script| script.pages.len());
+        self.read_to = self.pages;
+        true
+    }
+
+    /// The library's paper whose text the tables are held against.
+    pub fn text_of(&self) -> &str {
+        if self.text.is_empty() { &self.paper } else { &self.text }
+    }
+
+    /// The person went to a lead.
+    pub fn see(&mut self, id: usize) {
+        if let Some(lead) = self.leads.iter_mut().find(|lead| lead.id == id) { lead.seen = true }
+    }
+
+    /// The leads that still count and that the person did not go to.
+    pub fn unseen(&self) -> usize {
+        self.leads.iter().filter(|lead| lead.open() && !lead.seen).count()
     }
 
     pub fn lead(&self, id: usize) -> Option<&Lead> {
@@ -616,12 +707,20 @@ impl Auditing {
         let failed = match outcome.came {
             Came::Tables(Ok(tabled)) => {
                 (self.materials, self.sheets, self.leads, self.checks, self.left_out) = (tabled.materials, tabled.sheets, tabled.leads, tabled.checks, tabled.left_out);
+                for lead in self.leads.iter_mut() { lead.cut = self.struck.contains(&lead.key(&self.materials)) }
+                self.struck.clear();
                 self.steps[at].state = State::Done;
                 self.plan_steps();
                 None
             }
             Came::Found(Ok(found)) => {
+                // What the person chose of files read before stays as they left it.
+                let before: Vec<((String, String, String), bool)> = self.found.iter().map(|table| (table.key(&self.materials), table.picked)).collect();
                 (self.materials, self.found, self.checks) = (found.materials, found.tables, found.checks);
+                for table in self.found.iter_mut() {
+                    let key = table.key(&self.materials);
+                    if let Some((_, picked)) = before.iter().find(|(known, _)| *known == key) { table.picked = *picked }
+                }
                 None
             }
             Came::Read(Ok(read)) => {
@@ -819,16 +918,16 @@ fn candidate(file: usize, table: &sheet::Table) -> Candidate {
         filled > 0 && column.cells.iter().filter(|cell| sheet::is_number(cell)).count() * 2 >= filled
     }).count();
     let short = |cell: &str| if cell.chars().count() > HEAD_CELL { format!("{}…", cell.chars().take(HEAD_CELL).collect::<String>()) } else { cell.to_string() };
-    let shown: Vec<&cells::Column> = table.columns.iter().take(HEAD_COLUMNS).collect();
-    let head = (0..rows.min(HEAD_ROWS)).map(|row| shown.iter().map(|column| column.cells.get(row).map_or(String::new(), |cell| short(cell))).collect()).collect();
+    let mut look = screen::opening(&table.columns, &table.place, HEAD_ROWS, HEAD_COLUMNS);
+    for column in look.columns.iter_mut() { column.name = short(&column.name) }
+    for (cell, _) in look.rows.iter_mut().flat_map(|row| row.cells.iter_mut()) { *cell = short(cell) }
     let why = if numeric == 0 { "没有成列的数字" } else if rows < 3 { "不到 3 行" } else { "" };
-    Candidate { file, name: table.name.clone(), worksheet: table.worksheet.clone(), range: table.range.clone(), rows, width: table.columns.len(), numeric, columns: shown.iter().map(|column| short(&column.name)).collect(), head, picked: why.is_empty(), why: why.into() }
+    Candidate { file, name: table.name.clone(), worksheet: table.worksheet.clone(), range: table.range.clone(), rows, width: table.columns.len(), numeric, look, picked: why.is_empty(), why: why.into(), ..Default::default() }
 }
 
-/// Read every file and say what tables it holds, screening none.
+/// Read every file and say what tables it holds, screening none. A file that gives none says why on its own line.
 fn find_tables(job: &Job, files: &[PathBuf], report: &dyn Fn(Progress)) -> Result<Found, String> {
     let (materials, tables, checks) = read_files(job, files, report);
-    if tables.is_empty() { return Err(none_read(&materials)) }
     Ok(Found { materials, tables: tables.iter().map(|(file, table)| candidate(*file, table)).collect(), checks })
 }
 
@@ -1036,7 +1135,12 @@ mod tests {
         assert!(run.choosing() && run.done() && run.sheets.is_empty() && run.leads.is_empty());
         // A table with numbers is picked at first; one without is not, and says why.
         assert_eq!(run.found.iter().map(|table| (table.file, table.picked, table.why.as_str(), table.numeric)).collect::<Vec<_>>(), vec![(0, true, "", 2), (1, false, "没有成列的数字", 0)]);
-        assert_eq!((run.found[0].rows, run.found[0].width, run.found[0].columns.clone(), run.found[0].head.len(), run.found[0].head[0][0].as_str()), (14, 3, vec!["sample".to_string(), "height".into(), "weight".into()], 6, "s0"));
+        assert_eq!((run.found[0].rows, run.found[0].width), (14, 3));
+        let look = run.found[0].opening();
+        assert_eq!((look.columns.iter().map(|column| (column.name.as_str(), column.at.as_str())).collect::<Vec<_>>(), look.rows.len(), look.rows[0].at.as_str(), look.rows[0].cells[0].0.as_str()), (vec![("sample", "A"), ("height", "B"), ("weight", "C")], 6, "2", "s0"));
+        // A record of an earlier build has the same rows without their places.
+        let old = Candidate { columns: vec!["x".into()], head: vec![vec!["1".into()]], ..Default::default() }.opening();
+        assert_eq!((old.columns[0].name.as_str(), old.rows[0].at.as_str(), old.rows[0].cells[0].0.as_str()), ("x", "", "1"));
         assert_eq!((run.picked(None), run.picked(Some(1))), ((1, 2), (0, 1)));
         // A file the library keeps under another name is still called what it was handed in as.
         let kept = folder.join("R-1.csv");
@@ -1057,6 +1161,23 @@ mod tests {
         assert_eq!((run.sheets.len(), run.sheets[0].file, run.done(), run.progress()), (1, 0, true, (2, 2)));
         // Back to the choice: what was screened is put away.
         assert!(run.choose_again() && run.choosing() && run.sheets.is_empty() && run.steps.len() == 1);
+        // A file added has them all read again, and what was chosen stays chosen.
+        run.pick(0, false);
+        assert!(run.add(vec![Material { name: "more.csv".into(), file: "F3".into(), ..Default::default() }]) && !run.choosing());
+        let job = run.next_job().unwrap();
+        assert!(!run.add(vec![]) && !run.drop_material(0));
+        let more = folder.join("more.csv");
+        std::fs::write(&more, "a,b\n1.5,2\n2.5,3\n3.5,4\n").unwrap();
+        run.finish(job.step, work(&job, &Given { script: None, files: &[files[0].clone(), files[1].clone(), more] }, &outside, &|_| {}));
+        assert_eq!(run.found.iter().map(|table| (table.file, table.picked)).collect::<Vec<_>>(), vec![(0, false), (1, false), (2, true)]);
+        // One taken away takes its tables; nothing is read for it.
+        assert!(run.drop_material(0) && run.choosing());
+        assert_eq!((run.materials.len(), run.found.iter().map(|table| (table.file, table.name.as_str())).collect::<Vec<_>>()), (2, vec![(0, "notes"), (1, "more")]));
+        // A paper handed in later is what the tables are held against.
+        let paper = Script::paged("Paper", &["a page".to_string(), "another".into()]);
+        assert!(run.set_paper("P9", "paper.pdf", "/in/paper.pdf", Some(&paper)));
+        assert_eq!((run.text_of(), run.pages, run.read_to), ("P9", 2, 2));
+        assert!(run.set_paper("", "", "", None) && run.pages == 0 && run.text_of() == run.paper);
         // A record read back while the files were being read reads them again.
         let mut fresh = Auditing::staged("data", None, vec![], Plan::default());
         fresh.next_job();

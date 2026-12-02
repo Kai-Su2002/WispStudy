@@ -40,11 +40,13 @@ pub(crate) enum Kind {
     Referee,
     /// 核查: the steps of a check of a paper's data (`audit.rs`).
     Audit,
+    /// And the comparing of its figures' panels (`audit_pictures.rs`).
+    Figures,
 }
 
 impl Kind {
     #[cfg(test)]
-    pub(crate) const ALL: [Kind; 11] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee, Kind::Audit];
+    pub(crate) const ALL: [Kind; 12] = [Kind::Screen, Kind::Extract, Kind::Fetch, Kind::Translate, Kind::Facing, Kind::Search, Kind::Version, Kind::Complete, Kind::Explore, Kind::Referee, Kind::Audit, Kind::Figures];
 
     /// The run's name, a key of `locales/en.json`.
     pub(crate) fn label(self) -> &'static str {
@@ -60,6 +62,7 @@ impl Kind {
             Kind::Explore => "探索",
             Kind::Referee => "审稿",
             Kind::Audit => "数据核查",
+            Kind::Figures => "图片比对",
         }
     }
 
@@ -71,6 +74,7 @@ impl Kind {
             Kind::Facing | Kind::Version => "段",
             Kind::Explore => "个思路",
             Kind::Referee | Kind::Audit => "步",
+            Kind::Figures => "个子图",
         }
     }
 }
@@ -149,6 +153,10 @@ impl Library {
             let (done, total) = ck.run.progress();
             works.push(Work { kind: Kind::Audit, done, total: total.max(1), failed: ck.run.failed().len(), running: ck.busy(), error: ck.error.clone() });
         }
+        // Its figures' comparing, in panels.
+        if let Some(lk) = self.picturing.as_ref() && let Some((done, total)) = lk.compared() {
+            works.push(Work { kind: Kind::Figures, done, total: total.max(1), failed: 0, running: lk.working(), error: String::new() });
+        }
         // The searches going and those over since none was: one run.
         let searching = &self.searching;
         if !searching.going.is_empty() || searching.total > 0 {
@@ -165,9 +173,10 @@ impl Library {
 
     /// Whether leaving the library must not let go of it: a conversation is answering or waits for a yes, a run is going
     /// on, or 批量补全's table holds rows ticked and not written. What the other runs bring is in the library already;
-    /// that table is only here, and a round that ended off screen would go with the library before anyone saw it.
+    /// that table is only here, and a round that ended off screen would go with the library before anyone saw it. So is a
+    /// file that is being read for its figures, which is no run anyone waits for and ends by itself.
     pub(crate) fn at_work(&self) -> bool {
-        self.answering() || self.works().iter().any(|work| work.running) || self.completing.as_ref().is_some_and(|run| run.pending())
+        self.answering() || self.works().iter().any(|work| work.running) || self.completing.as_ref().is_some_and(|run| run.pending()) || self.picturing.as_ref().is_some_and(|lk| lk.working())
     }
 }
 

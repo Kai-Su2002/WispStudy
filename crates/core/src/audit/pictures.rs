@@ -31,6 +31,7 @@ use super::reuse::{self, Match};
 use super::traces;
 use super::DISCLAIMER;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Panels compared at most: every pair is held against each other.
 pub const MOST_PANELS: usize = 400;
@@ -56,6 +57,9 @@ pub const PLOT: &str = "像画出来或印出来的图：底色是平整的浅�
 pub const EMPTY: &str = "几乎是空白";
 pub const SMALL: &str = "太小";
 
+/// The program was closed before a file was read.
+const UNREAD: &str = "上次没有读完这些文件。";
+
 /// What was not looked at, said in the record.
 pub const NOT_DONE: &str = "没有做：子图的类型没有识别（整张图是一幅图片时，图表和照片靠人来分）；透视变形、单通道伪彩反相后的重复找不回来。";
 
@@ -79,6 +83,8 @@ pub struct Source {
     /// The file among the paper's attachments.
     pub file: String,
     pub name: String,
+    /// Where it was handed in from, so that it can be read again.
+    pub from: String,
     pub pages: usize,
     pub error: String,
 }
@@ -137,8 +143,9 @@ pub struct Lead {
     pub also: Vec<usize>,
     /// The picture that shows it, in the check's folder.
     pub evidence: String,
-    /// The person struck it out.
+    /// The person struck it out, and had it open once.
     pub cut: bool,
+    pub seen: bool,
 }
 
 /// A check of a paper's figures.
@@ -159,6 +166,14 @@ pub struct Picturing {
     pub leads: Vec<Lead>,
     /// What was compared and what was not.
     pub checks: Vec<String>,
+    /// How many of the panels compared were not read for traces (`traces::readable`).
+    pub untraced: usize,
+    /// The comparing was stopped: how many pairs were compared by then, of how many. What was compared is beside
+    /// the record (`Kept`), and the next comparing goes on from it.
+    pub stopped: Option<(usize, usize)>,
+    /// The leads struck out by the last comparing that panels were changed after, by kind and panels: found again,
+    /// they are struck out still.
+    pub struck: Vec<(String, usize, usize)>,
     /// The number the next figure or panel gets.
     pub next: usize,
 }
@@ -295,47 +310,134 @@ pub fn embedded(figure: [f32; 4], pictures: &[[f32; 4]], scale: f32, size: (usiz
 pub enum Progress {
     /// Panels made ready (their points found), of how many.
     Ready(usize, usize),
-    /// Comparisons done, of how many.
+    /// Pairs of panels compared, of how many (each panel's search within itself goes along uncounted).
     Compared(usize, usize),
     /// Panels read for traces, of how many.
     Traced(usize, usize),
 }
 
+impl Progress {
+    /// What the three parts of a comparing take of its time, roughly: on papers of ten to ninety panels the points
+    /// take about a quarter, the pairs most of the rest.
+    pub const SHARES: [f32; 3] = [0.25, 0.6, 0.15];
+
+    /// How far each of the three parts is, from 0 to 1.
+    pub fn parts(self) -> [f32; 3] {
+        let share = |done: usize, of: usize| if of == 0 { 1.0 } else { (done as f32 / of as f32).min(1.0) };
+        match self {
+            Progress::Ready(done, of) => [share(done, of), 0.0, 0.0],
+            Progress::Compared(done, of) => [1.0, share(done, of), 0.0],
+            Progress::Traced(done, of) => [1.0, 1.0, share(done, of)],
+        }
+    }
+
+    /// How far all of it is, from 0 to 1.
+    pub fn whole(self) -> f32 {
+        self.parts().iter().zip(Self::SHARES).map(|(part, share)| part * share).sum()
+    }
+}
+
+/// What was compared so far, kept beside the record: a comparing that was stopped goes on from it, and one begun
+/// anew after a panel was changed compares only what that changed. Panels are named by their ids, which are never
+/// given twice; whatever is known of a panel goes once its box is another (`fit`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub boxes: BTreeMap<usize, Box4>,
+    /// The pairs held against each other, the same panel twice for one searched for a copy within itself.
+    pub done: BTreeSet<(usize, usize)>,
+    /// Those of them that agree, and how.
+    pub found: Vec<(usize, usize, Match)>,
+    /// The panels read for traces: whether one could be, and the leads that came of it.
+    pub traced: BTreeMap<usize, (bool, Vec<Lead>)>,
+}
+
+impl Kept {
+    /// Let go of what is known of panels that are gone or whose box is another than it was.
+    pub fn fit(&mut self, run: &Picturing) {
+        let now: BTreeMap<usize, Box4> = run.panels.iter().map(|panel| (panel.id, panel.rect)).collect();
+        let same = |id: &usize| self.boxes.get(id).is_some_and(|rect| now.get(id) == Some(rect));
+        self.done.retain(|(a, b)| same(a) && same(b));
+        self.found.retain(|(a, b, _)| same(a) && same(b));
+        self.traced.retain(|id, _| same(id));
+        self.boxes = now;
+    }
+
+    /// How many pairs of the panels a record compares are through, of how many.
+    pub fn through(&self, run: &Picturing) -> (usize, usize) {
+        let compared: BTreeSet<usize> = run.compared().iter().take(MOST_PANELS).map(|panel| panel.id).collect();
+        (self.done.iter().filter(|(a, b)| a != b && compared.contains(a) && compared.contains(b)).count(), run.pairs().1)
+    }
+}
+
+/// What a comparing came to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Compared {
+    pub leads: Vec<Lead>,
+    pub checks: Vec<String>,
+    pub untraced: usize,
+}
+
 /// Hold the panels against each other and read each for traces. `pixels` are the panels to compare, each by its
-/// id with its own pixels (the strongest of the three colours); `name` says what a panel is called. What comes
-/// are the leads, numbered, without their pictures, and what is to be said of the comparing.
-pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, report: &mut dyn FnMut(Progress)) -> (Vec<Lead>, Vec<String>) {
+/// id with its own pixels (the strongest of the three colours); `name` says what a panel is called; `kept` is what
+/// was compared before, which is not done again, and holds what is done here. What comes are the leads, numbered,
+/// without their pictures, and what is to be said of the comparing; nothing when `stop` ended it, with what was
+/// compared by then in `kept`.
+pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress)) -> Option<Compared> {
     let mut checks = vec![];
-    let (small, kept): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
+    let (small, large): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
     if !small.is_empty() { checks.push(format!("{} 个子图太小或几乎空白，没有参与比对。", small.len())) }
-    let over = kept.len().saturating_sub(MOST_PANELS);
-    let kept: Vec<&(usize, Gray)> = kept.into_iter().take(MOST_PANELS).collect();
+    let over = large.len().saturating_sub(MOST_PANELS);
+    let taken: Vec<&(usize, Gray)> = large.into_iter().take(MOST_PANELS).collect();
     if over > 0 { checks.push(format!("另有 {over} 个子图超出上限 {MOST_PANELS}，没有参与比对。")) }
-    let grays: Vec<Gray> = kept.iter().map(|(_, gray)| gray.clone()).collect();
-    let total = grays.len();
-    let seen = reuse::seen_all(&grays, &mut |done| report(Progress::Ready(done, total)));
-    let inside = vec![true; total];
-    let found = reuse::scan(&seen, &inside, &mut |done, of| report(Progress::Compared(done, of)));
+    let total = taken.len();
+    let id = |at: usize| taken[at].0;
+    // Only what is not known yet is done, and only the panels that takes are made ready for it.
+    let pairs = reuse::every_pair(total);
+    let left: Vec<(usize, usize)> = pairs.iter().copied().filter(|(a, b)| !kept.done.contains(&(id(*a), id(*b)))).collect();
+    let needed: Vec<usize> = (0..total).filter(|at| left.iter().any(|(a, b)| a == at || b == at)).collect();
+    let grays: Vec<&Gray> = needed.iter().map(|at| &taken[*at].1).collect();
+    let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len())));
+    if stop() { return None }
+    let place = |at: usize| needed.binary_search(&at).unwrap_or(0);
+    let asked: Vec<(usize, usize)> = left.iter().map(|(a, b)| (place(*a), place(*b))).collect();
+    let two = |of: &[(usize, usize)]| of.iter().filter(|(a, b)| a != b).count();
+    let all = two(&pairs);
+    let mut done = all - two(&left);
+    reuse::scan(&seen, &asked, stop, &mut |(a, b), how| {
+        let pair = (id(needed[a]), id(needed[b]));
+        done += usize::from(a != b);
+        kept.done.insert(pair);
+        if let Some(how) = how { kept.found.push((pair.0, pair.1, how)) }
+        report(Progress::Compared(done, all));
+    });
+    if stop() { return None }
+    for (n, (id, gray)) in taken.iter().enumerate() {
+        if stop() { return None }
+        report(Progress::Traced(n, total));
+        kept.traced.entry(*id).or_insert_with(|| (traces::readable(gray), traces::inspect(gray).into_iter().map(|trace| Lead { kind: trace.what.into(), first: *id, second: *id, score: CANDIDATE, detail: trace.detail, outline: trace.outline, ..Default::default() }).collect()));
+    }
+    // The surest first, whatever order they were done in.
+    let order: BTreeMap<usize, usize> = taken.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
+    let mut found: Vec<(usize, usize, &Match)> = kept.found.iter().filter_map(|(a, b, how)| Some((*order.get(a)?, *order.get(b)?, how))).collect();
+    found.sort_by(|a, b| b.2.inliers.cmp(&a.2.inliers).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     let leads: Vec<Lead> = found.into_iter().map(|(a, b, found)| {
-        let (first, second) = (kept[a].0, kept[b].0);
-        Lead { kind: if found.within { "within" } else { "reuse" }.into(), first, second, score: CANDIDATE, detail: found.how(&name(first), &name(second)), found: Some(found), ..Default::default() }
+        let (first, second) = (id(a), id(b));
+        Lead { kind: if found.within { "within" } else { "reuse" }.into(), first, second, score: CANDIDATE, detail: found.how(&name(first), &name(second)), found: Some(found.clone()), ..Default::default() }
     }).collect();
     let leads_found = leads.len();
     let mut leads = families(leads, name);
-    let (groups, pairs) = (leads.iter().filter(|lead| lead.kind == "alike").count(), leads.iter().filter(|lead| lead.kind != "alike").count());
+    let (groups, alike) = (leads.iter().filter(|lead| lead.kind == "alike").count(), leads.iter().filter(|lead| lead.kind != "alike").count());
     if groups > 0 { checks.push(format!("{} 处重复里有 {groups} 组是 {FAMILY} 个以上子图彼此相似（同一张底图换了着色或标注时会这样），每组只列一条。", leads_found)) }
-    let mut unread = 0;
-    for (n, (id, gray)) in kept.iter().enumerate() {
-        report(Progress::Traced(n, total));
-        if !traces::readable(gray) { unread += 1 }
-        leads.extend(traces::inspect(gray).into_iter().map(|trace| Lead { kind: trace.what.into(), first: *id, second: *id, score: CANDIDATE, detail: trace.detail, outline: trace.outline, ..Default::default() }));
-    }
-    if unread > 0 { checks.push(format!("{unread} 个子图太小，或者底色是纯白、纯黑（对比度到顶，或是印出来的图）：没有查拼接缝和抹平区。")) }
+    let traced: Vec<&(bool, Vec<Lead>)> = taken.iter().filter_map(|(id, _)| kept.traced.get(id)).collect();
+    let untraced = traced.iter().filter(|(readable, _)| !readable).count();
+    leads.extend(traced.iter().flat_map(|(_, leads)| leads.iter().cloned()));
+    if untraced > 0 { checks.push(format!("{untraced} 个子图太小，或者底色是纯白、纯黑（对比度到顶，或是印出来的图）：没有查拼接缝和抹平区。")) }
     // The groups last: they say least.
     leads.sort_by(|a, b| b.score.total_cmp(&a.score));
     for (n, lead) in leads.iter_mut().enumerate() { lead.id = n + 1 }
-    checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{} 对），每个子图查图内重复和单图痕迹：找到 {pairs} 处重复、{} 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。", total * (total - 1) / 2, leads.len() - pairs - groups) });
-    (leads, checks)
+    checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{} 对），每个子图查图内重复和单图痕迹：找到 {alike} 处重复、{} 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。", total * (total - 1) / 2, leads.len() - alike - groups) });
+    Some(Compared { leads, checks, untraced })
 }
 
 /// Pairs of panels that hang together in a group of `FAMILY` or more made one lead for the group, which keeps the
@@ -382,7 +484,13 @@ impl Picturing {
     /// and so does a reading of the files that did not end.
     pub fn resumed(mut self) -> Picturing {
         if self.stage == Stage::Comparing { self.stage = Stage::Choosing }
-        if self.stage == Stage::Finding && self.error.is_empty() { self.error = "上次没有读完这些文件。".into() }
+        if self.stage == Stage::Finding && self.error.is_empty() {
+            let read: Vec<bool> = (0..self.sources.len()).map(|at| self.figures.iter().any(|figure| figure.source == at)).collect();
+            for (source, read) in self.sources.iter_mut().zip(read) {
+                if !read && source.error.is_empty() { source.error = UNREAD.into() }
+            }
+            if self.figures.is_empty() { self.error = UNREAD.into() } else { self.stage = Stage::Choosing }
+        }
         self
     }
 
@@ -421,17 +529,55 @@ impl Picturing {
 
     /// The figures and their proposed panels are in: they wait for the person.
     pub fn found(&mut self, sources: Vec<Source>, figures: Vec<(Figure, Vec<Proposed>)>) {
-        (self.sources, self.figures, self.panels, self.leads, self.error) = (sources, vec![], vec![], vec![], String::new());
+        (self.sources, self.figures, self.panels) = (vec![], vec![], vec![]);
+        let first = self.reading(sources.clone());
+        self.read(first, sources, figures);
+    }
+
+    /// More files are handed in and being read: those there already stay as the person left them. Where the new ones
+    /// begin among the sources.
+    pub fn reading(&mut self, sources: Vec<Source>) -> usize {
+        let first = self.sources.len();
+        self.sources.extend(sources);
+        self.error.clear();
+        self.touched();
+        self.stage = Stage::Finding;
+        first
+    }
+
+    /// What reading the files from `first` on brought: their figures come after those there, each figure's source
+    /// counted among the files that were read. With no figure in any file there is nothing to go on (`error`).
+    pub fn read(&mut self, first: usize, sources: Vec<Source>, figures: Vec<(Figure, Vec<Proposed>)>) {
+        self.sources.truncate(first);
+        self.sources.extend(sources);
         for (mut figure, proposed) in figures {
-            figure.id = self.next;
-            self.next += 1;
+            (figure.id, figure.source) = (self.next.max(1), figure.source + first);
+            self.next = figure.id + 1;
             for one in proposed {
                 self.panels.push(Panel { id: self.next, figure: figure.id, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
                 self.next += 1;
             }
             self.figures.push(figure);
         }
-        self.stage = Stage::Choosing;
+        self.settle();
+    }
+
+    /// A file is taken away, with its figures and their panels.
+    pub fn drop_source(&mut self, at: usize) {
+        if at >= self.sources.len() { return }
+        self.sources.remove(at);
+        let gone: Vec<usize> = self.figures.iter().filter(|figure| figure.source == at).map(|figure| figure.id).collect();
+        self.figures.retain(|figure| figure.source != at);
+        for figure in self.figures.iter_mut().filter(|figure| figure.source > at) { figure.source -= 1 }
+        self.panels.retain(|panel| !gone.contains(&panel.figure));
+        self.touched();
+        self.settle();
+    }
+
+    /// Where the files leave the check: at the panels, or with nothing to go on and why.
+    fn settle(&mut self) {
+        let why = self.sources.iter().find(|source| !source.error.is_empty()).map_or("没有可以核查的图片。".to_string(), |source| format!("{}：{}", source.name, source.error));
+        (self.stage, self.error) = if self.figures.is_empty() { (Stage::Finding, why) } else { (Stage::Choosing, String::new()) };
     }
 
     /// The files could not be read for figures.
@@ -452,8 +598,9 @@ impl Picturing {
 
     /// A panel moved or resized by hand.
     pub fn reshape(&mut self, id: usize, rect: Box4) {
-        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.rect, panel.by_hand) = (rect, true) }
         self.touched();
+        self.struck.retain(|(_, first, second)| *first != id && *second != id);
+        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.rect, panel.by_hand) = (rect, true) }
     }
 
     pub fn remove(&mut self, id: usize) {
@@ -483,16 +630,35 @@ impl Picturing {
         self.touched();
     }
 
-    /// The panels changed: what was found of the old ones no longer holds.
+    /// The panels changed: what was found of the old ones no longer holds. What was struck out of it is remembered.
     fn touched(&mut self) {
-        if self.stage == Stage::Done || !self.leads.is_empty() {
-            (self.stage, self.leads, self.checks) = (Stage::Choosing, vec![], vec![]);
+        self.stopped = None;
+        for lead in self.leads.iter().filter(|lead| lead.cut) {
+            let struck = (lead.kind.clone(), lead.first, lead.second);
+            if !self.struck.contains(&struck) { self.struck.push(struck) }
         }
+        if self.stage == Stage::Done { self.stage = Stage::Choosing }
+        (self.leads, self.checks, self.untraced) = (vec![], vec![], 0);
     }
 
     /// Back to the panels from what was found.
     pub fn choose_again(&mut self) {
         if self.stage == Stage::Done { self.stage = Stage::Choosing }
+    }
+
+    /// Whether what was found is still there to go back to: no panel was changed since.
+    pub fn settled(&self) -> bool {
+        self.stage == Stage::Choosing && !self.checks.is_empty()
+    }
+
+    /// Back to what was found, from panels that were only looked at again.
+    pub fn back_to_leads(&mut self) {
+        if self.settled() { self.stage = Stage::Done }
+    }
+
+    /// The comparing was stopped, with so many pairs compared of so many: it waits for the person.
+    pub fn stop(&mut self, done: usize, of: usize) {
+        if self.stage == Stage::Comparing { (self.stage, self.stopped) = (Stage::Choosing, Some((done, of))) }
     }
 
     /// The panels that are compared: (all, of them compared).
@@ -505,9 +671,17 @@ impl Picturing {
         self.panels.iter().filter(|panel| !panel.left).collect()
     }
 
-    /// What comparing brought.
-    pub fn finish(&mut self, leads: Vec<Lead>, checks: Vec<String>) {
-        (self.leads, self.checks, self.stage, self.error) = (leads, checks, Stage::Done, String::new());
+    /// How many panels are held against each other, and the pairs that makes.
+    pub fn pairs(&self) -> (usize, usize) {
+        let panels = self.counts().1.min(MOST_PANELS);
+        (panels, panels * panels.saturating_sub(1) / 2)
+    }
+
+    /// What comparing brought. What was struck out before a panel was changed is struck out still.
+    pub fn finish(&mut self, came: Compared) {
+        (self.leads, self.checks, self.untraced, self.stage, self.error, self.stopped) = (came.leads, came.checks, came.untraced, Stage::Done, String::new(), None);
+        for lead in self.leads.iter_mut() { lead.cut = self.struck.iter().any(|(kind, first, second)| *kind == lead.kind && (*first, *second) == (lead.first, lead.second)) }
+        self.struck.clear();
     }
 
     pub fn cut(&mut self, id: usize, cut: bool) {
@@ -517,6 +691,11 @@ impl Picturing {
     /// The leads that still count.
     pub fn open(&self) -> usize {
         self.leads.iter().filter(|lead| !lead.cut).count()
+    }
+
+    /// The person had a lead open.
+    pub fn see(&mut self, id: usize) {
+        if let Some(lead) = self.leads.iter_mut().find(|lead| lead.id == id) { lead.seen = true }
     }
 
     /// One lead as a line of the record.
@@ -593,12 +772,20 @@ mod tests {
         let whole = textured(260, 200, 41);
         let pixels = vec![(2, whole.clone()), (5, whole.cut([20, 20, 240, 180])), (3, Gray { w: 20, h: 300, px: vec![9.0; 6000] })];
         let mut said = vec![];
-        let (leads, checks) = compare(&pixels, &|id| run.panel_name(id), &mut |progress| said.push(progress));
+        let mut kept = Kept::default();
+        kept.fit(&run);
+        let came = compare(&pixels, &|id| run.panel_name(id), &mut kept, &|| false, &mut |progress| said.push(progress)).unwrap();
+        let Compared { leads, checks, .. } = came.clone();
         assert_eq!(leads.iter().map(|lead| (lead.id, lead.kind.as_str(), lead.first, lead.second)).collect::<Vec<_>>(), vec![(1, "reuse", 2, 5)]);
         assert!(leads[0].detail.starts_with("第 5 页图 1 子图 1是Fig. 1 子图 1的局部"), "{}", leads[0].detail);
         assert_eq!(checks, vec!["2 个子图两两比对（1 对），每个子图查图内重复和单图痕迹：找到 1 处重复、0 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。".to_string(), "1 个子图太小或几乎空白，没有参与比对。".to_string()]);
-        assert!(said.contains(&Progress::Ready(2, 2)) && said.contains(&Progress::Compared(3, 3)) && said.contains(&Progress::Traced(1, 2)));
-        run.finish(leads, checks);
+        assert!(said.contains(&Progress::Ready(2, 2)) && said.contains(&Progress::Compared(1, 1)) && said.contains(&Progress::Traced(1, 2)));
+        assert_eq!((Progress::Ready(1, 2).parts(), Progress::Compared(3, 3).parts(), Progress::Traced(0, 0).whole()), ([0.5, 0.0, 0.0], [1.0, 1.0, 0.0], 1.0));
+        // Compared again, nothing is done that was done before, and the same comes of it.
+        let mut said = vec![];
+        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &mut kept, &|| false, &mut |progress| said.push(progress)).unwrap(), came);
+        assert!(!said.iter().any(|progress| matches!(progress, Progress::Ready(..) | Progress::Compared(..))), "{said:?}");
+        run.finish(came.clone());
         assert_eq!((run.stage, run.open()), (Stage::Done, 1));
         let words = run.record();
         assert!(words.contains("- I1 〔图片重复〕Fig. 1 子图 1 与 第 5 页图 1 子图 1：") && words.contains(DISCLAIMER) && words.contains("2 张图，3 个子图，其中 2 个参与比对"), "{words}");
@@ -606,13 +793,76 @@ mod tests {
         assert!(run.open() == 0 && run.record().contains("没有找到重复或单图痕迹"));
         // Back to the panels, the leads are still there to come back to; a panel changed, and they are gone.
         run.choose_again();
-        assert_eq!((run.stage, run.leads.len()), (Stage::Choosing, 1));
+        assert_eq!((run.stage, run.leads.len(), run.settled()), (Stage::Choosing, 1, true));
+        run.back_to_leads();
+        assert_eq!(run.stage, Stage::Done);
+        run.choose_again();
         run.leave(3, false);
-        assert_eq!((run.stage, run.leads.len()), (Stage::Choosing, 0));
+        assert_eq!((run.stage, run.leads.len(), run.settled()), (Stage::Choosing, 0, false));
+        // Struck out before, the same lead is struck out when it is found again, but not of a panel that is another now.
+        run.finish(came.clone());
+        assert!(run.leads[0].cut && run.struck.is_empty());
+        run.reshape(5, [0, 0, 500, 400]);
+        run.finish(came);
+        assert!(!run.leads[0].cut);
         // Read back mid-comparison, it waits for the person.
         run.stage = Stage::Comparing;
         assert_eq!(run.clone().resumed().stage, Stage::Choosing);
         assert!(!Picturing::new("x", vec![]).resumed().error.is_empty());
+    }
+
+    #[test]
+    fn a_comparing_that_is_stopped_goes_on_from_what_was_compared() {
+        let mut run = record();
+        let whole = textured(260, 200, 41);
+        let pixels = vec![(2, whole.clone()), (3, textured(260, 200, 42)), (5, whole.cut([20, 20, 240, 180]))];
+        let name = |id: usize| format!("子图 {id}");
+        let mut kept = Kept::default();
+        kept.fit(&run);
+        // Stopped once a pair is through.
+        let through = std::sync::atomic::AtomicUsize::new(0);
+        let stop = || through.load(std::sync::atomic::Ordering::Relaxed) >= 1;
+        assert_eq!(compare(&pixels, &name, &mut kept, &stop, &mut |progress| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) }), None);
+        assert!(!kept.done.is_empty() && kept.done.len() <= 6);
+        // Written and read back, it goes on, and comes to what one that was never stopped comes to.
+        let mut kept: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+        let (before, mut first) = (kept.through(&run).0, None);
+        let on = compare(&pixels, &name, &mut kept, &|| false, &mut |progress| if let Progress::Compared(done, of) = progress { first.get_or_insert((done, of)); }).unwrap();
+        assert!(first.is_none_or(|(done, of)| of == 3 && done >= before), "{first:?} {before}");
+        assert_eq!(Some(on), compare(&pixels, &name, &mut Kept::default(), &|| false, &mut |_| {}));
+        // What is known of a panel goes with its box.
+        run.reshape(5, [0, 0, 300, 400]);
+        kept.fit(&run);
+        assert_eq!((kept.done.iter().copied().collect::<Vec<_>>(), kept.traced.keys().copied().collect::<Vec<_>>()), (vec![(2, 2), (2, 3), (3, 3)], vec![2, 3]));
+        run.stage = Stage::Comparing;
+        run.stop(3, 6);
+        assert_eq!((run.stage, run.stopped), (Stage::Choosing, Some((3, 6))));
+        run.leave(3, true);
+        assert_eq!(run.stopped, None);
+    }
+
+    #[test]
+    fn files_are_added_and_taken_away_without_touching_the_others() {
+        let mut run = record();
+        run.leave(2, true);
+        let source = |name: &str, error: &str| Source { name: name.into(), error: error.into(), ..Default::default() };
+        let figure = |of: usize| Figure { source: of, picture: format!("b{of}.png"), w: 300, h: 300, ..Default::default() };
+        let first = run.reading(vec![source("a.png", ""), source("b.png", "")]);
+        assert_eq!((first, run.stage, run.sources.len()), (1, Stage::Finding, 3));
+        run.read(first, vec![source("a.png", "图片读不出来"), source("b.png", "")], vec![(figure(1), vec![Proposed { rect: [0, 0, 300, 300], left: false, why: "" }])]);
+        assert_eq!((run.stage, run.figures.len(), run.figures[2].source, run.panel_name(run.panels[3].id), run.panel(2).unwrap().left), (Stage::Choosing, 3, 2, "b.png 子图 1".to_string(), true));
+        // One taken away that gave nothing moves the others up; the paper taken away leaves the picture.
+        run.drop_source(1);
+        assert_eq!((run.sources.len(), run.figures[2].source), (2, 1));
+        run.drop_source(0);
+        assert_eq!((run.stage, run.figures.len(), run.panels.len(), run.figures[0].source), (Stage::Choosing, 1, 1, 0));
+        run.drop_source(0);
+        assert!(run.stage == Stage::Finding && run.sources.is_empty() && run.panels.is_empty());
+        // Closed while a second file was read: the first stays, the second says so.
+        let mut run = record();
+        run.reading(vec![source("late.pdf", "")]);
+        let run = run.resumed();
+        assert_eq!((run.stage, run.sources[0].error.as_str(), run.sources[1].error.as_str()), (Stage::Choosing, "", UNREAD));
     }
 
     #[test]

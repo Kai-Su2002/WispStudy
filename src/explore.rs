@@ -1348,7 +1348,8 @@ impl Workspace {
     pub fn drag_canvas(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.resizing != Some(Edge::Canvas) { return }
         if event.pressed_button != Some(MouseButton::Left) { return self.end_drag(cx) }
-        let left = self.sidebar_width(window);
+        // Beside 核查's column the conversation stands right of the rail it folds to.
+        let left = self.sidebar_width(window) + if self.audit_has_page() { crate::audit_desk::RAIL_W } else { 0. };
         let page = f32::from(window.viewport_size().width) - self.detail_width(window) - left - self.explore_detail_drawn();
         let width = (f32::from(event.position.x) - left).min(page - CANVAS_MIN).max(CHAT_MIN.min(page * 0.5));
         if (width - self.settings.explore_chat_width).abs() < 0.5 { return }

@@ -351,7 +351,7 @@ impl Workspace {
 
 /// An edge between two of the page's columns, `left` from the page's left: drag it to give either more room, click
 /// it twice for the widths they came with.
-fn edge(id: &'static str, left: f32, which: Edge, held: bool, cx: &mut Context<Workspace>) -> Stateful<Div> {
+pub(crate) fn edge(id: &'static str, left: f32, which: Edge, held: bool, cx: &mut Context<Workspace>) -> Stateful<Div> {
     div()
         .id(id)
         .group(id)

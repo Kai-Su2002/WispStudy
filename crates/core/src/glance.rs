@@ -86,7 +86,7 @@ fn still(info: &LibraryInfo, store: &Store) -> Result<bool> {
 /// The conversation's folder goes: its description, its database, the copy of the file and the folders they were in, each by
 /// name. Called with what `untouched` said yes to, its store closed. A folder that holds anything else is left whole.
 pub fn remove(root: &Path, info: &LibraryInfo) -> Result<()> {
-    if !info.draft || info.glance.is_none() || info.dir.parent() != Some(root) || std::fs::symlink_metadata(&info.dir)?.file_type().is_symlink() { bail!("这不是为读一个文件建的对话。") }
+    if !info.draft || (info.glance.is_none() && !info.blank) || info.dir.parent() != Some(root) || std::fs::symlink_metadata(&info.dir)?.file_type().is_symlink() { bail!("这不是为读一个文件建的对话。") }
     let ours = |name: &str| name == libraries::INFO_FILE || name == ".DS_Store" || name.strip_prefix(DB_FILE).is_some_and(|tail| ["", "-wal", "-shm", "-journal"].contains(&tail));
     let mut files = vec![];
     for entry in std::fs::read_dir(&info.dir)? {
@@ -111,11 +111,25 @@ pub fn remove(root: &Path, info: &LibraryInfo) -> Result<()> {
     Ok(())
 }
 
-/// At a start: the conversations a file was read in when the app ended, and nothing done. Whatever cannot be told or
-/// taken away stays. How many went.
+/// Whether a conversation made before anything was put in it (`LibraryInfo::blank`) still holds nothing: no row in any
+/// table but the app's own. Anything that cannot be told is a no. It then goes as one only looked at does (`remove`).
+pub fn blank(info: &LibraryInfo, store: &Store) -> bool {
+    let empty = || -> Result<bool> {
+        let mut tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+        let tables = tables.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        for table in tables.iter().filter(|table| !["members", "sqlite_sequence", "sqlite_stat1"].contains(&table.as_str())) {
+            if store.db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM \"{table}\")"), [], |row| row.get::<_, bool>(0))? { return Ok(false) }
+        }
+        Ok(true)
+    };
+    info.draft && info.blank && empty().unwrap_or(false)
+}
+
+/// At a start: the conversations a file was read in when the app ended, and nothing done, and those nothing was ever
+/// put in. Whatever cannot be told or taken away stays. How many went.
 pub fn sweep(root: &Path) -> usize {
-    libraries::list(root).into_iter().filter(|info| info.draft && info.glance.is_some()).filter(|info| {
-        let untouched = Store::open(&info.dir).is_ok_and(|store| untouched(info, &store));
+    libraries::list(root).into_iter().filter(|info| info.draft && (info.glance.is_some() || info.blank)).filter(|info| {
+        let untouched = Store::open(&info.dir).is_ok_and(|store| untouched(info, &store) || blank(info, &store));
         untouched && remove(root, info).is_ok()
     }).count()
 }
@@ -271,5 +285,23 @@ mod tests {
         let (info, store, _) = desk.read();
         drop(store);
         assert!(remove(desk.root.parent().unwrap(), &info).is_err() && info.dir.is_dir());
+    }
+
+    #[test]
+    fn a_conversation_nothing_was_put_in_goes_and_any_other_stays() {
+        let desk = Desk::new("blank");
+        let make = |mark: bool| {
+            let mut info = libraries::create_draft(&desk.root, "").unwrap();
+            info.blank = mark;
+            libraries::save(&info).unwrap();
+            info
+        };
+        let (empty, used, other) = (make(true), make(true), make(false));
+        Store::open(&used.dir).unwrap().save_paper(&mut Paper { title: "T".into(), ..Default::default() }).unwrap();
+        let open = |info: &LibraryInfo| Store::open(&info.dir).unwrap();
+        assert_eq!((blank(&empty, &open(&empty)), blank(&used, &open(&used)), blank(&other, &open(&other))), (true, false, false));
+        assert_eq!(sweep(&desk.root), 1);
+        assert!(!empty.dir.exists() && used.dir.exists() && other.dir.exists() && remove(&desk.root, &other).is_err());
+        let _ = std::fs::remove_dir_all(desk.root.parent().unwrap());
     }
 }

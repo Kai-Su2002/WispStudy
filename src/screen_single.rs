@@ -181,6 +181,9 @@ impl Workspace {
     /// back. It is about the round's paper, or the one open in the queue.
     pub fn screen_key(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal.is_some() || self.menu.is_some() || self.settings_view.is_some() { return }
+        // So does the column beside the conversation (`audit_desk.rs`), for which X is another key than the space bar.
+        if self.audit_has_page() { return self.audit_key(key, window, cx) }
+        let key = if key == "x" { "space" } else { key };
         // 提取 hears the same keys for its own rows.
         if self.lib.as_ref().is_some_and(|lib| lib.page == Page::Extract) { return self.extract_key(key, window, cx) }
         let Some(lib) = self.lib.as_ref().filter(|lib| lib.page == Page::Screen) else { return };

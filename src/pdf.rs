@@ -196,7 +196,7 @@ fn sizable(kind: Kind) -> bool {
 }
 
 /// The pointer's look over a part of a rectangle: a closed hand moving it, the arrows of the way a handle sizes it.
-fn grab_cursor(grab: Grab) -> CursorStyle {
+pub(crate) fn grab_cursor(grab: Grab) -> CursorStyle {
     match grab {
         Grab::Body => CursorStyle::ClosedHand,
         Grab::Handle(0, _) => CursorStyle::ResizeUpDown,

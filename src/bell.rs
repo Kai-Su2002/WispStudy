@@ -259,9 +259,10 @@ impl Workspace {
                 self.run(Cmd::Referee(crate::referee::Do::Beside(true)), window, cx);
             }
             // The check of a paper's data, beside the library's conversation.
-            Spot::Run { kind: Kind::Audit, .. } => {
+            Spot::Run { kind: kind @ (Kind::Audit | Kind::Figures), .. } => {
                 if !lib.info.draft { self.run(Cmd::SetPage(Page::Ask), window, cx) }
                 self.run(Cmd::Audit(crate::audit::Do::Beside(true)), window, cx);
+                self.run(Cmd::Audit(crate::audit::Do::Module(if kind == Kind::Figures { crate::audit_desk::Module::Pictures } else { crate::audit_desk::Module::Tables })), window, cx);
             }
             // A manuscript's version: 写作, where it is read beside its manuscript.
             Spot::Run { kind: Kind::Version, .. } => self.run(Cmd::SetPage(Page::Write), window, cx),

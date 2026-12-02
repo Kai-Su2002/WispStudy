@@ -8,7 +8,7 @@ use crate::pages;
 use image::{Rgb, RgbImage};
 use std::path::{Path, PathBuf};
 use wisp_core::audit::gray::{Gray, Tones};
-use wisp_core::audit::pictures::{self, Embedded, Figure, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
+use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
 use wisp_core::figref;
 use wisp_core::pdftext::{self, Ink};
 
@@ -21,6 +21,9 @@ const PAGES: usize = 400;
 const SHOWN: (u32, u32) = (560, 420);
 const GAP: u32 = 24;
 const OUTLINE: Rgb<u8> = Rgb([230, 30, 30]);
+
+/// Said of a file that was read and holds no figure.
+pub const NO_FIGURE: &str = "没有找到图。";
 
 /// The picture formats a figure can be handed in as.
 pub const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "tif", "tiff"];
@@ -69,26 +72,28 @@ pub fn judged(picture: &RgbImage, rect: [usize; 4]) -> &'static str {
     pictures::judged(&tones(picture).cut(rect))
 }
 
+/// What reading files for their figures brings: each file's line, with why it gave nothing when it did, and every
+/// figure with the panels it proposes.
+pub type Found = (Vec<Source>, Vec<(Figure, Vec<Proposed>)>);
+
 /// Read the files for their figures, and write each figure's picture into `folder`. `files` are each file's
-/// place and the record's line for it. What comes is each file's line, with why it gave nothing when it did,
-/// and every figure with the panels it proposes. `said` is told which file is being read.
-pub fn find(files: &[(PathBuf, Source)], folder: &Path, said: &mut dyn FnMut(usize, usize, &str)) -> Result<(Vec<Source>, Vec<(Figure, Vec<Proposed>)>), String> {
+/// place and the record's line for it. `tag` begins the names of the pictures, so that those of files added later
+/// are not written over the ones there. `said` is told which file is being read.
+pub fn find(files: &[(PathBuf, Source)], folder: &Path, tag: &str, said: &mut dyn FnMut(usize, usize, &str)) -> Result<Found, String> {
     std::fs::create_dir_all(folder).map_err(|err| format!("无法建立存放图片的文件夹：{err}"))?;
     let (mut sources, mut figures): (Vec<Source>, Vec<(Figure, Vec<Proposed>)>) = (vec![], vec![]);
     for (at, (path, source)) in files.iter().enumerate() {
         said(at, files.len(), &source.name);
         let mut source = Source { error: String::new(), ..source.clone() };
         let before = figures.len();
-        let read = if is_pdf(path) { pdf_figures(path, at, folder, &mut source, &mut figures) } else { picture_figure(path, at, folder, &mut figures) };
+        let read = if figures.len() >= MOST_FIGURES { Err(format!("图已经有 {MOST_FIGURES} 张，没有再读。")) } else if is_pdf(path) { pdf_figures(path, at, folder, tag, &mut source, &mut figures) } else { picture_figure(path, at, folder, tag, &mut figures) };
         match read {
             Err(error) => source.error = error,
-            Ok(()) if figures.len() == before => source.error = "没有找到图。".into(),
+            Ok(()) if figures.len() == before => source.error = NO_FIGURE.into(),
             Ok(()) => {}
         }
         sources.push(source);
-        if figures.len() >= MOST_FIGURES { break }
     }
-    if figures.is_empty() { return Err(sources.iter().find(|source| !source.error.is_empty()).map_or("没有可以核查的图片。".to_string(), |source| format!("{}：{}", source.name, source.error))) }
     figures.truncate(MOST_FIGURES);
     Ok((sources, figures))
 }
@@ -98,16 +103,16 @@ fn keep(picture: &RgbImage, folder: &Path, name: &str) -> Result<(), String> {
 }
 
 /// A picture file is a figure by itself.
-fn picture_figure(path: &Path, source: usize, folder: &Path, figures: &mut Vec<(Figure, Vec<Proposed>)>) -> Result<(), String> {
+fn picture_figure(path: &Path, source: usize, folder: &Path, tag: &str, figures: &mut Vec<(Figure, Vec<Proposed>)>) -> Result<(), String> {
     let picture = open(path)?;
-    let name = format!("s{source}.png");
+    let name = format!("{tag}s{source}.png");
     keep(&picture, folder, &name)?;
     figures.push((Figure { source, picture: name, w: picture.width() as usize, h: picture.height() as usize, ..Default::default() }, proposed(&picture)));
     Ok(())
 }
 
 /// The figures of a PDF: where `figref` finds them, cut out of the pages as they are drawn.
-fn pdf_figures(path: &Path, source: usize, folder: &Path, line: &mut Source, figures: &mut Vec<(Figure, Vec<Proposed>)>) -> Result<(), String> {
+fn pdf_figures(path: &Path, source: usize, folder: &Path, tag: &str, line: &mut Source, figures: &mut Vec<(Figure, Vec<Proposed>)>) -> Result<(), String> {
     let data = std::fs::read(path).map_err(|err| format!("无法读取文件：{err}"))?;
     let read = figref::file_index(data.clone(), PAGES).ok_or("无法解析这个 PDF。")?;
     let sizes = read.sizes.clone();
@@ -128,7 +133,7 @@ fn pdf_figures(path: &Path, source: usize, folder: &Path, line: &mut Source, fig
             let (x1, y1) = (x1.min(drawn.width), y1.min(drawn.height));
             if x1 <= x0 + 8 || y1 <= y0 + 8 { continue }
             let picture = image::DynamicImage::ImageRgba8(image::imageops::crop_imm(&page, x0, y0, x1 - x0, y1 - y0).to_image()).to_rgb8();
-            let name = format!("s{source}-p{}-{}.png", index + 1, nth + 1);
+            let name = format!("{tag}s{source}-p{}-{}.png", index + 1, nth + 1);
             if let Err(error) = keep(&picture, folder, &name) {
                 failed = Some(error);
                 continue;
@@ -217,16 +222,26 @@ pub fn evidence(run: &Picturing, folder: &Path, lead: &Lead) -> Option<RgbImage>
     }
 }
 
+/// The file beside a record's pictures that holds what was compared so far.
+const KEPT: &str = "compared.json";
+
 /// Compare the panels of a record that are to be compared, and write a picture for each lead into `folder`.
-/// `tag` goes into those pictures' names, so that one comparison's are not taken for an earlier one's.
-pub fn compare(run: &Picturing, folder: &Path, tag: &str, report: &mut dyn FnMut(Progress)) -> (Vec<Lead>, Vec<String>) {
+/// `tag` goes into those pictures' names, so that one comparison's are not taken for an earlier one's. What was
+/// compared before (`Kept`, a file in `folder`) is not compared again. Stopped, what comes is how many pairs are
+/// through, of how many; what was compared is kept.
+pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress)) -> Result<Compared, (usize, usize)> {
     let pixels = panel_pixels(run, folder);
-    let (mut leads, checks) = pictures::compare(&pixels, &|id| run.panel_name(id), report);
-    for lead in leads.iter_mut() {
+    let mut kept: Kept = std::fs::read(folder.join(KEPT)).ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
+    kept.fit(run);
+    let came = pictures::compare(&pixels, &|id| run.panel_name(id), &mut kept, stop, report);
+    // Not kept, a later comparing begins anew: nothing is lost but its time.
+    if let Ok(body) = serde_json::to_vec(&kept) { let _ = std::fs::write(folder.join(KEPT), body); }
+    let Some(mut came) = came else { return Err(kept.through(run)) };
+    for lead in came.leads.iter_mut() {
         let name = format!("lead-{tag}-{}.png", lead.id);
         if evidence(run, folder, lead).is_some_and(|picture| keep(&picture, folder, &name).is_ok()) { lead.evidence = name }
     }
-    (leads, checks)
+    Ok(came)
 }
 
 #[cfg(test)]
@@ -277,20 +292,22 @@ mod tests {
         assert!(is_picture(&file) && !is_pdf(&file) && is_pdf(Path::new("a.PDF")) && !is_picture(Path::new("a.xlsx")));
         let check = folder.join("check");
         let mut said = vec![];
-        let (sources, figures) = find(&[(file, Source { name: "figure.png".into(), ..Default::default() })], &check, &mut |at, of, name| said.push((at, of, name.to_string()))).unwrap();
+        let (sources, figures) = find(&[(file, Source { name: "figure.png".into(), ..Default::default() })], &check, "a-", &mut |at, of, name| said.push((at, of, name.to_string()))).unwrap();
         assert_eq!((said, sources[0].error.as_str(), figures.len()), (vec![(0, 1, "figure.png".to_string())], "", 1));
         assert_eq!(figures[0].1.iter().map(|one| (one.rect, one.left)).collect::<Vec<_>>(), vec![([10, 10, 250, 250], false), ([280, 30, 480, 230], false), ([510, 10, 750, 250], false)]);
         let mut run = Picturing::new("figure", sources.clone());
         run.found(sources, figures);
         assert!(check.join(&run.figures[0].picture).is_file());
         assert_eq!(panel_pixels(&run, &check).iter().map(|(id, gray)| (*id, gray.w, gray.h)).collect::<Vec<_>>(), vec![(2, 240, 240), (3, 200, 200), (4, 240, 240)]);
-        let (leads, checks) = compare(&run, &check, "a", &mut |_| {});
+        assert_eq!(compare(&run, &check, "a", &|| true, &mut |_| {}), Err((0, 3)));
+        let came = compare(&run, &check, "a", &|| false, &mut |_| {}).unwrap();
+        let (leads, checks) = (&came.leads, &came.checks);
         assert_eq!(leads.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second, lead.evidence.as_str())).collect::<Vec<_>>(), vec![("reuse", 2, 3, "lead-a-1.png")], "{checks:?}");
         // The lead's picture: both panels, the shared region outlined in each.
         let drawn = open(&check.join("lead-a-1.png")).unwrap();
         assert_eq!((drawn.width(), drawn.height()), (240 + GAP + 200, 240));
         assert!(drawn.pixels().filter(|pixel| **pixel == OUTLINE).count() > 2000);
-        run.finish(leads, checks);
+        run.finish(came);
         assert_eq!(run.stage, Stage::Done);
         // A box drawn by hand on the white between the panels is all but empty.
         let picture = open(&check.join(&run.figures[0].picture)).unwrap();
@@ -298,7 +315,9 @@ mod tests {
         // A file that is no picture says so, and with nothing read there is nothing to go on.
         let bad = folder.join("bad.png");
         std::fs::write(&bad, b"not a picture").unwrap();
-        assert!(find(&[(bad, Source { name: "bad.png".into(), ..Default::default() })], &check, &mut |_, _, _| {}).unwrap_err().starts_with("bad.png：图片读不出来"));
+        let (sources, figures) = find(&[(bad, Source { name: "bad.png".into(), ..Default::default() })], &check, "b-", &mut |_, _, _| {}).unwrap();
+        run.found(sources, figures);
+        assert!(run.stage == Stage::Finding && run.error.starts_with("bad.png：图片读不出来"), "{}", run.error);
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

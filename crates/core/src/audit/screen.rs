@@ -269,6 +269,13 @@ pub fn excerpt(columns: &[Column], place: &Place, cells: &[(usize, usize)], whol
     Excerpt { columns: shown.iter().map(|at| Headed { name: columns[*at].name.clone(), at: address(*at), flagged: flagged.contains(at) }).collect(), rows: lines, sideways: place.sideways, more_rows: wanted.len().saturating_sub(EXCERPT_ROWS) }
 }
 
+/// The first rows of a table as the file has them, for a look at it: every cell in the text's own colour.
+pub fn opening(columns: &[Column], place: &Place, rows: usize, wide: usize) -> Excerpt {
+    let whole: Vec<usize> = (0..columns.len().min(wide)).collect();
+    let cut: Vec<Column> = columns.iter().take(wide).map(|column| Column { cells: column.cells.iter().take(rows).cloned().collect(), ..column.clone() }).collect();
+    excerpt(&cut, place, &[], &whole, &[])
+}
+
 /// Every value a finding marks, each under its cell's address, up to `limit`: unlike an excerpt, nothing between
 /// the first and the last is left out. With it, how many cells the finding marks in all.
 pub fn evidence(columns: &[Column], place: &Place, cells: &[(usize, usize)], whole: &[usize], limit: usize) -> (Vec<(String, String)>, usize) {

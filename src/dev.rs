@@ -382,13 +382,17 @@ impl Workspace {
                 // pictures; with `rules` no model is asked), opening it first. `auditload:<audit.json>[;<file.pdf>]` opens a
                 // conversation holding a record a probe wrote, with nothing asked (the PDF is taken in as its paper, and
                 // `auditbind` then ties the record to it, so a note's page opens). While the tables are chosen:
-                // `auditlook:3` points at the fourth table found, `auditpick:3` / `auditpick:-3` ticks it or not, and
-                // `auditdo:all|none|rules|model|confirm|again` is the rest. `auditshow:leads|tables|paper` chooses the part
-                // read, `auditcut:5` / `auditcut:-5` strikes a lead out or takes it up again, `auditdo:stop|go|hand|digest|
-                // copy|close|show|pictures|tables` is the rest. Of the figures: `riafigure:2` shows the third figure,
-                // `rialeave:7` / `rialeave:-7` leaves the panel with that id out or takes it in, `riado:all|none|compare|
-                // back|hand|copy`, `riacut:2` / `riacut:-2` strikes a lead out or takes it up again; a frame is drawn with
-                // the pointer steps (`press:`, `move:`, `release:`).
+                // `auditlook:3` points at the fourth table found, `auditpick:3` / `auditpick:-3` ticks it or not, `auditfile:0` /
+                // `auditfile:-0` all of a file's, `auditfold:0` folds a file or unfolds it, and `auditdo:rules|model|confirm`
+                // is the rest. `auditshow:leads|tables|paper` chooses the part read, `auditdetail:5` goes to a lead, `auditcut:5`
+                // / `auditcut:-5` strikes one out or takes it up again, `auditdo:back|leads` looks at the choice again and
+                // returns, `auditdo:stop|go|hand|digest|copy|struck|about` is the rest. Of the figures: `riafigure:2` shows
+                // the third figure, `riapick:7` picks the panel with that id, `rialeave:7` / `rialeave:-7` leaves it out or
+                // takes it in, `riaopen:2` goes to a lead, `riacut:2` / `riacut:-2` strikes one out or takes it up again,
+                // `riado:all|none|bare|compare|stop|back|leads|basis|struck|about|hand|copy` is the rest; a frame is drawn with
+                // the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
+                // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
+                // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
                 "ria" => {
                     if self.lib.is_none() { self.audit_anew(vec![], window, cx) } else { self.audit_open(cx) }
                     None
@@ -399,7 +403,7 @@ impl Workspace {
                     let rules = parts.any(|part| part == "rules");
                     if self.lib.is_none() { self.audit_anew(vec![], window, cx) } else { self.audit_open(cx) }
                     if let Some(lib) = self.lib.as_mut() { lib.audit_desk.review = !rules }
-                    self.audit_files(files, cx);
+                    self.audit_take(files, window, cx);
                     None
                 }
                 "auditlook" => arg.parse::<usize>().ok().map(|at| Cmd::Audit(crate::audit::Do::Look(at))),
@@ -409,6 +413,26 @@ impl Workspace {
                     id.map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Figure(id))))
                 }
                 "rialeave" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Leave(id, !arg.starts_with('-'))))),
+                "riapick" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Pick(id)))),
+                "riaopen" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Open(id)))),
+                "auditfile" => arg.trim_start_matches('-').parse().ok().map(|at| Cmd::Audit(crate::audit::Do::PickFile(at, !arg.starts_with('-')))),
+                "auditfold" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::FoldFile(at))),
+                "auditdrop" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::Drop(at, false))),
+                // Files dragged over the window from outside, as the system says it: `filedrag:x;y;<file>[+<file>…]` comes in and stands
+                // there, `filedrop:x;y` lets go, `filedrag` leaves again.
+                "filedrag" | "filedrop" => {
+                    let mut parts = arg.splitn(3, ';');
+                    let mut number = || parts.next().and_then(|n| n.parse::<f32>().ok());
+                    let position = number().zip(number()).map(|(x, y)| point(px(x), px(y)));
+                    let paths: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split('+').filter(|path| !path.is_empty()).map(Into::into).collect();
+                    let events = match position {
+                        None => vec![FileDropEvent::Exited],
+                        Some(position) if name == "filedrop" => vec![FileDropEvent::Submit { position }],
+                        Some(position) => vec![FileDropEvent::Entered { position, paths: ExternalPaths::new(paths) }, FileDropEvent::Pending { position }],
+                    };
+                    window.defer(cx, move |window, cx| for event in events { window.dispatch_event(PlatformInput::FileDrop(event), cx); });
+                    return;
+                }
                 "riacut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Cut(id, !arg.starts_with('-'))))),
                 "riado" => {
                     use crate::audit_pictures::Act;
@@ -416,6 +440,12 @@ impl Workspace {
                         "all" => Some(Act::LeaveAll(false)),
                         "none" => Some(Act::LeaveAll(true)),
                         "compare" => Some(Act::Compare),
+                        "stop" => Some(Act::Stop),
+                        "leads" => Some(Act::Leads),
+                        "bare" => Some(Act::Bare),
+                        "basis" => Some(Act::Basis),
+                        "struck" => Some(Act::Struck),
+                        "about" => Some(Act::About),
                         "back" => Some(Act::Back),
                         "hand" => Some(Act::Hand(None)),
                         "copy" => Some(Act::Copy),
@@ -466,14 +496,17 @@ impl Workspace {
                         "copy" => Some(Do::Copy),
                         "close" => Some(Do::Beside(false)),
                         "show" => Some(Do::Beside(true)),
+                        "chat" => Some(Do::Chat(true)),
+                        "fold" => Some(Do::Chat(false)),
+                        "back" => Some(Do::Back),
+                        "leads" => Some(Do::Leads),
+                        "struck" => Some(Do::Struck),
+                        "about" => Some(Do::About),
                         "pictures" => Some(Do::Module(crate::audit_desk::Module::Pictures)),
                         "tables" => Some(Do::Module(crate::audit_desk::Module::Tables)),
-                        "all" => Some(Do::PickAll(true)),
-                        "none" => Some(Do::PickAll(false)),
                         "rules" => Some(Do::Review(false)),
                         "model" => Some(Do::Review(true)),
                         "confirm" => Some(Do::Confirm),
-                        "again" => Some(Do::ChooseAgain),
                         _ => None,
                     }.map(Cmd::Audit)
                 }

@@ -1018,7 +1018,7 @@ impl Workspace {
         // Quitting with a paper open: its file opens where it was left next time too (#194).
         cx.on_app_quit(|this, cx| {
             if let Some(lib) = this.lib.as_mut() { lib.keep_places(cx) }
-            if this.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some()) && let Some(lib) = this.lib.take() { this.let_glance_go(lib, cx) }
+            if this.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some() || lib.info.blank) && let Some(lib) = this.lib.take() { this.let_glance_go(lib, cx) }
             async {}
         })
         .detach();

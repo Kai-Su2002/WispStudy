@@ -623,17 +623,18 @@ fn spread<T: Send>(count: usize, limit: usize, cost: &(dyn Fn(usize) -> usize + 
     });
 }
 
-/// Make every panel ready, several at once. `each` is told as each is done: how many so far.
-pub fn seen_all(grays: &[Gray], each: &mut dyn FnMut(usize)) -> Vec<Seen> {
+/// Make every panel ready, several at once. `each` is told as each is done: how many so far. Once `stop` says so no
+/// more are begun: what comes is then not whole.
+pub fn seen_all(grays: &[&Gray], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut(usize)) -> Vec<Seen> {
     let mut all: Vec<Seen> = vec![Seen::default(); grays.len()];
     let mut done = 0;
     let sized = |at: usize| {
-        let gray = &grays[at];
+        let gray = grays[at];
         if gray.w == 0 || gray.h == 0 { return 0 }
         let factor = (MIN_SIDE / gray.w.min(gray.h) as f32).max(1.0).min(MAX_SIDE / gray.w.max(gray.h) as f32);
         ((gray.w * gray.h) as f32 * factor * factor) as usize
     };
-    spread(grays.len(), AT_ONCE, &sized, &|at| seen(&grays[at]), &mut |at, ready| {
+    spread(grays.len(), AT_ONCE, &sized, &|at| if stop() { Seen::default() } else { seen(grays[at]) }, &mut |at, ready| {
         all[at] = ready;
         done += 1;
         each(done);
@@ -641,27 +642,20 @@ pub fn seen_all(grays: &[Gray], each: &mut dyn FnMut(usize)) -> Vec<Seen> {
     all
 }
 
-/// Every pair of panels held against each other, and each panel named in `inside` searched for a copy within
-/// itself. What is found comes as (first panel, second panel, how), the surest first; a copy within has the
-/// panel twice. `each` is told how many comparisons are done, of how many.
-pub fn scan(panels: &[Seen], inside: &[bool], each: &mut dyn FnMut(usize, usize)) -> Vec<(usize, usize, Match)> {
-    let mut jobs: Vec<(usize, usize)> = vec![];
-    for a in 0..panels.len() {
-        if inside.get(a).copied().unwrap_or(false) { jobs.push((a, a)) }
-        for b in a + 1..panels.len() { jobs.push((a, b)) }
-    }
-    let total = jobs.len();
-    let (mut found, mut done) = (vec![], 0);
-    spread(total, usize::MAX, &|_| 1, &|at| {
-        let (a, b) = jobs[at];
-        if a == b { within(&panels[a]) } else { between(&panels[a], &panels[b]) }
-    }, &mut |at, result: Option<Match>| {
-        done += 1;
-        each(done, total);
-        if let Some(result) = result { found.push((jobs[at].0, jobs[at].1, result)) }
-    });
-    found.sort_by(|a, b| b.2.inliers.cmp(&a.2.inliers).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
-    found
+/// Pairs of panels held against each other, each by its places in `panels`; a panel with itself is searched for a
+/// copy within it. `each` is told of every pair as it is done, with how the two agree when they do. Once `stop` says
+/// so no more are begun, and those are not told.
+pub fn scan(panels: &[Seen], pairs: &[(usize, usize)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut((usize, usize), Option<Match>)) {
+    spread(pairs.len(), usize::MAX, &|_| 1, &|at| {
+        if stop() { return None }
+        let (a, b) = pairs[at];
+        Some(if a == b { within(&panels[a]) } else { between(&panels[a], &panels[b]) })
+    }, &mut |at, result: Option<Option<Match>>| if let Some(result) = result { each(pairs[at], result) });
+}
+
+/// Every pair of so many panels, and each with itself, in the order they are held against each other.
+pub fn every_pair(panels: usize) -> Vec<(usize, usize)> {
+    (0..panels).flat_map(|a| (a..panels).map(move |b| (a, b))).collect()
 }
 
 #[cfg(test)]
@@ -801,15 +795,25 @@ mod tests {
     }
 
     #[test]
-    fn every_pair_is_compared_and_the_surest_comes_first() {
+    fn every_pair_is_compared_until_it_is_told_to_stop() {
         let whole = textured(260, 200, 31);
-        let grays = vec![whole.clone(), textured(260, 200, 32), whole.cut([30, 20, 230, 180]), textured(200, 200, 33)];
+        let grays = [whole.clone(), textured(260, 200, 32), whole.cut([30, 20, 230, 180]), textured(200, 200, 33)];
         let mut readied = 0;
-        let panels = seen_all(&grays, &mut |done| readied = done);
+        let refs: Vec<&Gray> = grays.iter().collect();
+        let panels = seen_all(&refs, &|| false, &mut |done| readied = done);
         assert_eq!((readied, panels.len()), (4, 4));
-        let mut said = (0, 0);
-        let found = scan(&panels, &[true, true, true, false], &mut |done, total| said = (done, total));
-        assert_eq!(said, (9, 9));
-        assert_eq!(found.iter().map(|(a, b, _)| (*a, *b)).collect::<Vec<_>>(), vec![(0, 2)]);
+        assert_eq!(every_pair(3), vec![(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]);
+        let pairs = every_pair(4);
+        let (mut said, mut found) = (vec![], vec![]);
+        scan(&panels, &pairs, &|| false, &mut |pair, how| {
+            said.push(pair);
+            if how.is_some() { found.push(pair) }
+        });
+        said.sort();
+        assert_eq!((said, found), (pairs.clone(), vec![(0, 2)]));
+        // Told to stop before it began, it does nothing and says nothing.
+        let mut said = 0;
+        scan(&panels, &pairs, &|| true, &mut |_, _| said += 1);
+        assert_eq!(said, 0);
     }
 }
