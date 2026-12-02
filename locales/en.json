@@ -3173,5 +3173,15 @@
   "压缩后的文件和原文件读起来不一样，没有保存。": "the compressed file does not read as the original does.",
   "压缩时出了错。": "the compression failed.",
   "没有选中要导出的页面。": "No pages were chosen to export.",
-  "无法写出新的 PDF": "The new PDF could not be written"
+  "无法写出新的 PDF": "The new PDF could not be written",
+  "最新在前": "Newest first",
+  "最早在前": "Oldest first",
+  "还没有对话": "No conversations yet",
+  "在首页的助手或文献库里提过的问题会列在这里，点一行就回到那次对话。": "Questions asked of the assistant on the home page or in a library are listed here. Click a row to go back to that conversation.",
+  "没有匹配的对话": "No matching conversations",
+  "换一个搜索词，或者在左边选「全部」。": "Try other words, or choose “All” on the left.",
+  "点一行回到那次对话 · 文献库里的对话在那个文献库的「历史」里重命名和删除": "Click a row to go back to it · A library’s conversations are renamed and removed in that library’s History",
+  "首页的对话": "On the home page",
+  "所有对话": "All conversations",
+  "助手：所有对话": "Assistant: all conversations"
 }
