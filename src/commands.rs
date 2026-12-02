@@ -300,13 +300,15 @@ pub enum Cmd {
     ExcludeTag(String),
     /// A click on the arrow of a parent in the sidebar's tree of tags: the branch (by its `filter::branch_key`) unfolded or folded.
     FoldTag(String),
-    /// The keyboard to the sidebar's tag search; true empties it first (its ×).
-    FindTag(bool),
+    /// The × of the sidebar's tag search: it is emptied and has the keyboard.
+    FindTag,
+    /// The order and look of the sidebar's tags, and their fold (`tag_list.rs`).
+    TagList(crate::tag_list::Do),
     ClearFilters,
     SetSort(String),
     Select(String),
     /// What is done with several papers marked in the list (`src/context.rs`): a new conversation about
-    /// them alone, starred or not, a reading status, tags added (the dialog), their open full texts
+    /// them alone, starred or not, a reading status, 管理标签 (the dialog), their open full texts
     /// looked for, moved to the trash (after asking).
     AskPapers(Vec<String>),
     StarPapers(Vec<String>, bool),
@@ -314,13 +316,12 @@ pub enum Cmd {
     TagPapers(Vec<String>),
     /// 给这 N 篇加标签: that dialog for every paper the search and the filters left in the list (`tagging.rs`).
     TagShown,
-    /// A tag the library has, clicked under a box of tags (添加标签's, a paper's own 标签 field): it joins what is written there.
+    /// A tag the library has, clicked under a box of tags (管理标签's, a paper's own 标签 field): it joins what is written there.
     OfferTag(String),
     /// A tag taken off the one paper that holds it, from its menu in the detail panel: the paper, the tag.
     DropTag(String, String),
-    /// 去掉标签: the tags the marked papers hold (the dialog), and one of them chosen to go or let stay.
-    UntagPapers(Vec<String>),
-    ChooseUntag(String),
+    /// What is done in 管理标签 (`tag_form.rs`).
+    TagForm(crate::tag_form::Do),
     /// The toast's 撤销 after tags were put on several papers or taken off them.
     UndoTagging(wisp_core::organise::Tagged),
     FindPdfsOf(Vec<String>),
@@ -1522,7 +1523,7 @@ impl Workspace {
             Cmd::ClickTag(tag, add) => {
                 if let Some(lib) = self.lib.as_mut() {
                     // Chosen from elsewhere (a paper's row, a mention), a tag is seen in the tree: what it stands under unfolds.
-                    lib.tags_open.extend(filter::branches_above(&tag));
+                    lib.show_tag(&tag, cx);
                     // Away from the list the tags are not lit, so a plain click chooses just this one.
                     if lib.page == Page::Papers || add { lib.filters.click_tag(&tag, add) } else { lib.filters.only_tag(tag) }
                     lib.refilter();
@@ -1532,7 +1533,7 @@ impl Workspace {
             }
             Cmd::ExcludeTag(tag) => {
                 if let Some(lib) = self.lib.as_mut() {
-                    lib.tags_open.extend(filter::branches_above(&tag));
+                    lib.show_tag(&tag, cx);
                     if lib.page == Page::Papers || !lib.filters.excluded(&tag) { lib.filters.exclude_tag(&tag) }
                     lib.refilter();
                 }
@@ -1543,9 +1544,10 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() && !lib.tags_open.remove(&branch) { lib.tags_open.insert(branch); }
                 self.keep_tags_open(cx);
             }
-            Cmd::FindTag(empty) => {
+            Cmd::TagList(what) => self.run_tag_list(what, cx),
+            Cmd::FindTag => {
                 if let Some(lib) = self.lib.as_ref() {
-                    if empty { lib.tag_find.update(cx, |input, cx| input.set_text("", cx)) }
+                    lib.tag_find.update(cx, |input, cx| input.set_text("", cx));
                     lib.tag_find.read(cx).focus(window);
                 }
             }
@@ -1564,8 +1566,9 @@ impl Workspace {
                 if let Err(err) = libraries::save(&lib.info) { self.fail(format!("{err:#}"), cx) }
             }
             Cmd::Select(id) => self.select(Some(id), window, cx),
+            Cmd::TagForm(what) => self.run_tag_form(what, window, cx),
             Cmd::AskPapers(_) | Cmd::StarPapers(..) | Cmd::ReadPapers(..) | Cmd::FindPdfsOf(_) | Cmd::AskTrashPapers(_) | Cmd::TrashPapers(_) => self.run_batch(cmd, window, cx),
-            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::UntagPapers(_) | Cmd::ChooseUntag(_) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
+            Cmd::TagPapers(_) | Cmd::TagShown | Cmd::OfferTag(_) | Cmd::DropTag(..) | Cmd::UndoTagging(_) => self.run_tagging(cmd, window, cx),
             Cmd::OpenPaper(id, tab) => {
                 self.select(Some(id), window, cx);
                 self.run(Cmd::SetTab(tab), window, cx);

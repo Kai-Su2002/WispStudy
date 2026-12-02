@@ -101,6 +101,8 @@ mod tutorial;
 mod collected;
 mod written;
 mod talks;
+mod tag_form;
+mod tag_list;
 mod tagging;
 mod templates;
 mod transfer;

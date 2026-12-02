@@ -147,7 +147,7 @@ The library itself is the group. Inside it, use tags.
 
 A folder asks a paper to live in exactly one place, and papers rarely divide that cleanly: does a paper that studies root hair development with single-cell sequencing go under “single-cell” or under “root hair”? The ugly duckling theorem (Watanabe, 1969) says just this: without prior assumptions, any two objects are in theory equally similar, and how to classify them depends entirely on which features you choose to weigh.
 
-Tags do not ask for a single home. A paper can carry several; in the sidebar, hold `⌘` / `Ctrl` to select more than one tag and keep only the papers that carry all of them, or hold `⌥` / `Alt` and click a tag to exclude it. On import from Zotero, collection paths become tags as well.
+Tags do not ask for a single home. A paper can carry several; in the sidebar, tick more than one tag (or hold `⌘` / `Ctrl` and click) to keep only the papers that carry all of them, or hold `⌥` / `Alt` and click a tag to exclude it. On import from Zotero, collection paths become tags as well.
 
 ### Can two libraries be linked?
 

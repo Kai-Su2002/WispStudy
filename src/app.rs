@@ -111,6 +111,8 @@ pub enum Edge {
     Column,
     /// Between the two halves of a split PDF, while they are 自由 (`Library::halves_drag`).
     Halves,
+    /// Between the sidebar's rows of pages and the tags under them (`Library::tags_drag`, `tag_list.rs`).
+    Tags,
     /// Between a conversation and the canvas of 探索 beside it (`explore.rs`).
     Canvas,
     /// Between that canvas and the column of what is pointed at on it (`explore_detail.rs`).
@@ -308,11 +310,17 @@ pub struct Library {
     pub tags: Vec<(String, usize)>,
     /// What the library holds, as the researcher on a conversation's box speaks of it (`reflect.rs`). Made by `reload`.
     pub(crate) facts: crate::reflect::Facts,
-    /// The tags as the sidebar draws them: a tree read off their names (`filter::tag_tree`), made anew with `tags`.
+    /// The tags as the sidebar draws them: a tree read off their names (`filter::tag_tree`), in the order of
+    /// `LibraryInfo::tag_look`; made anew with `tags`.
     pub tag_tree: Vec<filter::TagNode>,
     /// The branches of that tree that are unfolded, each as `filter::branch_key` knows it; kept from one run to the
     /// next in `Settings::tags_open`.
     pub tags_open: HashSet<String>,
+    /// How far that list is scrolled, and the rows of pages over it where it took some of their room.
+    pub tags_scroll: UniformListScrollHandle,
+    pub nav_scroll: ScrollHandle,
+    /// The edge between the two, while it is held.
+    pub(crate) tags_drag: Option<crate::tag_list::TagsDrag>,
     /// The figures and tables of the papers a paper's conversation is about, by paper, as `@` offers them there: read
     /// off the main thread when first wanted (`Workspace::want_figures`).
     pub figure_lists: HashMap<String, crate::mention::PaperFigures>,
@@ -875,7 +883,7 @@ impl Library {
         let keys = wisp_core::mention::Keys::new(&crate::cite::index(self), &self.papers);
         self.keys = keys;
         self.tags = filter::tag_counts(&self.papers);
-        self.tag_tree = filter::tag_tree(&self.papers);
+        self.tag_tree = filter::tag_tree(&self.papers, &self.info.tag_look);
         // Those that wait are counted as the sidebar counts them beside 筛选.
         self.facts = crate::reflect::Facts::of(&self.papers, self.screenable().filter(|p| p.screening == "pending").count(), time::now_millis());
         // A pinned paper taken away, or its file, goes from its pane.
@@ -1315,6 +1323,9 @@ impl Workspace {
             facts: Default::default(),
             tag_tree: vec![],
             tags_open,
+            tags_scroll: Default::default(),
+            nav_scroll: Default::default(),
+            tags_drag: None,
             figure_lists: HashMap::new(),
             figure_cuts: HashMap::new(),
             rounds: vec![],
@@ -1516,17 +1527,22 @@ impl Workspace {
 
     /// A tag under another name on every paper that has it (one that has both keeps one), or taken off them, and
     /// with it every tag under it (`Store::retag`): a parent is renamed or taken off as its branch. The list stays
-    /// on the same papers when it is narrowed to that tag, and what was unfolded under the old name is under the new.
+    /// on the same papers when it is narrowed to that tag, and what was unfolded under the old name is under the new,
+    /// as are its place at the top and its colour.
     pub(crate) fn retag(&mut self, tag: &str, name: Option<&str>, cx: &mut Context<Self>) -> bool {
+        let mut looked = false;
         let done = self.change(cx, |lib| {
             lib.store.retag(tag, name)?;
+            looked = !lib.info.tag_look.is_plain();
             lib.filters.retag(tag, name);
+            lib.info.tag_look.retag(tag, name);
             lib.tags_open = lib.tags_open.drain().filter_map(|open| if filter::tag_under(&open, tag) { name.and_then(|name| filter::moved(&open, tag, name)).map(|moved| filter::branch_key(&moved)) } else { Some(open) }).collect();
             // Renamed under another tag, it is seen where it went: what it now stands under unfolds.
             if let Some(name) = name { lib.tags_open.extend(filter::branches_above(name)) }
             Ok(())
         });
         self.keep_tags_open(cx);
+        if let Some(lib) = self.lib.as_ref().filter(|_| looked) && let Err(err) = libraries::save(&lib.info) { self.fail(format!("{err:#}"), cx) }
         done
     }
 

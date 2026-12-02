@@ -672,7 +672,7 @@ impl Workspace {
     /// A tag's mention clicked: the papers' list kept to that tag, as a click on the tag in the sidebar away from the list does.
     pub(crate) fn mention_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        lib.tags_open.extend(wisp_core::filter::branches_above(&tag));
+        lib.show_tag(&tag, cx);
         lib.filters.only_tag(tag);
         lib.refilter();
         self.keep_tags_open(cx);
