@@ -1113,7 +1113,7 @@ impl Workspace {
                 // `screen` starts the assistant on the pending papers, `screen:decided` on the decided ones, `screen:included` on the included ones;
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
-                // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones;
+                // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
                 // `screen:close` the × of 确认's row in full under the list; `screen:undo` takes the visit's last step back, as Z does.
                 // 筛选记录 is `menu:record`.
                 "screen" => Some(match arg {
@@ -1125,6 +1125,7 @@ impl Workspace {
                     "tickall" => Cmd::Titles(crate::screen_titles::Do::TickAll(true)),
                     "include" => Cmd::Titles(crate::screen_titles::Do::Decide("included".into())),
                     "exclude" => Cmd::Titles(crate::screen_titles::Do::Decide("irrelevant".into())),
+                    "translate" => Cmd::Titles(crate::screen_titles::Do::Translate),
                     "confirm" => Cmd::ScreenMode(ScreenMode::Confirm),
                     "batch" => Cmd::ScreenMode(ScreenMode::Batch),
                     "learn" => Cmd::ScreenMode(ScreenMode::Learn),

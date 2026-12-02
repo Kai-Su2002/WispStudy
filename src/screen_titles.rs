@@ -9,12 +9,17 @@ use crate::context::Nav;
 use crate::i18n::{label, t};
 use crate::screen_confirm::breakdown;
 use crate::theme::{Theme, text_px};
+use crate::translate::Translated;
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::collections::HashSet;
 use std::ops::Range;
+use wisp_core::ai;
 use wisp_core::model::{Paper, SCREENINGS};
 use wisp_core::screening;
+use wisp_core::settings::Task;
+use wisp_core::store::translation_key;
+use wisp_core::translation::Field;
 
 /// What 过标题 holds while it is on show.
 #[derive(Default)]
@@ -30,6 +35,10 @@ pub struct Titles {
     pub only: Option<Only>,
     /// The row in full under the list was put away (×), until a row is clicked.
     pub put_away: bool,
+    /// The papers whose titles 翻译题目 was asked for while they were rows on show. Once every row on show is one of
+    /// them, the button shows the source titles again; a row that came since (a search run, the rows widened) has it
+    /// offer 翻译题目 anew. Kept when the face is entered again.
+    pub asked: HashSet<String>,
 }
 
 /// A choice of papers 过标题 is kept to, and what it is called on the chip that says so.
@@ -57,6 +66,8 @@ pub enum Do {
     Decide(String),
     /// The × of the row in full under the list.
     Close,
+    /// 翻译题目: translations on show, the rows' titles kept from earlier read in, the others asked as one batch.
+    Translate,
 }
 
 /// How many words of a title the rows' filter matched: every word typed is in it.
@@ -72,6 +83,16 @@ impl Library {
         let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
         let (batch, only) = (self.screen.titles.batch.as_ref(), self.screen.titles.only.as_ref());
         self.screen_queue().into_iter().filter(|p| p.screening == "pending" && batch.is_none_or(|batch| self.inbox_from.get(&p.id) == Some(batch)) && only.is_none_or(|only| only.ids.contains(&p.id)) && has_words(&p.title, &words)).collect()
+    }
+
+    /// A paper's title translated, while translations are on show and this one has come back (`prompt` is
+    /// `ai::translation_prompt` of the settings, which the translation is kept under).
+    pub fn title_translation(&self, paper: &Paper, prompt: &str) -> Option<&str> {
+        if !self.show_translation { return None }
+        match self.translations.get(&translation_key(&paper.title, prompt)) {
+            Some(Translated::Done(text)) => Some(text),
+            _ => None,
+        }
     }
 
     /// What 过标题 is kept to: a choice of papers by its name, or the run of a search as its card names it
@@ -133,8 +154,31 @@ impl Workspace {
             Do::Close => {
                 if let Some(lib) = self.lib.as_mut() { lib.screen.titles.put_away = true }
             }
+            Do::Translate => self.titles_translate(cx),
         }
         cx.notify();
+    }
+
+    /// 翻译题目: the titles of the rows on show in the language of 翻译 (设置 › AI › 任务), so a reader decides by
+    /// them. What is kept from earlier is shown at once; the rest is one batch of translations (`translate_batch`),
+    /// its card over the page with how far it is and 停止. A title is asked once: what comes back is kept in the library.
+    fn titles_translate(&mut self, cx: &mut Context<Self>) {
+        let ids = self.title_ids(cx);
+        let Some(lib) = self.lib.as_mut() else { return };
+        lib.show_translation = true;
+        self.load_title_translations();
+        let prompt = ai::translation_prompt(&self.settings.translation_prompt);
+        let Some(lib) = self.lib.as_ref() else { return };
+        let wanted: Vec<String> = ids.iter().filter(|id| lib.paper(id).is_some_and(|paper| !paper.title.trim().is_empty() && lib.title_translation(paper, prompt).is_none())).cloned().collect();
+        if !wanted.is_empty() {
+            if let Some(missing) = self.settings.profile_for_or_default(Task::Translate).missing() {
+                return self.fail(tf!("翻译题目需要一个模型服务（{}）。在设置 › AI 里配置后再试。", "Translating titles needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
+            }
+            if lib.translation_run.as_ref().is_some_and(|run| run.batch.running()) { return self.say(t("已有批量翻译正在进行，请等这一轮结束。"), cx) }
+        }
+        // The rows count as asked only once their batch is under way: else the button stays 翻译题目.
+        if let Some(lib) = self.lib.as_mut() { lib.screen.titles.asked.extend(ids) }
+        if !wanted.is_empty() { self.translate_batch(wanted, Field::Title, cx) }
     }
 
     /// Put the keys on a row; a paper open beside the list follows it.
@@ -275,6 +319,14 @@ impl Workspace {
                 .child(ui::icon_action("titles-all-runs", "x", Theme::accent(), t("看全部待判断的文献")).on_click(self.on(Cmd::Titles(Do::AllRuns), cx)))
         });
         let small = |id: &'static str, text: &'static str| ui::ghost_button(id, None, Some(text.into())).h(text_px(26.)).text_size(text_px(12.));
+        // 翻译题目 until every row on show was asked for (those that came since are asked with the next click); then it
+        // shows the source titles again, as 显示原文 does everywhere.
+        let translated = lib.show_translation && rows.iter().all(|p| titles.asked.contains(&p.id));
+        let translate = ui::ghost_button("titles-translate", Some("languages"), Some(if translated { t("显示原文").into() } else { t("翻译题目").into() }))
+            .h(text_px(26.))
+            .text_size(text_px(12.))
+            .when(lib.show_translation, |d| d.text_color(Theme::accent()))
+            .on_click(self.on(if translated { Cmd::ToggleTranslation } else { Cmd::Titles(Do::Translate) }, cx));
         let narrowed = titles.batch.is_some() || titles.only.is_some();
         let count = if words.trim().is_empty() && !narrowed { tf!("待判断 {waiting} 篇", "{waiting} pending") } else { tf!("{} 篇，共 {waiting} 篇待判断", "{} of {waiting} pending", rows.len()) };
         let tools = div()
@@ -289,7 +341,7 @@ impl Workspace {
             .children(run)
             .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(count))
             .child(div().flex_1())
-            .when(!rows.is_empty(), |d| d.child(self.render_screen_order(cx)).child(small("titles-all", t("全选")).on_click(self.on(Cmd::Titles(Do::TickAll(true)), cx))).child(small("titles-none", t("全不选")).on_click(self.on(Cmd::Titles(Do::TickAll(false)), cx))));
+            .when(!rows.is_empty(), |d| d.child(self.render_screen_order(cx)).child(translate).child(small("titles-all", t("全选")).on_click(self.on(Cmd::Titles(Do::TickAll(true)), cx))).child(small("titles-none", t("全不选")).on_click(self.on(Cmd::Titles(Do::TickAll(false)), cx))));
 
         if rows.is_empty() {
             let (title, hint) = match (words.trim().is_empty(), narrowed) {
@@ -304,6 +356,7 @@ impl Workspace {
 
         let list = uniform_list("title-rows", rows.len(), cx.processor(move |this, range: Range<usize>, _, cx| this.render_title_rows(range, narrow, cx))).track_scroll(lib.screen.titles_scroll.clone()).flex_1();
         // The row the keys are on, in full: its authors and abstract, and what the assistant said of it.
+        let prompt = ai::translation_prompt(&self.settings.translation_prompt);
         let cursor = titles.cursor.as_ref().filter(|_| !titles.put_away).and_then(|id| rows.iter().find(|p| p.id == *id)).map(|paper| {
             let beside = lib.selected.as_deref() == Some(paper.id.as_str());
             let close = ui::ghost_button("titles-cursor-close", Some("x"), None).h(text_px(24.)).min_w(px(24.)).tooltip(ui::tip(t("收起详情"))).on_click(self.on(Cmd::Titles(Do::Close), cx));
@@ -324,6 +377,8 @@ impl Workspace {
                 .border_t_1()
                 .border_color(Theme::line())
                 .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(paper.title.clone())).child(open).child(close))
+                // The translated title under its source, which is what a search or a citation needs.
+                .children(lib.title_translation(paper, prompt).map(|text| div().text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(text.to_string())))
                 .when(!about.is_empty(), |d| d.child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(ui::one_line(&about.join(" · ")))))
                 .child(summary)
                 .when(lib.suggestions.contains_key(&paper.id), |d| d.child(self.render_advice(paper, false, cx)))
@@ -362,6 +417,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return vec![] };
         let titles = &lib.screen.titles;
         let rows = lib.title_rows(&words);
+        let prompt = ai::translation_prompt(&self.settings.translation_prompt);
         range
             .filter_map(|i| {
                 let paper = rows.get(i)?;
@@ -394,7 +450,7 @@ impl Workspace {
                     .gap(px(10.))
                     .cursor_pointer()
                     .on_click(self.on(Cmd::Titles(Do::Cursor(paper.id.clone())), cx))
-                    .child(div().flex_1().min_w_0().truncate().when(on_cursor, |d| d.font_weight(FontWeight::MEDIUM)).child(ui::one_line(&paper.title)))
+                    .child(div().flex_1().min_w_0().truncate().when(on_cursor, |d| d.font_weight(FontWeight::MEDIUM)).child(ui::one_line(lib.title_translation(paper, prompt).unwrap_or(&paper.title))))
                     .when(!narrow && !about.is_empty(), |d| d.child(div().flex_none().max_w(px(220.)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(ui::one_line(&about.join(" · ")))));
                 Some(
                     div()
