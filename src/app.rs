@@ -113,6 +113,8 @@ pub enum Edge {
     Halves,
     /// Between a conversation and the canvas of 探索 beside it (`explore.rs`).
     Canvas,
+    /// Between that canvas and the column of what is pointed at on it (`explore_detail.rs`).
+    CanvasDetail,
 }
 
 /// The edge between two columns of the paper table, as it was when the pointer took it.
@@ -493,6 +495,9 @@ pub struct Library {
     pub completing: Option<crate::complete_many::Run>,
     /// 探索: the canvas of ideas and papers this library keeps, when it has one (`explore.rs`).
     pub exploring: Option<crate::explore::Exploring>,
+    /// What 探索's page holds beside its record: the question box under a canvas whose conversation is folded, what
+    /// the pointer is over (`explore_detail.rs`).
+    pub explore_side: crate::explore_detail::Side,
     /// 审稿: the review of a manuscript this library keeps, when it has one (`referee.rs`).
     pub refereeing: Option<crate::referee::Reviewing>,
     /// Where the fetched files came from, by file: (address, who listed it, version).
@@ -1283,6 +1288,7 @@ impl Workspace {
         let gallery = crate::figures::Gallery::new(&mut subscriptions, cx);
         let excerpts = crate::excerpts::Excerpts::new(&mut subscriptions, cx);
         let write_figures = crate::write_figures::Shelf::new(&mut subscriptions, cx);
+        let explore_side = crate::explore_detail::Side::new(&mut subscriptions, window, cx);
         // The sort kept with the library may name a partition the 分区 column no longer shows (the setting was changed while
         // another library, or none, was open): the list is sorted by the column's, so its header says so.
         let filters = Filters { sort: crate::library::sort_in_zone(&info.sort, &self.settings), ..Default::default() };
@@ -1396,6 +1402,7 @@ impl Workspace {
             fetching: None,
             completing: None,
             exploring: None,
+            explore_side,
             refereeing: None,
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),

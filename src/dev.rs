@@ -216,6 +216,26 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Explore)
                 }
+                // 探索's page (`explore_detail.rs`): `explorefold:on|off` is the canvas head's button, `exploreask:<words>`
+                // sends them from the box under a canvas whose conversation is folded, `explorehover:i3|p2|` has the
+                // pointer over an idea or a paper (nothing: off what it was over), `explorekey:left|right|up|down` an
+                // arrow key on the canvas.
+                "explorefold" => Some(Cmd::Explore(crate::explore::Do::Fold(arg != "off"))),
+                "exploreask" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.explore_side.ask.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    Some(Cmd::Explore(crate::explore::Do::Ask))
+                }
+                "explorehover" => {
+                    use crate::explore::{Do, Pick};
+                    let pick = arg.strip_prefix('i').and_then(|n| n.parse().ok()).map(Pick::Idea).or_else(|| arg.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()).map(|n| Pick::Paper(n.saturating_sub(1))));
+                    pick.or_else(|| self.lib.as_ref().and_then(|lib| lib.explore_side.hover)).map(|on| Cmd::Explore(Do::Hover(on, pick.is_some())))
+                }
+                "explorekey" => {
+                    use crate::explore_detail::Step;
+                    let to = match arg { "left" => Some(Step::Left), "right" => Some(Step::Right), "up" => Some(Step::Up), "down" => Some(Step::Down), _ => None };
+                    if let (Some(to), Some(ex)) = (to, self.lib.as_ref().and_then(|lib| lib.exploring.as_ref())) { ex.view.update(cx, |view, cx| view.step(to, cx)) }
+                    None
+                }
                 // 审稿 (`referee.rs`). `referee:<file>[;picky][;author][;journal=<name>][;<what the referees are to mind>]` starts
                 // one as the home box's 审一份稿件 does (it asks the model); `refereeset:on|off|author|referee|quick|picky` is the
                 // box's chip and its two switches, and `refereeset:journal=<name>` writes the journal beside them; `refereeload:<referee.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with

@@ -140,6 +140,7 @@ impl Render for Workspace {
                         Edge::Column => this.drag_column(event, cx),
                         Edge::Halves => this.drag_halves(event, cx),
                         Edge::Canvas => this.drag_canvas(event, window, cx),
+                        Edge::CanvasDetail => this.drag_canvas_detail(event, window, cx),
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
             }))

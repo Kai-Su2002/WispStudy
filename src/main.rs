@@ -53,6 +53,7 @@ mod glossary;
 mod dialogs;
 mod draft;
 mod explore;
+mod explore_detail;
 mod referee;
 mod excerpts;
 mod guide;
