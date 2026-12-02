@@ -997,6 +997,57 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// Readings no two of which agree by chance: four decimals drawn by a rule that is the same from run to run.
+    fn readings(seed: u64, n: usize) -> Vec<String> {
+        let mut state = seed;
+        (0..n).map(|_| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            format!("{:.4}", 8.0 + ((state >> 33) % 60_000) as f64 / 10_000.0)
+        }).collect()
+    }
+
+    #[test]
+    fn the_rules_find_what_was_put_into_two_files_and_a_model_reads_it() {
+        let dir = std::env::temp_dir().join(format!("wisp-audit-{}", crate::model::new_id("T")));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The first file: KO is WT times 1.15 in every row. The second: its B column is the first file's WT.
+        let (wt, other, apart) = (readings(7, 24), readings(11, 24), readings(13, 24));
+        let scaled: Vec<String> = wt.iter().map(|value| format!("{:.4}", value.parse::<f64>().unwrap() * 1.15)).collect();
+        let lines = |head: &str, columns: [&Vec<String>; 3]| (0..24).fold(format!("{head}\n"), |text, i| format!("{text}L{:02},{},{},{}\n", i + 1, columns[0][i], columns[1][i], columns[2][i]));
+        let (first, second) = (dir.join("fig2.csv"), dir.join("fig5.csv"));
+        std::fs::write(&first, lines("line,WT,KO,Ctrl", [&wt, &scaled, &other])).unwrap();
+        std::fs::write(&second, lines("line,A,B,C", [&apart, &wt, &readings(17, 24)])).unwrap();
+        let materials = vec![Material { file: "F1".into(), name: "fig2.csv".into(), ..Default::default() }, Material { file: "F2".into(), name: "fig5.csv".into(), ..Default::default() }];
+        let asked = std::cell::RefCell::new(vec![]);
+        let answer = |_: &str, prompt: &str| -> Result<String, String> {
+            asked.borrow_mut().push(prompt.to_string());
+            Ok(r#"{"leads": [{"id": 1, "reading": "stands", "reason": "两个文件里是同一列数。", "check": "核对两张图的原始记录。"}, {"id": 2, "reading": "explained", "reason": "KO 是换算出来的。", "check": ""}]}"#.into())
+        };
+        let mut auditing = Auditing::new("fig2.csv", None, materials, Plan::default());
+        let files = [first, second];
+        while let Some(job) = auditing.next_job() {
+            let outcome = work(&job, &Given { script: None, files: &files }, &Outside { ask: &answer }, &|_| {});
+            auditing.finish(job.step, outcome);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(auditing.failed().is_empty() && auditing.done(), "{:?}", auditing.steps);
+        let kinds: Vec<&str> = auditing.leads.iter().map(|lead| lead.kind.as_str()).collect();
+        assert!(kinds.contains(&"copied_across_sheets") && kinds.contains(&"fixed_relation"), "{kinds:?}");
+        // The strongest first, numbered as they stand.
+        assert!(auditing.leads.windows(2).all(|pair| pair[0].score >= pair[1].score) && auditing.leads.iter().enumerate().all(|(n, lead)| lead.id == n + 1));
+        // What stands in two files shows both, each cell where its file has it.
+        let across = auditing.leads.iter().find(|lead| lead.kind == "copied_across_sheets").unwrap();
+        assert_eq!(across.sides.iter().map(|side| (side.file, side.table.as_str())).collect::<Vec<_>>(), vec![(0, "fig2"), (1, "fig5")]);
+        assert!(across.evidence.iter().any(|(at, value)| at == "fig2.csv · fig2!B2" && *value == wt[0]) && across.evidence.iter().any(|(at, value)| at == "fig5.csv · fig5!C2" && *value == wt[0]), "{:?}", &across.evidence[..4.min(across.evidence.len())]);
+        let relation = auditing.leads.iter().find(|lead| lead.kind == "fixed_relation").unwrap();
+        assert!(relation.target.contains("WT") && relation.target.contains("KO") && relation.detail.contains("1.15"), "{relation:?}");
+        // A model was asked about them with the cells before it, and what it said is on the leads.
+        assert!(asked.borrow().iter().any(|prompt| prompt.contains(&wt[0]) && prompt.contains("fig5")));
+        assert_eq!((auditing.leads[0].reading, auditing.leads[1].reading), (Reading::Stands, Reading::Explained));
+        let record = auditing.record();
+        assert!(record.contains(DISCLAIMER) && record.contains("fig2.csv（1 张表）") && record.contains("核对两张图的原始记录。"), "{record}");
+    }
+
     #[test]
     fn an_excerpt_is_said_as_lines_a_model_reads() {
         let columns = vec![Column::new("Sample", &["a", "b", "c", "d", "e", "f", "g"]), Column::new("WT", &["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"])];
