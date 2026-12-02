@@ -2869,6 +2869,7 @@ impl Workspace {
         // included, they are the size of the interface's text (设置 › 外观's 字号), as in a browser.
         let pdf_shown = !in_settings && self.lib.as_ref().is_some_and(|lib| lib.selected.is_some() && lib.pdf.is_some() && (lib.tab == Tab::Pdf || lib.split));
         let cmd = match id {
+            "zoom-in" | "zoom-out" | "zoom-fit" if !pdf_shown && self.picture_zoom_key(id, window, cx) => return,
             "zoom-in" | "zoom-out" | "zoom-fit" if !pdf_shown => return self.step_text_size(match id { "zoom-in" => Some(1.), "zoom-out" => Some(-1.), _ => None }, window, cx),
             "settings" if !in_settings => Cmd::OpenSettings(SettingsPage::General),
             "home" => Cmd::GoHome,

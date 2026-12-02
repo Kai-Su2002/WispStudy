@@ -109,7 +109,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &TranslateScreened, window, cx| this.screen_key("t", window, cx)))
             .on_action(cx.listener(|this, _: &UndoDecision, window, cx| this.screen_key("z", window, cx)))
             .on_action(cx.listener(|this, _: &UndoScreening, window, cx| this.undo_key(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::shortcuts::RedoPages, window, cx| if this.pdf_mode_shown() && this.modal.is_none() { this.run(Cmd::PdfMode(crate::pdf_mode::Do::Redo), window, cx) } else { cx.propagate() }))
+            .on_action(cx.listener(|this, _: &crate::shortcuts::RedoPages, window, cx| if this.pdf_mode_shown() && this.modal.is_none() { this.run(Cmd::PdfMode(crate::pdf_mode::Do::Redo), window, cx) } else if this.audit_has_page() && this.modal.is_none() { this.audit_key("redo", window, cx) } else { cx.propagate() }))
             .on_action(cx.listener(|this, _: &AskAssistant, window, cx| this.screen_key("g", window, cx)))
             .on_action(cx.listener(|this, _: &TickSuggestion, window, cx| this.screen_key("space", window, cx)))
             .on_action(cx.listener(|this, _: &crate::shortcuts::RemoveShown, window, cx| if this.audit_has_page() { this.screen_key("backspace", window, cx) } else { cx.propagate() }))

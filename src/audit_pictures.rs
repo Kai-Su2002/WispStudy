@@ -15,7 +15,13 @@
 //! another (`wanted`) while the rest can be worked on. A tick on a figure in the list is all its panels'.
 //!
 //! Backspace or Delete removes the panel picked, and picks the next; with none picked, the figure on show
-//! (`Act::Delete`). ⌘Z has the last thing removed back (`gone`).
+//! (`Act::Delete`). Every change to the figures and their panels is a step of Undo and Redo (`Looking::step`), which is
+//! the record as it was: the leads a change took away come back with it. Among the leads Undo takes the one last struck
+//! out up again.
+//!
+//! The figure has a room of its own that it is made larger in (`zoom_to`): the wheel with ⌘ or Ctrl, a pinch, the keys
+//! that size a PDF, the buttons at its head, a double click on a panel. Larger than its room it goes with the wheel, with
+//! the middle button, with the ground beside it, and along with a frame drawn to the edge.
 //!
 //! Nothing is compared before the person says so (`Act::Compare`). The comparing is one of the runs that go on when
 //! their library is left (`works.rs`), and can be stopped: what was compared is kept beside the record
@@ -27,8 +33,7 @@
 //! however many panels of it are shown.
 //!
 //! The record is kept after every change (`Store::save_picturing`). A comparison that the window was closed on
-//! waits for the person again. Not built: the figure moved and made larger, a bar beside the frame picked, undo of
-//! more than a removal, photographs parted by a line thinner than a gutter (a grid set close is one panel), and the two panels of a lead laid over one another.
+//! waits for the person again. Not built: a bar beside the frame picked, photographs parted by a line thinner than a gutter (a grid set close is one panel), and the two panels of a lead laid over one another.
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::audit::{current_mark, stepped, Do};
@@ -94,6 +99,8 @@ pub enum Act {
     /// Backspace: the panel picked, else the figure on show; and what was last removed back again.
     Delete,
     Undo,
+    Redo,
+    Zoom(Zoom),
     /// A panel picked, in the tray as on the figure; pointed at, or no longer.
     Pick(usize),
     Hover(usize, bool),
@@ -182,12 +189,41 @@ struct Leaf {
     h: usize,
 }
 
-/// Something removed, to be had back with Undo: a figure with its place in the record and in the list, and panels with
-/// theirs.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Gone {
-    figure: Option<(usize, usize, Figure)>,
-    panels: Vec<(usize, pictures::Panel)>,
+/// The figures as they were at one moment, with what of them was on show: a step of Undo.
+#[derive(Clone, Debug)]
+struct Step {
+    run: Picturing,
+    order: Vec<usize>,
+    figure: usize,
+    page: Option<usize>,
+    picked: Option<usize>,
+}
+
+/// Steps that are kept.
+const STEPS: usize = 60;
+
+/// How a figure is made larger.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zoom {
+    In,
+    Out,
+    Fit,
+    /// So that a panel fills the room there is.
+    Panel(usize),
+}
+
+/// A step of the zoom's buttons and keys; the most of the window's pixels one of a figure's own is made.
+const ZOOM_STEP: f32 = 1.4;
+const ZOOM_MOST: f32 = 8.;
+/// How near the edge of its room a frame being drawn moves a figure made larger along, and by how much at a time.
+const NEAR_EDGE: f32 = 28.;
+const ALONG: f32 = 14.;
+
+/// Where a figure of this size stands in its room, when it would stand at `at`: in the middle while it fits, else with
+/// no more ground beside it than there is around one that fits.
+fn placed(size: (f32, f32), room: (f32, f32), at: (f32, f32)) -> (f32, f32) {
+    let one = |size: f32, room: f32, at: f32| if size + 2. * GROUND <= room + 0.5 { (room - size) / 2. } else { at.clamp(room - size - GROUND, GROUND) };
+    (one(size.0, room.0, at.0), one(size.1, room.1, at.1))
 }
 
 /// A row of the list while one file is on show.
@@ -216,8 +252,18 @@ pub(crate) struct Looking {
     leaves_error: String,
     page: Option<usize>,
     wanted: Vec<Want>,
-    /// What was removed, the last last. It is let go of when a file comes or goes.
-    gone: Vec<Gone>,
+    /// What the figures were before each change, the last last, and after those taken back. They are let go of when a
+    /// file comes or goes. And the leads struck out, to be taken up again.
+    undone: (Vec<Step>, Vec<Step>),
+    cuts: Vec<usize>,
+    /// How much larger than it fits the figure on show is, and where its corner stands in the room it has; how it was
+    /// last drawn (the room, and the scale it fits at); and where a hand holds it to move it.
+    zoom: f32,
+    pan: (f32, f32),
+    room: Cell<(f32, f32)>,
+    fits: Cell<f32>,
+    ground: Rc<Cell<Bounds<Pixels>>>,
+    hand: Option<(Point<Pixels>, (f32, f32))>,
     /// The figure on show, the panel picked and the one pointed at, by their ids.
     figure: usize,
     picked: Option<usize>,
@@ -241,7 +287,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], gone: vec![], figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -270,8 +316,9 @@ impl Looking {
         figures.into_iter().map(Row::Figure).chain(self.leaves.iter().map(|leaf| leaf.page).filter(|page| !held.contains(page)).map(Row::Page)).collect()
     }
 
-    /// Show a row.
+    /// Show a row. Another figure is shown as it fits.
     fn show(&mut self, row: Row) {
+        if row != self.page.map_or(Row::Figure(self.figure), Row::Page) { (self.zoom, self.pan, self.hand) = (1., (0., 0.), None) }
         match row {
             Row::Figure(id) => (self.figure, self.page) = (id, None),
             Row::Page(page) => self.page = Some(page),
@@ -336,7 +383,7 @@ impl Looking {
     /// A file is taken away.
     pub(crate) fn drop_source(&mut self, at: usize) {
         self.all_files();
-        self.gone.clear();
+        self.undone = (vec![], vec![]);
         self.run.drop_source(at);
         self.drop_kept_choice();
         self.sort();
@@ -356,15 +403,88 @@ impl Looking {
         if gone.contains(&self.figure) && self.page.is_none() || (self.file, self.page) == (Some(source), Some(page)) || self.run.figures.len() == 1 { self.show(Row::Figure(id)) }
     }
 
+    /// The figures as they are now.
+    fn now(&self) -> Step {
+        Step { run: self.run.clone(), order: self.order.clone(), figure: self.figure, page: self.page, picked: self.picked }
+    }
+
+    /// Something is done to the figures or their panels: a step of Undo, when it changed any.
+    fn step<T>(&mut self, change: impl FnOnce(&mut Looking) -> T) -> T {
+        let before = self.now();
+        let came = change(self);
+        if before.run.figures != self.run.figures || before.run.panels != self.run.panels {
+            self.undone.0.push(before);
+            if self.undone.0.len() > STEPS { self.undone.0.remove(0); }
+            self.undone.1.clear();
+        }
+        came
+    }
+
+    /// A step back, or on again. Whether there was one.
+    fn walk(&mut self, back: bool) -> bool {
+        let Some(to) = (if back { self.undone.0.pop() } else { self.undone.1.pop() }) else { return false };
+        let now = self.now();
+        if back { self.undone.1.push(now) } else { self.undone.0.push(now) }
+        self.run.back_to(to.run);
+        self.order = to.order;
+        // What was changed is seen: a page only where its file is still shown alone.
+        self.show(match to.page.filter(|_| self.file.is_some()) { Some(page) => Row::Page(page), None => Row::Figure(to.figure) });
+        self.picked = to.picked;
+        self.drop_kept_choice();
+        self.stay();
+        true
+    }
+
+    /// Whether there is a figure on show that can be made larger.
+    fn zooms(&self) -> bool {
+        matches!(self.run.stage, Stage::Choosing | Stage::Comparing) && self.page.is_none() && self.run.figure(self.figure).is_some() && self.fits.get() > 0.
+    }
+
+    /// Make the figure so much larger than it fits, the place `about` of its room staying where it is.
+    fn zoom_to(&mut self, to: f32, about: (f32, f32)) {
+        let fits = self.fits.get();
+        if fits <= 0. { return }
+        let to = to.clamp(1., (ZOOM_MOST / fits).max(1.));
+        let (now, next) = (fits * self.zoom, fits * to);
+        let at = self.corner();
+        self.zoom = to;
+        self.pan = (about.0 - (about.0 - at.0) * next / now, about.1 - (about.1 - at.1) * next / now);
+        self.pan = self.corner();
+    }
+
+    /// A place of the window as one of the figure's room.
+    fn in_room(&self, at: Point<Pixels>) -> (f32, f32) {
+        let origin = self.ground.get().origin;
+        (f32::from(at.x - origin.x), f32::from(at.y - origin.y))
+    }
+
+    /// Where the figure's corner stands in its room.
+    fn corner(&self) -> (f32, f32) {
+        let scale = self.fits.get() * self.zoom;
+        let size = self.run.figure(self.figure).map_or((0., 0.), |figure| (figure.w as f32 * scale, figure.h as f32 * scale));
+        placed(size, self.room.get(), self.pan)
+    }
+
+    /// A panel in the middle of the room: as large as fits there, or at the size the figure has.
+    fn look_at(&mut self, id: usize, larger: bool) {
+        let Some([x0, y0, x1, y1]) = self.run.panel(id).filter(|panel| panel.figure == self.figure).map(|panel| boxed(panel.rect)) else { return };
+        let (room, fits) = (self.room.get(), self.fits.get());
+        if fits <= 0. { return }
+        if larger { self.zoom = (((room.0 - 4. * GROUND) / (x1 - x0).max(1.)).min((room.1 - 4. * GROUND) / (y1 - y0).max(1.)) / fits).clamp(1., (ZOOM_MOST / fits).max(1.)) }
+        let scale = fits * self.zoom;
+        let at = self.corner();
+        let seen = at.0 + x0 * scale >= 0. && at.1 + y0 * scale >= 0. && at.0 + x1 * scale <= room.0 && at.1 + y1 * scale <= room.1;
+        if larger || !seen { self.pan = (room.0 / 2. - (x0 + x1) / 2. * scale, room.1 / 2. - (y0 + y1) / 2. * scale) }
+        self.pan = self.corner();
+    }
+
     /// A panel goes, and the next one of its figure is picked when it was: the key goes on from panel to panel.
     fn remove_panel(&mut self, id: usize) {
-        let Some(at) = self.run.panels.iter().position(|panel| panel.id == id) else { return };
-        let panel = self.run.panels[at].clone();
+        let Some(panel) = self.run.panel(id).cloned() else { return };
         let own: Vec<usize> = self.run.panels_of(panel.figure).map(|panel| panel.id).collect();
         let nth = own.iter().position(|one| *one == id).unwrap_or(0);
         let next = own.get(nth + 1).or(nth.checked_sub(1).and_then(|before| own.get(before))).copied();
         self.run.remove(id);
-        self.gone.push(Gone { panels: vec![(at, panel)], ..Default::default() });
         if self.picked == Some(id) { self.picked = next }
         if self.hover == Some(id) { self.hover = None }
     }
@@ -372,12 +492,10 @@ impl Looking {
     /// A figure goes with its panels, and the next of the list is on show; with one file on show, its page, to be ticked
     /// again.
     fn remove_figure(&mut self, id: usize) {
-        let Some(at) = self.run.figures.iter().position(|figure| figure.id == id) else { return };
-        let figure = self.run.figures[at].clone();
+        let Some(figure) = self.run.figure(id).cloned() else { return };
         let place = self.order.iter().position(|one| *one == id).unwrap_or(self.order.len());
         // The one after it in the order they are listed, whether or not its panels went before it.
         let next = self.order.get(place + 1).or(place.checked_sub(1).and_then(|before| self.order.get(before))).copied();
-        self.gone.push(Gone { figure: Some((at, place, figure.clone())), panels: self.run.panels.iter().cloned().enumerate().filter(|(_, panel)| panel.figure == id).collect() });
         self.run.give_back(id);
         self.order.retain(|one| *one != id);
         if self.figure == id {
@@ -385,18 +503,6 @@ impl Looking {
             if self.file.is_some() { self.page = Some(figure.page) }
         }
         self.stay();
-    }
-
-    /// What was last removed is there again, and on show. Whether there was something.
-    fn undo(&mut self) -> bool {
-        let Some(gone) = self.gone.pop() else { return false };
-        let (figure, panel) = (gone.figure.as_ref().map(|(_, _, figure)| figure.id).or(gone.panels.first().map(|(_, panel)| panel.figure)), gone.panels.first().map(|(_, panel)| panel.id));
-        let alone = gone.figure.is_none();
-        if let Some((_, place, figure)) = &gone.figure { self.order.insert((*place).min(self.order.len()), figure.id) }
-        self.run.restore(gone.figure.map(|(at, _, figure)| (at, figure)), gone.panels);
-        if let Some(figure) = figure { self.show(Row::Figure(figure)) }
-        if alone { self.picked = panel }
-        true
     }
 
     /// Every file's figures again.
@@ -568,7 +674,7 @@ impl Workspace {
         let first = looking.run.reading(files.iter().map(|(_, source)| source.clone()).collect());
         looking.drop_kept_choice();
         looking.all_files();
-        looking.gone.clear();
+        looking.undone = (vec![], vec![]);
         looking.busy = Some(Busy::Finding(t("正在找图…").into()));
         let (library, id) = (lib.info.id.clone(), looking.run.id.clone());
         let folder = lib.store.check_folder(&id);
@@ -686,11 +792,12 @@ impl Workspace {
                 lk.wanted.retain(|one| *one != want);
                 let failed = match (came, want) {
                     (Ok((Some(figure), panels)), Want::Page { source, page, instead }) => {
-                        lk.took(source, page, instead, figure, panels);
+                        lk.step(|lk| lk.took(source, page, instead, figure, panels));
                         None
                     }
                     (Ok((_, panels)), Want::Panels(figure)) => {
-                        lk.run.repropose(figure, panels);
+                        // Taken back meanwhile, it is not there to have any.
+                        lk.step(|lk| if lk.run.figure(figure).is_some() { lk.run.repropose(figure, panels) });
                         None
                     }
                     (Ok(_), _) => None,
@@ -759,6 +866,7 @@ impl Workspace {
                     Ok(came) => {
                         lk.run.finish(came);
                         lk.drop_kept_choice();
+                        lk.cuts.clear();
                         lk.current = lk.shown().first().copied();
                         lk.scroll = ScrollHandle::new();
                     }
@@ -803,6 +911,26 @@ impl Workspace {
             }
             Act::Pick(id) => {
                 lk.picked = if lk.picked == Some(id) { None } else { Some(id) };
+                // In a figure made larger, what is picked in the tray is brought into view.
+                if lk.zoom > 1. && let Some(id) = lk.picked { lk.look_at(id, false) }
+                return cx.notify();
+            }
+            Act::Zoom(to) => {
+                if !lk.zooms() { return }
+                let room = lk.room.get();
+                // About the panel picked, when it is in view: it is what the person wants to see larger.
+                let (corner, scale) = (lk.corner(), lk.fits.get() * lk.zoom);
+                let picked = lk.picked.and_then(|id| lk.run.panel(id)).filter(|panel| panel.figure == lk.figure).map(|panel| boxed(panel.rect)).map(|[x0, y0, x1, y1]| (corner.0 + (x0 + x1) / 2. * scale, corner.1 + (y0 + y1) / 2. * scale));
+                let middle = picked.filter(|(x, y)| *x > 0. && *y > 0. && *x < room.0 && *y < room.1).unwrap_or((room.0 / 2., room.1 / 2.));
+                match to {
+                    Zoom::In => lk.zoom_to(lk.zoom * ZOOM_STEP, middle),
+                    Zoom::Out => lk.zoom_to(lk.zoom / ZOOM_STEP, middle),
+                    Zoom::Fit => lk.zoom_to(1., middle),
+                    Zoom::Panel(id) => {
+                        lk.picked = Some(id);
+                        lk.look_at(id, true);
+                    }
+                }
                 return cx.notify();
             }
             Act::Hover(id, on) => {
@@ -847,28 +975,35 @@ impl Workspace {
                 return self.picture_add(again, cx);
             }
             _ if lk.fixed() => return,
-            Act::Leave(id, left) => lk.run.leave(id, left),
-            Act::LeaveAll(left) => lk.run.leave_figure(lk.figure, left),
-            Act::LeaveFigure(id, left) => lk.run.leave_figure(id, left),
+            Act::Leave(id, left) => lk.step(|lk| lk.run.leave(id, left)),
+            Act::LeaveAll(left) => lk.step(|lk| lk.run.leave_figure(lk.figure, left)),
+            Act::LeaveFigure(id, left) => lk.step(|lk| lk.run.leave_figure(id, left)),
             Act::GiveBack(id) => {
-                lk.remove_figure(id);
+                lk.step(|lk| lk.remove_figure(id));
                 removed = Some(t("去掉了这张图。"));
             }
-            Act::Remove(id) => lk.remove_panel(id),
+            Act::Remove(id) => lk.step(|lk| lk.remove_panel(id)),
             Act::Delete => {
                 // Only while the panels are settled: among the leads the key strikes nothing out.
                 if lk.run.stage != Stage::Choosing || lk.drag.is_some() || lk.page.is_some() { return }
                 match lk.picked {
-                    Some(id) => lk.remove_panel(id),
+                    Some(id) => lk.step(|lk| lk.remove_panel(id)),
                     None if lk.run.figure(lk.figure).is_some() => {
-                        lk.remove_figure(lk.figure);
+                        lk.step(|lk| lk.remove_figure(lk.figure));
                         removed = Some(t("去掉了这张图。"));
                     }
                     None => return,
                 }
             }
-            Act::Undo => {
-                if matches!(lk.run.stage, Stage::Done) || !lk.undo() { return }
+            // Among the leads, the one last struck out is taken up again.
+            Act::Undo | Act::Redo if lk.run.stage == Stage::Done => {
+                let Some(id) = (act == Act::Undo).then(|| lk.cuts.pop()).flatten() else { return };
+                lk.run.cut(id, false);
+                if !lk.shown().contains(&id) { lk.group = None }
+                lk.go(Some(id));
+            }
+            Act::Undo | Act::Redo => {
+                if lk.drag.is_some() || !lk.walk(act == Act::Undo) { return }
                 // The way back that was said is gone back.
                 self.toast = None;
             }
@@ -876,6 +1011,8 @@ impl Workspace {
             Act::Leads => lk.run.back_to_leads(),
             Act::Cut(id, true) if lk.current == Some(id) => return self.picture_strike(cx),
             Act::Cut(id, cut) => {
+                lk.cuts.retain(|one| *one != id);
+                if cut { lk.cuts.push(id) }
                 lk.run.cut(id, cut);
                 lk.run.see(id);
             }
@@ -922,6 +1059,7 @@ impl Workspace {
         let Some(id) = lk.current.filter(|id| shown.contains(id)) else { return };
         let next = stepped(&shown, Some(id), Nav::Down).or_else(|| stepped(&shown, Some(id), Nav::Up));
         lk.run.cut(id, true);
+        lk.cuts.push(id);
         lk.go(next);
         self.picture_keep(cx);
     }
@@ -950,9 +1088,25 @@ impl Workspace {
 
     /// The pointer went down on the figure: on a handle or the edge of the picked panel it holds that; on another
     /// panel's edge it picks and holds that one; anywhere else a new frame begins (a frame is hollow: inside a
-    /// panel a smaller one can be drawn).
+    /// panel a smaller one can be drawn). Twice, it makes what it is on larger, or the figure as it fits again.
     fn picture_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        // The ground under the figure has a press of its own.
+        cx.stop_propagation();
         let Some((at, scale)) = self.picture_at(event.position) else { return };
+        if event.click_count == 2 {
+            let under = self.picture_under(at);
+            let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
+            let about = lk.in_room(event.position);
+            match under {
+                _ if lk.zoom > 1.01 => lk.zoom_to(1., about),
+                Some(id) => {
+                    lk.picked = Some(id);
+                    lk.look_at(id, true);
+                }
+                None => lk.zoom_to(3., about),
+            }
+            return cx.notify();
+        }
         let grabbed = self.picture_grab(at, scale);
         let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
         lk.drag = Some(match grabbed {
@@ -985,7 +1139,61 @@ impl Workspace {
             Some(Drag::Hold(id, grab, from, rect, _)) => Some(Drag::Hold(id, grab, from, rect, handles::drag(rect, grab, from, at, size, LEAST))),
             None => None,
         };
+        // Near the edge of its room, a figure made larger comes along: a frame may be longer than is seen at once.
+        if lk.zoom > 1. {
+            let ((x, y), room) = (lk.in_room(event.position), lk.room.get());
+            let along = |at: f32, room: f32| if at < NEAR_EDGE { ALONG } else if at > room - NEAR_EDGE { -ALONG } else { 0. };
+            lk.pan = (lk.pan.0 + along(x, room.0), lk.pan.1 + along(y, room.1));
+            lk.pan = lk.corner();
+        }
         cx.notify();
+    }
+
+    /// The wheel over the figure: with ⌘ or Ctrl (a pinch comes as the wheel with Ctrl) it is made larger about the
+    /// pointer, and once it is larger than its room the wheel moves it. One that fits leaves the wheel to the page.
+    fn picture_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.zooms()) else { return };
+        let delta = event.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        if event.modifiers.secondary() || event.modifiers.control {
+            cx.stop_propagation();
+            let about = lk.in_room(event.position);
+            lk.zoom_to(lk.zoom * (dy / 240.).exp(), about);
+            return cx.notify();
+        }
+        if lk.zoom <= 1. { return }
+        cx.stop_propagation();
+        // A wheel that only turns one way moves sideways with Shift held.
+        let (dx, dy) = if event.modifiers.shift && dx == 0. { (dy, 0.) } else { (dx, dy) };
+        lk.pan = (lk.pan.0 + dx, lk.pan.1 + dy);
+        lk.pan = lk.corner();
+        cx.notify();
+    }
+
+    /// The ground is taken hold of, with the left button beside the figure or the middle one anywhere: the figure goes
+    /// with the hand.
+    fn picture_hold(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.zooms()) else { return };
+        if event.button == MouseButton::Left { lk.picked = None }
+        if lk.zoom > 1. { lk.hand = Some((event.position, lk.corner())) }
+        cx.notify();
+    }
+
+    fn picture_carry(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
+        let Some((from, pan)) = lk.hand else { return };
+        if event.pressed_button.is_none() { lk.hand = None } else {
+            lk.pan = (pan.0 + f32::from(event.position.x - from.x), pan.1 + f32::from(event.position.y - from.y));
+            lk.pan = lk.corner();
+        }
+        cx.notify();
+    }
+
+    /// The keys that size a PDF size the figure while one is on show to be settled. Whether they did.
+    pub(crate) fn picture_zoom_key(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let on = self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.zooms()));
+        if on { self.run_picture(Act::Zoom(match id { "zoom-in" => Zoom::In, "zoom-out" => Zoom::Out, _ => Zoom::Fit }), window, cx) }
+        on
     }
 
     /// The pointer was let go: a frame drawn large enough is a panel, picked; one that was only a click picks the
@@ -997,7 +1205,7 @@ impl Workspace {
         let size = lk.run.figure(lk.figure).map_or((0, 0), |figure| (figure.w, figure.h));
         match drag {
             Drag::Draw(from, to) if (to.0 - from.0).abs() >= LEAST && (to.1 - from.1).abs() >= LEAST => {
-                if let Some(rect) = panels::clamped([from.0, from.1, to.0, to.1], size.0, size.1) { lk.picked = lk.run.draw(lk.figure, rect, "") }
+                if let Some(rect) = panels::clamped([from.0, from.1, to.0, to.1], size.0, size.1) { lk.picked = lk.step(|lk| lk.run.draw(lk.figure, rect, "")) }
             }
             Drag::Draw(..) => {
                 lk.picked = under;
@@ -1009,7 +1217,7 @@ impl Workspace {
                     self.picture_show_picked();
                     return cx.notify();
                 }
-                if let Some(rect) = panels::clamped(now, size.0, size.1) { lk.run.reshape(id, rect) }
+                if let Some(rect) = panels::clamped(now, size.0, size.1) { lk.step(|lk| lk.run.reshape(id, rect)) }
             }
         }
         self.picture_show_picked();
@@ -1136,8 +1344,14 @@ impl Workspace {
         let rows = own.len().div_ceil(across).clamp(1, if height > 760. { TRAY_ROWS + 1 } else { TRAY_ROWS });
         let tray = if own.is_empty() { 24. } else { rows as f32 * row };
         let left = (height - if wide { 0. } else { 136. } - TRAY_HEAD * 2. - tray - 2. * GROUND - 20.).max(160.);
-        let scale = ((room - 2. * GROUND) / figure.w.max(1) as f32).min(left / figure.h.max(1) as f32).min(1.5);
+        // The room the figure has stands whatever the figure is, so that one made larger has all of it.
+        let (across_room, down_room) = (room - 2., left + 2. * GROUND);
+        let fits = ((across_room - 2. * GROUND) / figure.w.max(1) as f32).min(left / figure.h.max(1) as f32).min(1.5);
+        lk.fits.set(fits);
+        lk.room.set((across_room, down_room));
+        let scale = fits * lk.zoom;
         lk.scale.set(scale);
+        let corner = lk.corner();
         let file = run.sources.get(figure.source).filter(|_| several(run) && !run.is_file(figure)).map(|source| source.name.clone());
         let about = [file, (figure.page > 0 && !figure.label.is_empty()).then(|| tf!("第 {} 页", "Page {}", figure.page))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let head = div().flex().flex_none().items_center().gap(px(8.)).h(px(TRAY_HEAD))
@@ -1149,10 +1363,34 @@ impl Workspace {
             } else {
                 d.child(ui::ghost_button("picture-whole", None, Some(t("改用整页").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("图没有截全时：用这一页的全部内容代替在这一页上找到的图"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::Whole(figure.id))), cx)))
             });
-        let ground = div().flex().flex_none().justify_center().w_full().py(px(GROUND)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(self.picture_view(&folder, figure, &own, scale, cx));
+        let head = head.child(self.picture_tools(lk, cx));
+        let bounds = lk.ground.clone();
+        let ground = div().id("picture-ground").relative().flex_none().w_full().h(px(down_room + 2.)).overflow_hidden().rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken())
+            .when(lk.zoom > 1., |d| d.cursor(if lk.hand.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
+            .child(canvas(move |now, _, _| bounds.set(now), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+            .child(div().absolute().left(px(corner.0)).top(px(corner.1)).child(self.picture_view(&folder, figure, &own, scale, cx)))
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| this.picture_wheel(event, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_hold(event, cx)))
+            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_hold(event, cx)))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.picture_carry(event, cx)));
         let view = div().flex().flex_col().flex_1().min_w_0().min_h_0()
             .child(div().id("picture-pane").flex().flex_col().flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(10.)).child(head).child(ground).child(self.picture_tray(&folder, figure, &own, picked, tray, cx)));
         if wide { div().flex().flex_1().min_h_0().child(list).child(view) } else { div().flex().flex_col().flex_1().min_h_0().child(list).child(view) }
+    }
+
+    /// At the figure's head: a step back, and the figure made larger and smaller.
+    fn picture_tools(&self, lk: &Looking, cx: &mut Context<Self>) -> Div {
+        let act = |act: Act| Cmd::Audit(Do::Picture(act));
+        let key = |id: &str| crate::shortcuts::pretty(&crate::shortcuts::key_of(id, &self.settings.shortcuts));
+        let some = !lk.undone.0.is_empty() && !lk.fixed();
+        let larger = lk.zoom > 1.01;
+        let words = if larger { format!("{:.0}%", lk.zoom * 100.) } else { t("适应").to_string() };
+        div().flex().flex_none().items_center().gap(px(2.))
+            .child(ui::icon_action("picture-undo", "undo-2", if some { Theme::text_secondary() } else { Theme::line_strong() }, tf!("撤销上一步 {}，重做 {}", "Undo the last change {}, redo {}", crate::shortcuts::pretty("secondary-z"), crate::shortcuts::pretty("secondary-shift-z"))).when(some, |d| d.on_click(self.on(act(Act::Undo), cx))))
+            .child(div().flex_none().w(px(1.)).h(text_px(14.)).mx(px(4.)).bg(Theme::line()))
+            .child(ui::icon_action("picture-zoom-out", "zoom-out", if larger { Theme::text_secondary() } else { Theme::line_strong() }, format!("{} {}", t("缩小"), key("zoom-out"))).on_click(self.on(act(Act::Zoom(Zoom::Out)), cx)))
+            .child(div().id("picture-zoom-fit").flex().flex_none().items_center().justify_center().w(text_px(44.)).h(text_px(24.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).text_size(text_px(12.)).text_color(if larger { Theme::accent() } else { Theme::text_tertiary() }).tooltip(ui::tip(format!("{} {}", t("整张图放进来"), key("zoom-fit")))).child(words).on_click(self.on(act(Act::Zoom(Zoom::Fit)), cx)))
+            .child(ui::icon_action("picture-zoom-in", "zoom-in", Theme::text_secondary(), tf!("放大 {}\n也可以双指捏合、{}滚轮；双击一个子图，放大到它", "Larger {}\nA pinch or {}wheel does it too; double-click a panel to fill the view with it", key("zoom-in"), if cfg!(target_os = "macos") { "⌘ " } else { "Ctrl+" })).on_click(self.on(act(Act::Zoom(Zoom::In)), cx)))
     }
 
     /// The figures as small pictures, those with panels to compare first, and those without any panel folded to a line.
@@ -1286,7 +1524,10 @@ impl Workspace {
             .children(frames)
             .children(drawing)
             .when(!comparing, |d| d
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_press(event, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus);
+                    this.picture_press(event, cx)
+                }))
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.picture_move(event, cx)))
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.picture_release(cx)))
                 .on_hover(cx.listener(|this, on: &bool, _, cx| {
@@ -1329,7 +1570,7 @@ impl Workspace {
                     .child(div().id(("picture-thumb-tick", id)).absolute().top(px(3.)).left(px(3.)).child(tick(Some(!left))).when(!comparing, |d| d.on_click(self.on_alone(act(Act::Leave(id, !left)), cx)))))
                 .child(div().h(px(THUMB_WORDS)).truncate().text_size(px(11.)).line_height(px(THUMB_WORDS)).text_color(if left { Theme::text_tertiary() } else { Theme::text_secondary() }).child(if left { SharedString::from(why) } else { SharedString::from((nth + 1).to_string()) }))
                 .on_hover(cx.listener(move |this, on: &bool, window, cx| this.run_picture(Act::Hover(id, *on), window, cx)))
-                .when(!comparing, |d| d.on_click(self.on(act(Act::Pick(id)), cx)))
+                .when(!comparing, |d| d.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.run(Cmd::Audit(Do::Picture(if event.click_count() == 2 { Act::Zoom(Zoom::Panel(id)) } else { Act::Pick(id) })), window, cx))))
         });
         div().flex().flex_col().flex_none().child(head)
             .child(div().id("picture-tray").flex().flex_wrap().content_start().gap(px(THUMB_GAP)).h(px(tall)).overflow_y_scroll().track_scroll(&lk.tray).when(comparing, |d| d.opacity(0.55)).children(thumbs))
@@ -1513,22 +1754,67 @@ mod tests {
     }
 
     #[test]
-    fn what_is_removed_comes_back_where_it_was() {
+    fn every_change_is_a_step_back_and_on_again() {
         let mut lk = looking();
         let (before, order, full) = (lk.run.clone(), lk.order.clone(), lk.run.figures[2].id);
         let own: Vec<usize> = lk.run.panels_of(full).map(|panel| panel.id).collect();
-        // Panel after panel, then the figure: the next of the list is on show.
-        lk.picked = Some(own[0]);
-        lk.remove_panel(own[0]);
+        // A tick, a frame drawn, moved, and panels and then the figure removed: the next of the list is on show.
+        lk.step(|lk| lk.run.leave(own[0], true));
+        lk.picked = lk.step(|lk| lk.run.draw(full, [1, 1, 50, 50], ""));
+        let drawn = lk.picked.unwrap();
+        lk.step(|lk| lk.run.reshape(drawn, [5, 5, 60, 60]));
+        lk.step(|lk| lk.remove_panel(drawn));
         assert_eq!(lk.picked, Some(own[1]));
-        lk.remove_panel(own[1]);
-        assert_eq!((lk.picked, lk.run.panels_of(full).count()), (None, 0));
-        lk.remove_figure(full);
-        assert_eq!((lk.run.figures.len(), lk.figure, lk.order.contains(&full)), (2, before.figures[1].id, false));
-        // And back, the last first.
-        assert!(lk.undo() && lk.figure == full && lk.order == order);
-        assert!(lk.undo() && lk.picked == Some(own[1]) && lk.undo() && !lk.undo());
-        assert_eq!((lk.run.figures, lk.run.panels), (before.figures, before.panels));
+        lk.step(|lk| lk.remove_figure(full));
+        let after = lk.run.clone();
+        assert_eq!((lk.run.figures.len(), lk.figure, lk.order.contains(&full), lk.undone.0.len()), (2, before.figures[1].id, false, 5));
+        // What changes nothing is no step.
+        lk.step(|lk| lk.run.remove(999));
+        assert_eq!(lk.undone.0.len(), 5);
+        assert!(lk.walk(true) && lk.figure == full && lk.order == order);
+        assert!(lk.walk(true) && lk.run.panel(drawn).is_some_and(|panel| panel.rect == [5, 5, 60, 60]) && lk.picked == Some(drawn));
+        for _ in 0..3 { assert!(lk.walk(true)) }
+        assert!(!lk.walk(true) && lk.run.figures == before.figures && lk.run.panels == before.panels);
+        // And on again to the end; a change made on the way leaves nothing to go on to.
+        for _ in 0..5 { assert!(lk.walk(false)) }
+        assert!(!lk.walk(false) && lk.run.figures == after.figures && lk.run.panels == after.panels);
+        lk.walk(true);
+        lk.step(|lk| lk.run.leave(own[1], true));
+        assert!(!lk.walk(false));
+        // The leads a change took away are back with it.
+        lk.run.finish(Compared { leads: vec![Lead { id: 1, kind: "reuse".into(), ..Default::default() }], checks: vec!["one".into()], ..Default::default() });
+        lk.run.choose_again();
+        lk.step(|lk| lk.run.leave(own[0], false));
+        assert!(lk.run.leads.is_empty() && lk.walk(true) && lk.run.leads.len() == 1 && lk.run.settled());
+    }
+
+    #[test]
+    fn a_figure_made_larger_stays_in_its_room() {
+        let mut lk = looking();
+        let id = lk.figure;
+        for figure in lk.run.figures.iter_mut() { (figure.w, figure.h) = (800, 400) }
+        lk.room.set((836., 636.));
+        lk.fits.set(1.);
+        // It fits: in the middle, wherever it was.
+        assert_eq!((lk.corner(), super::placed((800., 400.), (836., 636.), (-99., 7.))), ((18., 118.), (18., 118.)));
+        // Larger about a place, which stays under the pointer.
+        lk.zoom_to(2., (418., 318.));
+        assert_eq!((lk.zoom, lk.corner()), (2., (-382., -82.)));
+        // Never past its edge, never smaller than it fits, never larger than the most.
+        lk.pan = (500., -5000.);
+        assert_eq!(lk.corner(), (18., 636. - 800. - 18.));
+        lk.zoom_to(0.2, (0., 0.));
+        assert_eq!((lk.zoom, lk.corner()), (1., (18., 118.)));
+        lk.zoom_to(99., (0., 0.));
+        assert_eq!(lk.zoom, super::ZOOM_MOST);
+        // A panel fills the room, in the middle of it.
+        let panel = lk.run.draw(id, [100, 100, 300, 200], "").unwrap();
+        lk.look_at(panel, true);
+        let (scale, corner) = (lk.zoom, lk.corner());
+        assert!((corner.0 + 200. * scale - 418.).abs() < 0.1 && (corner.1 + 150. * scale - 318.).abs() < 0.1 && (scale - (836. - 72.) / 200.).abs() < 0.01);
+        // Another figure is shown as it fits.
+        lk.show(Row::Figure(lk.order[1]));
+        assert_eq!((lk.zoom, lk.pan), (1., (0., 0.)));
     }
 
     #[test]

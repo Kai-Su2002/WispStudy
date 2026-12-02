@@ -582,13 +582,11 @@ impl Picturing {
         Some(id)
     }
 
-    /// What was removed comes back to its place: a figure, and panels, each with where it stood. They have the numbers
-    /// they had, so what was compared of them holds.
-    pub fn restore(&mut self, figure: Option<(usize, Figure)>, panels: Vec<(usize, Panel)>) {
-        if let Some((at, figure)) = figure { self.figures.insert(at.min(self.figures.len()), figure) }
-        for (at, panel) in panels { self.panels.insert(at.min(self.panels.len()), panel) }
-        self.touched();
-        self.settle();
+    /// The record as it was before something was changed, or is again after that was taken back: its figures, panels
+    /// and what was found of them. A number once given is not given again, so what was compared of a panel holds.
+    pub fn back_to(&mut self, then: Picturing) {
+        let next = self.next.max(then.next);
+        *self = Picturing { next, ..then };
     }
 
     /// A figure is none after all: it goes, with its panels.
@@ -807,6 +805,12 @@ mod tests {
         run.give_back(id);
         assert_eq!((run.figure(id), run.panels_of(id).count(), run.stage), (None, 0, Stage::Choosing));
         assert_eq!(run.take(9, Figure::default(), vec![]), None);
+        // Back to what it was, but for the numbers given since.
+        let then = run.clone();
+        let drawn = run.draw(4, [1, 1, 99, 99], "").unwrap();
+        run.back_to(then.clone());
+        assert_eq!((run.panels.clone(), run.next, run.draw(4, [1, 1, 99, 99], "")), (then.panels, drawn + 1, Some(drawn + 1)));
+        run.remove(drawn + 1);
         // Several files: a figure says which it is of; a picture file is called by its name.
         run.sources.push(Source { name: "blot.png".into(), ..Default::default() });
         run.figures.push(Figure { id: 20, source: 1, ..Default::default() });

@@ -429,6 +429,8 @@ impl Workspace {
 
     /// What of a command is the column's own, or the figures': done here. What is the tables' record's comes back.
     pub(crate) fn run_audit_desk(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) -> Option<Do> {
+        // What is clicked here is what the keys are for next: a field that had the keyboard lets go of it.
+        if matches!(what, Do::Pick(..) | Do::PickFile(..) | Do::Look(_) | Do::Cut(..)) || matches!(&what, Do::Picture(act) if !matches!(act, crate::audit_pictures::Act::Hand(_) | crate::audit_pictures::Act::Hover(..))) { window.focus(&self.focus) }
         match what {
             Do::Beside(show) => {
                 if show { self.audit_open(cx) } else if let Some(lib) = self.lib.as_mut() { lib.audit_desk.open = false }
@@ -536,7 +538,10 @@ impl Workspace {
             "x" if module == Module::Tables && !self.audit_choosing_tables() => self.audit_strike(cx),
             "x" if module == Module::Pictures => self.picture_strike(cx),
             "backspace" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Delete, window, cx),
-            "undo" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Undo, window, cx),
+            "undo" | "redo" => match module {
+                Module::Pictures => self.run_picture(if key == "undo" { crate::audit_pictures::Act::Undo } else { crate::audit_pictures::Act::Redo }, window, cx),
+                Module::Tables => self.audit_undo(key == "undo", cx),
+            },
             _ => {}
         }
     }
