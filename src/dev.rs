@@ -389,7 +389,7 @@ impl Workspace {
                 // returns, `auditdo:stop|go|hand|digest|copy|struck|about` is the rest. Of the figures: `riafigure:2` shows
                 // the third figure, `riapick:7` picks the panel with that id, `rialeave:7` / `rialeave:-7` leaves it out or
                 // takes it in, `riaopen:2` goes to a lead, `riacut:2` / `riacut:-2` strikes one out or takes it up again,
-                // `riado:all|none|bare|compare|stop|back|leads|basis|struck|about|hand|copy` is the rest; a frame is drawn with
+                // `riado:all|none|bare|compare|stop|back|undo|redo|in|out|fit|leads|basis|struck|about|hand|copy` is the rest; a frame is drawn with
                 // the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
                 // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
                 // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
@@ -458,6 +458,11 @@ impl Workspace {
                         "struck" => Some(Act::Struck),
                         "about" => Some(Act::About),
                         "back" => Some(Act::Back),
+                        "undo" => Some(Act::Undo),
+                        "redo" => Some(Act::Redo),
+                        "in" => Some(Act::Zoom(crate::audit_pictures::Zoom::In)),
+                        "out" => Some(Act::Zoom(crate::audit_pictures::Zoom::Out)),
+                        "fit" => Some(Act::Zoom(crate::audit_pictures::Zoom::Fit)),
                         "hand" => Some(Act::Hand(None)),
                         "copy" => Some(Act::Copy),
                         _ => None,
@@ -1488,7 +1493,7 @@ impl Workspace {
                     return;
                 }
                 // `pdftool:box` / `pdftool:note` / `pdftool:text` draw boxes / place a note / write a text box on the PDF on show; again, or `pdftool:off`, selects text.
-                "pdftool" => Some(Cmd::PdfTool(match arg { "box" => crate::pdf::Tool::Box, "note" => crate::pdf::Tool::Note, "text" => crate::pdf::Tool::Text, _ => crate::pdf::Tool::Select })),
+                "pdftool" => Some(Cmd::PdfTool(match arg { "hand" => crate::pdf::Tool::Hand, "box" => crate::pdf::Tool::Box, "note" => crate::pdf::Tool::Note, "text" => crate::pdf::Tool::Text, _ => crate::pdf::Tool::Select })),
                 // `pdfwrite:<words>` writes in the text box being written on the PDF on show, as if typed (`\n` breaks the line).
                 "pdfwrite" => {
                     if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.dev_write(arg, cx)) }
@@ -1645,7 +1650,8 @@ impl Workspace {
                     }
                     Err(_) => Some(Cmd::AskPdfPage),
                 },
-                // `zoom:150`, `zoom:page`, `zoom:width`, `zoom:in`, `zoom:out`
+                // `zoom:150`, `zoom:page`, `zoom:width`, `zoom:in`, `zoom:out`; `zoom:custom` the dialog of 自定义缩放.
+                "zoom" if arg == "custom" => Some(Cmd::AskPdfZoom),
                 "zoom" => Some(Cmd::PdfZoom(match arg {
                     "in" => ZoomTo::In,
                     "out" => ZoomTo::Out,

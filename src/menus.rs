@@ -259,6 +259,7 @@ impl Workspace {
                 self.split_items(items, breaks, cx);
                 part(items, breaks);
                 items.push(ticked(t("截图"), view.cutting(), Cmd::PdfCut));
+                items.push(ticked(t("移动"), view.tool() == crate::pdf::Tool::Hand, Cmd::PdfTool(crate::pdf::Tool::Hand)));
                 items.push(ticked(t("方框"), view.tool() == crate::pdf::Tool::Box, Cmd::PdfTool(crate::pdf::Tool::Box)));
                 items.push(ticked(t("便签"), view.tool() == crate::pdf::Tool::Note, Cmd::PdfTool(crate::pdf::Tool::Note)));
                 items.push(ticked(t("文本框"), view.tool() == crate::pdf::Tool::Text, Cmd::PdfTool(crate::pdf::Tool::Text)));
@@ -402,12 +403,14 @@ impl Workspace {
             MenuKind::PdfZoom => {
                 let Some(current) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|pdf| pdf.read(cx).zoom()) else { return };
                 let fits = [(t("适应宽度"), Zoom::FitWidth), (t("适应整页"), Zoom::FitPage)].map(|(label, zoom)| (label.to_string(), zoom));
-                let sizes = [50., 75., 100., 125., 150., 200., 300., 400.].map(|percent| (if percent == 100. { t("100%（实际大小）").to_string() } else { format!("{percent}%") }, Zoom::Percent(percent)));
+                let sizes = [50., 75., 100., 125., 150., 200., 300., 400., 600., 800.].map(|percent| (if percent == 100. { t("100%（实际大小）").to_string() } else { format!("{percent}%") }, Zoom::Percent(percent)));
                 let key = crate::shortcuts::key_of("zoom-fit", &self.settings.shortcuts);
                 for (label, zoom) in fits.into_iter().chain(sizes) {
                     let note = (zoom == Zoom::FitWidth && !key.is_empty()).then(|| crate::shortcuts::pretty(&key).into());
                     items.push(MenuItem { label: label.into(), checked: current == zoom, note, cmd: Cmd::PdfZoom(ZoomTo::Set(zoom)) });
                 }
+                // Any size between, typed.
+                items.push(MenuItem { label: t("自定义缩放…").into(), checked: false, note: None, cmd: Cmd::AskPdfZoom });
             }
             MenuKind::Layout => {
                 let Some(lib) = &self.lib else { return };

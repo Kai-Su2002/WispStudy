@@ -365,6 +365,12 @@ impl Workspace {
                 .child(body().child(div().flex().items_center().gap(px(10.)).child(div().w(px(120.)).child(ui::field(page, window, cx))).child(div().text_color(Theme::text_tertiary()).child(tf!("共 {count} 页", "of {count}")))).child(error))
                 .child(footer(t("跳转"), false, self, cx)),
 
+            // One short number, and how far it may go.
+            Modal::PdfZoom(percent) => ui::dialog(320.)
+                .child(ui::dialog_title(t("自定义缩放")))
+                .child(body().child(div().flex().items_center().gap(px(10.)).child(div().w(px(120.)).child(ui::field(percent, window, cx))).child(div().text_color(Theme::text_tertiary()).child(tf!("%，{}% 到 {}%", "%, {}% to {}%", crate::pdf::ZOOM_MIN, crate::pdf::ZOOM_MAX)))).child(error))
+                .child(footer(t("缩放"), false, self, cx)),
+
             // One short number in its sentence, and what comes of it.
             Modal::PdfEvery(every) => {
                 let words = self.pdf_every_words(every.read(cx).text()).map_or_else(|why| why, |(_, words)| words);

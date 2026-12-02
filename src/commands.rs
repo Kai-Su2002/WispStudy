@@ -407,6 +407,8 @@ pub enum Cmd {
     PdfTurn,
     /// The page count on the PDF's bar: a page typed is gone to (`Modal::PdfPage`).
     AskPdfPage,
+    /// 自定义缩放… of the zoom's menu: a percentage typed is drawn at (`Modal::PdfZoom`).
+    AskPdfZoom,
     /// 页面总览 of the PDF on show, on or off: all its pages small, to go to one.
     PdfOverview,
     /// The find bar of the PDF on show: opened with the keyboard in it, or put away.
@@ -1920,6 +1922,18 @@ impl Workspace {
                 page.read(cx).focus(window);
                 self.modal = Some(Modal::PdfPage { page, count });
             }
+            Cmd::AskPdfZoom => {
+                let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) else { return };
+                if pdf.read(cx).page_count() == 0 { return }
+                self.modal_subscriptions.clear();
+                self.modal_error.clear();
+                // The size in force, selected: a number typed takes its place.
+                let at = format!("{}", pdf.read(cx).percent().round());
+                let percent = self.modal_input("缩放比例", &at, false, window, cx);
+                percent.update(cx, |input, cx| input.select_range(0..at.len(), cx));
+                percent.read(cx).focus(window);
+                self.modal = Some(Modal::PdfZoom(percent));
+            }
             Cmd::PdfZoom(to) => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.tab == Tab::Pdf || lib.split) && let Some(pdf) = lib.pdf.clone() {
                     // A fit chosen is the one the next paper opens at; a percentage stays with this paper.
@@ -2855,6 +2869,7 @@ impl Workspace {
         // included, they are the size of the interface's text (设置 › 外观's 字号), as in a browser.
         let pdf_shown = !in_settings && self.lib.as_ref().is_some_and(|lib| lib.selected.is_some() && lib.pdf.is_some() && (lib.tab == Tab::Pdf || lib.split));
         let cmd = match id {
+            "zoom-in" | "zoom-out" | "zoom-fit" if !pdf_shown && self.picture_zoom_key(id, window, cx) => return,
             "zoom-in" | "zoom-out" | "zoom-fit" if !pdf_shown => return self.step_text_size(match id { "zoom-in" => Some(1.), "zoom-out" => Some(-1.), _ => None }, window, cx),
             "settings" if !in_settings => Cmd::OpenSettings(SettingsPage::General),
             "home" => Cmd::GoHome,

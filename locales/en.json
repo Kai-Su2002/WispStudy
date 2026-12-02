@@ -844,6 +844,11 @@
   "编辑名称与主题…": "Edit name and topic…",
   "移除文献库…": "Remove library…",
   "100%（实际大小）": "100% (actual size)",
+  "自定义缩放…": "Custom zoom…",
+  "拖动页面来移动，放大后看图更方便；随时也可以按住鼠标中键拖动": "Drag the pages to move them, handy when zoomed in on a figure; the middle mouse button drags them at any time",
+  "自定义缩放": "Custom zoom",
+  "缩放比例": "Zoom",
+  "缩放": "Zoom",
   "发表年份 ↓": "Year ↓",
   "发表年份 ↑": "Year ↑",
   "按助手的建议": "By suggestion",
@@ -3298,5 +3303,7 @@
   "这张图都比": "Compare all of this figure",
   "这一页没有内容。": "There is nothing on this page.",
   "去掉了这张图。": "The figure was removed.",
-  "图都去掉了。撤销可以找回来；PDF 还可以点上面的文件，从它的页里重新勾。": "Every figure was removed. Undo has them back; of a PDF, click the file above and tick its pages again."
+  "图都去掉了。撤销可以找回来；PDF 还可以点上面的文件，从它的页里重新勾。": "Every figure was removed. Undo has them back; of a PDF, click the file above and tick its pages again.",
+  "适应": "Fit",
+  "整张图放进来": "Fit the whole figure"
 }

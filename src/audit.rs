@@ -139,6 +139,9 @@ pub(crate) struct Checking {
     about: bool,
     /// The choice of tables is looked at again from the leads: what was chosen when they were screened.
     pub before: Option<Vec<bool>>,
+    /// What was ticked before each tick, the last last, and after those taken back; and the leads struck out.
+    ticks: (Vec<Vec<bool>>, Vec<Vec<bool>>),
+    cuts: Vec<usize>,
     /// Something was done since the window has it: its end is worth saying.
     pub ran: bool,
     scroll: ScrollHandle,
@@ -148,7 +151,7 @@ impl Checking {
     pub(crate) fn new(run: Auditing, pending: Option<Pending>) -> Checking {
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Checking { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, current: None, cells: false, struck: false, about: false, before: None, ran: false, scroll: ScrollHandle::new() }
+        Checking { run, pending, script: None, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, current: None, ticks: (vec![], vec![]), cuts: vec![], cells: false, struck: false, about: false, before: None, ran: false, scroll: ScrollHandle::new() }
     }
 
     /// Whether it is at work: its paper being taken in, steps under way, the next about to be handed out, or steps
@@ -167,6 +170,27 @@ impl Checking {
     /// What was screened is put away, and the tables wait to be chosen.
     pub(crate) fn chosen_anew(&mut self) {
         (self.shown, self.current, self.cells, self.struck, self.before, self.script, self.error) = (None, None, false, false, None, None, String::new());
+        (self.ticks, self.cuts) = ((vec![], vec![]), vec![]);
+    }
+
+    fn ticked(&self) -> Vec<bool> {
+        self.run.found.iter().map(|table| table.picked).collect()
+    }
+
+    /// The ticks are about to change.
+    fn ticking(&mut self) {
+        let now = self.ticked();
+        self.ticks.0.push(now);
+        self.ticks.1.clear();
+    }
+
+    /// The tables as they were ticked a step back, or on again. Whether there was one.
+    fn tick_back(&mut self, back: bool) -> bool {
+        let now = self.ticked();
+        let Some(to) = (if back { self.ticks.0.pop() } else { self.ticks.1.pop() }).filter(|to| to.len() == now.len()) else { return false };
+        if back { self.ticks.1.push(now) } else { self.ticks.0.push(now) }
+        for (at, picked) in to.into_iter().enumerate() { self.run.pick(at, picked) }
+        true
     }
 
     /// The leads not looked at yet; with the module on show the one gone to is being looked at.
@@ -472,7 +496,10 @@ impl Workspace {
         let Some(ck) = lib.auditing.as_mut() else { return };
         match what {
             Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) => return,
-            Do::Pick(at, on) => ck.run.pick(at, on),
+            Do::Pick(at, on) => {
+                ck.ticking();
+                ck.run.pick(at, on);
+            }
             Do::Confirm => {
                 // Whether a model reads the leads is decided here, where the screening starts.
                 let review = lib.audit_desk.review;
@@ -484,6 +511,7 @@ impl Workspace {
                 if ck.before.is_some() && ck.run.found.iter().any(|table| table.picked) && ck.run.choose_again() { ck.chosen_anew() }
                 if !ck.run.confirm() { return }
                 (ck.stopped, ck.shown) = (false, None);
+                ck.cuts.clear();
                 return self.audit_pump(cx);
             }
             Do::Back => {
@@ -500,6 +528,7 @@ impl Workspace {
             Do::PickFile(file, on) => {
                 let shown = crate::audit_desk::shown_tables(&ck.run, &lib.audit_desk.finding(cx));
                 let of: Vec<usize> = shown.into_iter().filter(|at| ck.run.found.get(*at).is_some_and(|table| table.file == file)).collect();
+                ck.ticking();
                 for at in of { ck.run.pick(at, on) }
             }
             Do::Stop => {
@@ -520,6 +549,8 @@ impl Workspace {
                 return cx.notify();
             }
             Do::Cut(id, cut) => {
+                ck.cuts.retain(|one| *one != id);
+                if cut { ck.cuts.push(id) }
                 ck.run.cut(id, cut);
                 ck.run.see(id);
                 if cut && ck.current == Some(id) { ck.current = None }
@@ -588,8 +619,24 @@ impl Workspace {
         ck.current = stepped(&order, Some(id), Nav::Down).or_else(|| stepped(&order, Some(id), Nav::Up));
         ck.cells = true;
         ck.run.cut(id, true);
+        ck.cuts.push(id);
         for seen in [Some(id), ck.current].into_iter().flatten() { ck.run.see(seen) }
         self.audit_reveal(cx);
+        self.audit_keep(cx);
+    }
+
+    /// Undo and Redo on the tables' side: the last tick while they are chosen, the lead last struck out among the leads.
+    pub(crate) fn audit_undo(&mut self, back: bool, cx: &mut Context<Self>) {
+        let choosing = self.audit_choosing_tables();
+        let Some(ck) = self.lib.as_mut().and_then(|lib| lib.auditing.as_mut()) else { return };
+        if choosing {
+            if !ck.tick_back(back) { return }
+        } else {
+            let Some(id) = (back && ck.showing() == Shown::Leads).then(|| ck.cuts.pop()).flatten() else { return };
+            ck.run.cut(id, false);
+            ck.current = Some(id);
+            self.audit_reveal(cx);
+        }
         self.audit_keep(cx);
     }
 
