@@ -119,6 +119,8 @@ const COLOR_NAMES: [&str; 7] = ["黄色", "绿色", "蓝色", "粉色", "紫色"
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Select,
+    /// Drag the pages about, as a hand moves paper (移动, #521): zoomed in, to a part of a figure.
+    Hand,
     /// Drag out a hollow box round a figure or a passage.
     Box,
     /// Click to put a sticky note there.
@@ -546,10 +548,14 @@ const MARGIN: f32 = 16.;
 const _: () = assert!(crate::scrollbar::STRIP <= MARGIN);
 /// Logical pixels a PDF point takes at 100 %: a point is 1/72 inch, a pixel 1/96.
 const POINT_PX: f32 = 96. / 72.;
-const ZOOM_MIN: f32 = 25.;
-const ZOOM_MAX: f32 = 500.;
+pub(crate) const ZOOM_MIN: f32 = 25.;
+pub(crate) const ZOOM_MAX: f32 = 1000.;
 /// The sizes the zoom buttons and keys step through, in percent.
-const ZOOM_STEPS: [f32; 16] = [25., 33., 50., 67., 75., 90., 100., 110., 125., 150., 175., 200., 250., 300., 400., 500.];
+const ZOOM_STEPS: [f32; 19] = [25., 33., 50., 67., 75., 90., 100., 110., 125., 150., 175., 200., 250., 300., 400., 500., 600., 800., 1000.];
+/// How much one notch of a mouse wheel zooms with ⌘ or Ctrl held (#521): a tenth, as browsers do.
+const WHEEL_NOTCH: f32 = 1.1;
+/// The lines one notch of a wheel scrolls: Windows says three by default, macOS one.
+const NOTCH_LINES: f32 = if cfg!(target_os = "windows") { 3. } else { 1. };
 
 /// How large the pages are drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -896,6 +902,26 @@ fn bar_thumb(width: f32, max_x: f32, scroll_x: f32) -> (f32, f32) {
     let track = (width - 2. * BAR_INSET).max(1.);
     let thumb = (track * width / (width + max_x)).max(BAR_THUMB_MIN).min(track);
     (thumb, (track - thumb) * (scroll_x / max_x.max(1.)).clamp(0., 1.))
+}
+
+/// What the wheel turned with ⌘ or Ctrl multiplies the zoom by. A wheel that turns by notches (lines) zooms
+/// `WHEEL_NOTCH` a notch, at most three notches an event, however fast it is spun; a trackpad or a pinch (pixels,
+/// 240 of them for e, as the pinch is made into a wheel: vendor/PATCHES.md, GPUI 24) follows the fingers.
+fn wheel_zoom(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines(lines) => WHEEL_NOTCH.powf((lines.y / NOTCH_LINES).clamp(-3., 3.)),
+        ScrollDelta::Pixels(pixels) => (f32::from(pixels.y) / 240.).exp(),
+    }
+}
+
+/// A zoom typed in (自定义缩放): a percentage, with or without its sign, within what the viewer draws.
+pub(crate) fn zoom_typed(typed: &str) -> Result<f32, String> {
+    let number = typed.trim().trim_end_matches(['%', '％']).trim();
+    if number.is_empty() { return Err(tf!("请输入缩放比例，例如 150。", "Type a zoom, such as 150.")) }
+    match number.parse::<f32>() {
+        Ok(percent) if percent.is_finite() && (ZOOM_MIN..=ZOOM_MAX).contains(&percent) => Ok(percent),
+        _ => Err(tf!("缩放比例在 {}% 到 {}% 之间。", "The zoom is between {}% and {}%.", ZOOM_MIN, ZOOM_MAX)),
+    }
 }
 
 fn zoom_step(percent: f32, up: bool) -> f32 {
@@ -1362,6 +1388,8 @@ pub struct PdfView {
     max_x: f32,
     /// The sideways bar held by the pointer: its view, and how far from the thumb's left end it is held.
     sliding: Option<(usize, f32)>,
+    /// The pages held by the pointer (`Tool::Hand`, or the middle button): where it was last.
+    panning: Option<Point<Pixels>>,
     /// Device pixels per logical pixel of the window the viewer is in.
     device_scale: f32,
     /// A page to jump to once the file has opened.
@@ -1563,6 +1591,7 @@ impl PdfView {
             zoom,
             max_x: 0.,
             sliding: None,
+            panning: None,
             device_scale: 2.,
             goto: None,
             resume: None,
@@ -2720,7 +2749,7 @@ impl PdfView {
             if dy != 0. {
                 let origin = pane_origin(self.split, view, pane);
                 let anchor = (at.0 - origin.0, at.1 - origin.1);
-                self.set_zoom(Zoom::Percent(self.percent() * (dy / 240.).exp()), Some(anchor), cx);
+                self.set_zoom(Zoom::Percent(self.percent() * wheel_zoom(event.delta)), Some(anchor), cx);
             }
             return true;
         }
@@ -3094,6 +3123,8 @@ impl PdfView {
         // (the one chosen) its eight handles do (`rect_grips`), drawn after every mark so a handle is on top.
         let chosen = self.chosen.as_deref();
         let free = self.tool == Tool::Select && !cutting;
+        // The pages taken hold of, or to be: a hand over the whole page, its marks too, which the press does not reach.
+        let hand = (self.panning.is_some() || (self.tool == Tool::Hand && !cutting)).then(|| div().absolute().inset_0().cursor(if self.panning.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }));
         // A piece marked to be cut out later is a dashed frame in the accent, and says it can be clicked; one kept
         // in the figure library since is in the colour of a figure kept.
         // The text box being written in is drawn apart, with its field, and has no handles meanwhile.
@@ -3221,7 +3252,7 @@ impl PdfView {
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
         }
         let sheet = match image {
-            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, !stale)).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing),
+            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, !stale)).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
             None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(if self.broken.contains(&index) { tf!("第 {} 页无法渲染", "Cannot render page {}", index + 1) } else { tf!("第 {} 页", "Page {}", index + 1) }),
         };
         // Draw over the image without changing its size or covering the text.
@@ -3296,6 +3327,7 @@ impl PdfView {
             return cx.notify();
         };
         (self.active, self.held) = (pane, pane);
+        if self.tool == Tool::Hand { return self.hold_pages(event.position, cx) }
         if self.cutting {
             self.chosen = None;
             // A piece of the page is cut out from here.
@@ -3324,7 +3356,7 @@ impl PdfView {
                 self.note_input.read(cx).focus(window);
                 return cx.notify();
             }
-            Tool::Select => {}
+            Tool::Select | Tool::Hand => {}
         }
         // The frame of the figure in the dialog: its handles size it, its edge moves it.
         if let Some(grab) = self.frame_at(page, x, y) && let Some(c) = self.collecting.as_ref() {
@@ -3364,6 +3396,22 @@ impl PdfView {
                 (self.selection, self.selecting, self.pressed_mark) = (word, false, None);
             }
         }
+        cx.notify();
+    }
+
+    /// The pages taken hold of at `at` in the window, to be dragged about (`pan`) until the button comes up.
+    fn hold_pages(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.panning = Some(at);
+        cx.notify();
+    }
+
+    /// The pages held follow the pointer, now at `at` in the window: down and up the list, and sideways
+    /// where they are wider than the view. The view worked in moves; those read with it follow (`render`).
+    fn pan(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(from) = self.panning.replace(at) else { return };
+        let pane = self.active.min(self.panes.len() - 1);
+        self.panes[pane].list.scroll_by(from.y - at.y);
+        self.panes[pane].scroll_x = (self.panes[pane].scroll_x - f32::from(at.x - from.x)).clamp(0., self.max_x);
         cx.notify();
     }
 
@@ -4977,6 +5025,15 @@ impl Render for PdfView {
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &FindInPdf, window, cx| this.open_finder(None, false, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            // The middle button holds the pages whatever the tool, as in a browser.
+            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                let Some(pane) = this.pane_under(event.position) else { return };
+                window.focus(&this.focus);
+                cx.emit(PdfEvent::Worked);
+                (this.active, this.held) = (pane, pane);
+                this.hold_pages(event.position, cx);
+            }))
+            .when(self.tool == Tool::Hand || self.panning.is_some(), |d| d.cursor(if self.panning.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| this.drag(event, window, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &MouseUpEvent, window, cx| this.release(Some(event.position), window, cx)))
             // Delete (or Backspace) removes the mark chosen, or the highlight whose menu is open; with neither, the key
@@ -5020,9 +5077,13 @@ impl Render for PdfView {
                         // was pressed is still held when its click is heard, and opens its menu.
                         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                             if phase != DispatchPhase::Capture { return }
-                            let_go.update(cx, |this, cx| if this.carrying.is_some_and(|(_, moved)| moved) {
-                                (this.carrying, this.carried) = (None, true);
-                                cx.notify();
+                            let_go.update(cx, |this, cx| {
+                                if this.carrying.is_some_and(|(_, moved)| moved) {
+                                    (this.carrying, this.carried) = (None, true);
+                                    cx.notify();
+                                }
+                                // The pages held are let go wherever the button comes up.
+                                if this.panning.take().is_some() { cx.notify() }
                             });
                         });
                         // A sideways bar held is heard wherever the pointer goes, until the button comes up.
@@ -5032,6 +5093,10 @@ impl Render for PdfView {
                                 // A view's label held is carried the same way.
                                 if this.carrying.is_some() {
                                     if event.pressed_button == Some(MouseButton::Left) { this.carry(event.position, bounds, cx) } else { this.carrying = None; cx.notify() }
+                                }
+                                // The pages held follow the pointer wherever it goes, out of the viewer too.
+                                if this.panning.is_some() {
+                                    if matches!(event.pressed_button, Some(MouseButton::Left | MouseButton::Middle)) { this.pan(event.position, cx) } else { this.panning = None; cx.notify() }
                                 }
                                 if this.sliding.is_none() { return }
                                 if event.pressed_button == Some(MouseButton::Left) { this.slide(event.position.x, cx) } else { this.sliding = None; cx.notify() }
@@ -5078,8 +5143,8 @@ fn same_place(a: [f32; 4], b: [f32; 4]) -> bool {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, pixel_size, render_scale, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, zoom_step};
-    use gpui::{size, DevicePixels};
+    use super::{ahead, BAR_INSET, BAR_THUMB_MIN, CARD_EDGE, CardPlace, CitationFocus, CitationStatus, DIVIDER, MARGIN, PAGE_GAP, POINT_PX, Shows, Split, Zoom, bar_thumb, beside_split, card_place, dragged_share, HALF_MIN, page_scale, pane_at, pane_origin, pane_size, spare, views, picture_serves, pixel_size, render_scale, search_words, turn_pixels, turned_point, turned_rect, turned_size, unturned_point, wheel_zoom, zoom_step, zoom_typed, NOTCH_LINES};
+    use gpui::{point, px, size, DevicePixels, ScrollDelta};
 
     #[test]
     fn a_sentence_not_found_is_looked_for_by_its_words() {
@@ -5324,10 +5389,27 @@ mod tests {
         assert_eq!(page_scale(Zoom::FitWidth, a4, view), (800. - 2. * MARGIN) / 595.);
         assert!((page_scale(Zoom::FitPage, a4, view) * 842. - (600. - 24.)).abs() < 0.01);
         assert_eq!(page_scale(Zoom::FitPage, a4, (800., 0.)), page_scale(Zoom::FitWidth, a4, view));
-        assert_eq!((page_scale(Zoom::Percent(100.), a4, view), page_scale(Zoom::Percent(9000.), a4, view)), (POINT_PX, 5. * POINT_PX));
+        assert_eq!((page_scale(Zoom::Percent(100.), a4, view), page_scale(Zoom::Percent(9000.), a4, view)), (POINT_PX, 10. * POINT_PX));
         // The buttons step through round sizes, from wherever the wheel left the zoom.
         assert_eq!((zoom_step(100., true), zoom_step(100., false), zoom_step(137.2, true), zoom_step(137.2, false)), (110., 90., 150., 125.));
-        assert_eq!((zoom_step(500., true), zoom_step(25., false)), (500., 25.));
+        assert_eq!((zoom_step(500., true), zoom_step(1000., true), zoom_step(25., false)), (600., 1000., 25.));
+    }
+
+    #[test]
+    fn the_wheel_zooms_a_tenth_a_notch_and_a_trackpad_as_the_fingers_go() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let lines = |y: f32| ScrollDelta::Lines(point(0., y));
+        // A notch either way, and a spin however fast no more than three notches at once.
+        assert!(near(wheel_zoom(lines(NOTCH_LINES)), 1.1) && near(wheel_zoom(lines(-NOTCH_LINES)), 1. / 1.1));
+        assert!(near(wheel_zoom(lines(40. * NOTCH_LINES)), 1.1_f32.powi(3)));
+        // A trackpad's pixels: e for 240 of them, the pinch's own measure.
+        assert!(near(wheel_zoom(ScrollDelta::Pixels(point(px(0.), px(240.)))), std::f32::consts::E));
+    }
+
+    #[test]
+    fn a_zoom_is_typed_with_or_without_its_sign() {
+        assert_eq!((zoom_typed("150"), zoom_typed(" 87.5% "), zoom_typed("1000％")), (Ok(150.), Ok(87.5), Ok(1000.)));
+        assert!(zoom_typed("").is_err() && zoom_typed("12").is_err() && zoom_typed("1200").is_err() && zoom_typed("big").is_err() && zoom_typed("NaN").is_err());
     }
 
     #[test]

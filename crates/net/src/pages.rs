@@ -95,6 +95,50 @@ pub(crate) mod tests {
         out
     }
 
+    /// A PDF of these objects (the first the catalog), numbered from 1 in order.
+    fn pdf_of(objects: &[String]) -> Vec<u8> {
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![];
+        for (n, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", n + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets { out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes()) }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+        out
+    }
+
+    #[test]
+    fn a_highlight_painted_opaque_leaves_the_words_under_it_to_be_read() {
+        // Ink on the page, and over it and round it two marks whose appearance paints an opaque colour without
+        // saying how it blends (as Zotero writes a highlight, #521): a highlight, and a square.
+        let stream = |body: &str, extra: &str| format!("<< /Type /XObject /Subtype /Form /BBox [0 0 100 100]{extra} /Length {} >>\nstream\n{body}\nendstream", body.len());
+        let ink = "0 0 0 rg 100 600 100 40 re f 100 300 100 40 re f";
+        let objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [5 0 R 7 0 R] >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{ink}\nendstream", ink.len()),
+            "<< /Type /Annot /Subtype /Highlight /Rect [50 550 350 690] /QuadPoints [50 690 350 690 50 550 350 550] /C [1 1 0] /AP << /N 6 0 R >> >>".to_string(),
+            stream("1 1 0 rg 0 0 100 100 re f", ""),
+            "<< /Type /Annot /Subtype /Square /Rect [50 250 350 390] /AP << /N 8 0 R >> >>".to_string(),
+            stream("0 0 1 rg 0 0 100 100 re f", ""),
+        ];
+        let mut pixels = vec![];
+        draw(pdf_of(&objects), |_| true, 1, |_, _| 1., &mut |_, drawn| {
+            // A point of the page, from its bottom left as the PDF counts.
+            let at = |x: usize, y: usize| { let i = ((792 - y) * drawn.width as usize + x) * 4; [drawn.rgba[i], drawn.rgba[i + 1], drawn.rgba[i + 2]] };
+            pixels = vec![at(150, 620), at(300, 660), at(150, 320), at(300, 360)];
+            Ok(())
+        }).unwrap();
+        // Under the highlight the ink stays black and the paper beside it turns yellow; the square still covers what it covers.
+        assert!(pixels[0].iter().all(|c| *c < 40), "{pixels:?}");
+        assert!(pixels[1][0] > 220 && pixels[1][1] > 220 && pixels[1][2] < 40, "{pixels:?}");
+        assert_eq!((pixels[2], pixels[3]), ([0, 0, 255], [0, 0, 255]));
+    }
+
     #[test]
     fn pages_are_drawn_as_pictures() {
         let pdf = pdf_saying(&[&["Root hairs"], &["Shoots"], &["Leaves"]]);
