@@ -1400,4 +1400,29 @@ mod tests {
         run.finish(other, nothing);
         assert_eq!((run.failed(), run.retry(), run.queue(), run.retry()), (vec![id], true, vec![id], false));
     }
+
+    #[test]
+    fn a_text_read_before_gives_way_to_one_that_was_not() {
+        const TWO: &str = r#"{"hitCount":2,"resultList":{"result":[{"title":"Walls of root cells.","pubYear":"2025","doi":"10.1000/walls","authorString":"Li N.","abstractText":"Cell walls remain unexplored in this system."},{"title":"Walls of rice roots.","pubYear":"2024","doi":"10.1000/rice","authorString":"Wang B.","abstractText":"Rice walls remain unexplored as well."}]}}"#;
+        let fetch = |_: &str| -> Result<String, String> { Ok(TWO.to_string()) };
+        let ask = |_: &str, prompt: &str| -> Result<String, String> {
+            Ok(if prompt.contains("下面是与它有关的一篇文献的全文") {
+                r#"{"open": [{"quote": "Nothing was tested.", "page": 1, "note": "没做"}], "children": []}"#.into()
+            } else {
+                r#"{"papers": [{"n": 1, "role": "gap", "quote": "Cell walls remain unexplored in this system.", "note": "空白"}, {"n": 2, "role": "gap", "quote": "Rice walls remain unexplored as well.", "note": "空白"}], "status": "alive", "verdict": "还值得做。", "children": []}"#.into()
+            })
+        };
+        let opened = RefCell::new(vec![]);
+        let pages = |paper: &Paper| {
+            opened.borrow_mut().push(paper.doi.clone());
+            Some(vec!["Nothing was tested.".to_string()])
+        };
+        // Two papers stand alike beside the idea: the first is read, and in a round after that the other.
+        let mut job = seeded(8).next_job().unwrap();
+        let first = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages }, &|_| {});
+        job.read = vec![Paper { doi: "10.1000/WALLS".into(), ..Default::default() }];
+        let second = work(&job, &Outside { fetch: &fetch, ask: &ask, pages: &pages }, &|_| {});
+        assert_eq!(*opened.borrow(), ["10.1000/walls", "10.1000/rice"]);
+        assert_eq!((first.hits.len(), first.reading.map(|reading| reading.hit), second.reading.map(|reading| reading.hit)), (2, Some(0), Some(1)));
+    }
 }
