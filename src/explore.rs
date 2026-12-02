@@ -39,8 +39,24 @@ const FIT_LEAST: f32 = 0.5;
 const DRAG: f32 = 4.;
 /// How much of the canvas stays in view however far it is pulled away.
 const KEEP: f32 = 56.;
-/// Ideas looked for at once.
-const AT_ONCE: usize = 3;
+/// The first ideas the box of 探索一个方向 offers to ask for, and the ideas it offers to look for at once.
+pub(crate) const SEEDS: [usize; 4] = [3, 4, 6, 8];
+pub(crate) const AT_ONCE: [usize; 3] = [1, 3, 6];
+
+/// What is set beside the chip of 探索一个方向 before the keyword is sent: how many ideas come first, and how
+/// many of them are looked for at once (`Plan::seeds`, `Plan::at_once`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setup {
+    pub seeds: usize,
+    pub at_once: usize,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        let plan = Plan::default();
+        Setup { seeds: plan.seeds, at_once: plan.at_once }
+    }
+}
 /// How many more ideas 再展开 asks for a new one.
 const MORE: usize = 4;
 /// A page narrower than this puts the canvas over the conversation.
@@ -787,7 +803,7 @@ impl Workspace {
     }
 
     /// From the home page's box: a conversation is made for the keyword, with its canvas, and the first ideas are asked for.
-    pub(crate) fn explore_begin(&mut self, keyword: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn explore_begin(&mut self, keyword: String, setup: Setup, window: &mut Window, cx: &mut Context<Self>) {
         let keyword = ui::one_line(&keyword);
         if keyword.is_empty() { return }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
@@ -800,7 +816,7 @@ impl Workspace {
         self.libraries = wisp_core::libraries::list(&self.root);
         self.open_library(&info.id, window, cx);
         let language = if crate::i18n::is_english() { "en" } else { "zh" };
-        let exploring = Exploring::new(Exploration::new(&keyword, Plan { language: language.into(), ..Default::default() }), window, cx);
+        let exploring = Exploring::new(Exploration::new(&keyword, Plan { seeds: setup.seeds, at_once: setup.at_once, language: language.into(), ..Default::default() }), window, cx);
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
         lib.exploring = Some(exploring);
         self.explore_seed(cx);
@@ -868,14 +884,14 @@ impl Workspace {
         self.explore_show(cx);
     }
 
-    /// Hand ideas to the background while the queue has some and fewer than `AT_ONCE` are out, and keep the record.
+    /// Hand ideas to the background while the queue has some and fewer than the plan's `at_once` are out, and keep the record.
     fn explore_pump(&mut self, cx: &mut Context<Self>) {
         let profile = self.settings.profile_for_or_default(Task::Chat);
         let Some(lib) = self.lib.as_mut() else { return };
         let library = lib.info.id.clone();
         let Some(ex) = lib.exploring.as_mut() else { return };
         let mut jobs = vec![];
-        while !ex.stopped && !ex.seeding && ex.out + jobs.len() < AT_ONCE {
+        while !ex.stopped && !ex.seeding && ex.out + jobs.len() < ex.run.plan.at_once.max(1) {
             let Some(job) = ex.run.next_job() else { break };
             jobs.push(job);
         }

@@ -39,12 +39,13 @@ fn main() {
     let plan = Plan {
         seeds: number("--seeds", first.seeds),
         expand: number("--expand", first.expand),
+        at_once: number("--parallel", 4).max(1),
         papers: number("--papers", first.papers),
         sources: value("--sources").map_or(first.sources, |kinds| kinds.split(',').map(|kind| kind.trim().to_string()).filter(|kind| !kind.is_empty()).collect()),
         fulltext: !args.iter().any(|arg| arg == "--abstracts"),
         language: value("--language").unwrap_or(first.language),
     };
-    let (parallel, out) = (number("--parallel", 4).max(1), value("--out").unwrap_or_else(|| ".".into()));
+    let (parallel, out) = (plan.at_once, value("--out").unwrap_or_else(|| ".".into()));
     let started = std::time::Instant::now();
     let ask = |system: &str, prompt: &str| ai::talk_request(&profile, system, &[prompt]).and_then(|request| wisp_net::complete(request, profile.protocol));
 
