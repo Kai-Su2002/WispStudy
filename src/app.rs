@@ -495,6 +495,8 @@ pub struct Library {
     pub zotero: Option<ZoteroRun>,
     /// The round of looking for open full texts, likewise.
     pub fetching: Option<FetchRun>,
+    /// The PDFs other libraries hold of papers this one has without (`elsewhere.rs`).
+    pub elsewhere: crate::elsewhere::Found,
     /// 批量补全: the papers' records being looked up, and the table of what came of them until it is put away.
     pub completing: Option<crate::complete_many::Run>,
     /// 探索: the canvas of ideas and papers this library keeps, when it has one (`explore.rs`).
@@ -862,6 +864,7 @@ impl Library {
         // A round with the shared folder or the server may have had this library take a device id of its own.
         self.store.own_device()?;
         self.writing.signing.stale = true;
+        self.elsewhere.stale = true;
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
         self.inbox = self.store.inbox()?;
@@ -1405,6 +1408,7 @@ impl Workspace {
             import: None,
             zotero: None,
             fetching: None,
+            elsewhere: Default::default(),
             completing: None,
             exploring: None,
             explore_side,

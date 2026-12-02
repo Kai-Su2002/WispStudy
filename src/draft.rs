@@ -207,12 +207,12 @@ fn explore_line(setup: crate::explore::Setup) -> String {
 
 /// A switch of the box's options: its choices kept on one line, whatever room the row around it leaves. `segmented`
 /// wraps, and in a wrapping row it is measured at its narrowest, a choice to a line.
-fn switch(id: &'static str, choices: Vec<(&'static str, Cmd)>, chosen: usize, this: &Workspace, cx: &mut Context<Workspace>) -> Div {
+pub(crate) fn switch(id: &'static str, choices: Vec<(&'static str, Cmd)>, chosen: usize, this: &Workspace, cx: &mut Context<Workspace>) -> Div {
     crate::settings::segmented(id, choices, chosen, this, cx).flex_nowrap().text_size(text_px(12.))
 }
 
 /// A count as a switch's label, which lasts as long as the window.
-fn number(n: usize) -> &'static str {
+pub(crate) fn number(n: usize) -> &'static str {
     const DIGITS: [&str; 13] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
     DIGITS.get(n).copied().unwrap_or("?")
 }
