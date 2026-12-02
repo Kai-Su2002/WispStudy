@@ -825,7 +825,7 @@ fn turned_rect(turn: u8, size: (f32, f32), [x0, y0, x1, y1]: [f32; 4]) -> [f32; 
 }
 
 /// A page's pixels (four bytes each, rows from the top) turned by quarter turns clockwise: its width, height and bytes as turned.
-fn turn_pixels(turn: u8, width: u32, height: u32, bytes: Vec<u8>) -> (u32, u32, Vec<u8>) {
+pub(crate) fn turn_pixels(turn: u8, width: u32, height: u32, bytes: Vec<u8>) -> (u32, u32, Vec<u8>) {
     let turn = turn % 4;
     let (w, h) = (width as usize, height as usize);
     if turn == 0 || w == 0 || h == 0 || bytes.len() < w * h * 4 { return (width, height, bytes) }
@@ -1010,7 +1010,7 @@ pub(crate) fn search_words(quote: &str) -> Vec<String> {
     words
 }
 
-enum Request {
+pub(crate) enum Request {
     /// Render a page at so many device pixels per point, turned so many quarter turns clockwise.
     Page(usize, f32, u8),
     /// The same, small, for the overview of all pages (`PdfView::overview`).
@@ -1027,7 +1027,7 @@ enum Request {
     Figures(usize),
 }
 
-enum Reply {
+pub(crate) enum Reply {
     /// Page sizes in points, once, after the file parsed.
     Opened(Vec<(f32, f32)>),
     Failed(String),
@@ -1097,7 +1097,7 @@ mod device {
     }
 }
 
-fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_channel::Sender<Reply>) {
+pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: async_channel::Sender<Reply>) {
     use hayro::hayro_interpret::{Context, InterpreterCache, InterpreterSettings, TransformExt, interpret_page};
     use hayro::hayro_syntax::Pdf;
     use hayro::kurbo::Rect;

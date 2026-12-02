@@ -404,6 +404,7 @@ impl Workspace {
         // A figure's or a passage's dialog over its page: left and right go to the ones beside it.
         if self.leaf_nav(nav, window, cx) { return }
         if self.modal.is_some() || self.settings_view.is_some() { return }
+        if self.pdf_mode_shown() { return self.pdf_mode_nav(nav, cx) }
         let Some(lib) = self.lib.as_ref() else { return };
         // A PDF on show: left and right turn its pages.
         let detail = lib.selected.is_some() && !matches!(lib.page, Page::Trash | Page::Sources | Page::Guide);

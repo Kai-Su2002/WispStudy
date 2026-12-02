@@ -48,6 +48,10 @@ pub enum MenuKind {
     ChatEffort(crate::app::Place),
     /// What kind of model the candidate in `new_model` is to be added as (设置 › AI › 模型).
     NewModelKind,
+    /// PDF 模式: what 导出… saves, a file put in, the pages chosen (`pdf_mode.rs`).
+    PdfExport,
+    PdfFile(usize),
+    PdfPages,
     /// How large the PDF's pages are drawn.
     PdfZoom,
     /// Whether the PDF is shown twice, side by side or one over the other.
@@ -327,6 +331,7 @@ impl Workspace {
             MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
             MenuKind::TagOrder => items = self.tag_order_menu(),
+            MenuKind::PdfExport | MenuKind::PdfFile(_) | MenuKind::PdfPages => (items, breaks) = self.pdf_mode_menu(&kind),
             MenuKind::Excerpt(id) => (items, breaks) = self.excerpt_menu(&id),
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
             MenuKind::Add => {

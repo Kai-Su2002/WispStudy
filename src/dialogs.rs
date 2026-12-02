@@ -365,6 +365,16 @@ impl Workspace {
                 .child(body().child(div().flex().items_center().gap(px(10.)).child(div().w(px(120.)).child(ui::field(page, window, cx))).child(div().text_color(Theme::text_tertiary()).child(tf!("共 {count} 页", "of {count}")))).child(error))
                 .child(footer(t("跳转"), false, self, cx)),
 
+            // One short number in its sentence, and what comes of it.
+            Modal::PdfEvery(every) => {
+                let words = self.pdf_every_words(every.read(cx).text()).map_or_else(|why| why, |(_, words)| words);
+                let sentence = div().flex().items_center().gap(px(8.)).child(t("每")).child(div().w(px(80.)).child(ui::field(every, window, cx))).child(t("页存成一个文件"));
+                ui::dialog(420.)
+                    .child(ui::dialog_title(t("拆成几个文件")))
+                    .child(body().child(sentence).child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(words)).child(error))
+                    .child(footer(t("选择文件夹…"), false, self, cx))
+            }
+
             Modal::Range { key, low, high } => {
                 let impact = *key == FilterKey::Impact;
                 let note = if impact { t("只填一格也可以：只填前一格是不低于它，只填后一格是不高于它。影响因子来自随应用附带的 JCR 数据，期刊不在其中的文献不在筛选结果里。") } else { t("只填一格也可以：只填前一格是这一年及以后，只填后一格是这一年及以前。没有年份的文献不在筛选结果里。") };

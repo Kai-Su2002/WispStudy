@@ -122,6 +122,7 @@ impl Workspace {
 
     /// ⌘Z / Ctrl+Z where no text field, PDF or mind map has the keyboard: on 筛选 what Z does; anywhere else it goes on.
     pub(crate) fn undo_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pdf_mode_shown() && self.modal.is_none() { return self.run(crate::app::Cmd::PdfMode(crate::pdf_mode::Do::Undo), window, cx) }
         if self.lib.as_ref().is_some_and(|lib| lib.page == Page::Screen) { self.screen_key("z", window, cx) } else { cx.propagate() }
     }
 

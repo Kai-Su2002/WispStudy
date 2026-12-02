@@ -420,6 +420,7 @@ impl Workspace {
                 // One page over the home page at a time.
                 if self.collected.is_some() { self.run(Cmd::Collected(crate::collected::Do::Close), window, cx) }
                 if self.written.is_some() { self.run(Cmd::Written(crate::written::Do::Close), window, cx) }
+                if self.pdf_mode_open() { self.run(Cmd::PdfMode(crate::pdf_mode::Do::Close), window, cx) }
                 (self.home.open, self.home.listing) = (false, false);
                 if self.home.talks.every.is_none() { self.home.talks.every = Some(Every { place: Place::All, oldest: false, scroll: UniformListScrollHandle::new(), side: ScrollHandle::new() }) }
                 self.talks_read(cx);

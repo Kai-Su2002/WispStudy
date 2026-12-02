@@ -51,6 +51,8 @@ impl Workspace {
     /// Files dropped on the window. On the home page a single PDF is read; anything else goes where
     /// `import_paths` sends it (the assistant's box on the home side, the library open).
     pub(crate) fn drop_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        // On PDF 模式's page they are put in with those there.
+        if self.pdf_mode_shown() && self.modal.is_none() { return self.pdf_mode_add(paths, cx) }
         let home = self.lib.is_none() && !self.home.open && self.settings_view.is_none();
         if home && let [one] = paths.as_slice() && is_pdf(one) { return self.read_pdf(one.clone(), window, cx) }
         // Pictures dropped on a manuscript are its figures: kept in 资料库 and put in at the caret (write_figures.rs).

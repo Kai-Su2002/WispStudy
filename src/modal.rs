@@ -109,6 +109,8 @@ pub enum Modal {
     Range { key: FilterKey, low: Entity<TextInput>, high: Entity<TextInput> },
     /// 跳到第几页: the page of the PDF on show to go to, of `count`.
     PdfPage { page: Entity<TextInput>, count: usize },
+    /// 每 N 页拆成一个文件… of PDF 模式: the number (`pdf_mode.rs`).
+    PdfEvery(Entity<TextInput>),
     /// 管理标签: the tags of one paper, of the ones marked in the list, or of all that a search and the filters left (`tag_form.rs`).
     TagPapers(Box<crate::tag_form::TagForm>),
     /// 清空回收站: the papers in the trash deleted from disk, once the phrase is typed.
@@ -665,6 +667,13 @@ impl Workspace {
                         self.run(Cmd::CloseModal, window, cx);
                         if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.go_to(page, cx)) }
                     }
+                    Err(why) => self.modal_error = why,
+                }
+            }
+            Modal::PdfEvery(every) => {
+                let typed = text(every, cx);
+                match self.pdf_every_words(&typed) {
+                    Ok((every, _)) => self.run(Cmd::PdfMode(crate::pdf_mode::Do::Export(crate::pdf_mode::Way::Every(every))), window, cx),
                     Err(why) => self.modal_error = why,
                 }
             }

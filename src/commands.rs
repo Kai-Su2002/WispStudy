@@ -138,6 +138,8 @@ pub enum Cmd {
     Collected(crate::collected::Do),
     /// 写作 from the home page: the pen beside the star, the manuscripts it lists, and binding one to a library (`written.rs`).
     Written(crate::written::Do),
+    /// PDF 模式 from the home page: files put together, their pages taken out of, turned, moved and saved (`pdf_mode.rs`).
+    PdfMode(crate::pdf_mode::Do),
     /// 所有对话: every conversation of the home side and of the libraries, on a page of its own (`talks.rs`).
     Talks(crate::talks::Do),
     /// 写作模板: 设置 › 写作's list and 新建稿件's dialog (`templates.rs`).
@@ -1022,6 +1024,7 @@ impl Workspace {
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
+            Cmd::PdfMode(what) => self.pdf_mode_do(what, window, cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
             Cmd::DismissContactHint => {
@@ -2755,6 +2758,9 @@ impl Workspace {
         } else if self.written.is_some() && self.lib.is_none() {
             // 写作's list of every manuscript: its search first, then the page.
             self.written_up(window, cx);
+        } else if self.pdf_mode_shown() {
+            // PDF 模式: pages held, its field, the pages chosen, then the page.
+            self.pdf_mode_up(window, cx);
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Write && l.writing.seek.open) {
             // The search over the manuscript, from its own field or the manuscript: before a paper beside it is closed.
             self.run(Cmd::Seek(crate::write_seek::Do::Close), window, cx);

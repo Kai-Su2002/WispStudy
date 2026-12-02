@@ -32,6 +32,9 @@ impl Render for Workspace {
         } else if self.written.is_some() {
             // 写作's list of every manuscript (`written.rs`): under whatever was opened from it.
             self.render_written(window, cx)
+        } else if self.pdf_mode_open() {
+            // PDF 模式 (`pdf_mode.rs`): under a file of it opened to be read.
+            self.render_pdf_mode(window, cx)
         } else {
             self.render_home(cx)
         };
@@ -106,6 +109,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &TranslateScreened, window, cx| this.screen_key("t", window, cx)))
             .on_action(cx.listener(|this, _: &UndoDecision, window, cx| this.screen_key("z", window, cx)))
             .on_action(cx.listener(|this, _: &UndoScreening, window, cx| this.undo_key(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shortcuts::RedoPages, window, cx| if this.pdf_mode_shown() && this.modal.is_none() { this.run(Cmd::PdfMode(crate::pdf_mode::Do::Redo), window, cx) } else { cx.propagate() }))
             .on_action(cx.listener(|this, _: &AskAssistant, window, cx| this.screen_key("g", window, cx)))
             .on_action(cx.listener(|this, _: &TickSuggestion, window, cx| this.screen_key("space", window, cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_paths(paths.paths().to_vec(), window, cx)))
@@ -165,6 +169,8 @@ impl Render for Workspace {
             .children(self.render_float_layer(cx))
             // The same while the dialog of a piece cut out is moved by its title (figures.rs).
             .children(self.render_figure_layer(cx))
+            // The same while pages of PDF 模式 are on their way to another place (pdf_mode.rs).
+            .children(self.render_page_layer(window, cx))
             // The same while the player's bar is held (player.rs).
             .children(self.render_seek_layer(cx))
             .children(ui::window_controls(window))
@@ -502,8 +508,10 @@ impl Workspace {
                                     .child(ui::ghost_button("home-tutorials", Some("book-open"), None).tooltip(ui::tip(t("教程"))).on_click(self.on(Cmd::Tutorial(crate::tutorial::Do::Open), cx)))
                                     // 收藏 of every library together (`collected.rs`): the star after the book, the last of the three that open something to read.
                                     .child(ui::ghost_button("home-collected", Some("star"), None).tooltip(ui::tip(t("所有文献库的收藏"))).on_click(self.on(Cmd::Collected(crate::collected::Do::Open), cx)))
-                                    // 写作 (`written.rs`): every manuscript, in a library or in none, and where a new one begins without a library. The last of those that open something.
-                                    .child(ui::ghost_button("home-written", Some("pen-line"), None).mr(px(8.)).tooltip(ui::tip(t("写作"))).on_click(self.on(Cmd::Written(crate::written::Do::Open), cx)))
+                                    // 写作 (`written.rs`): every manuscript, in a library or in none, and where a new one begins without a library. 
+                                    .child(ui::ghost_button("home-written", Some("pen-line"), None).tooltip(ui::tip(t("写作"))).on_click(self.on(Cmd::Written(crate::written::Do::Open), cx)))
+                                    // PDF 模式 (`pdf_mode.rs`): PDFs joined, taken apart, pages taken out and turned. The last of those that open something.
+                                    .child(ui::ghost_button("home-pdf", Some("files"), None).mr(px(8.)).tooltip(ui::tip("PDF")).on_click(self.on(Cmd::PdfMode(crate::pdf_mode::Do::Open), cx)))
                                     // How the libraries are laid out, once there is one: the two ways side by side, the one in force lit.
                                     .when(!empty, |d| {
                                         let mut way = |id: &'static str, icon: &'static str, rows: bool, name: &'static str| div().id(id).flex().flex_none().items_center().justify_center().size(text_px(28.)).rounded(px(6.)).cursor_pointer().when(listed == rows, |d| d.bg(Theme::pressed())).hover(|s| s.bg(Theme::hover())).child(ui::icon(icon, 15., if listed == rows { Theme::text() } else { Theme::text_tertiary() })).tooltip(ui::tip(t(name))).on_click(self.on(Cmd::HomeList(rows), cx));

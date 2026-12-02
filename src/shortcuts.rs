@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, AskAssistant, TickSuggestion, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -173,6 +173,9 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
     // (deeper, so theirs anyway) and a mind map, which hears the key itself and would never get it after an action.
     // Off the 筛选 page the workspace lets it go on (`Workspace::undo_key`).
     bindings.push(KeyBinding::new("secondary-z", UndoScreening, Some("Workspace && !TextInput && !PdfView && !MindMap")));
+    // And done again, for the pages of PDF 模式 (`pdf_mode.rs`); anywhere else the workspace lets the key go on.
+    bindings.push(KeyBinding::new("secondary-shift-z", RedoPages, Some("Workspace && !TextInput && !PdfView && !MindMap")));
+    if !cfg!(target_os = "macos") { bindings.push(KeyBinding::new("ctrl-y", RedoPages, Some("Workspace && !TextInput && !PdfView && !MindMap"))) }
     for shortcut in &SHORTCUTS {
         let key = key_of(shortcut.id, custom);
         // A key from a hand-edited settings.json may not parse; `KeyBinding::new` would panic on it.
