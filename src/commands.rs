@@ -136,6 +136,8 @@ pub enum Cmd {
     Collected(crate::collected::Do),
     /// 写作 from the home page: the pen beside the star, the manuscripts it lists, and binding one to a library (`written.rs`).
     Written(crate::written::Do),
+    /// 所有对话: every conversation of the home side and of the libraries, on a page of its own (`talks.rs`).
+    Talks(crate::talks::Do),
     /// 写作模板: 设置 › 写作's list and 新建稿件's dialog (`templates.rs`).
     Template(crate::templates::Do),
     /// The line that offers a contact email where a search starts (`Workspace::contact_hint`), closed for good.
@@ -932,6 +934,8 @@ impl Workspace {
                 self.collected_read(cx);
                 // And on 写作's list of every manuscript: what was written there is said by its row.
                 self.written_read(cx);
+                // And on 所有对话: a conversation gone to from it may have been spoken in since.
+                if self.home.talks.every.is_some() { self.talks_read(cx) }
                 window.set_window_title("Wisp Study");
                 window.focus(&self.focus);
             }
@@ -1010,6 +1014,7 @@ impl Workspace {
             Cmd::Tutorial(what) => self.tutorial_do(what, window, cx),
             Cmd::Collected(what) => self.collected_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
+            Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
             Cmd::DismissContactHint => {
                 self.settings.contact_hint_dismissed = true;
@@ -2729,6 +2734,9 @@ impl Workspace {
         } else if self.lib.is_none() && self.home.open {
             // The assistant's page goes back to the home page; what is in its box stays.
             self.run(Cmd::GoHome, window, cx);
+        } else if self.home.talks.every.is_some() && self.lib.is_none() {
+            // 所有对话: its search first, then the page.
+            self.talks_up(window, cx);
         } else if self.collected.is_some() && self.lib.is_none() {
             // 收藏 of every library: its search first, then the page.
             self.collected_up(window, cx);
@@ -2831,6 +2839,11 @@ impl Workspace {
             // 收藏 of every library has a search of its own.
             "search" if !in_settings && self.lib.is_none() && self.collected.is_some() && self.tutorials.is_none() && !self.home.open => return self.collected_search(window, cx),
             "search" if !in_settings && self.lib.is_none() && self.written.is_some() && self.tutorials.is_none() && !self.home.open => return self.written_search(window, cx),
+            // So has 所有对话.
+            "search" if !in_settings && self.lib.is_none() && self.home.talks.every.is_some() && self.tutorials.is_none() && !self.home.open => {
+                self.home.talks.find.read(cx).focus(window);
+                return cx.notify();
+            }
             // In 设置 the key goes to its search.
             "search" if in_settings => return self.focus_find(window, cx),
             // The assistant's page looks through 最近对话, and so does 历史 in a conversation not yet a library.
