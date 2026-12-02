@@ -1,6 +1,6 @@
 # vendor 补丁
 
-`vendor/gpui` 是 crates.io 的 gpui 0.2.2，`vendor/taffy` 是 taffy 0.9.0，`vendor/xattr` 是 xattr 0.2.3，都打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。多数补丁处带 `quiet.md:` 注释，但不是每一处都有；完整列表以下表和 diff 为准。
+`vendor/gpui` 是 crates.io 的 gpui 0.2.2，`vendor/taffy` 是 taffy 0.9.0，`vendor/xattr` 是 xattr 0.2.3，`vendor/lopdf` 是 lopdf 0.36.0，都打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。多数补丁处带 `quiet.md:` 注释，但不是每一处都有；完整列表以下表和 diff 为准。
 
 和上游对比：
 
@@ -9,6 +9,7 @@ R=$(echo ~/.cargo/registry/src/index.crates.io-*)
 diff -ru $R/gpui-0.2.2/src vendor/gpui/src
 diff -ru $R/taffy-0.9.0/src vendor/taffy/src
 diff -ru $R/xattr-0.2.3/src vendor/xattr/src
+diff -ru $R/lopdf-0.36.0/src vendor/lopdf/src
 ```
 
 升级上游时，按下表逐条重新打补丁，并在补丁处保留注释。
@@ -68,6 +69,15 @@ diff -ru $R/xattr-0.2.3/src vendor/xattr/src
 |---|---|---|
 | `src/sys/mod.rs` | Linux/Android 下 `ENOATTR` 映射为 `::libc::ENODATA` | 解决现代 libc crate 在 Linux GNU 下没有 `ENOATTR` 常量导致的编译错误 |
 
+## lopdf 0.36.0
+
+| 文件 | 改动 | 用途 |
+|---|---|---|
+| `src/parser/mod.rs` | `indirect_object`：从对象所在的位置新建一个 `ParserInput`，不再从整个文件的那一个 `take_from(offset)` | `nom_locate` 每取一段都要数这一段之前有多少行，于是每读一个对象就从文件开头数一遍，而这里没有地方用到行号。带标签的 49 MB 论文（10.7 万个对象）读一遍要四十多秒，「压缩 PDF」读两遍，共 94 秒；改后约 2 秒，写出的字节不变 |
+| `Cargo.toml` | 去掉示例、测试、基准和它们的依赖（文件没有放进仓库）；`[lints.rust]` 关掉上游代码自己的三种警告 | 仓库里的 crate 会显示警告，从 crates.io 来的不会 |
+
 ## 删掉的上游文件
+
+`lopdf` 只留 `src`、`Cargo.toml`、`LICENSE` 和 `README.md`（`src/lib.rs` 把它当文档收进去）；`assets`（7 MB）、示例、测试和基准没有放进来。
 
 `gpui/examples/image/black-cat-typing.gif`（4.3 MB）只在 `examples/gif_viewer.rs` 和 `examples/opacity.rs` 里用到，这两个示例不参与本项目的构建；为了减小仓库体积删掉了。

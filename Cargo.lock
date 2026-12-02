@@ -3871,8 +3871,6 @@ dependencies = [
 [[package]]
 name = "lopdf"
 version = "0.36.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59fa2559e99ba0f26a12458aabc754432c805bbb8cba516c427825a997af1fb7"
 dependencies = [
  "aes",
  "bitflags 2.13.2",
