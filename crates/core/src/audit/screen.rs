@@ -289,7 +289,7 @@ pub fn evidence(columns: &[Column], place: &Place, cells: &[(usize, usize)], who
 /// told so.
 pub fn likeness(finding_kind: &str, target: &str, detail: &str) -> Option<(&'static str, &'static str)> {
     if finding_kind == "fixed_relation" && detail.contains("个对应列均保持同一差值") { return Some(("行间固定差值（弱线索）", "小样本算术关系；标出的单元格加减后对应，需核对计数格点与实验设计。")) }
-    if finding_kind != "copied_values" { return None }
+    if !matches!(finding_kind, "copied_values" | "copied_across_sheets") { return None }
     let has = |phrases: &[&str]| phrases.iter().any(|phrase| detail.contains(phrase));
     if detail.contains("模板循环重复") { return Some(("周期噪声模板", "逐格差分按同一段模板循环；标出的是整列。独立测量的噪声不会周期重复。")) }
     if has(&["相差 10 的整数倍", "只差整十"]) { return Some(("整十差值", "小数部分相同，整数部分不同；标出的单元格并不相等。")) }

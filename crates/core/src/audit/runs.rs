@@ -302,7 +302,7 @@ fn boundaries(columns: &[Column], rows: usize, place: &Place) -> BTreeSet<usize>
         }
         for (k, column) in samples.iter().enumerate() {
             let Some(value) = column.cells.get(i).and_then(|cell| Dec::read(cell)) else { continue };
-            if previous[k].is_some_and(|before| value.cmp(before) != Ordering::Greater) { found.insert(i); }
+            if previous[k].is_some_and(|before| value.compare(before) != Ordering::Greater) { found.insert(i); }
             previous[k] = Some(value);
         }
     }
@@ -439,8 +439,8 @@ pub fn sequence_copy_test(columns: &[Column], covered: &[Vec<(usize, usize)>], p
                     // On a small scale a floor or a ceiling both lines sit on is to be expected.
                     if head.max(tail) as f64 >= (0.4 * length as f64).max(4.0) { continue }
                 }
-                let ascending = values.windows(2).all(|pair| pair[0].cmp(pair[1]) != Ordering::Greater);
-                let descending = values.windows(2).all(|pair| pair[0].cmp(pair[1]) != Ordering::Less);
+                let ascending = values.windows(2).all(|pair| pair[0].compare(pair[1]) != Ordering::Greater);
+                let descending = values.windows(2).all(|pair| pair[0].compare(pair[1]) != Ordering::Less);
                 let score = if coarse || tied { 45.0 } else if ascending || descending { 60.0 } else { 75.0 };
                 groups.entry((a.row, a.key, b.key)).push(Match { score, left: *ka, right: *kb, from: sa, to: sb, length });
             }
