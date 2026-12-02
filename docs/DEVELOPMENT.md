@@ -98,7 +98,7 @@ GPUI 应用。
 
 ### `vendor/`
 
-`gpui`、`taffy` 和 `xattr` 带着本地补丁放在仓库里，通过 `[patch.crates-io]` 接入。改过的地方有 `quiet.md:` 注释，并列在 `vendor/PATCHES.md`。
+`gpui`、`taffy`、`xattr` 和 `lopdf` 带着本地补丁放在仓库里，通过 `[patch.crates-io]` 接入。改过的地方有 `quiet.md:` 注释，并列在 `vendor/PATCHES.md`。
 
 ## 打包与发布
 

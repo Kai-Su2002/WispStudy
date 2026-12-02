@@ -14,8 +14,8 @@
 //! when writing it anew could change how it looks: a colour space other
 //! than gray or RGB (CMYK, an indexed palette, spot colours), other than 8
 //! bits a component, a `Decode` array, a colour-key mask, a mask the image
-//! is blended against (`Matte`). A PDF with a password is not touched: its
-//! protection would not survive. The result is checked before it is given
+//! is blended against (`Matte`). A PDF with a password, or one that restricts
+//! what may be done with it, is not touched: its protection would not survive. The result is checked before it is given
 //! back: the same pages, and the same text on each of them.
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -55,13 +55,20 @@ impl Shrunk {
 /// for the person.
 pub fn shrink(data: &[u8]) -> Result<Shrunk> {
     let mut doc = Document::load_mem(data).map_err(|err| anyhow!("无法解析这个 PDF 的结构（{err}）。"))?;
-    if doc.trailer.get(b"Encrypt").is_ok() { bail!("这个 PDF 带有密码或权限保护，压缩会去掉它的保护，所以没有压缩。") }
+    if guarded(&doc) { bail!("这个 PDF 带有密码或权限保护，压缩会去掉它的保护，所以没有压缩。") }
     let pages = doc.get_pages().len();
     if pages == 0 { bail!("这个 PDF 里找不到页面。") }
     let shrunk = shrink_read(&mut doc, data, pages)?;
     let parsed = Document::load_mem(&shrunk.bytes).map_err(|_| anyhow!(BROKEN))?;
     if parsed.get_pages().len() != pages { bail!(BROKEN) }
     Ok(shrunk)
+}
+
+/// Whether a file as lopdf read it has a password or restricts what may be done with it: written anew it would be
+/// without either. A file that opens with no password is decrypted while it is read and `Encrypt` taken out of its
+/// trailer, so the trailer alone says nothing of one that only restricts; what is left is how it was encrypted.
+pub(crate) fn guarded(doc: &Document) -> bool {
+    doc.trailer.get(b"Encrypt").is_ok() || doc.encryption_state.is_some()
 }
 
 const BROKEN: &str = "压缩后的文件和原文件读起来不一样，没有保存。";
@@ -309,6 +316,19 @@ pub(crate) mod tests {
         bytes
     }
 
+    /// `data` protected as a program does it: what may be done with it restricted, and opened with `password` (empty: by
+    /// anyone).
+    pub(crate) fn locked(data: &[u8], password: &str) -> Vec<u8> {
+        let mut doc = Document::load_mem(data).unwrap();
+        doc.trailer.set("ID", vec![Object::string_literal("0123456789abcdef"), Object::string_literal("0123456789abcdef")]);
+        let version = lopdf::EncryptionVersion::V2 { document: &doc, owner_password: "owner", user_password: password, key_length: 128, permissions: lopdf::Permissions::PRINTABLE };
+        let state = lopdf::EncryptionState::try_from(version).unwrap();
+        doc.encrypt(&state).unwrap();
+        let mut bytes = vec![];
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
     fn picture(bytes: &[u8]) -> Dictionary {
         let doc = Document::load_mem(bytes).unwrap();
         doc.objects.values().find_map(image_dict).unwrap().clone()
@@ -358,6 +378,14 @@ pub(crate) mod tests {
         let mut bytes = vec![];
         doc.save_to(&mut bytes).unwrap();
         assert!(shrink(&bytes).unwrap_err().to_string().contains("保护"));
+    }
+
+    #[test]
+    fn a_protected_file_is_refused_with_a_password_and_without() {
+        for password in ["", "open sesame"] {
+            let refused = shrink(&locked(&paper(300, 200, true, false), password)).unwrap_err().to_string();
+            assert!(refused.contains("保护"), "{password:?}: {refused}");
+        }
     }
 
     #[test]

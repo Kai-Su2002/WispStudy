@@ -82,7 +82,7 @@ pub fn write(source: &Path, marks: &[Annotation], target: &Path) -> Result<Marke
 /// and marks give the same bytes.
 pub fn marked(data: &[u8], marks: &[Annotation]) -> Result<Marked> {
     let mut doc = Document::load_mem(data).map_err(|err| anyhow!("无法解析这个 PDF 的结构（{err}）。"))?;
-    if doc.trailer.get(b"Encrypt").is_ok() { bail!("这个 PDF 带有密码或权限保护，另存一份会去掉它的保护，所以没有导出。") }
+    if crate::shrink::guarded(&doc) { bail!("这个 PDF 带有密码或权限保护，另存一份会去掉它的保护，所以没有导出。") }
     let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let places = places(data)?;
     if pages.is_empty() { bail!("这个 PDF 里找不到页面。") }
@@ -805,6 +805,11 @@ mod tests {
         doc.save_to(&mut bytes).unwrap();
         let err = marked(&bytes, &[]).unwrap_err().to_string();
         assert!(err.contains("保护") || err.contains("无法解析"), "{err}");
+        // Protected as a program does it, with no password to open it, and with one.
+        for password in ["", "open sesame"] {
+            let err = marked(&crate::shrink::tests::locked(&file(&letter(), &Geometry::default(), 0, false), password), &[]).unwrap_err().to_string();
+            assert!(err.contains("保护"), "{password:?}: {err}");
+        }
     }
 
     #[test]

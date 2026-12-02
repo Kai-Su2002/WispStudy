@@ -77,12 +77,11 @@ impl Source {
 /// protection; one with it somewhere is asked of lopdf, which takes the protection off as it loads and keeps that it did.
 fn protected(data: &[u8]) -> bool {
     if !data.windows(8).any(|word| word == b"/Encrypt") { return false }
-    Document::load_mem(data).map_or(true, |doc| doc.trailer.get(b"Encrypt").is_ok() || doc.encryption_state.is_some())
+    Document::load_mem(data).map_or(true, |doc| crate::shrink::guarded(&doc))
 }
 
 /// What a file's pages are made of, as lopdf has it, read by hayro: the pages, the places it names and its layers, with
-/// all they reach. lopdf's own reading counts the lines from the head of the file to every object, which takes half a
-/// minute for a publisher's file of 50 MB and 100 000 objects (the structure tree of a tagged paper, not needed here).
+/// all they reach. The rest is not read: of a tagged paper's 100 000 objects most are its structure tree, not needed here.
 fn objects(pdf: &Pdf) -> Document {
     let mut doc = Document::new();
     doc.version = match pdf.version() { PdfVersion::Pdf20 => "2.0", PdfVersion::Pdf17 => "1.7", PdfVersion::Pdf16 => "1.6", _ => "1.5" }.into();
@@ -988,14 +987,7 @@ mod tests {
         assert!(Sources::read(vec![draft.bytes()]).unwrap().assemble(&picks(&[(0, 1, 0)])).is_err());
         // Protected as a program does it, with no password to open it, and with one: either is refused as protected.
         for password in ["", "open sesame"] {
-            let mut doc = Document::load_mem(&draft.bytes()).unwrap();
-            doc.trailer.set("ID", vec![Object::string_literal("0123456789abcdef"), Object::string_literal("0123456789abcdef")]);
-            let version = lopdf::EncryptionVersion::V2 { document: &doc, owner_password: "owner", user_password: password, key_length: 128, permissions: lopdf::Permissions::all() };
-            let state = lopdf::EncryptionState::try_from(version).unwrap();
-            doc.encrypt(&state).unwrap();
-            let mut bytes = vec![];
-            doc.save_to(&mut bytes).unwrap();
-            let refused = look(&bytes).unwrap_err().to_string();
+            let refused = look(&crate::shrink::tests::locked(&draft.bytes(), password)).unwrap_err().to_string();
             assert!(refused.contains("保护"), "{password:?}: {refused}");
         }
     }
