@@ -35,6 +35,11 @@ const EDGE: f32 = 28.;
 const ZOOM: (f32, f32) = (0.3, 2.);
 const ZOOM_STEP: f32 = 1.2;
 const FIT_LEAST: f32 = 0.5;
+/// How strongly what is off the way to the idea pointed at is drawn: fainter than the way, its words still read on a
+/// canvas of thirty ideas fitted into its column (at 0.45 they were not).
+const OFF_WAY: f32 = 0.7;
+/// What stands over the canvas's foot (the bar that sizes it, the row of what comes next): nothing is brought into view under it.
+const FOOT: f32 = 30.;
 /// How far the pointer goes with the ground held before it is a drag and not a click.
 const DRAG: f32 = 4.;
 /// How much of the canvas stays in view however far it is pulled away.
@@ -306,7 +311,7 @@ impl Render for ExploreView {
         let own = (most.0 - least.0, most.1 - least.1);
         if self.fit && wide > 0. && own.0 > 0. {
             self.fit = false;
-            let room = (wide - 2. * EDGE, high - 2. * EDGE - 30.);
+            let room = (wide - 2. * EDGE, high - 2. * EDGE - FOOT);
             self.zoom = (room.0 / own.0).min(room.1 / own.1).clamp(FIT_LEAST, 1.);
             // In the view's middle when it fits; from its top left when it does not, where the seeds are.
             let corner = (((wide - own.0 * self.zoom) / 2.).max(EDGE), ((room.1 - own.1 * self.zoom) / 2. + EDGE).max(EDGE));
@@ -329,16 +334,26 @@ impl Render for ExploreView {
             window.request_animation_frame();
         }
         if (self.reveal_again || again) && wide > 0. {
-            let shown = match self.chosen {
-                Some(Pick::Idea(id)) => at.get(id.wrapping_sub(1)),
-                Some(Pick::Paper(paper)) => self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).and_then(|idea| at.get(idea.id - 1)),
-                None => None,
+            // The idea pointed at, or the one a paper pointed at opened, with that paper on the line to it.
+            let (shown, with_paper) = match self.chosen {
+                Some(Pick::Idea(id)) => (Some(id), false),
+                Some(Pick::Paper(paper)) => (self.run.ideas.iter().find(|idea| idea.paper == Some(paper)).map(|idea| idea.id), true),
+                None => (None, false),
             };
-            if let Some((x, y)) = shown {
-                let (top, bottom) = (self.pan.1 + y * zoom, self.pan.1 + (y + NODE.1) * zoom);
-                if top < EDGE { self.pan.1 += EDGE - top } else if bottom > high - EDGE { self.pan.1 -= bottom - (high - EDGE) }
-                let (left, right) = (self.pan.0 + x * zoom, self.pan.0 + (x + NODE.0) * zoom);
-                if left < EDGE { self.pan.0 += EDGE - left } else if right > wide - EDGE { self.pan.0 -= (right - (wide - EDGE)).min(left - EDGE) }
+            if let Some((id, (x, y))) = shown.and_then(|id| at.get(id.wrapping_sub(1)).map(|at| (id, *at))) {
+                let own = ((if with_paper { x - GAP.0 / 2. - PAPER.0 / 2. } else { x }, y), (x + NODE.0, y + NODE.1));
+                // With it, the ideas it opened: where the person goes next from it, which the column would stand over.
+                let opened = if with_paper { vec![] } else { self.run.ideas.iter().filter(|idea| idea.parent == Some(id)).filter_map(|idea| at.get(idea.id - 1)).collect() };
+                let around = opened.iter().fold(own, |(least, most), (x, y)| ((least.0.min(*x), least.1.min(*y)), (most.0.max(x + NODE.0), most.1.max(y + NODE.1))));
+                // The least the canvas is moved for a stretch of it to be in the view; one longer than the view shows its start.
+                let bring = |pan: f32, from: f32, to: f32, view: f32| {
+                    let (near, far) = (pan + from * zoom, pan + to * zoom);
+                    if near < EDGE { pan + EDGE - near } else if far > view - EDGE { pan - (far - (view - EDGE)).min(near - EDGE) } else { pan }
+                };
+                // All of them first, then the one pointed at: where the view has no room for all, it is the one in view.
+                for (least, most) in [around, own] {
+                    self.pan = (bring(self.pan.0, least.0, most.0, wide), bring(self.pan.1, least.1, most.1, high - FOOT));
+                }
             }
         }
         // On the sheet, whose corner is the canvas's least: a point of the canvas keeps its place in the view whatever is moved.
@@ -350,7 +365,9 @@ impl Render for ExploreView {
 
         // With an idea pointed at, the way from its seed to it is drawn in the accent and what is off it fainter.
         let way = match self.chosen { Some(Pick::Idea(id)) => crate::explore_detail::way(&self.run, id), _ => vec![] };
-        let off = |id: usize| !way.is_empty() && !way.contains(&id);
+        // What came of it is where the way goes on: drawn as it is, so the idea is seen with what led to it and what it opened.
+        let beyond = way.last().map_or(vec![], |id| crate::explore_detail::branch(&self.run, *id));
+        let off = |id: usize| !way.is_empty() && !way.contains(&id) && !beyond.contains(&id);
         // The lines, under everything: from an idea to the paper it was read in, and on to the idea that opened.
         let mut lines: Vec<(Point<Pixels>, Point<Pixels>, bool, Hsla, f32)> = vec![];
         for idea in &self.run.ideas {
@@ -391,7 +408,7 @@ impl Render for ExploreView {
             let chosen = self.chosen == Some(Pick::Idea(id));
             let marked = self.marked == Some(Pick::Idea(id));
             // Off the way to what is pointed at: fainter, its words whole; a cut one is struck through besides.
-            let fade = if off(id) && !marked { 0.45 } else { 1. };
+            let fade = if off(id) && !marked { OFF_WAY } else { 1. };
             let seed = idea.parent.is_none();
             let ink = if cut { Theme::text_tertiary() } else { Theme::text() };
             let title = ui::one_line(&idea.title);
