@@ -1,0 +1,815 @@
+//! Whether one picture shows up in another, or twice in itself: the image half of 核查's comparing.
+//!
+//! Two panels are held against each other by their points (`sift`): each point of one finds its nearest in the
+//! other, the pairs that are clearly nearest are kept, and a placing of one panel on the other is looked for that
+//! most of them agree on (`fit`): resized, turned and shifted, or, when that explains half again as many pairs,
+//! each axis resized by itself (a blot squeezed into its lane). Points agreeing is not yet pixels agreeing: one
+//! panel is then laid on the other by that placing and the pixels compared (`verify`), over the whole of what
+//! overlaps or, when that does not hold, around the matched points only (lanes pasted into another blot). The
+//! second panel is tried as it is, mirrored, inverted and both.
+//!
+//! Inside one panel repeats are ordinary (lanes, wells, leaves), so a copy there (`within`) is asked more of:
+//! the two places apart, and the grain agreeing as well as the picture.
+//!
+//! The method and its numbers are the reference's (`research-integrity-audit`, `ria/detect/images.py`), which had
+//! them from one paper's 85 photo, blot and plate panels: none of its 3,570 real pairs passed, 40 of 46 doctored
+//! copies did. What differs: the points are this crate's own SIFT and not OpenCV's, and the views are described
+//! by reordering one description (`sift::viewed`) instead of being found four times.
+
+use super::gray::{quantile, Gray};
+use super::sift::{self, Features, DIMS, VIEWS};
+use serde::{Deserialize, Serialize};
+
+/// A pair of points counts when its nearest is this much nearer than its second nearest (Lowe's test).
+const RATIO: f32 = 0.75;
+/// Pairs that must agree on one placing: real look-alike panels topped out at 11, and those failed on their pixels.
+pub const MIN_INLIERS: usize = 10;
+/// The pixels of one panel laid on the other must agree this far, not only the points.
+pub const MIN_PIXEL: f32 = 0.8;
+/// A shared frame line or a patch of empty ground is not a picture used twice.
+const MIN_COVER: f32 = 0.02;
+/// Grain that still lines up: the same exposure, not a second photograph of the same thing.
+pub const SAME_CAPTURE: f32 = 0.5;
+/// A panel is compared at a size between these: thumbnails and thin strips are enlarged so points are found.
+const MIN_SIDE: f32 = 320.0;
+const MAX_SIDE: f32 = 2048.0;
+/// A blot squeezed into its lane is stretched up to this much along one axis; more is a bad fit.
+const MAX_STRETCH: f32 = 2.0;
+const MOST_POINTS: usize = 2000;
+/// How far, in pixels, a point may land from where a placing puts it.
+const REACH: f32 = 3.0;
+/// Too small to be a panel: a letter, an arrow, a journal's mark.
+pub const MIN_PANEL_SIDE: usize = 16;
+pub const MIN_PANEL_AREA: usize = 64 * 64;
+/// Within one panel: closer than this share of its short side is one structure, not two places.
+const MIN_SHIFT: f32 = 0.08;
+const ROUNDS: usize = 3;
+/// The least a copy inside one panel covers, in the panel's own pixels: a band.
+const MIN_COPY_AREA: f32 = 16.0 * 16.0;
+/// Resized pixels of the panels whose points are being found at once: what that takes in memory is some forty
+/// times this many bytes.
+const AT_ONCE: usize = 4_000_000;
+
+/// Whether a picture is worth keeping as a panel.
+pub fn big_enough(w: usize, h: usize) -> bool {
+    w.min(h) >= MIN_PANEL_SIDE && w * h >= MIN_PANEL_AREA
+}
+
+/// A placing of one picture on another: `[a, b, tx, c, d, ty]` takes (x, y) to (a x + b y + tx, c x + d y + ty).
+pub type Map = [f32; 6];
+
+fn apply(map: &Map, [x, y]: [f32; 2]) -> [f32; 2] {
+    [map[0] * x + map[1] * y + map[2], map[3] * x + map[4] * y + map[5]]
+}
+
+fn det(map: &Map) -> f32 {
+    map[0] * map[4] - map[1] * map[3]
+}
+
+fn inverse(map: &Map) -> Option<Map> {
+    let det = det(map);
+    if det.abs() < 1e-12 { return None }
+    let (a, b, c, d) = (map[4] / det, -map[1] / det, -map[3] / det, map[0] / det);
+    Some([a, b, -(a * map[2] + b * map[5]), c, d, -(c * map[2] + d * map[5])])
+}
+
+/// How much a placing resizes along its two axes, the more first.
+fn axes(map: &Map) -> (f32, f32) {
+    let (a, b, c, d) = (map[0] as f64, map[1] as f64, map[3] as f64, map[4] as f64);
+    let (sum, diff) = (a * a + b * b + c * c + d * d, ((a * a + b * b - c * c - d * d).powi(2) + 4.0 * (a * c + b * d).powi(2)).sqrt());
+    ((((sum + diff) / 2.0).max(0.0)).sqrt() as f32, (((sum - diff) / 2.0).max(0.0)).sqrt() as f32)
+}
+
+/// The corners of the smallest outline without a dent that holds every point.
+fn hull(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    sorted.dedup();
+    if sorted.len() < 3 { return sorted }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<[f32; 2]> = vec![];
+    for pass in 0..2 {
+        let start = out.len();
+        let walk: Box<dyn Iterator<Item = &[f32; 2]>> = if pass == 0 { Box::new(sorted.iter()) } else { Box::new(sorted.iter().rev()) };
+        for point in walk {
+            while out.len() >= start + 2 && cross(out[out.len() - 2], out[out.len() - 1], *point) <= 0.0 { out.pop(); }
+            out.push(*point);
+        }
+        out.pop();
+    }
+    out
+}
+
+/// An outline's area, with the sign of the way its corners go round.
+fn signed_area(outline: &[[f32; 2]]) -> f32 {
+    let mut sum = 0.0f64;
+    for (n, a) in outline.iter().enumerate() {
+        let b = outline[(n + 1) % outline.len()];
+        sum += a[0] as f64 * b[1] as f64 - b[0] as f64 * a[1] as f64;
+    }
+    (sum / 2.0) as f32
+}
+
+pub fn area(outline: &[[f32; 2]]) -> f32 {
+    if outline.len() < 3 { 0.0 } else { signed_area(outline).abs() }
+}
+
+/// What two outlines without dents share.
+fn shared(subject: &[[f32; 2]], clip: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    if subject.len() < 3 || clip.len() < 3 { return vec![] }
+    let mut clip = clip.to_vec();
+    if signed_area(&clip) < 0.0 { clip.reverse() }
+    let mut out = subject.to_vec();
+    for n in 0..clip.len() {
+        let (a, b) = (clip[n], clip[(n + 1) % clip.len()]);
+        let side = |p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let input = std::mem::take(&mut out);
+        for (m, point) in input.iter().enumerate() {
+            let before = input[(m + input.len() - 1) % input.len()];
+            let (now, was) = (side(*point), side(before));
+            if (now >= 0.0) != (was >= 0.0) {
+                let share = was / (was - now);
+                out.push([before[0] + (point[0] - before[0]) * share, before[1] + (point[1] - before[1]) * share]);
+            }
+            if now >= 0.0 { out.push(*point) }
+        }
+        if out.is_empty() { break }
+    }
+    out
+}
+
+/// Whether a point lies in an outline without a dent.
+fn holds(outline: &[[f32; 2]], [x, y]: [f32; 2]) -> bool {
+    let (mut plus, mut minus) = (false, false);
+    for (n, a) in outline.iter().enumerate() {
+        let b = outline[(n + 1) % outline.len()];
+        let side = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+        if side > 0.0 { plus = true } else if side < 0.0 { minus = true }
+    }
+    !(plus && minus)
+}
+
+/// A panel made ready to be compared: at the size it is compared at, its contrast stretched to the full range (so
+/// a change of exposure reads the same), with its points.
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    pub gray: Gray,
+    /// How much larger than the panel's own pixels.
+    pub factor: f32,
+    pub found: Features,
+}
+
+/// Make a panel ready. `gray` is the panel in its own pixels, the strongest of its three colours.
+pub fn seen(gray: &Gray) -> Seen {
+    if gray.w == 0 || gray.h == 0 { return Seen::default() }
+    let (short, long) = (gray.w.min(gray.h) as f32, gray.w.max(gray.h) as f32);
+    let factor = (MIN_SIDE / short).max(1.0).min(MAX_SIDE / long);
+    let sized = if factor == 1.0 { gray.clone() } else { gray.resized(((gray.w as f32 * factor).round() as usize).max(1), ((gray.h as f32 * factor).round() as usize).max(1)) };
+    let gray = sized.stretched();
+    let found = sift::features(&gray, MOST_POINTS);
+    Seen { gray, factor, found }
+}
+
+/// How one panel shows up in another, or twice in itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Match {
+    /// The pairs of points that agree on the placing.
+    pub inliers: usize,
+    /// The shared content's size in the second panel over its size in the first, in their own pixels.
+    pub scale: f32,
+    /// Degrees, 0 to 359.
+    pub rotation: u32,
+    /// The longer axis's resizing over the shorter's.
+    pub stretch: f32,
+    pub mirrored: bool,
+    pub inverted: bool,
+    /// Only the outlined regions agree, not all of what overlaps.
+    pub partial: bool,
+    /// The share of each panel the shared region covers.
+    pub cover_1: f32,
+    pub cover_2: f32,
+    /// How far the pixels agree, and what is left of them after a slight blur (grain).
+    pub pixel: f32,
+    pub noise: f32,
+    /// The shared region in each panel's own pixels.
+    pub outline_1: Vec<[f32; 2]>,
+    pub outline_2: Vec<[f32; 2]>,
+    /// Both regions are in one panel.
+    pub within: bool,
+}
+
+impl Match {
+    /// What was found, in a sentence: where the two agree, what was done to one of them, and whether the grain agrees.
+    pub fn how(&self, first: &str, second: &str) -> String {
+        let percent = |share: f32| format!("{:.0}%", share * 100.0);
+        if self.within { return format!("同一子图内两处相同（各占子图的 {}、{}）；噪点也一致", percent(self.cover_1), percent(self.cover_2)) }
+        let place = if self.partial {
+            format!("只有框出的区域相同（占{first}的 {}、{second}的 {}）", percent(self.cover_1), percent(self.cover_2))
+        } else if self.cover_1.min(self.cover_2) >= 0.8 {
+            "整幅重复".to_string()
+        } else if self.cover_2 >= 0.8 {
+            format!("{second}是{first}的局部（占{first}的 {}）", percent(self.cover_1))
+        } else if self.cover_1 >= 0.8 {
+            format!("{first}是{second}的局部（占{second}的 {}）", percent(self.cover_2))
+        } else {
+            format!("部分重叠（占{first}的 {}、{second}的 {}）", percent(self.cover_1), percent(self.cover_2))
+        };
+        let mut changes = vec![];
+        if (self.scale - 1.0).abs() > 0.05 { changes.push(format!("缩放 {:.2} 倍", self.scale)) }
+        if self.rotation.min(360 - self.rotation) > 2 { changes.push(format!("旋转 {}°", self.rotation)) }
+        if self.stretch > 1.05 { changes.push(format!("单向拉伸 {:.2} 倍", self.stretch)) }
+        if self.mirrored { changes.push("镜像".to_string()) }
+        if self.inverted { changes.push("反相".to_string()) }
+        let mut words = place;
+        if !changes.is_empty() { words.push_str(&format!("；{}", changes.join("、"))) }
+        if self.noise >= SAME_CAPTURE { words.push_str("；噪点也一致（同一次拍摄）") }
+        words
+    }
+}
+
+/// For each description of `a`, its nearest in `b` and how far the nearest and the second nearest are, squared.
+/// `own` is set when both are the same list: a point is not its own neighbour.
+fn nearest(a: &[u8], b: &[u8], own: bool) -> Vec<(usize, u32, u32)> {
+    a.as_chunks::<DIMS>().0.iter().enumerate().map(|(n, desc)| {
+        let (mut at, mut first, mut second) = (0, u32::MAX, u32::MAX);
+        for (m, other) in b.as_chunks::<DIMS>().0.iter().enumerate() {
+            if own && m == n { continue }
+            let far = sift::apart(desc, other);
+            if far < first { (at, first, second) = (m, far, first) } else if far < second { second = far }
+        }
+        (at, first, second)
+    }).collect()
+}
+
+/// The pairs whose nearest is clearly nearer than the second: (place in `a`, place in `b`).
+fn pairs(near: &[(usize, u32, u32)]) -> Vec<(usize, usize)> {
+    near.iter().enumerate().filter(|(_, (_, first, second))| *second != u32::MAX && (*first as f64).sqrt() < RATIO as f64 * (*second as f64).sqrt()).map(|(n, (m, _, _))| (n, *m)).collect()
+}
+
+/// The placing, resized alike both ways, turned and shifted, that takes the picked `from` nearest to their `to`.
+fn alike(from: &[[f32; 2]], to: &[[f32; 2]], picked: &[usize]) -> Option<Map> {
+    let n = picked.len() as f64;
+    let mean = |points: &[[f32; 2]]| picked.iter().fold((0.0f64, 0.0f64), |sum, at| (sum.0 + points[*at][0] as f64, sum.1 + points[*at][1] as f64));
+    let ((px, py), (qx, qy)) = (mean(from), mean(to));
+    let ((px, py), (qx, qy)) = ((px / n, py / n), (qx / n, qy / n));
+    let (mut spread, mut a, mut b) = (0.0f64, 0.0f64, 0.0f64);
+    for at in picked {
+        let ((x, y), (u, v)) = ((from[*at][0] as f64 - px, from[*at][1] as f64 - py), (to[*at][0] as f64 - qx, to[*at][1] as f64 - qy));
+        spread += x * x + y * y;
+        a += x * u + y * v;
+        b += x * v - y * u;
+    }
+    if spread < 1e-6 { return None }
+    let (a, b) = (a / spread, b / spread);
+    if a * a + b * b < 1e-12 { return None }
+    Some([a as f32, -b as f32, (qx - (a * px - b * py)) as f32, b as f32, a as f32, (qy - (b * px + a * py)) as f32])
+}
+
+/// The placing, each axis resized by itself, that takes the picked `from` nearest to their `to`.
+fn stretched(from: &[[f32; 2]], to: &[[f32; 2]], picked: &[usize]) -> Option<Map> {
+    let n = picked.len() as f64;
+    let mean = |points: &[[f32; 2]]| picked.iter().fold((0.0f64, 0.0f64), |sum, at| (sum.0 + points[*at][0] as f64, sum.1 + points[*at][1] as f64));
+    let ((px, py), (qx, qy)) = (mean(from), mean(to));
+    let ((px, py), (qx, qy)) = ((px / n, py / n), (qx / n, qy / n));
+    let (mut xx, mut xy, mut yy, mut xu, mut yu, mut xv, mut yv) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for at in picked {
+        let ((x, y), (u, v)) = ((from[*at][0] as f64 - px, from[*at][1] as f64 - py), (to[*at][0] as f64 - qx, to[*at][1] as f64 - qy));
+        xx += x * x;
+        xy += x * y;
+        yy += y * y;
+        xu += x * u;
+        yu += y * u;
+        xv += x * v;
+        yv += y * v;
+    }
+    let det = xx * yy - xy * xy;
+    // Points along one line place nothing across it.
+    if det.abs() < 1e-6 * (xx * yy).max(1e-12) || det.abs() < 1e-9 { return None }
+    let (a, b, c, d) = ((xu * yy - yu * xy) / det, (yu * xx - xu * xy) / det, (xv * yy - yv * xy) / det, (yv * xx - xv * xy) / det);
+    if (a * d - b * c).abs() < 1e-9 { return None }
+    Some([a as f32, b as f32, (qx - a * px - b * py) as f32, c as f32, d as f32, (qy - c * px - d * py) as f32])
+}
+
+/// The placing most pairs agree on, with which do: placings are made of `need` pairs drawn at random, the one
+/// that the most others land near is kept (RANSAC) and then made again from all that agree. The draws are the
+/// same for the same pairs, so the same pictures give the same answer.
+fn fit(from: &[[f32; 2]], to: &[[f32; 2]], need: usize, placing: fn(&[[f32; 2]], &[[f32; 2]], &[usize]) -> Option<Map>) -> Option<(Map, Vec<bool>)> {
+    const MOST: usize = 2000;
+    let n = from.len();
+    if n < need { return None }
+    let agree = |map: &Map| -> Vec<bool> {
+        from.iter().zip(to).map(|(p, q)| {
+            let [x, y] = apply(map, *p);
+            (x - q[0]).powi(2) + (y - q[1]).powi(2) <= REACH * REACH
+        }).collect()
+    };
+    let count = |keep: &[bool]| keep.iter().filter(|kept| **kept).count();
+    let mut state = 0x2545F4914F6CDD1Du64 ^ (n as u64).wrapping_mul(0x9E3779B97F4A7C15);
+    let mut draw = |under: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % under
+    };
+    let (mut best, mut most, mut wanted) = (None, 0, MOST);
+    let mut turn = 0;
+    while turn < wanted.min(MOST) {
+        turn += 1;
+        let mut picked = [0usize; 3];
+        for at in 0..need {
+            loop {
+                let pick = draw(n);
+                if !picked[..at].contains(&pick) {
+                    picked[at] = pick;
+                    break;
+                }
+            }
+        }
+        let Some(map) = placing(from, to, &picked[..need]) else { continue };
+        let keep = agree(&map);
+        let agreed = count(&keep);
+        if agreed > most {
+            (most, best) = (agreed, Some((map, keep)));
+            // Enough draws that one made of agreeing pairs alone is all but sure to have come up.
+            let share = (agreed as f64 / n as f64).powi(need as i32);
+            wanted = if share >= 1.0 { 0 } else { ((0.01f64).ln() / (1.0 - share).max(1e-12).ln()).ceil() as usize };
+        }
+    }
+    let (mut map, mut keep) = best?;
+    if most < need { return None }
+    for _ in 0..5 {
+        let all: Vec<usize> = (0..n).filter(|at| keep[*at]).collect();
+        let Some(again) = placing(from, to, &all) else { break };
+        let kept = agree(&again);
+        if count(&kept) < count(&keep) { break }
+        let same = kept == keep;
+        (map, keep) = (again, kept);
+        if same { break }
+    }
+    Some((map, keep))
+}
+
+/// How far two pictures agree over the pixels marked: 1 when one is the other relit, 0 when they have nothing to
+/// do with each other. Too few pixels say nothing.
+fn agreement(left: &[f32], right: &[f32], mask: &[bool]) -> f32 {
+    let n = mask.iter().filter(|m| **m).count();
+    if n < 200 { return 0.0 }
+    let (mut a, mut b) = (0.0f64, 0.0f64);
+    for at in 0..mask.len() {
+        if mask[at] {
+            a += left[at] as f64;
+            b += right[at] as f64;
+        }
+    }
+    let (a, b) = (a / n as f64, b / n as f64);
+    let (mut aa, mut bb, mut ab) = (0.0f64, 0.0f64, 0.0f64);
+    for at in 0..mask.len() {
+        if mask[at] {
+            let (x, y) = (left[at] as f64 - a, right[at] as f64 - b);
+            aa += x * x;
+            bb += y * y;
+            ab += x * y;
+        }
+    }
+    let scale = (aa * bb).sqrt();
+    if scale > 0.0 { (ab / scale) as f32 } else { 0.0 }
+}
+
+/// Lay one panel on the other by a placing (`map` takes b's pixels to a's) and compare the pixels inside an
+/// outline given in a's pixels: how far the pictures agree, and how far their grain does.
+///
+/// The comparing is done in the coarser of the two: detail the smaller copy never had cannot agree. The grain is
+/// what is left after a slight blur, read in the calmer half of the region, where it is noise and not the edges
+/// both copies share; it lines up only when both are the same exposure, and resizing weakens it, so it is said,
+/// never required.
+fn verify(a: &Gray, b: &Gray, map: &Map, outline: &[[f32; 2]]) -> (f32, f32) {
+    const PAD: usize = 8;
+    if outline.len() < 3 { return (0.0, 0.0) }
+    let Some(back) = inverse(map) else { return (0.0, 0.0) };
+    // `warp` takes the frame's pixels to the moving picture's.
+    let (frame, moving, warp, outline) = if det(map).abs().sqrt() < 1.0 { (a, b, back, outline.to_vec()) } else { (b, a, *map, outline.iter().map(|point| apply(&back, *point)).collect()) };
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for [x, y] in &outline { (x0, y0, x1, y1) = (x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y)) }
+    let edge = |v: f32, most: usize| (v.max(0.0) as usize).min(most);
+    let (x0, y0) = (edge(x0.floor() - PAD as f32, frame.w), edge(y0.floor() - PAD as f32, frame.h));
+    let (x1, y1) = (edge(x1.ceil() + PAD as f32 + 1.0, frame.w), edge(y1.ceil() + PAD as f32 + 1.0, frame.h));
+    if x1 <= x0 + 4 || y1 <= y0 + 4 { return (0.0, 0.0) }
+    let part = frame.cut([x0, y0, x1, y1]);
+    let (w, h) = (part.w, part.h);
+    let mut laid = Gray::new(w, h);
+    let mut covered = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let [sx, sy] = apply(&warp, [(x + x0) as f32, (y + y0) as f32]);
+            covered[y * w + x] = sx.round() >= 0.0 && sy.round() >= 0.0 && (sx.round() as usize) < moving.w && (sy.round() as usize) < moving.h;
+            laid.px[y * w + x] = moving.between(sx.clamp(0.0, moving.w as f32 - 1.0), sy.clamp(0.0, moving.h as f32 - 1.0)).filter(|_| covered[y * w + x]).unwrap_or(0.0);
+        }
+    }
+    // Two pixels in from where the moving picture ends: its rim is half made up.
+    let mut mask = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            if !holds(&outline, [(x + x0) as f32, (y + y0) as f32]) { continue }
+            mask[y * w + x] = (y.saturating_sub(2)..(y + 3).min(h)).all(|near| covered[near * w + x.saturating_sub(2)..near * w + (x + 3).min(w)].iter().all(|c| *c));
+        }
+    }
+    let pixel = agreement(&part.px, &laid.px, &mask);
+    let slope = part.blurred(2.0).slope();
+    let mut slopes: Vec<f32> = (0..w * h).filter(|at| mask[*at]).map(|at| slope.px[at]).collect();
+    if slopes.is_empty() { return (pixel, 0.0) }
+    slopes.sort_by(f32::total_cmp);
+    let calm_under = quantile(&slopes, 0.5);
+    let calm: Vec<bool> = (0..w * h).map(|at| mask[at] && slope.px[at] <= calm_under).collect();
+    (pixel, agreement(&part.grain().px, &laid.grain().px, &calm))
+}
+
+/// Whether what a region holds is print: letters, axes and lines, which are thin strokes, where a band or a cell
+/// is a blob. Print repeats pixel for pixel wherever the same words stand (the lane names under every blot), and
+/// is no picture used twice. Print stands on a ground that is flat to the pixel (most of the region is exactly
+/// its usual tone), which a photograph's ground, with its grain, is not; what differs from that tone is taken as
+/// ink, and print is ink that all but vanishes when two pixels of the panel's own size are taken off its rim
+/// (the stems of bold lane names are three pixels wide where a figure is cut at two and a half to the point).
+fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
+    const INK: f32 = 30.0;
+    const LEFT: f32 = 0.15;
+    if outline.len() < 3 { return false }
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for [x, y] in outline { (x0, y0, x1, y1) = (x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y)) }
+    let edge = |v: f32, most: usize| (v.max(0.0) as usize).min(most);
+    let (x0, y0, x1, y1) = (edge(x0.floor(), gray.w), edge(y0.floor(), gray.h), edge(x1.ceil() + 1.0, gray.w), edge(y1.ceil() + 1.0, gray.h));
+    if x1 <= x0 || y1 <= y0 { return false }
+    let part = gray.cut([x0, y0, x1, y1]);
+    let (w, h) = (part.w, part.h);
+    let within: Vec<bool> = (0..w * h).map(|at| holds(outline, [(at % w + x0) as f32, (at / w + y0) as f32])).collect();
+    let mut tones: Vec<f32> = (0..w * h).filter(|at| within[*at]).map(|at| part.px[at]).collect();
+    if tones.len() < 200 { return false }
+    tones.sort_by(f32::total_cmp);
+    let usual = quantile(&tones, 0.5);
+    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return false }
+    let ink: Vec<bool> = (0..w * h).map(|at| within[at] && (part.px[at] - usual).abs() > INK).collect();
+    let inked = ink.iter().filter(|ink| **ink).count();
+    if inked < 50 { return false }
+    // Ink that has ink all around it, `reach` pixels each way: along the rows, then down the columns.
+    let reach = ((2.0 * factor).round() as usize).max(1);
+    let mut along = vec![false; w * h];
+    for y in 0..h {
+        let mut run = 0;
+        for x in 0..w {
+            run = if ink[y * w + x] { run + 1 } else { 0 };
+            if run > 2 * reach { along[y * w + x - reach] = true }
+        }
+    }
+    let mut kept = 0;
+    for x in 0..w {
+        let mut run = 0;
+        for y in 0..h {
+            run = if along[y * w + x] { run + 1 } else { 0 };
+            if run > 2 * reach { kept += 1 }
+        }
+    }
+    (kept as f32) < LEFT * inked as f32
+}
+
+fn rounded(value: f32, places: i32) -> f32 {
+    let by = 10f32.powi(places);
+    (value * by).round() / by
+}
+
+fn outlined(outline: &[[f32; 2]], factor: f32) -> Vec<[f32; 2]> {
+    outline.iter().map(|[x, y]| [(x / factor).round(), (y / factor).round()]).collect()
+}
+
+/// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere.
+pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
+    if a.found.len() < 2 || b.found.len() < 2 { return None }
+    let mut best: Option<Match> = None;
+    for (mirrored, inverted) in VIEWS {
+        let (points, descs): (Vec<[f32; 2]>, std::borrow::Cow<[u8]>) = if (mirrored, inverted) == (false, false) {
+            (b.found.points.clone(), std::borrow::Cow::Borrowed(&b.found.descs))
+        } else {
+            (b.found.points.iter().map(|[x, y]| [if mirrored { b.gray.w as f32 - 1.0 - x } else { *x }, *y]).collect(), std::borrow::Cow::Owned(b.found.descs.as_chunks::<DIMS>().0.iter().flat_map(|desc| sift::viewed(desc, mirrored, inverted)).collect()))
+        };
+        let matched = pairs(&nearest(&a.found.descs, &descs, false));
+        if matched.len() < MIN_INLIERS { continue }
+        let in_a: Vec<[f32; 2]> = matched.iter().map(|(n, _)| a.found.points[*n]).collect();
+        let in_b: Vec<[f32; 2]> = matched.iter().map(|(_, m)| points[*m]).collect();
+        // Resized, turned and shifted: a panel used again is not sheared. A blot stretched to its lane is none
+        // of those, though: each axis by itself takes over when it explains half again as many pairs, since with
+        // two more things free it always fits a few more by chance.
+        let plain = fit(&in_b, &in_a, 2, alike);
+        let free = fit(&in_b, &in_a, 3, stretched);
+        let agreed = |fitted: &Option<(Map, Vec<bool>)>| fitted.as_ref().map_or(0, |(_, keep)| keep.iter().filter(|kept| **kept).count());
+        let fitted = if agreed(&free) as f32 > (1.5 * agreed(&plain) as f32).max(MIN_INLIERS as f32 - 1.0) { free } else { plain };
+        let Some((map, keep)) = fitted else { continue };
+        let inliers = keep.iter().filter(|kept| **kept).count();
+        if inliers < MIN_INLIERS || best.as_ref().is_some_and(|best| inliers <= best.inliers) { continue }
+        let (more, less) = axes(&map);
+        if less <= 0.0 || more / less > MAX_STRETCH { continue }
+        let mut view = if inverted { b.gray.inverted() } else { b.gray.clone() };
+        if mirrored { view = view.mirrored() }
+        let around = hull(&in_a.iter().zip(&keep).filter(|(_, kept)| **kept).map(|(point, _)| *point).collect::<Vec<_>>());
+        let (pixel, noise) = verify(&a.gray, &view, &map, &around);
+        if pixel < MIN_PIXEL { continue }
+        // A crop agrees over all of what the two frames share; lanes pasted into another blot agree only around
+        // the matched points. Whichever region holds is the one said.
+        let corners = |gray: &Gray| [[0.0, 0.0], [gray.w as f32, 0.0], [gray.w as f32, gray.h as f32], [0.0, gray.h as f32]];
+        let overlap = shared(&corners(&view).map(|corner| apply(&map, corner)), &corners(&a.gray));
+        let (whole, whole_noise) = if overlap.len() >= 3 { verify(&a.gray, &view, &map, &overlap) } else { (0.0, 0.0) };
+        let partial = whole < MIN_PIXEL;
+        let region_a = if partial { around } else { overlap };
+        let Some(back) = inverse(&map) else { continue };
+        let mut region_b: Vec<[f32; 2]> = region_a.iter().map(|point| apply(&back, *point)).collect();
+        let (cover_1, cover_2) = (area(&region_a) / (a.gray.w * a.gray.h) as f32, area(&region_b) / (b.gray.w * b.gray.h) as f32);
+        if cover_1.max(cover_2) < MIN_COVER { continue }
+        if printed(&a.gray, &region_a, a.factor) { continue }
+        if mirrored { for point in region_b.iter_mut() { point[0] = view.w as f32 - 1.0 - point[0] } }
+        best = Some(Match {
+            inliers,
+            scale: rounded(a.factor / b.factor / det(&map).abs().sqrt(), 3),
+            rotation: (map[3].atan2(map[0]).to_degrees().round() as i32).rem_euclid(360) as u32,
+            stretch: rounded(more / less, 2),
+            mirrored,
+            inverted,
+            partial,
+            cover_1: rounded(cover_1, 3),
+            cover_2: rounded(cover_2, 3),
+            pixel: rounded(if partial { pixel } else { whole }, 3),
+            noise: rounded(if partial { noise } else { whole_noise }, 3),
+            outline_1: outlined(&region_a, a.factor),
+            outline_2: outlined(&region_b, b.factor),
+            within: false,
+        });
+    }
+    best
+}
+
+/// Two places inside one panel that hold the same pixels: a lane pasted twice, or one field shown twice in a grid
+/// the splitting left whole. Only plain copies: one mirrored or resized inside a panel is found once the panels
+/// are cut apart.
+pub fn within(a: &Seen) -> Option<Match> {
+    if a.found.len() < 3 { return None }
+    let matched = pairs(&nearest(&a.found.descs, &a.found.descs, true));
+    if matched.len() < MIN_INLIERS { return None }
+    let far = MIN_SHIFT * a.gray.w.min(a.gray.h) as f32;
+    let (mut source, mut target): (Vec<[f32; 2]>, Vec<[f32; 2]>) = matched.iter().map(|(n, m)| (a.found.points[*n], a.found.points[*m])).filter(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]) >= far).unzip();
+    // A bigger repeat (a row of lanes, a printed scale) may win the first fit: it is set aside and the rest fitted again.
+    for _ in 0..ROUNDS {
+        if source.len() < MIN_INLIERS { return None }
+        let (map, keep) = fit(&source, &target, 2, alike)?;
+        if keep.iter().filter(|kept| **kept).count() < MIN_INLIERS { return None }
+        let part = |points: &[[f32; 2]], want: bool| -> Vec<[f32; 2]> { points.iter().zip(&keep).filter(|(_, kept)| **kept == want).map(|(point, _)| *point).collect() };
+        if let Some(found) = copied(a, &map, &part(&source, true), &part(&target, true)) { return Some(found) }
+        (source, target) = (part(&source, false), part(&target, false));
+    }
+    None
+}
+
+/// One fitted repeat inside a panel, if it is a copy: two regions apart, the same pixels, the same grain.
+fn copied(a: &Seen, map: &Map, source: &[[f32; 2]], target: &[[f32; 2]]) -> Option<Match> {
+    let (hull_1, hull_2) = (hull(source), hull(target));
+    let (area_1, area_2) = (area(&hull_1), area(&hull_2));
+    // A texture shifted by one period overlaps itself: two copies stand apart.
+    if area_1 <= 0.0 || area_2 <= 0.0 || area(&shared(&hull_1, &hull_2)) > 0.2 * area_1.min(area_2) { return None }
+    if area_1.min(area_2) / (a.factor * a.factor) < MIN_COPY_AREA { return None }
+    let (pixel, noise) = verify(&a.gray, &a.gray, map, &hull_2);
+    if pixel < MIN_PIXEL || noise < SAME_CAPTURE || printed(&a.gray, &hull_2, a.factor) { return None }
+    let size = (a.gray.w * a.gray.h) as f32;
+    Some(Match {
+        inliers: source.len(),
+        scale: rounded(det(map).abs().sqrt(), 3),
+        rotation: (map[3].atan2(map[0]).to_degrees().round() as i32).rem_euclid(360) as u32,
+        stretch: 1.0,
+        partial: true,
+        cover_1: rounded(area_1 / size, 3),
+        cover_2: rounded(area_2 / size, 3),
+        pixel: rounded(pixel, 3),
+        noise: rounded(noise, 3),
+        outline_1: outlined(&hull_1, a.factor),
+        outline_2: outlined(&hull_2, a.factor),
+        within: true,
+        ..Default::default()
+    })
+}
+
+/// Do every one of `count` pieces of work on as many threads as the machine has cores, and hand each result to
+/// `each` on the calling thread as it comes. `cost` is what a piece weighs: pieces are held back while those under
+/// way weigh more than `limit` together.
+fn spread<T: Send>(count: usize, limit: usize, cost: &(dyn Fn(usize) -> usize + Sync), work: &(dyn Fn(usize) -> T + Sync), each: &mut dyn FnMut(usize, T)) {
+    use std::sync::{atomic::{AtomicUsize, Ordering}, mpsc, Condvar, Mutex};
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8).min(count.max(1));
+    let (next, weight, eased) = (AtomicUsize::new(0), Mutex::new(0usize), Condvar::new());
+    let (said, heard) = mpsc::channel::<(usize, T)>();
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let said = said.clone();
+            let (next, weight, eased) = (&next, &weight, &eased);
+            scope.spawn(move || loop {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                if at >= count { break }
+                let mine = cost(at);
+                let mut under_way = weight.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                while *under_way > 0 && *under_way + mine > limit { under_way = eased.wait(under_way).unwrap_or_else(|poisoned| poisoned.into_inner()) }
+                *under_way += mine;
+                drop(under_way);
+                let result = work(at);
+                *weight.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) -= mine;
+                eased.notify_all();
+                if said.send((at, result)).is_err() { break }
+            });
+        }
+        drop(said);
+        for (at, result) in heard { each(at, result) }
+    });
+}
+
+/// Make every panel ready, several at once. `each` is told as each is done: how many so far.
+pub fn seen_all(grays: &[Gray], each: &mut dyn FnMut(usize)) -> Vec<Seen> {
+    let mut all: Vec<Seen> = vec![Seen::default(); grays.len()];
+    let mut done = 0;
+    let sized = |at: usize| {
+        let gray = &grays[at];
+        if gray.w == 0 || gray.h == 0 { return 0 }
+        let factor = (MIN_SIDE / gray.w.min(gray.h) as f32).max(1.0).min(MAX_SIDE / gray.w.max(gray.h) as f32);
+        ((gray.w * gray.h) as f32 * factor * factor) as usize
+    };
+    spread(grays.len(), AT_ONCE, &sized, &|at| seen(&grays[at]), &mut |at, ready| {
+        all[at] = ready;
+        done += 1;
+        each(done);
+    });
+    all
+}
+
+/// Every pair of panels held against each other, and each panel named in `inside` searched for a copy within
+/// itself. What is found comes as (first panel, second panel, how), the surest first; a copy within has the
+/// panel twice. `each` is told how many comparisons are done, of how many.
+pub fn scan(panels: &[Seen], inside: &[bool], each: &mut dyn FnMut(usize, usize)) -> Vec<(usize, usize, Match)> {
+    let mut jobs: Vec<(usize, usize)> = vec![];
+    for a in 0..panels.len() {
+        if inside.get(a).copied().unwrap_or(false) { jobs.push((a, a)) }
+        for b in a + 1..panels.len() { jobs.push((a, b)) }
+    }
+    let total = jobs.len();
+    let (mut found, mut done) = (vec![], 0);
+    spread(total, usize::MAX, &|_| 1, &|at| {
+        let (a, b) = jobs[at];
+        if a == b { within(&panels[a]) } else { between(&panels[a], &panels[b]) }
+    }, &mut |at, result: Option<Match>| {
+        done += 1;
+        each(done, total);
+        if let Some(result) = result { found.push((jobs[at].0, jobs[at].1, result)) }
+    });
+    found.sort_by(|a, b| b.2.inliers.cmp(&a.2.inliers).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::sift::tests::textured;
+
+    /// A picture turned a quarter round (what was the top is the right).
+    fn quarter(gray: &Gray) -> Gray {
+        let mut px = Vec::with_capacity(gray.px.len());
+        for x in 0..gray.w { for y in (0..gray.h).rev() { px.push(gray.at(x, y)) } }
+        // Rows of the result are columns of the picture read from the bottom up.
+        Gray { w: gray.h, h: gray.w, px }
+    }
+
+    #[test]
+    fn outlines_and_placings() {
+        let square = hull(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [2.0, 2.0], [1.0, 3.0]]);
+        assert_eq!((square.len(), area(&square)), (4, 16.0));
+        let part = shared(&square, &[[2.0, 2.0], [6.0, 2.0], [6.0, 6.0], [2.0, 6.0]]);
+        assert_eq!(area(&part), 4.0);
+        assert!(shared(&square, &[[5.0, 5.0], [6.0, 5.0], [6.0, 6.0]]).is_empty());
+        assert!(holds(&square, [1.0, 1.0]) && holds(&square, [4.0, 2.0]) && !holds(&square, [4.5, 2.0]));
+        let map: Map = [0.0, -2.0, 5.0, 2.0, 0.0, 1.0];
+        let back = inverse(&map).unwrap();
+        let there = apply(&map, [3.0, 4.0]);
+        let here = apply(&back, there);
+        assert!((here[0] - 3.0).abs() < 1e-5 && (here[1] - 4.0).abs() < 1e-5);
+        let (more, less) = axes(&[3.0, 0.0, 0.0, 0.0, 1.5, 0.0]);
+        assert!((more - 3.0).abs() < 1e-5 && (less - 1.5).abs() < 1e-5);
+        assert!(big_enough(300, 20) && !big_enough(300, 12) && !big_enough(40, 40));
+    }
+
+    #[test]
+    fn a_placing_is_found_among_pairs_that_do_not_agree() {
+        let true_map: Map = [0.8, -0.6, 30.0, 0.6, 0.8, -12.0];
+        let mut from: Vec<[f32; 2]> = (0..40).map(|n| [(n * 37 % 211) as f32, (n * 91 % 173) as f32]).collect();
+        let mut to: Vec<[f32; 2]> = from.iter().map(|point| apply(&true_map, *point)).collect();
+        // A third of the pairs are wrong.
+        for n in 0..20 {
+            from.push([(n * 53 % 199) as f32, (n * 29 % 157) as f32]);
+            to.push([(n * 71 % 181) as f32, (n * 13 % 163) as f32]);
+        }
+        let (map, keep) = fit(&from, &to, 2, alike).unwrap();
+        assert!(keep[..40].iter().all(|kept| *kept) && keep[40..].iter().filter(|kept| **kept).count() <= 2);
+        assert!(map.iter().zip(true_map).all(|(got, want)| (got - want).abs() < 0.05), "{map:?}");
+        // Each axis by itself.
+        let squeezed: Map = [1.6, 0.0, 4.0, 0.0, 0.9, 7.0];
+        let to: Vec<[f32; 2]> = from.iter().map(|point| apply(&squeezed, *point)).collect();
+        let (map, keep) = fit(&from, &to, 3, stretched).unwrap();
+        assert!(keep.iter().all(|kept| *kept) && map.iter().zip(squeezed).all(|(got, want)| (got - want).abs() < 0.01), "{map:?}");
+        assert!(fit(&from, &to, 2, alike).is_some_and(|(_, keep)| keep.iter().filter(|kept| **kept).count() < 30));
+        assert!(stretched(&[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]], &[[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]], &[0, 1, 2]).is_none());
+    }
+
+    #[test]
+    fn a_panel_used_again_is_found_however_it_was_changed() {
+        let whole = textured(300, 220, 21);
+        let first = seen(&whole);
+        // A part of it, cut out.
+        let cropped = seen(&whole.cut([60, 40, 240, 190]));
+        let found = between(&first, &cropped).expect("a crop");
+        assert!(!found.partial && !found.mirrored && !found.inverted && found.rotation == 0, "{found:?}");
+        assert!((found.scale - 1.0).abs() < 0.05 && found.cover_2 > 0.9 && (found.cover_1 - 180.0 * 150.0 / (300.0 * 220.0)).abs() < 0.05, "{found:?}");
+        assert!(found.pixel > 0.95 && found.noise > SAME_CAPTURE, "{found:?}");
+        assert!(found.how("子图 1", "子图 2").starts_with("子图 2是子图 1的局部") && found.how("a", "b").ends_with("噪点也一致（同一次拍摄）"));
+        // The outline is where it was cut, in the first panel's own pixels.
+        let (x0, x1) = found.outline_1.iter().fold((f32::MAX, f32::MIN), |(low, high), point| (low.min(point[0]), high.max(point[0])));
+        assert!((x0 - 60.0).abs() < 4.0 && (x1 - 240.0).abs() < 4.0, "{:?}", found.outline_1);
+        // Mirrored and made smaller.
+        let small = whole.cut([60, 40, 240, 190]).mirrored().resized(126, 105);
+        let found = between(&first, &seen(&small)).expect("mirrored and smaller");
+        assert!(found.mirrored && !found.inverted && (found.scale - 0.7).abs() < 0.05, "{found:?}");
+        // Light and dark changed over, and turned a quarter round.
+        let turned = quarter(&whole.cut([20, 20, 220, 200]).inverted());
+        let found = between(&first, &seen(&turned)).expect("inverted and turned");
+        assert!(found.inverted && !found.mirrored && (found.rotation == 90 || found.rotation == 270), "{found:?}");
+        // Relit: darker, and with less contrast.
+        let relit = Gray { w: whole.w, h: whole.h, px: whole.px.iter().map(|v| 20.0 + v * 0.5).collect() };
+        let found = between(&first, &seen(&relit)).expect("relit");
+        assert!(found.how("a", "b").starts_with("整幅重复") && found.pixel > 0.95, "{found:?}");
+        // Squeezed along one axis.
+        let squeezed = whole.resized(300, 150);
+        let found = between(&first, &seen(&squeezed)).expect("squeezed");
+        assert!((found.stretch - 1.47).abs() < 0.1 && found.how("a", "b").contains("单向拉伸"), "{found:?}");
+    }
+
+    #[test]
+    fn two_pictures_of_the_same_kind_are_not_one_picture() {
+        let panels: Vec<Seen> = (0..4).map(|seed| seen(&textured(260, 200, 100 + seed))).collect();
+        for a in 0..panels.len() {
+            for b in a + 1..panels.len() { assert_eq!(between(&panels[a], &panels[b]), None, "{a} {b}") }
+            assert_eq!(within(&panels[a]), None, "{a}");
+        }
+    }
+
+    #[test]
+    fn a_patch_pasted_within_a_panel_or_into_another_is_found() {
+        let mut one = textured(320, 240, 5);
+        // A patch of the left pasted on the right.
+        for y in 60..150 { for x in 20..110 { one.px[y * 320 + x + 180] = one.px[y * 320 + x] } }
+        let found = within(&seen(&one)).expect("a copy within");
+        assert!(found.within && found.partial && found.noise > SAME_CAPTURE && found.pixel > 0.9, "{found:?}");
+        let middle = |outline: &[[f32; 2]]| outline.iter().fold(0.0, |sum, point| sum + point[0]) / outline.len() as f32;
+        assert!((middle(&found.outline_1) - middle(&found.outline_2)).abs() > 150.0, "{found:?}");
+        assert!(found.how("a", "b").starts_with("同一子图内两处相同"));
+        // The same patch pasted into another picture: only that region agrees.
+        let source = textured(320, 240, 6);
+        let mut other = textured(320, 240, 8);
+        for y in 70..170 { for x in 40..180 { other.px[(y + 30) * 320 + x + 90] = source.px[y * 320 + x] } }
+        let found = between(&seen(&source), &seen(&other)).expect("a patch in another panel");
+        assert!(found.partial && !found.within && found.cover_1 < 0.4 && found.how("甲", "乙").starts_with("只有框出的区域相同（占甲的"), "{found:?}");
+    }
+
+    #[test]
+    fn the_same_words_under_two_panels_are_not_a_picture_used_twice() {
+        // Two different pictures, each with the same line of print under it: strokes two pixels wide.
+        let print = |gray: &mut Gray| {
+            for y in 210..250 { for x in 0..gray.w { gray.px[y * gray.w + x] = 255.0 } }
+            for n in 0..36usize {
+                let (x, tall, bar) = (14 + n * 8, 8 + (n * 7) % 14, (n * 5) % 3 == 0);
+                for y in 220..220 + tall { for dx in 0..2 { gray.px[y * gray.w + x + dx] = 0.0 } }
+                if bar { for dx in 0..6 { for dy in 0..2 { gray.px[(226 + dy) * gray.w + x + dx] = 0.0 } } }
+            }
+        };
+        let (mut one, mut other) = (textured(320, 250, 61), textured(320, 250, 62));
+        print(&mut one);
+        print(&mut other);
+        assert_eq!(between(&seen(&one), &seen(&other)), None);
+        // The print by itself is print; a picture is not.
+        let whole = [[0.0, 0.0], [320.0, 0.0], [320.0, 250.0], [0.0, 250.0]];
+        assert!(printed(&one, &[[0.0, 212.0], [320.0, 212.0], [320.0, 249.0], [0.0, 249.0]], 1.0) && !printed(&textured(320, 250, 61), &whole, 1.0));
+        // Bands on a ground pushed to pure white are blobs, not strokes.
+        let mut blot = Gray { w: 320, h: 120, px: vec![255.0; 320 * 120] };
+        for n in 0..6 { for y in 40..58 { for x in 20 + n * 50..52 + n * 50 { blot.px[y * 320 + x] = 60.0 + (n * 20) as f32 } } }
+        assert!(!printed(&blot, &[[0.0, 0.0], [320.0, 0.0], [320.0, 120.0], [0.0, 120.0]], 1.0));
+    }
+
+    #[test]
+    fn every_pair_is_compared_and_the_surest_comes_first() {
+        let whole = textured(260, 200, 31);
+        let grays = vec![whole.clone(), textured(260, 200, 32), whole.cut([30, 20, 230, 180]), textured(200, 200, 33)];
+        let mut readied = 0;
+        let panels = seen_all(&grays, &mut |done| readied = done);
+        assert_eq!((readied, panels.len()), (4, 4));
+        let mut said = (0, 0);
+        let found = scan(&panels, &[true, true, true, false], &mut |done, total| said = (done, total));
+        assert_eq!(said, (9, 9));
+        assert_eq!(found.iter().map(|(a, b, _)| (*a, *b)).collect::<Vec<_>>(), vec![(0, 2)]);
+    }
+}

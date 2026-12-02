@@ -135,6 +135,9 @@ fn said(job: &Job, outcome: &Outcome) {
             for check in &tabled.checks { println!("    · {check}") }
             if tabled.left_out > 0 { println!("    （另有 {} 条没有列出）", tabled.left_out) }
         }
+        Came::Found(Ok(found)) => {
+            for table in &found.tables { println!("    {} {} {}：{} 列 × {} 行，数字列 {}{}", if table.picked { "☑" } else { "☐" }, table.name, table.range, table.width, table.rows, table.numeric, if table.why.is_empty() { String::new() } else { format!("（{}）", table.why) }) }
+        }
         Came::Read(Ok(read)) => {
             println!("论文（{}）：{}", read.brief.field, read.brief.summary);
             for (n, note) in read.brief.notes.iter().enumerate() { println!("    N{} 〔{}〕{} {}{}\n        “{}”", n + 1, audit::about_label(&note.about), note.says, if note.found { "✓" } else { "✗" }, note.page.map_or(String::new(), |page| format!(" p.{page}")), note.quote) }
@@ -142,7 +145,7 @@ fn said(job: &Job, outcome: &Outcome) {
         Came::Review(Ok(judged)) => {
             for one in judged { println!("  T{} → {}{}：{}\n        该核对：{}", one.id, one.reading.label(), if one.note > 0 { format!("（N{}）", one.note) } else { String::new() }, one.reason, one.check) }
         }
-        Came::Tables(Err(error)) | Came::Read(Err(error)) | Came::Review(Err(error)) => println!("!!! {:?}:{} {error}", job.kind, job.of),
+        Came::Tables(Err(error)) | Came::Found(Err(error)) | Came::Read(Err(error)) | Came::Review(Err(error)) => println!("!!! {:?}:{} {error}", job.kind, job.of),
     }
     if job.kind != Kind::Review { println!() }
 }

@@ -1143,7 +1143,7 @@ impl Workspace {
                     // And the report of a review (`referee.rs`).
                     .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话右边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
                     // And the record of a check of its data (`audit.rs`).
-                    .when(talk == Talk::Library && !self.home.listing && lib.auditing.as_ref().is_some_and(|ck| ck.away), |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
+                    .when(talk == Talk::Library && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
                     .when(draft && !self.home.listing && self.draft_manuscript() && lib.writing.away, |d| d.child(ui::ghost_button("draft-manuscript-show", Some("file-text"), Some(t("稿件").into())).tooltip(ui::tip(t("把稿件放回对话右边"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(true)), cx))))
                     // What it holds can go into a library there already (绑定到文献库, `written.rs`), or become a new one.
@@ -1235,7 +1235,7 @@ impl Workspace {
         const GAP: f32 = 12.;
         let page = f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.detail_width(window);
         // Beside a canvas or a report the conversation is a column of the page.
-        let column = self.lib.as_ref().map_or(0., |lib| if self.referee_on_show() { lib.library_chat.drawn_width } else if self.explore_on_show() { lib.explore_side.chat } else { 0. });
+        let column = self.lib.as_ref().map_or(0., |lib| if self.referee_on_show() || self.audit_on_show() { lib.library_chat.drawn_width } else if self.explore_on_show() { lib.explore_side.chat } else { 0. });
         let room = if column > 0. { column.min(page) } else { page } - 60.;
         let paired = room >= 2. * 270. + GAP;
         let width = if paired { ((room - GAP) / 2.).min(348.) } else { room.clamp(240., 520.) };

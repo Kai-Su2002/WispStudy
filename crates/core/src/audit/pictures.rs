@@ -1,0 +1,683 @@
+//! 图片分析: the figures of a paper read for pictures that are used twice, and for traces of editing in one.
+//!
+//! It goes by stages the person steps through (`Stage`). The files handed in (a paper's PDF, or picture files)
+//! are read for their figures first: where the figures of a PDF's pages are is what `figfind` and `figref` say,
+//! and a picture file is a figure by itself. Each figure then proposes its panels. In a PDF the page itself says
+//! what is a photograph: the pictures it embeds are (`embedded`), and what it draws with lines and fills is a
+//! chart, which is no panel. A figure that is one picture altogether (a page of a scan, a picture file) is cut
+//! along its gutters instead (`propose`), and there nothing tells a chart from a photograph. Either way it is a
+//! proposal: the person draws, moves and removes boxes and says which panels are compared. Only then is anything
+//! compared (`compare`): every pair of panels, each panel within itself, and each by itself for traces.
+//!
+//! The record (`Picturing`) keeps where things are and what was found; the pictures themselves are files beside
+//! it, and reading, cutting and drawing them is the caller's (`wisp_net::pictured`). Like a lead of the tables, a
+//! lead here is something to look at against the original images, never a finding of misconduct: a zoomed inset,
+//! a sample shown twice on purpose and a declared splice all leave the same marks.
+
+//!
+//! This module is described here and nowhere else, on purpose (see the head of `audit.rs`). How it was measured,
+//! December 2026, with the example `ria_probe` of `wisp_net` (its head says how it is run): the reference's own
+//! Python was run on the same panel pictures of three papers (`--panels` writes them), and gave the same traces
+//! on every panel (181 of 181, 32 of 32, 13 of 13) and nearly the same pairs (224 of 262 shared on one paper, the
+//! rest at ten to forty agreeing points). On papers as they come, the worst being those whose plots are set as
+//! pictures, one paper's leads went from 422 pairs and 319 traces to 16 pairs, one group and 21 traces with the
+//! plot test (`judged`), the print filter (`reuse`), the readable ground (`traces`) and the groups (`families`).
+//! No paper with a known reused picture was run. A change to `sift`, `reuse` or `traces` is measured against
+//! the reference again; a change to what is proposed or left out, by looking at the probe's sheets of real papers.
+
+use super::gray::{Gray, Tones};
+use super::panels::{self, Box4};
+use super::reuse::{self, Match};
+use super::traces;
+use super::DISCLAIMER;
+use serde::{Deserialize, Serialize};
+
+/// Panels compared at most: every pair is held against each other.
+pub const MOST_PANELS: usize = 400;
+/// Figures taken of the files in all.
+pub const MOST_FIGURES: usize = 200;
+/// What a lead counts for when leads are put in order: two pictures agreeing is a candidate however exact, and
+/// so is a trace.
+const CANDIDATE: f64 = 30.0;
+/// Panels that agree with one another, this many or more, are one drawing shown many times (one map of cells
+/// coloured by one gene after another), not a picture used twice: they are one lead, and a weaker one.
+const FAMILY: usize = 4;
+const ALIKE: f64 = 15.0;
+
+/// The kinds of lead, with what each is called.
+pub const KINDS: [(&str, &str); 5] = [("reuse", "图片重复"), ("within", "图内重复"), ("seam", "拼接缝"), ("smoothed", "抹平区"), ("alike", "相似的一组")];
+
+pub fn kind_label(kind: &str) -> &'static str {
+    KINDS.iter().find(|(key, _)| *key == kind).map_or("", |(_, label)| label)
+}
+
+/// Why a panel is left out of comparing at first.
+pub const PLOT: &str = "像画出来或印出来的图：底色是平整的浅色";
+pub const EMPTY: &str = "几乎是空白";
+pub const SMALL: &str = "太小";
+
+/// What was not looked at, said in the record.
+pub const NOT_DONE: &str = "没有做：子图的类型没有识别（整张图是一幅图片时，图表和照片靠人来分）；透视变形、单通道伪彩反相后的重复找不回来。";
+
+/// Where the check stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    /// The files are being read for their figures.
+    #[default]
+    Finding,
+    /// The figures and their proposed panels wait for the person.
+    Choosing,
+    Comparing,
+    Done,
+}
+
+/// A file handed in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Source {
+    /// The file among the paper's attachments.
+    pub file: String,
+    pub name: String,
+    pub pages: usize,
+    pub error: String,
+}
+
+/// A figure: a region of a page of a PDF, or a picture file, kept as a picture beside the record.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Figure {
+    pub id: usize,
+    /// Its file's place in `Picturing::sources`.
+    pub source: usize,
+    /// The page it is on, from 1; 0 for a picture file.
+    pub page: usize,
+    /// What its legend calls it (`Fig. 2`), when it has one.
+    pub label: String,
+    /// Where on the page, in points from the top left.
+    pub rect: [f32; 4],
+    /// The picture's file name in the check's folder, and its size in pixels.
+    pub picture: String,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// A panel: a box in a figure's pixels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Panel {
+    pub id: usize,
+    pub figure: usize,
+    pub rect: Box4,
+    pub by_hand: bool,
+    /// Not compared: set by `propose` at first, then the person's.
+    pub left: bool,
+    /// Why it was left out at first; empty for one that was not, and once the person decided.
+    pub why: String,
+}
+
+/// A lead: two panels that agree, two places of one that do, or a trace in one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lead {
+    /// Its number in the record (I3).
+    pub id: usize,
+    /// A key of `KINDS`.
+    pub kind: String,
+    /// The panels it is about; the same one twice for a lead within one panel.
+    pub first: usize,
+    pub second: usize,
+    pub score: f64,
+    pub detail: String,
+    /// How the two agree, for a lead of two places.
+    pub found: Option<Match>,
+    /// Where a trace is, in its panel's pixels.
+    pub outline: Vec<[f32; 2]>,
+    /// For a group of panels that agree with one another (`alike`): the others of the group beside the two.
+    pub also: Vec<usize>,
+    /// The picture that shows it, in the check's folder.
+    pub evidence: String,
+    /// The person struck it out.
+    pub cut: bool,
+}
+
+/// A check of a paper's figures.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Picturing {
+    pub id: String,
+    pub created_at: String,
+    pub title: String,
+    /// The library's paper the files hang on.
+    pub paper: String,
+    pub stage: Stage,
+    /// Why a stage did not come.
+    pub error: String,
+    pub sources: Vec<Source>,
+    pub figures: Vec<Figure>,
+    pub panels: Vec<Panel>,
+    pub leads: Vec<Lead>,
+    /// What was compared and what was not.
+    pub checks: Vec<String>,
+    /// The number the next figure or panel gets.
+    pub next: usize,
+}
+
+/// A panel proposed for a figure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proposed {
+    pub rect: Box4,
+    pub left: bool,
+    pub why: &'static str,
+}
+
+/// A plot set as a picture (a scatter of cells, a heat map, a Manhattan plot) stands on a ground that is flat
+/// to the pixel and light, and its marks are coloured; a photograph's ground has grain, a blot's bands are gray,
+/// and a micrograph's ground, where it is flat, is dark. Blocks of this many pixels a side are read.
+const PLOT_BLOCK: usize = 12;
+/// A block is flat ground when its lightest and darkest pixel are this close and it is this light.
+const FLAT: f32 = 2.0;
+const LIGHT: f32 = 200.0;
+/// A plot: this share of its blocks flat light ground, and this share of its pixels coloured; or so much of it
+/// flat light ground that it is print or a plot whatever its colours (a blot whose ground was pushed to pure
+/// white over nearly half of it is left out with them, for the person to take in).
+const FLAT_SHARE: f32 = 0.12;
+const COLOURED: f32 = 30.0;
+const COLOURED_SHARE: f32 = 0.04;
+const MOSTLY_FLAT: f32 = 0.45;
+
+/// What a picture's ground and colours are like: the share of its blocks that are flat light ground, and the share
+/// of its pixels that are coloured.
+pub fn plot_numbers(tones: &Tones) -> (f32, f32) {
+    let (luma, chroma) = (&tones.luma, &tones.chroma);
+    let (rows, cols) = (luma.h / PLOT_BLOCK, luma.w / PLOT_BLOCK);
+    if rows == 0 || cols == 0 { return (0.0, 0.0) }
+    let mut flat = 0;
+    for by in 0..rows {
+        for bx in 0..cols {
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for y in by * PLOT_BLOCK..(by + 1) * PLOT_BLOCK {
+                for value in &luma.px[y * luma.w + bx * PLOT_BLOCK..y * luma.w + (bx + 1) * PLOT_BLOCK] { (low, high) = (low.min(*value), high.max(*value)) }
+            }
+            if high - low <= FLAT && low >= LIGHT { flat += 1 }
+        }
+    }
+    (flat as f32 / (rows * cols) as f32, chroma.px.iter().filter(|v| **v > COLOURED).count() as f32 / chroma.px.len().max(1) as f32)
+}
+
+/// Whether a panel is compared as it stands, and why not: too small, all but empty, or a plot set as a picture.
+/// `tones` is the panel in its own pixels.
+pub fn judged(tones: &Tones) -> &'static str {
+    let strongest = &tones.strongest;
+    if !reuse::big_enough(strongest.w, strongest.h) { return SMALL }
+    if panels::content(strongest) < panels::MIN_CONTENT { return EMPTY }
+    let (flat, coloured) = plot_numbers(tones);
+    if flat >= MOSTLY_FLAT || (flat >= FLAT_SHARE && coloured >= COLOURED_SHARE) { return PLOT }
+    ""
+}
+
+/// The panels a picture proposes, in reading order: cut along its gutters, each judged by its own pixels. Slivers
+/// are not proposed at all. `within` is the part of the picture that is cut, the whole of it when none is given.
+pub fn propose(tones: &Tones, within: Option<Box4>) -> Vec<Proposed> {
+    let luma = &tones.luma;
+    let [x0, y0, _, _] = within.unwrap_or([0, 0, luma.w, luma.h]);
+    let part = within.map(|within| luma.cut(within));
+    panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| {
+        let rect = [left + x0, top + y0, right + x0, bottom + y0];
+        let why = judged(&tones.cut(rect));
+        Proposed { rect, left: !why.is_empty(), why }
+    }).collect()
+}
+
+/// What the pictures a page embeds say of a figure's panels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Embedded {
+    /// The figure embeds no picture: it is drawn, and proposes no panel.
+    Drawn,
+    /// One picture is most of the figure (a scan, a figure set as one image): it is to be cut along its gutters.
+    Whole(Box4),
+    /// The photographs among what the figure draws, in reading order.
+    Photographs(Vec<Box4>),
+}
+
+/// A picture that is this much of its figure is the figure.
+const MOST_OF: f32 = 0.6;
+
+/// Read a figure's panels off the pictures its page embeds. `figure` is the figure's box and `pictures` the
+/// boxes of the pictures the page draws, all in points; `scale` is how many pixels of the figure's own picture
+/// make a point, `size` that picture's size. A picture counts when most of it is in the figure; one drawn twice
+/// (with its mask) counts once; strips of one picture set edge to edge are put together again.
+pub fn embedded(figure: [f32; 4], pictures: &[[f32; 4]], scale: f32, size: (usize, usize)) -> Embedded {
+    let area = |[x0, y0, x1, y1]: [f32; 4]| (x1 - x0).max(0.0) * (y1 - y0).max(0.0);
+    let clip = |a: [f32; 4], b: [f32; 4]| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+    let mut inside: Vec<[f32; 4]> = pictures.iter().filter(|picture| area(**picture) > 0.0 && area(clip(**picture, figure)) >= 0.8 * area(**picture)).map(|picture| clip(*picture, figure)).collect();
+    // Strips and tiles of one picture: two that share a whole edge are one.
+    let abut = |a: [f32; 4], b: [f32; 4]| {
+        const NEAR: f32 = 1.0;
+        let level = (a[1] - b[1]).abs() <= NEAR && (a[3] - b[3]).abs() <= NEAR && ((a[2] - b[0]).abs() <= NEAR || (b[2] - a[0]).abs() <= NEAR);
+        let upright = (a[0] - b[0]).abs() <= NEAR && (a[2] - b[2]).abs() <= NEAR && ((a[3] - b[1]).abs() <= NEAR || (b[3] - a[1]).abs() <= NEAR);
+        level || upright
+    };
+    let same = |a: [f32; 4], b: [f32; 4]| {
+        let shared = area(clip(a, b));
+        shared >= 0.9 * area(a).min(area(b))
+    };
+    loop {
+        let mut joined = false;
+        'pairs: for a in 0..inside.len() {
+            for b in a + 1..inside.len() {
+                if abut(inside[a], inside[b]) || same(inside[a], inside[b]) {
+                    // One inside another is the larger; two side by side are both together.
+                    let (one, other) = (inside[a], inside[b]);
+                    inside[a] = [one[0].min(other[0]), one[1].min(other[1]), one[2].max(other[2]), one[3].max(other[3])];
+                    inside.remove(b);
+                    joined = true;
+                    break 'pairs;
+                }
+            }
+        }
+        if !joined { break }
+    }
+    let pixels = |[x0, y0, x1, y1]: [f32; 4]| -> Box4 {
+        let edge = |v: f32, most: usize| ((v * scale).round().max(0.0) as usize).min(most);
+        [edge(x0 - figure[0], size.0), edge(y0 - figure[1], size.1), edge(x1 - figure[0], size.0), edge(y1 - figure[1], size.1)]
+    };
+    if let Some(whole) = inside.iter().find(|picture| area(**picture) >= MOST_OF * area(figure)) { return Embedded::Whole(pixels(*whole)) }
+    let mut found: Vec<Box4> = inside.into_iter().map(pixels).filter(|[x0, y0, x1, y1]| x1 > x0 && y1 > y0 && reuse::big_enough(x1 - x0, y1 - y0)).collect();
+    if found.is_empty() { return Embedded::Drawn }
+    let row = (size.1 / 24).max(1);
+    found.sort_by_key(|rect| (rect[1] / row, rect[0]));
+    Embedded::Photographs(found)
+}
+
+/// How far the comparing is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Panels made ready (their points found), of how many.
+    Ready(usize, usize),
+    /// Comparisons done, of how many.
+    Compared(usize, usize),
+    /// Panels read for traces, of how many.
+    Traced(usize, usize),
+}
+
+/// Hold the panels against each other and read each for traces. `pixels` are the panels to compare, each by its
+/// id with its own pixels (the strongest of the three colours); `name` says what a panel is called. What comes
+/// are the leads, numbered, without their pictures, and what is to be said of the comparing.
+pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, report: &mut dyn FnMut(Progress)) -> (Vec<Lead>, Vec<String>) {
+    let mut checks = vec![];
+    let (small, kept): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
+    if !small.is_empty() { checks.push(format!("{} 个子图太小或几乎空白，没有参与比对。", small.len())) }
+    let over = kept.len().saturating_sub(MOST_PANELS);
+    let kept: Vec<&(usize, Gray)> = kept.into_iter().take(MOST_PANELS).collect();
+    if over > 0 { checks.push(format!("另有 {over} 个子图超出上限 {MOST_PANELS}，没有参与比对。")) }
+    let grays: Vec<Gray> = kept.iter().map(|(_, gray)| gray.clone()).collect();
+    let total = grays.len();
+    let seen = reuse::seen_all(&grays, &mut |done| report(Progress::Ready(done, total)));
+    let inside = vec![true; total];
+    let found = reuse::scan(&seen, &inside, &mut |done, of| report(Progress::Compared(done, of)));
+    let leads: Vec<Lead> = found.into_iter().map(|(a, b, found)| {
+        let (first, second) = (kept[a].0, kept[b].0);
+        Lead { kind: if found.within { "within" } else { "reuse" }.into(), first, second, score: CANDIDATE, detail: found.how(&name(first), &name(second)), found: Some(found), ..Default::default() }
+    }).collect();
+    let leads_found = leads.len();
+    let mut leads = families(leads, name);
+    let (groups, pairs) = (leads.iter().filter(|lead| lead.kind == "alike").count(), leads.iter().filter(|lead| lead.kind != "alike").count());
+    if groups > 0 { checks.push(format!("{} 处重复里有 {groups} 组是 {FAMILY} 个以上子图彼此相似（同一张底图换了着色或标注时会这样），每组只列一条。", leads_found)) }
+    let mut unread = 0;
+    for (n, (id, gray)) in kept.iter().enumerate() {
+        report(Progress::Traced(n, total));
+        if !traces::readable(gray) { unread += 1 }
+        leads.extend(traces::inspect(gray).into_iter().map(|trace| Lead { kind: trace.what.into(), first: *id, second: *id, score: CANDIDATE, detail: trace.detail, outline: trace.outline, ..Default::default() }));
+    }
+    if unread > 0 { checks.push(format!("{unread} 个子图太小，或者底色是纯白、纯黑（对比度到顶，或是印出来的图）：没有查拼接缝和抹平区。")) }
+    // The groups last: they say least.
+    leads.sort_by(|a, b| b.score.total_cmp(&a.score));
+    for (n, lead) in leads.iter_mut().enumerate() { lead.id = n + 1 }
+    checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{} 对），每个子图查图内重复和单图痕迹：找到 {pairs} 处重复、{} 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。", total * (total - 1) / 2, leads.len() - pairs - groups) });
+    (leads, checks)
+}
+
+/// Pairs of panels that hang together in a group of `FAMILY` or more made one lead for the group, which keeps the
+/// surest pair as what is shown; the other leads as they are.
+fn families(leads: Vec<Lead>, name: &dyn Fn(usize) -> String) -> Vec<Lead> {
+    let mut group: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    fn head(group: &std::collections::HashMap<usize, usize>, mut id: usize) -> usize {
+        while let Some(next) = group.get(&id).filter(|next| **next != id) { id = *next }
+        id
+    }
+    for lead in leads.iter().filter(|lead| lead.kind == "reuse") {
+        let (a, b) = (head(&group, lead.first), head(&group, lead.second));
+        group.insert(a.max(b), a.min(b));
+        group.entry(a.min(b)).or_insert(a.min(b));
+    }
+    let mut members: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for id in group.keys() { members.entry(head(&group, *id)).or_default().push(*id) }
+    let mut kept: Vec<Lead> = vec![];
+    let mut made: Vec<usize> = vec![];
+    for lead in leads {
+        let of = if lead.kind == "reuse" { head(&group, lead.first) } else { usize::MAX };
+        let Some(all) = members.get(&of).filter(|all| all.len() >= FAMILY) else {
+            kept.push(lead);
+            continue;
+        };
+        // The pairs come surest first: the first of a group stands for it.
+        if made.contains(&of) { continue }
+        made.push(of);
+        let mut all = all.clone();
+        all.sort();
+        let also: Vec<usize> = all.iter().copied().filter(|id| *id != lead.first && *id != lead.second).collect();
+        let named: Vec<String> = all.iter().take(6).map(|id| name(*id)).collect();
+        kept.push(Lead { kind: "alike".into(), score: ALIKE, detail: format!("{} 个子图彼此相似：{}{}。同一张底图换了着色或标注（一张细胞图上逐个基因着色）时会这样；框出的是其中最像的一对。", all.len(), named.join("、"), if all.len() > 6 { " 等" } else { "" }), also, ..lead });
+    }
+    kept
+}
+
+impl Picturing {
+    pub fn new(title: &str, sources: Vec<Source>) -> Picturing {
+        Picturing { id: crate::model::new_id("G"), created_at: crate::time::now_iso(), title: title.trim().to_string(), sources, next: 1, ..Default::default() }
+    }
+
+    /// A record read back after the program was closed while it worked: comparing waits for the person again,
+    /// and so does a reading of the files that did not end.
+    pub fn resumed(mut self) -> Picturing {
+        if self.stage == Stage::Comparing { self.stage = Stage::Choosing }
+        if self.stage == Stage::Finding && self.error.is_empty() { self.error = "上次没有读完这些文件。".into() }
+        self
+    }
+
+    pub fn figure(&self, id: usize) -> Option<&Figure> {
+        self.figures.iter().find(|figure| figure.id == id)
+    }
+
+    pub fn panel(&self, id: usize) -> Option<&Panel> {
+        self.panels.iter().find(|panel| panel.id == id)
+    }
+
+    pub fn panels_of(&self, figure: usize) -> impl Iterator<Item = &Panel> {
+        self.panels.iter().filter(move |panel| panel.figure == figure)
+    }
+
+    pub fn lead(&self, id: usize) -> Option<&Lead> {
+        self.leads.iter().find(|lead| lead.id == id)
+    }
+
+    /// What a figure is called: by its legend, else by its page, else by its file.
+    pub fn figure_name(&self, id: usize) -> String {
+        let Some(figure) = self.figure(id) else { return String::new() };
+        let file = if self.sources.len() > 1 { self.sources.get(figure.source).map_or(String::new(), |source| format!("{} · ", source.name)) } else { String::new() };
+        if figure.page == 0 { return self.sources.get(figure.source).map_or(String::new(), |source| source.name.clone()) }
+        if !figure.label.is_empty() { return format!("{file}{}", figure.label) }
+        let nth = self.figures.iter().filter(|other| other.source == figure.source && other.page == figure.page).position(|other| other.id == id).unwrap_or(0) + 1;
+        format!("{file}第 {} 页图 {nth}", figure.page)
+    }
+
+    /// What a panel is called: its figure, and its place among the figure's panels.
+    pub fn panel_name(&self, id: usize) -> String {
+        let Some(panel) = self.panel(id) else { return String::new() };
+        let nth = self.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1;
+        format!("{} 子图 {nth}", self.figure_name(panel.figure))
+    }
+
+    /// The figures and their proposed panels are in: they wait for the person.
+    pub fn found(&mut self, sources: Vec<Source>, figures: Vec<(Figure, Vec<Proposed>)>) {
+        (self.sources, self.figures, self.panels, self.leads, self.error) = (sources, vec![], vec![], vec![], String::new());
+        for (mut figure, proposed) in figures {
+            figure.id = self.next;
+            self.next += 1;
+            for one in proposed {
+                self.panels.push(Panel { id: self.next, figure: figure.id, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
+                self.next += 1;
+            }
+            self.figures.push(figure);
+        }
+        self.stage = Stage::Choosing;
+    }
+
+    /// The files could not be read for figures.
+    pub fn failed(&mut self, error: String) {
+        self.error = error;
+    }
+
+    /// A panel drawn by hand. `left` and `why` are what `judged` says of its pixels. Its id.
+    pub fn draw(&mut self, figure: usize, rect: Box4, why: &str) -> Option<usize> {
+        self.figure(figure)?;
+        let id = self.next.max(1);
+        self.next = id + 1;
+        // Among its figure's panels in reading order, as the proposed ones are.
+        self.panels.push(Panel { id, figure, rect, by_hand: true, left: false, why: why.to_string() });
+        self.touched();
+        Some(id)
+    }
+
+    /// A panel moved or resized by hand.
+    pub fn reshape(&mut self, id: usize, rect: Box4) {
+        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.rect, panel.by_hand) = (rect, true) }
+        self.touched();
+    }
+
+    pub fn remove(&mut self, id: usize) {
+        self.panels.retain(|panel| panel.id != id);
+        self.touched();
+    }
+
+    /// Leave a panel out of comparing, or take it in: the person's from then on.
+    pub fn leave(&mut self, id: usize, left: bool) {
+        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.left, panel.why) = (left, String::new()) }
+        self.touched();
+    }
+
+    /// Leave every panel of a figure out, or take them all in.
+    pub fn leave_figure(&mut self, figure: usize, left: bool) {
+        for panel in self.panels.iter_mut().filter(|panel| panel.figure == figure) { (panel.left, panel.why) = (left, String::new()) }
+        self.touched();
+    }
+
+    /// A figure's panels as they were proposed anew, in place of what it had.
+    pub fn repropose(&mut self, figure: usize, proposed: Vec<Proposed>) {
+        self.panels.retain(|panel| panel.figure != figure);
+        for one in proposed {
+            self.panels.push(Panel { id: self.next, figure, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
+            self.next += 1;
+        }
+        self.touched();
+    }
+
+    /// The panels changed: what was found of the old ones no longer holds.
+    fn touched(&mut self) {
+        if self.stage == Stage::Done || !self.leads.is_empty() {
+            (self.stage, self.leads, self.checks) = (Stage::Choosing, vec![], vec![]);
+        }
+    }
+
+    /// Back to the panels from what was found.
+    pub fn choose_again(&mut self) {
+        if self.stage == Stage::Done { self.stage = Stage::Choosing }
+    }
+
+    /// The panels that are compared: (all, of them compared).
+    pub fn counts(&self) -> (usize, usize) {
+        (self.panels.len(), self.panels.iter().filter(|panel| !panel.left).count())
+    }
+
+    /// The panels to compare, each with its figure and its box.
+    pub fn compared(&self) -> Vec<&Panel> {
+        self.panels.iter().filter(|panel| !panel.left).collect()
+    }
+
+    /// What comparing brought.
+    pub fn finish(&mut self, leads: Vec<Lead>, checks: Vec<String>) {
+        (self.leads, self.checks, self.stage, self.error) = (leads, checks, Stage::Done, String::new());
+    }
+
+    pub fn cut(&mut self, id: usize, cut: bool) {
+        if let Some(lead) = self.leads.iter_mut().find(|lead| lead.id == id) { lead.cut = cut }
+    }
+
+    /// The leads that still count.
+    pub fn open(&self) -> usize {
+        self.leads.iter().filter(|lead| !lead.cut).count()
+    }
+
+    /// One lead as a line of the record.
+    pub fn lead_in_words(&self, lead: &Lead) -> String {
+        let place = if lead.first == lead.second { self.panel_name(lead.first) } else if lead.kind == "alike" { format!("{} 等 {} 个子图", self.panel_name(lead.first), lead.also.len() + 2) } else { format!("{} 与 {}", self.panel_name(lead.first), self.panel_name(lead.second)) };
+        let agree = lead.found.as_ref().map_or(String::new(), |found| format!("（{} 对特征点一致，像素相关 {:.2}，噪点相关 {:.2}）", found.inliers, found.pixel, found.noise));
+        format!("- I{} 〔{}〕{place}：{}{agree}", lead.id, kind_label(&lead.kind), lead.detail)
+    }
+
+    /// The whole record as text, the leads the person struck out left off.
+    pub fn record(&self) -> String {
+        let mut record = format!("# 图片核查记录：《{}》\n\n{DISCLAIMER}\n\n", self.title);
+        record.push_str(&format!("核查的文件：{}。\n", self.sources.iter().map(|source| if source.error.is_empty() { source.name.clone() } else { format!("{} 没有读成：{}", source.name, source.error) }).collect::<Vec<_>>().join("；")));
+        let (all, compared) = self.counts();
+        record.push_str(&format!("{} 张图，{all} 个子图，其中 {compared} 个参与比对（其余是图表、示意图或被排除的）。\n", self.figures.len()));
+        for check in &self.checks { record.push_str(&format!("{check}\n")) }
+        record.push_str(&format!("{NOT_DONE}\n\n## 线索\n\n"));
+        let kept: Vec<&Lead> = self.leads.iter().filter(|lead| !lead.cut).collect();
+        if kept.is_empty() { record.push_str("没有找到重复或单图痕迹。没有找到不等于图片没有问题。\n") }
+        for lead in kept {
+            record.push_str(&self.lead_in_words(lead));
+            record.push('\n');
+        }
+        record.push_str("\n放大的插图、同一样品有意重复展示、通道与合成图、已声明的拼接都会留下同样的痕迹，每一条都要对照图注和原图判断。\n");
+        record
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::sift::tests::textured;
+
+    fn record() -> Picturing {
+        let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
+        let figure = |page: usize, label: &str| Figure { page, label: label.into(), picture: format!("f{page}.png"), w: 600, h: 400, ..Default::default() };
+        let boxed = |rect: Box4, why: &'static str| Proposed { rect, left: !why.is_empty(), why };
+        run.found(run.sources.clone(), vec![
+            (figure(3, "Fig. 1"), vec![boxed([0, 0, 290, 400], ""), boxed([310, 0, 600, 400], EMPTY)]),
+            (figure(5, ""), vec![boxed([0, 0, 600, 400], "")]),
+        ]);
+        run
+    }
+
+    #[test]
+    fn figures_and_panels_are_numbered_and_named() {
+        let mut run = record();
+        assert_eq!((run.stage, run.figures.iter().map(|figure| figure.id).collect::<Vec<_>>(), run.panels.iter().map(|panel| panel.id).collect::<Vec<_>>()), (Stage::Choosing, vec![1, 4], vec![2, 3, 5]));
+        assert_eq!((run.figure_name(1), run.figure_name(4), run.panel_name(3), run.panel_name(5)), ("Fig. 1".to_string(), "第 5 页图 1".to_string(), "Fig. 1 子图 2".to_string(), "第 5 页图 1 子图 1".to_string()));
+        assert_eq!(run.counts(), (3, 2));
+        // What was left out at first is the person's once they say.
+        run.leave(3, false);
+        assert_eq!((run.counts(), run.panel(3).unwrap().why.as_str()), ((3, 3), ""));
+        run.leave_figure(1, true);
+        assert_eq!(run.compared().iter().map(|panel| panel.id).collect::<Vec<_>>(), vec![5]);
+        // Drawn, moved and removed by hand.
+        let id = run.draw(4, [10, 10, 200, 200], EMPTY).unwrap();
+        assert_eq!((id, run.panel(id).unwrap().by_hand, run.panel(id).unwrap().why.as_str()), (6, true, EMPTY));
+        assert_eq!(run.draw(99, [0, 0, 9, 9], ""), None);
+        run.reshape(5, [0, 0, 300, 400]);
+        assert!(run.panel(5).unwrap().by_hand && run.panel(5).unwrap().rect == [0, 0, 300, 400]);
+        run.remove(6);
+        run.repropose(4, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]);
+        assert_eq!(run.panels_of(4).map(|panel| (panel.id, panel.by_hand)).collect::<Vec<_>>(), vec![(7, false)]);
+        // Several files: a figure says which it is of; a picture file is called by its name.
+        run.sources.push(Source { name: "blot.png".into(), ..Default::default() });
+        run.figures.push(Figure { id: 20, source: 1, ..Default::default() });
+        assert_eq!((run.figure_name(1), run.figure_name(20)), ("paper.pdf · Fig. 1".to_string(), "blot.png".to_string()));
+    }
+
+    #[test]
+    fn panels_are_compared_and_what_changes_them_takes_the_leads_away() {
+        let mut run = record();
+        let whole = textured(260, 200, 41);
+        let pixels = vec![(2, whole.clone()), (5, whole.cut([20, 20, 240, 180])), (3, Gray { w: 20, h: 300, px: vec![9.0; 6000] })];
+        let mut said = vec![];
+        let (leads, checks) = compare(&pixels, &|id| run.panel_name(id), &mut |progress| said.push(progress));
+        assert_eq!(leads.iter().map(|lead| (lead.id, lead.kind.as_str(), lead.first, lead.second)).collect::<Vec<_>>(), vec![(1, "reuse", 2, 5)]);
+        assert!(leads[0].detail.starts_with("第 5 页图 1 子图 1是Fig. 1 子图 1的局部"), "{}", leads[0].detail);
+        assert_eq!(checks, vec!["2 个子图两两比对（1 对），每个子图查图内重复和单图痕迹：找到 1 处重复、0 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。".to_string(), "1 个子图太小或几乎空白，没有参与比对。".to_string()]);
+        assert!(said.contains(&Progress::Ready(2, 2)) && said.contains(&Progress::Compared(3, 3)) && said.contains(&Progress::Traced(1, 2)));
+        run.finish(leads, checks);
+        assert_eq!((run.stage, run.open()), (Stage::Done, 1));
+        let words = run.record();
+        assert!(words.contains("- I1 〔图片重复〕Fig. 1 子图 1 与 第 5 页图 1 子图 1：") && words.contains(DISCLAIMER) && words.contains("2 张图，3 个子图，其中 2 个参与比对"), "{words}");
+        run.cut(1, true);
+        assert!(run.open() == 0 && run.record().contains("没有找到重复或单图痕迹"));
+        // Back to the panels, the leads are still there to come back to; a panel changed, and they are gone.
+        run.choose_again();
+        assert_eq!((run.stage, run.leads.len()), (Stage::Choosing, 1));
+        run.leave(3, false);
+        assert_eq!((run.stage, run.leads.len()), (Stage::Choosing, 0));
+        // Read back mid-comparison, it waits for the person.
+        run.stage = Stage::Comparing;
+        assert_eq!(run.clone().resumed().stage, Stage::Choosing);
+        assert!(!Picturing::new("x", vec![]).resumed().error.is_empty());
+    }
+
+    #[test]
+    fn panels_that_all_agree_with_one_another_are_one_lead() {
+        let pair = |first: usize, second: usize| Lead { kind: "reuse".into(), first, second, score: CANDIDATE, ..Default::default() };
+        let trace = Lead { kind: "seam".into(), first: 3, second: 3, score: CANDIDATE, ..Default::default() };
+        // 1, 2, 3 and 4 hang together; 7 and 8 are a pair by themselves.
+        let made = families(vec![pair(1, 2), pair(7, 8), pair(2, 3), pair(3, 4), pair(1, 4), trace.clone()], &|id| format!("子图 {id}"));
+        assert_eq!(made.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second, lead.also.clone())).collect::<Vec<_>>(), vec![("alike", 1, 2, vec![3, 4]), ("reuse", 7, 8, vec![]), ("seam", 3, 3, vec![])]);
+        assert!(made[0].detail.starts_with("4 个子图彼此相似：子图 1、子图 2、子图 3、子图 4。") && made[0].score < made[1].score);
+        // Three that agree are three leads still.
+        assert_eq!(families(vec![pair(1, 2), pair(2, 3), pair(1, 3)], &|id| id.to_string()).len(), 3);
+    }
+
+    #[test]
+    fn a_panel_is_judged_by_its_pixels_and_a_picture_cut_along_its_gutters() {
+        let photo = textured(200, 160, 51);
+        assert_eq!(judged(&Tones::gray(&photo)), "");
+        assert_eq!(judged(&Tones::gray(&Gray { w: 30, h: 30, px: vec![0.0; 900] })), SMALL);
+        assert_eq!(judged(&Tones::gray(&Gray { w: 200, h: 160, px: vec![255.0; 32000] })), EMPTY);
+        // A plot set as a picture: coloured dots on a flat white ground. The same dots in gray are a blot's
+        // bands for all this can tell, and a photograph in colour has no flat ground.
+        let mut rgb = vec![255u8; 200 * 160 * 3];
+        for n in 0..900usize {
+            let (x, y) = (60 + (n * 37) % 80, 40 + (n * 91) % 70);
+            for (dx, dy) in (0..4).flat_map(|dx| (0..4).map(move |dy| (dx, dy))) { rgb[((y + dy) * 200 + x + dx) * 3..((y + dy) * 200 + x + dx) * 3 + 3].copy_from_slice(&[200, 40, 40]) }
+        }
+        let plot = Tones::of(200, 160, &rgb);
+        assert_eq!(judged(&plot), PLOT);
+        // In gray it is a plot still, by how much of it is flat ground; with less ground it could be a blot's bands.
+        assert_eq!((judged(&Tones::gray(&plot.luma)), judged(&Tones::gray(&plot.luma.cut([48, 28, 152, 122])))), (PLOT, ""));
+        let coloured: Vec<u8> = photo.px.iter().flat_map(|v| [*v as u8, (*v * 0.5) as u8, 30]).collect();
+        assert_eq!(judged(&Tones::of(200, 160, &coloured)), "");
+        // A picture of two photographs side by side proposes both; cut within a part of it, only what is there.
+        let mut figure = Gray { w: 440, h: 180, px: vec![255.0; 440 * 180] };
+        for y in 0..160 {
+            for x in 0..200 {
+                figure.px[(y + 10) * 440 + x + 10] = photo.px[y * 200 + x];
+                figure.px[(y + 10) * 440 + x + 230] = photo.px[y * 200 + 199 - x];
+            }
+        }
+        let figure = Tones::gray(&figure);
+        assert_eq!(propose(&figure, None).iter().map(|one| (one.rect, one.left)).collect::<Vec<_>>(), vec![([10, 10, 210, 170], false), ([230, 10, 430, 170], false)]);
+        assert_eq!(propose(&figure, Some([220, 0, 440, 180])).iter().map(|one| one.rect).collect::<Vec<_>>(), vec![[230, 10, 430, 170]]);
+        assert_eq!(kind_label("seam"), "拼接缝");
+    }
+
+    #[test]
+    fn the_pictures_a_page_embeds_are_a_figures_photographs() {
+        // A figure 400 by 300 points at (50, 100), its picture two pixels to the point.
+        let figure = [50.0, 100.0, 450.0, 400.0];
+        let read = |pictures: &[[f32; 4]]| embedded(figure, pictures, 2.0, (800, 600));
+        // Drawn with lines only: no panel.
+        assert_eq!(read(&[]), Embedded::Drawn);
+        // A logo in the page's head is not the figure's; an icon is too small to be a panel.
+        assert_eq!(read(&[[60.0, 20.0, 200.0, 60.0], [60.0, 110.0, 70.0, 120.0]]), Embedded::Drawn);
+        // Two photographs, the second drawn twice (its mask), in reading order whatever order the page draws them in.
+        let found = read(&[[260.0, 110.0, 440.0, 230.0], [260.0, 110.0, 440.0, 230.0], [60.0, 112.0, 240.0, 230.0]]);
+        assert_eq!(found, Embedded::Photographs(vec![[20, 24, 380, 260], [420, 20, 780, 260]]));
+        // Strips of one picture set edge to edge are one panel.
+        let strips: Vec<[f32; 4]> = (0..6).map(|n| [60.0, 120.0 + 20.0 * n as f32, 240.0, 140.0 + 20.0 * n as f32]).collect();
+        assert_eq!(read(&strips), Embedded::Photographs(vec![[20, 40, 380, 280]]));
+        // One picture that is most of the figure is the figure: to be cut along its gutters.
+        assert_eq!(read(&[[50.0, 100.0, 450.0, 380.0]]), Embedded::Whole([0, 0, 800, 560]));
+        // Half out of the figure: not its own.
+        assert_eq!(read(&[[300.0, 300.0, 600.0, 500.0]]), Embedded::Drawn);
+    }
+}

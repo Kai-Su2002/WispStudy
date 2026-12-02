@@ -341,6 +341,9 @@ impl Workspace {
         if paths.is_empty() { return }
         // On the home page a Word file or a PDF goes with the first question to its assistant (`draft.rs`).
         if self.lib.is_none() { return self.home_attach(paths, cx) }
+        // Dropped while 核查's column stands open: tables, pictures and a paper's PDF are its files.
+        let paths = if self.audit_on_show() { self.audit_files(paths, cx) } else { paths };
+        if paths.is_empty() { return }
         // On the assistant's page a Word file goes with the next question: it was written elsewhere and stays so, its citations are what is asked about.
         // In a conversation not yet made a library it is the manuscript to review, as below. A PowerPoint file goes with the next
         // question in both: the reference slides are made after, read where it is.

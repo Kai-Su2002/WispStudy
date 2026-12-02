@@ -16,7 +16,7 @@ async-channel = "2"
 getrandom = "0.3"
 # The pages of a PDF as pictures (`pages`): the renderer the window draws with, and PNG for what a model is sent.
 hayro = "0.9"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
 
 # The system's own text recognition (`sight`): Vision on macOS, Windows.Media.Ocr on Windows. The versions the
 # tree already holds through the sound and the window.

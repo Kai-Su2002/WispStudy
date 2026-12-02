@@ -516,6 +516,10 @@ pub struct Library {
     pub refereeing: Option<crate::referee::Reviewing>,
     /// 核查: the check of a paper's data tables this library keeps, when it has one (`audit.rs`).
     pub auditing: Option<crate::audit::Checking>,
+    /// 核查's figures: the check of a paper's figures this library keeps, when it has one (`audit_pictures.rs`).
+    pub picturing: Option<crate::audit_pictures::Looking>,
+    /// 核查's column: whether it stands beside the conversation, and which of its modules is on show (`audit_desk.rs`).
+    pub audit_desk: crate::audit_desk::Desk,
     /// Where the fetched files came from, by file: (address, who listed it, version).
     pub origins: BTreeMap<String, (String, String, String)>,
     pub writing: Writing,
@@ -1441,6 +1445,8 @@ impl Workspace {
             explore_side,
             refereeing: None,
             auditing: None,
+            picturing: None,
+            audit_desk: Default::default(),
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
             writing,

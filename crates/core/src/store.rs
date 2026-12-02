@@ -231,6 +231,15 @@ CREATE TABLE IF NOT EXISTS auditings (
     updated_at TEXT NOT NULL
 );
 
+-- A check of a paper's figures (`audit::pictures::Picturing` as JSON): the
+-- figures, their panels and what comparing them found. The pictures are
+-- files in `checks/<id>/`.
+CREATE TABLE IF NOT EXISTS picturings (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Translations already made, so that a title or an abstract is translated
 -- once. The key is `translation_key`: the source text and the instructions.
 CREATE TABLE IF NOT EXISTS translations (
@@ -1760,6 +1769,25 @@ impl Store {
         bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::Auditing>(body).context("一次核查的记录读不出来")?.resumed())).collect()
     }
 
+    /// Keep a check of a paper's figures as it stands, in place of what was kept of it.
+    pub fn save_picturing(&mut self, run: &crate::audit::pictures::Picturing) -> Result<()> {
+        if run.id.trim().is_empty() { bail!("这次核查没有编号，无法保存。") }
+        self.db.execute("INSERT INTO picturings(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![run.id, serde_json::to_string(run)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The checks of figures kept here, the one last worked on first (`Picturing::resumed`).
+    pub fn picturings(&self) -> Result<Vec<crate::audit::pictures::Picturing>> {
+        let mut rows = self.db.prepare("SELECT body FROM picturings ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::pictures::Picturing>(body).context("一次图片核查的记录读不出来")?.resumed())).collect()
+    }
+
+    /// The folder a check keeps its pictures in, under the library's own.
+    pub fn check_folder(&self, id: &str) -> PathBuf {
+        self.root().join("checks").join(id)
+    }
+
     /// The translation kept under a `translation_key`, if there is one.
     pub fn translation(&self, key: &str) -> Result<Option<String>> {
         Ok(self.db.query_row("SELECT translated_text FROM translations WHERE cache_key = ?1", [key], |r| r.get(0)).optional()?)
@@ -2949,6 +2977,20 @@ mod tests {
         // Kept once, and what was being done when it was kept waits again.
         let kept = store.auditings().unwrap();
         assert_eq!((kept.len(), kept[0].title.as_str(), kept[0].queue()), (1, "data.xlsx", vec![0]));
+    }
+
+    #[test]
+    fn a_check_of_figures_is_kept_as_it_stands() {
+        use crate::audit::pictures::{Picturing, Stage};
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-picturings")).unwrap();
+        assert!(store.picturings().unwrap().is_empty() && store.save_picturing(&Picturing::default()).is_err());
+        let mut run = Picturing::new("paper.pdf", vec![]);
+        run.stage = Stage::Comparing;
+        store.save_picturing(&run).unwrap();
+        store.save_picturing(&run).unwrap();
+        let kept = store.picturings().unwrap();
+        assert_eq!((kept.len(), kept[0].title.as_str(), kept[0].stage), (1, "paper.pdf", Stage::Choosing));
+        assert_eq!(store.check_folder(&run.id), Path::new("/tmp/wisp-picturings/checks").join(&run.id));
     }
 
     #[test]

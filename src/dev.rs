@@ -376,36 +376,51 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Referee)
                 }
-                // 核查 (`audit.rs`). `audit:<table>[+<table>…][;paper=<file.pdf>][;rules][;<what to mind>]` starts one as the home
-                // box's 核查一份数据 does (with `rules` no model is asked); `auditset:on|off|rules|model` is the box's chip and its
-                // switch; `auditload:<audit.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with nothing
-                // asked (the PDF is taken in as its paper, and `auditbind` then ties the record to it, so a note's page opens);
-                // `auditshow:leads|tables|paper` chooses the part read, `auditcut:5` / `auditcut:-5` strikes a lead out or takes it
-                // up again, `auditdetail:5` unfolds its cells, `auditdo:stop|go|hand|digest|copy|close|show` is the rest.
-                "audit" => {
-                    let mut parts = arg.split(';');
-                    let tables: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split('+').filter(|path| !path.is_empty()).map(Into::into).collect();
-                    let (mut setup, mut note, mut paper) = (crate::audit::Setup::default(), vec![], None);
-                    for part in parts {
-                        match part {
-                            "rules" => setup.review = false,
-                            words => match words.strip_prefix("paper=") {
-                                Some(file) => paper = Some(std::path::PathBuf::from(file)),
-                                None => note.push(words),
-                            },
-                        }
-                    }
-                    self.audit_begin(paper, tables, setup, note.join(";"), window, cx);
+                // 核查 (`audit_desk.rs`, `audit.rs`, `audit_pictures.rs`). `ria` opens its column as the command typed in
+                // full does: on the home page in a conversation made for it, in a library beside its conversation.
+                // `audit:<file>[+<file>…][;rules]` hands it files as a drop on the column does (tables, a paper's PDF,
+                // pictures; with `rules` no model is asked), opening it first. `auditload:<audit.json>[;<file.pdf>]` opens a
+                // conversation holding a record a probe wrote, with nothing asked (the PDF is taken in as its paper, and
+                // `auditbind` then ties the record to it, so a note's page opens). While the tables are chosen:
+                // `auditlook:3` points at the fourth table found, `auditpick:3` / `auditpick:-3` ticks it or not, and
+                // `auditdo:all|none|rules|model|confirm|again` is the rest. `auditshow:leads|tables|paper` chooses the part
+                // read, `auditcut:5` / `auditcut:-5` strikes a lead out or takes it up again, `auditdo:stop|go|hand|digest|
+                // copy|close|show|pictures|tables` is the rest. Of the figures: `riafigure:2` shows the third figure,
+                // `rialeave:7` / `rialeave:-7` leaves the panel with that id out or takes it in, `riado:all|none|compare|
+                // back|hand|copy`, `riacut:2` / `riacut:-2` strikes a lead out or takes it up again; a frame is drawn with
+                // the pointer steps (`press:`, `move:`, `release:`).
+                "ria" => {
+                    if self.lib.is_none() { self.audit_anew(vec![], window, cx) } else { self.audit_open(cx) }
                     None
                 }
-                "auditset" => {
-                    use crate::draft::Do;
-                    Some(Cmd::Draft(match arg {
-                        "off" => Do::Auditing(false),
-                        "rules" => Do::AuditReview(false),
-                        "model" => Do::AuditReview(true),
-                        _ => Do::Auditing(true),
-                    }))
+                "audit" => {
+                    let mut parts = arg.split(';');
+                    let files: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split('+').filter(|path| !path.is_empty()).map(Into::into).collect();
+                    let rules = parts.any(|part| part == "rules");
+                    if self.lib.is_none() { self.audit_anew(vec![], window, cx) } else { self.audit_open(cx) }
+                    if let Some(lib) = self.lib.as_mut() { lib.audit_desk.review = !rules }
+                    self.audit_files(files, cx);
+                    None
+                }
+                "auditlook" => arg.parse::<usize>().ok().map(|at| Cmd::Audit(crate::audit::Do::Look(at))),
+                "auditpick" => arg.trim_start_matches('-').parse().ok().map(|at| Cmd::Audit(crate::audit::Do::Pick(at, !arg.starts_with('-')))),
+                "riafigure" => {
+                    let id = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).and_then(|lk| lk.run.figures.get(arg.parse::<usize>().unwrap_or(0))).map(|figure| figure.id);
+                    id.map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Figure(id))))
+                }
+                "rialeave" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Leave(id, !arg.starts_with('-'))))),
+                "riacut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Cut(id, !arg.starts_with('-'))))),
+                "riado" => {
+                    use crate::audit_pictures::Act;
+                    match arg {
+                        "all" => Some(Act::LeaveAll(false)),
+                        "none" => Some(Act::LeaveAll(true)),
+                        "compare" => Some(Act::Compare),
+                        "back" => Some(Act::Back),
+                        "hand" => Some(Act::Hand(None)),
+                        "copy" => Some(Act::Copy),
+                        _ => None,
+                    }.map(|act| Cmd::Audit(crate::audit::Do::Picture(act)))
                 }
                 "auditload" => {
                     let (record, file) = arg.split_once(';').map_or((arg, None), |(record, file)| (record, Some(file)));
@@ -451,6 +466,14 @@ impl Workspace {
                         "copy" => Some(Do::Copy),
                         "close" => Some(Do::Beside(false)),
                         "show" => Some(Do::Beside(true)),
+                        "pictures" => Some(Do::Module(crate::audit_desk::Module::Pictures)),
+                        "tables" => Some(Do::Module(crate::audit_desk::Module::Tables)),
+                        "all" => Some(Do::PickAll(true)),
+                        "none" => Some(Do::PickAll(false)),
+                        "rules" => Some(Do::Review(false)),
+                        "model" => Some(Do::Review(true)),
+                        "confirm" => Some(Do::Confirm),
+                        "again" => Some(Do::ChooseAgain),
                         _ => None,
                     }.map(Cmd::Audit)
                 }

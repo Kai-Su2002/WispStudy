@@ -1554,6 +1554,11 @@ pub const SLASH: [Slash; 9] = [
 /// The command that compacts the conversation (`compact`); like `/new`, the window carries it out.
 pub const COMPACT: &str = "compact";
 
+/// The command that opens 核查's column. It is not in `SLASH`: it is never offered, listed or named in a
+/// sentence, and is taken only when typed in full with nothing after it. A command or a skill of the person's
+/// own by that name comes before it.
+pub const AUDIT: &str = "ria";
+
 /// A command the person wrote: a name and the request it stands for, kept
 /// in `Settings::commands`. It is a prompt template and nothing more: it
 /// runs nothing and reaches nothing a typed question could not.
@@ -1603,6 +1608,8 @@ pub enum Input {
     NewChat,
     /// `/compact`: have what was said so far summarised, and go on from the summary.
     Compact,
+    /// `AUDIT`: 核查's column beside the conversation.
+    Audit,
 }
 
 /// Read a typed message; `custom` are the person's own commands, which a
@@ -1617,6 +1624,7 @@ pub fn read_input(input: &str, custom: &[Command], skills: &[Skill]) -> Result<I
     let Some(command) = SLASH.iter().find(|command| command.name == name) else {
         if let Some(command) = custom.iter().find(|command| command.name == name) { return command.expand(argument.trim()).map(Input::Ask) }
         if let Some(skill) = callable(custom, skills).find(|skill| skill.name.to_lowercase() == name.to_lowercase()) { return skill::request(skill, argument.trim()).map(Input::Ask) }
+        if name == AUDIT && argument.trim().is_empty() { return Ok(Input::Audit) }
         let known = SLASH.iter().map(|command| (command.name, command.about)).chain(custom.iter().map(|command| (command.name.as_str(), command.about.as_str()))).chain(callable(custom, skills).map(|skill| (skill.name.as_str(), "")));
         return Err(format!("没有 /{name} 这个命令。可用：{}", known.map(|(name, about)| if about.is_empty() { format!("/{name}") } else { format!("/{name}（{about}）") }).collect::<Vec<_>>().join("、")));
     };
@@ -3136,6 +3144,11 @@ mod tests {
         assert!(cite.contains("根尖有干细胞。\n它们由 WOX5 维持。") && cite.contains("find_citations"));
         assert!(read_input("/search", &[], &[]).unwrap_err().contains("/search 后面写上内容"));
         assert!(read_input("/dance now", &[], &[]).unwrap_err().contains("/cite"));
+        // The command that is not offered: taken when typed in full, and one's own of that name comes first.
+        assert_eq!(read_input("/ria", &[], &[]).unwrap(), Input::Audit);
+        assert!(read_input("/ria x", &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[]).unwrap_err().contains("ria"));
+        assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[]).unwrap(), Input::Ask("mine".into()));
+        assert!(slash_matches("/r", &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
         assert_eq!(read_input("/new", &[], &[]).unwrap(), Input::NewChat);
         assert_eq!(read_input("/compact", &[], &[]).unwrap(), Input::Compact);
         // A message that cannot be expanded is replayed as it was typed.

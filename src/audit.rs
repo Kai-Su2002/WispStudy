@@ -1,8 +1,10 @@
-//! 核查 in the window: the record of `wisp_core::audit` as a column beside the conversation. It begins on the home
-//! page (the start 核查一份数据: the table files, the paper's PDF when there is one, and whether a model reads the
-//! leads, `Setup`), which makes a conversation, takes the PDF in as its paper, hangs the table files on that paper
-//! as attachments and hands the steps to the background as `Auditing::next_job` gives them (`audit_pump`).
-//! `audit_back` writes what came of one and hands out the next; the record is kept after every step
+//! 核查 in the window: the record of `wisp_core::audit` as a column beside the conversation. The column itself,
+//! how it is opened (only by a command typed in full, never offered) and its two modules are `audit_desk.rs`; the
+//! figures' module is `audit_pictures.rs`. This file is the tables' run and its record: the table files handed in
+//! (and the paper's PDF when there is one, taken in as the library's paper) are hung on a paper as attachments,
+//! read for the tables they hold, and the steps handed to the background as `Auditing::next_job` gives them
+//! (`audit_pump`); nothing is screened until the person has chosen the tables (`audit_desk.rs`). `audit_back`
+//! writes what came of a step and hands out the next; the record is kept after every step
 //! (`Store::save_auditing`), so the column is there again when its library is opened.
 //!
 //! The column is read by parts (`Shown`): the leads, each with the cells it is about as the file has them; the
@@ -31,19 +33,6 @@ const NUMBER_W: f32 = 34.;
 /// A cell of a table shown under a lead, and the cell that names its row.
 const CELL_W: f32 = 92.;
 const ROW_W: f32 = 44.;
-
-/// What the home page's box holds of a check before it starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Setup {
-    /// A model reads the paper and the stronger leads; without it the rules alone speak.
-    pub review: bool,
-}
-
-impl Default for Setup {
-    fn default() -> Self {
-        Setup { review: true }
-    }
-}
 
 /// Which part of the record the column shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,13 +66,31 @@ pub enum Do {
     Copy,
     /// The column beside the conversation, or closed so the conversation has the page.
     Beside(bool),
+    /// Which of the column's two modules is on show.
+    Module(crate::audit_desk::Module),
+    /// The panel of the system for a module's files.
+    Files(crate::audit_desk::Module),
+    /// A table found, chosen or left out; every table of a file, or of what the search shows.
+    Pick(usize, bool),
+    PickAll(bool),
+    /// The table whose first rows are on show.
+    Look(usize),
+    /// Whether a model reads the leads once the tables are screened.
+    Review(bool),
+    /// The choice is made: screen the chosen tables.
+    Confirm,
+    /// Back to choosing the tables.
+    ChooseAgain,
+    /// What is done with the figures (`audit_pictures.rs`).
+    Picture(crate::audit_pictures::Act),
 }
 
 /// A library's check as the window holds it.
 pub(crate) struct Checking {
     pub run: Auditing,
-    /// The plan and the table files of a check whose paper is still being taken in: `run` is made once it is.
-    pub pending: Option<(Plan, Vec<PathBuf>)>,
+    /// The plan, the table files and the paper's PDF of a check whose paper is still being taken in: `run` is
+    /// made once it is.
+    pub pending: Option<(Plan, Vec<PathBuf>, Option<PathBuf>)>,
     /// The paper's text, read from the library when a step first needs it.
     script: Option<Arc<Script>>,
     /// A PDF was handed in and gave no text: the tables are checked without it.
@@ -100,18 +107,16 @@ pub(crate) struct Checking {
     shown: Option<Shown>,
     /// The leads whose cells are unfolded.
     open: HashSet<usize>,
-    /// Closed with its ×: the conversation has the page, and its header brings the column back.
-    pub away: bool,
     /// Something was done since the window has it: its end is worth saying.
     pub ran: bool,
     scroll: ScrollHandle,
 }
 
 impl Checking {
-    fn new(run: Auditing, pending: Option<(Plan, Vec<PathBuf>)>) -> Checking {
+    pub(crate) fn new(run: Auditing, pending: Option<(Plan, Vec<PathBuf>, Option<PathBuf>)>) -> Checking {
         // Read back with steps waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = pending.is_none() && !run.queue().is_empty();
-        Checking { run, pending, script: None, textless: false, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, open: HashSet::new(), away: false, ran: false, scroll: ScrollHandle::new() }
+        Checking { run, pending, script: None, textless: false, out: 0, stopped, error: String::new(), doing: HashMap::new(), held: Held::default(), shown: None, open: HashSet::new(), ran: false, scroll: ScrollHandle::new() }
     }
 
     /// Whether it is at work: its paper being taken in, steps under way, the next about to be handed out, or steps
@@ -148,6 +153,7 @@ fn doing_words(kind: Kind, progress: &Progress) -> String {
 fn step_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Tables => "规则筛查",
+        Kind::Find => "读入数据表",
         Kind::Read => "读论文",
         Kind::Review => "模型复核",
     }
@@ -156,16 +162,6 @@ fn step_label(kind: Kind) -> &'static str {
 /// Whether a file is a table 核查 reads.
 pub(crate) fn is_table(path: &std::path::Path) -> bool {
     path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(wisp_core::table::is_table)
-}
-
-/// Under the home page's box while 核查 is chosen: what sending sets going.
-pub(crate) fn setup_line(setup: Setup, tables: usize, paper: bool) -> String {
-    if tables == 0 { return t("先附上要核查的数据表（Excel 或 CSV）；论文的 PDF 可以一起附上，框里可以写想特别留意的地方").into() }
-    match (setup.review, paper) {
-        (true, true) => t("发送后先按规则筛查数据表，再请模型对照论文复核较强的线索。筛出的是要核对的线索，不是结论").into(),
-        (true, false) => t("发送后先按规则筛查数据表，再请模型复核较强的线索；附上论文的 PDF，模型会对照论文对数据的交代").into(),
-        (false, _) => t("发送后只按规则筛查数据表，不请模型。筛出的是要核对的线索，不是结论").into(),
-    }
 }
 
 /// The colour a lead's strength is said in.
@@ -194,39 +190,38 @@ fn lead_in_words(run: &Auditing, lead: &Lead) -> String {
 impl Workspace {
     /// Whether the check's column stands beside the library's conversation.
     pub(crate) fn audit_on_show(&self) -> bool {
-        self.lib.as_ref().is_some_and(|lib| lib.auditing.as_ref().is_some_and(|ck| !ck.away))
+        self.lib.as_ref().is_some_and(|lib| lib.audit_desk.open)
     }
 
-    /// The check a library just opened was last left with.
+    /// The checks a library just opened was last left with. In a conversation made for them the column stands
+    /// open; in a library it waits behind the conversation's header.
     pub(crate) fn audit_take_up(&mut self) {
-        let Some(run) = self.lib.as_ref().filter(|lib| lib.auditing.is_none()).and_then(|lib| lib.store.auditings().ok()).and_then(|runs| runs.into_iter().next()) else { return };
-        if let Some(lib) = self.lib.as_mut() { lib.auditing = Some(Checking::new(run, None)) }
+        let Some(lib) = self.lib.as_mut() else { return };
+        if lib.auditing.is_none() && let Some(run) = lib.store.auditings().ok().and_then(|runs| runs.into_iter().next()) { lib.auditing = Some(Checking::new(run, None)) }
+        if lib.picturing.is_none() && let Some(run) = lib.store.picturings().ok().and_then(|runs| runs.into_iter().next()) { lib.picturing = Some(crate::audit_pictures::Looking::new(run)) }
+        if lib.auditing.is_none() && lib.picturing.is_none() { return }
+        lib.audit_desk.open = lib.info.draft;
+        lib.audit_desk.module = Some(if lib.auditing.is_some() { crate::audit_desk::Module::Tables } else { crate::audit_desk::Module::Pictures });
     }
 
-    /// From the home page's box: a conversation is made for the check and the PDF taken into it as its paper; the
-    /// check starts once that is in (`audit_start`), or at once when only tables were handed in.
-    pub(crate) fn audit_begin(&mut self, paper: Option<PathBuf>, tables: Vec<PathBuf>, setup: Setup, note: String, window: &mut Window, cx: &mut Context<Self>) {
-        if setup.review && let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
-            return self.fail(tf!("请模型复核需要一个模型服务（{}）。在设置 › AI 里配置，或者改成「只用规则」。", "Having a model read the leads needs a model service ({}). Set one up in Settings › AI, or choose “Rules only”.", t(missing)), cx);
-        }
-        let stem = paper.as_ref().or(tables.first()).and_then(|path| path.file_stem()).map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
-        let info = match wisp_core::libraries::create_draft(&self.root, &tf!("核查：{}", "Check: {}", stem)) {
-            Ok(info) => info,
-            Err(err) => return self.fail(format!("{err:#}"), cx),
-        };
-        self.libraries = wisp_core::libraries::list(&self.root);
-        self.open_library(&info.id, window, cx);
+    /// Table files handed to the column, with the paper's PDF when one came with them: the PDF is taken in as the
+    /// library's paper first, unless the library holds it already, and the check starts once it is in (`audit_start`).
+    pub(crate) fn audit_tables_begin(&mut self, tables: Vec<PathBuf>, paper: Option<PathBuf>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        if lib.auditing.as_ref().is_some_and(|ck| ck.busy()) { return self.fail(t("数据核查还在进行：先停下它，再换一批文件。"), cx) }
+        let library = lib.info.id.clone();
         let language = if crate::i18n::is_english() { "en" } else { "zh" };
-        let plan = Plan { language: language.into(), note: ui::one_line(&note), review: setup.review, ..Default::default() };
-        let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == info.id) else { return };
-        lib.auditing = Some(Checking::new(Auditing::default(), Some((plan, tables))));
+        let plan = Plan { language: language.into(), review: lib.audit_desk.review, ..Default::default() };
+        let held = paper.as_ref().is_some_and(|paper| lib.store.paper_holding(paper).ok().flatten().is_some());
+        lib.auditing = Some(Checking::new(Auditing::default(), Some((plan, tables, paper.clone()))));
+        (lib.audit_desk.module, lib.audit_desk.look) = (Some(crate::audit_desk::Module::Tables), 0);
         match paper {
             // The PDF is taken in as any first question's is; its end comes to `draft_file_done`, which starts the check.
-            Some(paper) => {
-                self.home.waiting = Some((info.id.clone(), 1));
-                self.draft_take_pdf(info.id.clone(), paper, cx);
+            Some(paper) if !held => {
+                self.home.waiting = Some((library.clone(), 1));
+                self.draft_take_pdf(library, paper, cx);
             }
-            None => { self.audit_start(&info.id, cx); }
+            _ => { self.audit_start(&library, cx); }
         }
         cx.notify();
     }
@@ -235,9 +230,10 @@ impl Workspace {
     /// first step handed out. Whether this conversation was waiting to be checked.
     pub(crate) fn audit_start(&mut self, library: &str, cx: &mut Context<Self>) -> bool {
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.info.id == library) else { return false };
-        let Some((plan, tables)) = lib.auditing.as_mut().and_then(|ck| ck.pending.take()) else { return false };
-        let paper = lib.papers.iter().max_by(|a, b| a.added_at.cmp(&b.added_at)).map(|paper| (paper.id.clone(), paper.title.clone()));
-        let had_pdf = paper.is_some();
+        let Some((plan, tables, pdf)) = lib.auditing.as_mut().and_then(|ck| ck.pending.take()) else { return false };
+        // The paper is the one that holds the PDF handed in, whatever else the library holds.
+        let paper = pdf.as_ref().and_then(|pdf| lib.store.paper_holding(pdf).ok().flatten()).and_then(|id| lib.papers.iter().find(|paper| paper.id == id)).map(|paper| (paper.id.clone(), paper.title.clone()));
+        let had_pdf = pdf.is_some();
         let stem = tables.first().and_then(|path| path.file_stem()).map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
         let made = (|| -> anyhow::Result<(String, String, Vec<Material>)> {
             // Tables alone hang on a paper made for them, named after the first.
@@ -265,7 +261,7 @@ impl Workspace {
             }
         };
         let script = lib.store.paper_pages(&id).ok().flatten().filter(|pages| pages.iter().map(|page| page.trim().len()).sum::<usize>() >= 400).map(|pages| Script::paged(&title, &pages));
-        let mut run = Auditing::new(&title, script.as_ref(), materials, plan);
+        let mut run = Auditing::staged(&title, script.as_ref(), materials, plan);
         run.paper = id;
         let Some(ck) = lib.auditing.as_mut() else { return true };
         (ck.run, ck.textless, ck.script, ck.stopped) = (run, had_pdf && script.is_none(), script.map(Arc::new), false);
@@ -289,7 +285,7 @@ impl Workspace {
         if ck.script.is_none() && ck.run.pages > 0 && jobs.iter().any(|job| job.kind == Kind::Read) {
             ck.script = lib.store.paper_pages(&ck.run.paper).ok().flatten().map(|pages| Arc::new(Script::paged(&ck.run.title, &pages)));
         }
-        let files: Vec<PathBuf> = if jobs.iter().any(|job| job.kind == Kind::Tables) {
+        let files: Vec<PathBuf> = if jobs.iter().any(|job| matches!(job.kind, Kind::Tables | Kind::Find)) {
             let held = lib.store.paper_files(&ck.run.paper).unwrap_or_default();
             ck.run.materials.iter().map(|material| held.iter().find(|file| file.id == material.file).map_or(PathBuf::new(), |file| lib.store.file_path(file))).collect()
         } else {
@@ -300,7 +296,7 @@ impl Workspace {
         let run = ck.run.id.clone();
         for job in jobs {
             let (step, kind) = (job.step, job.kind);
-            ck.doing.insert(step, if kind == Kind::Tables { t("读入数据表…").to_string() } else { doing_words(kind, &Progress::Asking) });
+            ck.doing.insert(step, if matches!(kind, Kind::Tables | Kind::Find) { t("读入数据表…").to_string() } else { doing_words(kind, &Progress::Asking) });
             let (said, heard) = async_channel::unbounded::<Progress>();
             let (profile, script, files) = (profile.clone(), ck.script.clone(), files.clone());
             let work = cx.background_executor().spawn(async move {
@@ -382,9 +378,40 @@ impl Workspace {
     }
 
     pub(crate) fn run_audit(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
+        // What is the column's own, or the figures', first.
+        let Some(what) = self.run_audit_desk(what, window, cx) else { return };
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ck) = lib.auditing.as_mut() else { return };
         match what {
+            Do::Module(_) | Do::Files(_) | Do::Review(_) | Do::Picture(_) => return,
+            Do::Pick(at, on) => ck.run.pick(at, on),
+            Do::Look(at) => {
+                lib.audit_desk.look = at;
+                return cx.notify();
+            }
+            Do::Confirm => {
+                // Whether a model reads the leads is decided here, where the screening starts.
+                let review = lib.audit_desk.review;
+                if review && let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
+                    return self.fail(tf!("请模型复核需要一个模型服务（{}）。在设置 › AI 里配置，或者改成「只用规则」。", "Having a model read the leads needs a model service ({}). Set one up in Settings › AI, or choose “Rules only”.", t(missing)), cx);
+                }
+                ck.run.plan.review = review;
+                if !ck.run.confirm() { return }
+                (ck.stopped, ck.shown) = (false, None);
+                return self.audit_pump(cx);
+            }
+            Do::ChooseAgain => {
+                if !ck.run.choose_again() { return }
+                (ck.shown, ck.open) = (None, HashSet::new());
+            }
+            Do::PickAll(on) => {
+                // Of what the search shows; with no search, of the file whose table is on show.
+                let shown = crate::audit_desk::shown_tables(&ck.run, &lib.audit_desk.finding(cx));
+                let file = ck.run.found.get(lib.audit_desk.look).map(|table| table.file);
+                let searching = shown.len() != ck.run.found.len();
+                let of: Vec<usize> = shown.into_iter().filter(|at| searching || ck.run.found.get(*at).map(|table| table.file) == file).collect();
+                for at in of { ck.run.pick(at, on) }
+            }
             Do::Stop => {
                 ck.stopped = true;
                 let held = ck.held.let_go(false);
@@ -430,10 +457,7 @@ impl Workspace {
                 cx.write_to_clipboard(ClipboardItem::new_string(ck.run.record()));
                 return self.say(t("核查记录已复制。"), cx);
             }
-            Do::Beside(show) => {
-                ck.away = !show;
-                return cx.notify();
-            }
+            Do::Beside(_) => return,
         }
         self.audit_keep(cx);
     }
@@ -444,9 +468,24 @@ impl Workspace {
         self.render_beside_conversation(width, column, window, cx)
     }
 
-    /// The check's column: its head, that these are leads, the parts to read, and the part chosen.
-    fn render_audit(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
+    /// The tables' record in the column, once the tables were screened: the parts to read as tabs, and the part chosen.
+    pub(crate) fn audit_record(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
+        let tabs = self.audit_tabs(cx);
+        let rows = self.audit_rows(cx);
         let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return div() };
+        // The column of text has its width in pixels, in a row that centres it (see `render_referee`).
+        let read = (width - 40.).clamp(120., READ_W);
+        let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
+        div().flex().flex_col().flex_1().min_h_0()
+            .when(!tabs.is_empty(), |d| d.child(div().flex_none().px(px(20.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(column(div().flex().flex_wrap().items_center().gap(px(6.)).children(tabs)))))
+            .child(div().id("audit-record").flex_1().min_h_0().overflow_y_scroll().track_scroll(&ck.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
+                .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row)))))
+    }
+
+    /// What the tables' check is at, in a few words, for the column's head; and what its head offers: stop or
+    /// go, the record handed over or copied.
+    pub(crate) fn audit_tables_head(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+        let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return (t("还没有数据表").into(), vec![]) };
         let run = &ck.run;
         let busy = ck.busy();
         let (open, explained, _) = run.counts();
@@ -457,10 +496,14 @@ impl Workspace {
             t("正在读入论文…").to_string()
         } else if !ck.error.is_empty() {
             t("没有开始").to_string()
+        } else if run.choosing() {
+            t("选要筛查的表").to_string()
         } else if ck.stopped && ck.out > 0 {
             t("正在停下：等正在做的做完").to_string()
         } else if !ck.held.waiting.is_empty() {
             tn!("{n} 步没有做成，等着再试", "{n} did not come and will be tried again", ck.held.waiting.len(), "step")
+        } else if busy && run.step(Kind::Tables, 0).is_none() {
+            t("正在读入数据表").to_string()
         } else if busy && !screened {
             t("正在按规则筛查数据表").to_string()
         } else if busy {
@@ -470,29 +513,16 @@ impl Workspace {
         } else {
             counted
         };
-        let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Audit(cmd), cx));
+        let act = |id: &'static str, icon: &'static str, tip: String, cmd: Do, this: &Self, cx: &mut Context<Self>| ui::icon_action(id, icon, Theme::text_secondary(), tip).on_click(this.on(Cmd::Audit(cmd), cx)).into_any_element();
         let waiting = !run.queue().is_empty() || !run.failed().is_empty();
-        let title = if run.title.is_empty() { t("数据核查").to_string() } else { run.title.clone() };
-        let head = ui::column_head()
-            .child(ui::icon("search-check", 15., Theme::text_secondary()))
-            .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
-                .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ui::one_line(&title))))
-                .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(state)))
-            .when(busy && ck.pending.is_none(), |d| d.child(act("audit-stop", "pause", t("停下：正在做的做完，不再做下一步").into(), Do::Stop, self, cx)))
-            .when(!busy && waiting && ck.pending.is_none(), |d| d.child(act("audit-go", "play", t("继续").into(), Do::Go, self, cx)))
-            .when(!run.leads.is_empty(), |d| d.child(act("audit-hand", "quote", t("把整份核查记录交给对话").into(), Do::Hand(None), self, cx)).child(act("audit-copy", "copy", t("复制核查记录").into(), Do::Copy, self, cx)))
-            .child(act("audit-close", "x", t("收起核查，只留对话").into(), Do::Beside(false), self, cx));
-        let tabs = self.audit_tabs(cx);
-        let rows = self.audit_rows(cx);
-        let Some(ck) = self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()) else { return div() };
-        // The column of text has its width in pixels, in a row that centres it (see `render_referee`).
-        let read = (width - 40.).clamp(120., READ_W);
-        let column = |inner: Div| div().flex().justify_center().child(inner.flex_none().w(px(read)));
-        div().flex().flex_col().size_full().bg(Theme::bg_body())
-            .child(head)
-            .when(!tabs.is_empty(), |d| d.child(div().flex_none().px(px(20.)).py(px(9.)).border_b_1().border_color(Theme::line()).child(column(div().flex().flex_wrap().items_center().gap(px(6.)).children(tabs)))))
-            .child(div().id("audit-record").flex_1().min_h_0().overflow_y_scroll().track_scroll(&ck.scroll).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(8.))
-                .children(rows.into_iter().map(|row| column(div().flex().flex_col().child(row)))))
+        let mut acts = vec![];
+        if busy && ck.pending.is_none() { acts.push(act("audit-stop", "pause", t("停下：正在做的做完，不再做下一步").into(), Do::Stop, self, cx)) }
+        if !busy && waiting && ck.pending.is_none() { acts.push(act("audit-go", "play", t("继续").into(), Do::Go, self, cx)) }
+        if !run.leads.is_empty() {
+            acts.push(act("audit-hand", "quote", t("把整份核查记录交给对话").into(), Do::Hand(None), self, cx));
+            acts.push(act("audit-copy", "copy", t("复制核查记录").into(), Do::Copy, self, cx));
+        }
+        (state, acts)
     }
 
     /// The parts of the record as tabs: the leads, the tables read, and the paper once it was read.
@@ -545,7 +575,19 @@ impl Workspace {
                 .child(ui::error_line(&format!("{}{} {}", crate::i18n::reasons(&ck.held.why).trim_end_matches(['。', '.']), tf!("。", "."), t("过一会儿自动再试。"))).flex_1().min_w_0())
                 .child(ui::secondary_button("audit-now", t("现在再试")).on_click(self.on(Cmd::Audit(Do::Go), cx))).into_any_element());
         }
-        // The rules first: under way, failed, or what they brought.
+        // The files first: being read for their tables, or not read.
+        if let Some((at, step)) = run.steps.iter().enumerate().find(|(_, step)| step.kind == Kind::Find).filter(|(_, step)| step.state != State::Done) {
+            match step.state {
+                State::Failed => {
+                    rows.push(ui::error_line(&crate::i18n::reasons(&step.error)).into_any_element());
+                    rows.push(div().flex().child(ui::secondary_button("audit-find-retry", t("再试一次")).on_click(self.on(Cmd::Audit(Do::Go), cx))).into_any_element());
+                }
+                State::Waiting if ck.stopped => rows.push(quiet(t("还没有读入数据表。点上方的继续。").into()).into_any_element()),
+                _ => rows.push(div().flex().items_center().gap(px(8.)).py(px(24.)).text_size(text_px(13.)).text_color(Theme::text_secondary()).child(ui::spinner("audit-finding", 14., Theme::accent())).child(ck.doing.get(&at).cloned().unwrap_or_else(|| t("读入数据表…").into())).into_any_element()),
+            }
+            return rows;
+        }
+        // Then the rules: under way, failed, or what they brought.
         let (tables_at, tables) = run.steps.iter().enumerate().find(|(_, step)| step.kind == Kind::Tables).map_or((0, State::Waiting), |(at, step)| (at, step.state));
         match tables {
             State::Failed => {
@@ -705,6 +747,14 @@ impl Workspace {
                     .into_any_element());
             }
         }
+        // The tables found and not chosen, and the way back to the choice.
+        if !run.found.is_empty() {
+            let (picked, all) = run.picked(None);
+            rows.push(div().flex().items_center().gap(px(10.)).pt(px(10.))
+                .child(quiet(tf!("文件里共找到 {} 张表，筛查了选中的 {} 张。", "{} tables were found in the files; the {} chosen were screened.", all, picked)).flex_1().min_w_0())
+                .when(!ck.busy(), |d| d.child(ui::secondary_button("audit-choose-again", t("重新选表")).tooltip(ui::tip(t("回到选表：这次筛出的线索和模型的复核会清掉"))).on_click(self.on(Cmd::Audit(Do::ChooseAgain), cx))))
+                .into_any_element());
+        }
         rows.push(ui::caption(t("规则做了什么")).pt(px(14.)).into_any_element());
         rows.push(quiet(format!("{}{}", t("每张表查：数值重复、行与行的倍数或差值、取整断层、两列固定关系、均值能否由整数得到（GRIM）、统计表能否由原始数据复算、数字分布；表与表之间查共有的数值。"), t(audit::NOT_DONE))).into_any_element());
         for (n, check) in run.checks.iter().enumerate() {
@@ -743,7 +793,7 @@ impl Workspace {
 }
 
 /// One cell of a table shown under a lead.
-fn grid_cell(words: &str, width: f32, colour: Hsla, fill: Option<Hsla>) -> Div {
+pub(crate) fn grid_cell(words: &str, width: f32, colour: Hsla, fill: Option<Hsla>) -> Div {
     div().flex_none().w(px(width)).px(px(5.)).py(px(2.)).truncate().text_color(colour).when_some(fill, |d, fill| d.bg(fill)).child(SharedString::from(ui::one_line(words)))
 }
 
@@ -784,7 +834,7 @@ fn block_grid(key: SharedString, block: &cells::BlockView) -> Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use super::{doing_words, lead_in_words, setup_line, step_label, Setup};
+    use super::{doing_words, lead_in_words, step_label};
     use wisp_core::audit::{self, cells, screen, Auditing, Kind, Lead, Material, Progress, Reading};
 
     #[test]
@@ -792,7 +842,6 @@ mod tests {
         assert_eq!(doing_words(Kind::Tables, &Progress::File(0, 2, "S1.xlsx".into())), "读入 S1.xlsx（1 / 2）");
         assert_eq!(doing_words(Kind::Tables, &Progress::Table(3, 10)), "按规则筛查第 4 / 10 张表");
         assert_eq!((doing_words(Kind::Read, &Progress::Asking), doing_words(Kind::Review, &Progress::Asking)), ("读论文对数据的交代…".to_string(), "模型在复核线索…".to_string()));
-        assert!(setup_line(Setup::default(), 0, false).starts_with("先附上要核查的数据表") && setup_line(Setup::default(), 1, true).contains("对照论文") && setup_line(Setup { review: false }, 2, true).contains("不请模型"));
     }
 
     #[test]
@@ -810,7 +859,12 @@ mod tests {
         labels.extend([Reading::Explained, Reading::Stands, Reading::Unclear].map(Reading::label));
         labels.extend([90.0, 60.0, 30.0, 0.0].map(audit::band_label));
         labels.extend([90.0, 60.0, 30.0, 0.0].map(screen::conclusion));
-        labels.extend([Kind::Tables, Kind::Read, Kind::Review].map(step_label));
+        labels.extend([Kind::Tables, Kind::Read, Kind::Review, Kind::Find].map(step_label));
+        labels.extend(audit::pictures::KINDS.iter().map(|kind| kind.1));
+        labels.extend([audit::pictures::PLOT, audit::pictures::EMPTY, audit::pictures::SMALL, audit::pictures::NOT_DONE]);
+        labels.extend(crate::audit_desk::LABELS);
+        labels.extend(crate::audit_desk::WHYS);
+        labels.extend(crate::audit_pictures::LABELS);
         labels.extend([audit::DISCLAIMER, audit::NOT_DONE, Auditing::default().digest_request()]);
         // What the marks on a lead's cells mean, by the words of the rule that made it.
         for (kind, detail) in [("fixed_relation", "3 个对应列均保持同一差值"), ("copied_values", "模板循环重复"), ("copied_values", "只差整十"), ("copied_values", "同一差值"), ("copied_values", "同一比例"), ("copied_values", "复制后改了"), ("copied_values", "完全相同")] {

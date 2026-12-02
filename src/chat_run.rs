@@ -694,6 +694,17 @@ impl Workspace {
                 self.compact_chat(talk, true, cx);
                 return false;
             }
+            // 核查's column, beside the library's conversation (`audit_desk.rs`).
+            Ok(ai::Input::Audit) => {
+                if talk != Talk::Library || (!lib.info.draft && lib.page != crate::app::Page::Ask) {
+                    chat.error = t("这个命令在「助手」页的对话里用。").into();
+                    cx.notify();
+                    return false;
+                }
+                chat.input.update(cx, |input, cx| input.set_text("", cx));
+                self.audit_open(cx);
+                return false;
+            }
             Err(err) => {
                 chat.error = err;
                 cx.notify();
