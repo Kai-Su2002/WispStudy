@@ -272,6 +272,8 @@ mod tests {
         assert!(Shelf::new(&[], &draft).is_empty());
         store.trash_paper(&hairs).unwrap();
         assert_eq!(Shelf::new(&shelf, &ours).text(&found[0]), None);
+        // Windows removes no folder with a database still open in it, and a shelf keeps open what it read.
+        drop((here, home, store, theirs));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
