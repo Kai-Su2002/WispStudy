@@ -62,6 +62,7 @@ pub mod annotation;
 pub mod annotpdf;
 pub mod archive;
 pub mod asr;
+pub mod audit;
 pub mod bilingual;
 pub mod changes;
 pub mod cite;
