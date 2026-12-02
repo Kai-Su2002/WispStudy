@@ -2592,7 +2592,7 @@ impl Workspace {
                                         .min_w_0()
                                         .gap(px(1.))
                                         .child(div().line_clamp(2).text_ellipsis().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(ui::one_line(&quote.text)))
-                                        .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(tf!("原文 · 第 {} 页 · {title}", "Original · Page {} · {title}", quote.page))),
+                                        .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if quote.last > quote.page { tf!("原文 · 第 {}–{} 页 · {title}", "Original · Pages {}–{} · {title}", quote.page, quote.last) } else { tf!("原文 · 第 {} 页 · {title}", "Original · Page {} · {title}", quote.page) })),
                                 )
                                 .child(ui::ghost_button(SharedString::from(format!("quote-remove-{side}-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::RemoveQuote(talk, n), cx)))
                         })))

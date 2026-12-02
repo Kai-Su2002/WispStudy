@@ -781,7 +781,8 @@ impl Workspace {
                 let file = view.read(cx).resource_id().to_string();
                 self.collect_excerpt(kind, paper, file, *page, text, cx);
             }
-            PdfEvent::Annotate { paper, resource, page, kind, quote, boxes } => self.change_pdf_annotation(resource, |store| store.add_pdf_annotation(paper, resource, *page, *kind, quote, boxes).map(|_| ()), cx),
+            // A selection over a page break is a mark on each page, taken back with one undo.
+            PdfEvent::Annotate { paper, resource, kind, parts } => self.change_pdf_annotation(resource, |store| parts.iter().try_for_each(|(page, quote, boxes)| store.add_pdf_annotation(paper, resource, *page, *kind, quote, boxes).map(|_| ())), cx),
             PdfEvent::AnnotationNote { resource, id, note } => self.change_pdf_annotation(resource, |store| store.update_pdf_annotation_note(resource, id, note), cx),
             PdfEvent::RecolorAnnotation { resource, id, color } => self.change_pdf_annotation(resource, |store| store.recolor_pdf_annotation(resource, id, color), cx),
             PdfEvent::RemoveAnnotation { resource, id } => self.change_pdf_annotation(resource, |store| store.remove_pdf_annotation(resource, id), cx),
@@ -852,7 +853,7 @@ impl Workspace {
                 if *to_library { self.say(t("截图已加到文献库对话的输入框上方。"), cx) } else { self.show_paper_chat(cx) }
             }
             // The conversation beside several papers is about all of them: a passage of any goes to it, under its own paper.
-            PdfEvent::Quote(page, text, to_library) => {
+            PdfEvent::Quote(page, last, text, to_library) => {
                 let Some(lib) = self.lib.as_mut() else { return };
                 // A paper kept beside is one the conversation is about; one read in a window of its own is not, unless it is on
                 // show here as well: what is quoted from it there goes to the library's conversation.
@@ -860,7 +861,7 @@ impl Workspace {
                 let to_library = &(*to_library || pinned.as_ref().is_some_and(|paper| !lib.talk_papers().contains(paper)));
                 let Some(paper_id) = pinned.or_else(|| lib.selected.clone()) else { return };
                 let file_id = view.read(cx).resource_id().to_string();
-                let quote = ChatQuote { paper_id, file_id, page: *page, text: text.clone() };
+                let quote = ChatQuote { paper_id, file_id, page: *page, last: *last, text: text.clone() };
                 let talk = if *to_library { Talk::Library } else { Talk::Paper };
                 let chat = lib.chat_mut(talk);
                 if chat.quotes.len() >= MAX_QUOTES { return self.fail(tf!("一个问题最多带 {MAX_QUOTES} 段原文。先发出去，或者去掉一段。", "A question can include at most {MAX_QUOTES} passages. Send it first or remove one."), cx) }

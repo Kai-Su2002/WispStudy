@@ -826,7 +826,7 @@ impl Workspace {
         // A passage of an attachment is written with its number, as the answers cite it.
         let numbers: Vec<Option<usize>> = quotes.iter().map(|quote| lib.attachment_number(&quote.paper_id, &quote.file_id)).collect();
         let chat = chat_of!(lib, talk);
-        let quoted: Vec<String> = quotes.iter().zip(numbers).filter_map(|(quote, file)| Some(ai::quoted_passage(&chat.sources().iter().find(|source| source.paper_id == quote.paper_id)?.label, file, quote.page, &quote.text))).collect();
+        let quoted: Vec<String> = quotes.iter().zip(numbers).filter_map(|(quote, file)| Some(ai::quoted_passage(&chat.sources().iter().find(|source| source.paper_id == quote.paper_id)?.label, file, quote.page, quote.last, &quote.text))).collect();
         let (prompt, question) = if quoted.is_empty() {
             (prompt, question)
         } else {

@@ -377,21 +377,114 @@ pub fn mark_boxes(marks: &[Mark]) -> Vec<[f32; 4]> {
 /// apart, a space where a line ends, and a word broken at a line's end
 /// put together again.
 pub fn marks_text(marks: &[Mark]) -> String {
+    marks_read(marks)
+}
+
+/// Marks one after another as `marks_text` reads them, from wherever they are taken.
+fn marks_read<'a>(marks: impl IntoIterator<Item = &'a Mark>) -> String {
     let mut text = String::new();
-    for (at, mark) in marks.iter().enumerate() {
-        if at > 0 {
-            let last = &marks[at - 1];
+    let mut last: Option<&Mark> = None;
+    for mark in marks {
+        if let Some(last) = last {
             if starts_line(last, mark) {
-                // `devel-` / `opment`: one word. `single-` / `Cell`, or a dash after a space, stays as set.
-                let broken = text.ends_with('-') && text.chars().rev().nth(1).is_some_and(char::is_alphabetic) && mark.text.chars().next().is_some_and(char::is_lowercase);
-                if broken { text.pop(); } else if !text.ends_with(' ') { text.push(' ') }
+                go_on(&mut text, &mark.text);
             } else if spaced(last, mark) && !text.ends_with(' ') && !mark.text.starts_with(' ') {
                 text.push(' ')
             }
         }
         text.push_str(&mark.text);
+        last = Some(mark);
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The text read so far goes on with `next` on a new line: a space between, or a word broken at the line's end
+/// put together again. `devel-` / `opment`: one word. `single-` / `Cell`, or a dash after a space, stays as set.
+fn go_on(text: &mut String, next: &str) {
+    let broken = text.ends_with('-') && text.chars().rev().nth(1).is_some_and(char::is_alphabetic) && next.chars().next().is_some_and(char::is_lowercase);
+    if broken { text.pop(); } else if !text.is_empty() && !text.ends_with(' ') { text.push(' ') }
+}
+
+/// A stretch selected over several pages as it reads: each page's glyphs and the runs of them taken (`seam_runs`),
+/// in the order of the pages. Each page is read as `marks_text` reads one and goes on from the page before as a
+/// line goes on from the line above it, so a sentence broken at a page's foot reads whole.
+pub fn span_text(pages: &[(&[Mark], Vec<std::ops::Range<usize>>)]) -> String {
+    let mut text = String::new();
+    for (marks, runs) in pages {
+        let read = marks_read(runs.iter().filter_map(|run| marks.get(run.clone())).flatten());
+        if read.is_empty() { continue }
+        go_on(&mut text, &read);
+        text.push_str(&read);
+    }
+    text
+}
+
+/// The share of a page's height, at its top and at its foot, its furniture stands in: a running head, the page's
+/// number, the journal's line under the text.
+const SEAM_BAND: f32 = 0.12;
+
+/// The glyphs `from` to `to` (in the page's order) of a page a selection goes over the edge of, as runs: `head`
+/// when it comes onto the page over its top, `foot` when it goes on past the page's foot. The page's furniture at
+/// such an edge is left out, since what reads on over a page break is the text and not the running head between:
+/// a line in the band of that edge (`SEAM_BAND` of the page's `height`) that stands off the next line inward by
+/// more than its height and twice the gap after that, and every line between it and the edge. The line of the
+/// glyph the selection begins at (on the page it leaves) or ends at (on the page it comes onto) is never furniture:
+/// pulled into the margin, the selection wants what it covers there, and nothing is left out on that side.
+pub fn seam_runs(marks: &[Mark], from: usize, to: usize, height: f32, head: bool, foot: bool) -> Vec<std::ops::Range<usize>> {
+    if marks.is_empty() { return vec![] }
+    let to = to.min(marks.len() - 1);
+    let from = from.min(to);
+    if !head && !foot { return std::iter::once(from..to + 1).collect() }
+    // The page's lines, each a run of its glyphs with the box round them.
+    let mut lines: Vec<(std::ops::Range<usize>, [f32; 4])> = vec![];
+    for (at, mark) in marks.iter().enumerate() {
+        let own = mark_box(mark);
+        match lines.last_mut() {
+            Some((run, line)) if !starts_line(&marks[at - 1], mark) => {
+                run.end = at + 1;
+                *line = [line[0].min(own[0]), line[1].min(own[1]), line[2].max(own[2]), line[3].max(own[3])];
+            }
+            _ => lines.push((at..at + 1, own)),
+        }
+    }
+    let line_of = |at: usize| lines.iter().position(|(run, _)| run.contains(&at));
+    let mut furniture = vec![false; lines.len()];
+    // From the edge inward, the lines the furniture of that edge is; none when the line kept is among them.
+    let mut leave_out = |inward: Vec<usize>, band: &dyn Fn(&[f32; 4]) -> bool, gap: &dyn Fn(&[f32; 4], &[f32; 4]) -> f32, kept: Option<usize>| {
+        let boxes: Vec<[f32; 4]> = inward.iter().map(|&n| lines[n].1).collect();
+        let mut count = 0;
+        for at in 0..boxes.len() {
+            if !band(&boxes[at]) { break }
+            let Some(next) = boxes.get(at + 1) else { break };
+            let off = gap(&boxes[at], next);
+            let after = boxes.get(at + 2).map_or(0., |then| gap(next, then).max(0.));
+            let tall = (boxes[at][3] - boxes[at][1]).max(next[3] - next[1]);
+            if off > tall && off > after * 2. { count = at + 1 }
+        }
+        if kept.is_some_and(|kept| inward[..count].contains(&kept)) { return }
+        for &n in &inward[..count] { furniture[n] = true }
+    };
+    let mut inward: Vec<usize> = (0..lines.len()).collect();
+    if head {
+        inward.sort_by(|a, b| lines[*a].1[1].total_cmp(&lines[*b].1[1]));
+        leave_out(inward.clone(), &|line| line[3] <= height * SEAM_BAND, &|outer, inner| inner[1] - outer[3], (!foot).then(|| line_of(to)).flatten());
+    }
+    if foot {
+        inward.sort_by(|a, b| lines[*b].1[3].total_cmp(&lines[*a].1[3]));
+        leave_out(inward, &|line| line[1] >= height * (1. - SEAM_BAND), &|outer, inner| outer[1] - inner[3], (!head).then(|| line_of(from)).flatten());
+    }
+    // What is left of from..=to, the furniture's lines taken out.
+    let mut runs: Vec<std::ops::Range<usize>> = vec![];
+    for (n, (run, _)) in lines.iter().enumerate() {
+        if furniture[n] { continue }
+        let (start, end) = (run.start.max(from), run.end.min(to + 1));
+        if start >= end { continue }
+        match runs.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => runs.push(start..end),
+        }
+    }
+    runs
 }
 
 /// Whether the page sets two marks of a line apart by a gap, not by a space glyph.
@@ -773,6 +866,39 @@ mod tests {
         assert_eq!(boxes.len(), 2);
         assert_eq!((boxes[0][0], boxes[0][2], boxes[1][0], boxes[1][2]), (125., 155., 50., 70.));
         assert!(boxes[0][1] < 100. && boxes[0][3] > 100.);
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn a_stretch_over_a_page_break() {
+        // The page left: a running head drawn first, the text down to its foot, the page's number under it.
+        let mut left = set("Nature 512", 50., 40., 8., false);
+        for row in 0..54 {
+            left.extend(set("Roots take up water.", 50., 80. + row as f32 * 12., 10., false));
+        }
+        let from = left.len();
+        left.extend(set("Roots grow by devel-", 50., 80. + 54. * 12., 10., false));
+        left.extend(set("3", 300., 770., 8., false));
+        // The page it goes on to: its running head, then its text.
+        let mut right = set("Article", 50., 40., 8., false);
+        right.extend(set("opment of their tips.", 50., 80., 10., false));
+        let to = right.len() - 1;
+        right.extend(set("Water comes in.", 50., 92., 10., false));
+        let (leaving, coming) = (seam_runs(&left, from, left.len() - 1, 792., false, true), seam_runs(&right, 0, to, 792., true, false));
+        assert_eq!((leaving.clone(), coming.clone()), (vec![from..from + 20], vec![7..to + 1]));
+        assert_eq!(span_text(&[(&left, leaving), (&right, coming)]), "Roots grow by development of their tips.");
+        // A page the selection does not go over the edge of is all its own; one that runs through, all but its furniture.
+        assert_eq!(seam_runs(&right, 2, 9, 792., false, false), vec![2..10]);
+        assert_eq!(seam_runs(&left, 0, left.len() - 1, 792., true, true), vec![10..from + 20]);
+        // Pulled onto the running head itself, the selection keeps what it covers.
+        assert_eq!(seam_runs(&right, 0, 3, 792., true, false), vec![0..4]);
+        // Set double-spaced, the text's first line stands off the next as much as any line does: no running head.
+        let mut preprint = set("bioRxiv preprint", 50., 20., 8., false);
+        for row in 0..6 {
+            preprint.extend(set("Roots take up water.", 50., 72. + row as f32 * 24., 10., false));
+        }
+        assert_eq!(seam_runs(&preprint, 0, 55, 792., true, false), vec![16..56]);
+        assert_eq!((seam_runs(&[], 0, 3, 792., true, true), span_text(&[])), (vec![], String::new()));
     }
 
     #[test]

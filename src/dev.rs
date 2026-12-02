@@ -1346,12 +1346,14 @@ impl Workspace {
                     };
                     Some(Cmd::GotoFile(id, file, page.parse().ok(), quote.to_string()))
                 }),
-                // `pdfpick:<page>;<from>;<to>` selects glyphs of a 1-based page of the PDF on show (after a `shot:` has drawn it);
+                // `pdfpick:<page>;<from>;<to>` selects glyphs of a 1-based page of the PDF on show (after a `shot:` has drawn it),
+                // `pdfpick:<page>;<from>;<page2>;<to>` from a glyph of one page to one of a later page, over the page break;
                 // `pdftranslate` translates the selection, `pdftranslate:<n>` with the n-th model for this once.
                 "pdfpick" => {
                     let numbers: Vec<usize> = arg.split(';').filter_map(|n| n.parse().ok()).collect();
-                    if let (Some(pdf), [page, from, to]) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), numbers.as_slice()) && !pdf.update(cx, |pdf, cx| pdf.select_marks(page.saturating_sub(1), *from, *to, cx)) {
-                        eprintln!("pdfpick: the glyphs of page {page} are not at hand yet");
+                    let ends = match numbers.as_slice() { [page, from, to] => Some(((*page, *from), (*page, *to))), [page, from, last, to] => Some(((*page, *from), (*last, *to))), _ => None };
+                    if let (Some(pdf), Some(((page, from), (last, to)))) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), ends) && !pdf.update(cx, |pdf, cx| pdf.select_marks((page.saturating_sub(1), from), (last.saturating_sub(1), to), cx)) {
+                        eprintln!("pdfpick: the glyphs of page {page} or {last} are not at hand yet");
                     }
                     return;
                 }
@@ -1514,11 +1516,14 @@ impl Workspace {
                 "paneclose" => self.lib.as_ref().and_then(|l| l.pins.get(arg.parse::<usize>().unwrap_or(0)).map(|pin| Cmd::ClosePane(pin.paper.clone()))),
                 "pdfbeside" => self.lib.as_ref().and_then(|lib| lib.selected.as_deref().and_then(|paper| lib.pdf_choices(paper).into_iter().nth(arg.parse::<usize>().unwrap_or(0)))).map(|(id, _)| Cmd::PdfBeside(id)),
                 // `pdfcut:<page>;<x0>;<y0>;<x1>;<y1>` marks a piece of a 1-based page of the PDF on show as cut out, in the page's
-                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does, and
-                // `markcut` leaves it as a dashed frame on its page, as 标记 does.
+                // points (after a `shot:` has drawn the page), `pdfcut:<page>;<x0>;<y0>;<page2>;<x1>;<y1>` one from a point of a page
+                // to a point of a later page, over the page break; `collect` hands it to the figure library, as 收藏到图片库 does,
+                // and `markcut` leaves it as a dashed frame on its page, as 标记 does.
                 "pdfcut" => {
                     let numbers: Vec<f32> = arg.split(';').filter_map(|n| n.parse().ok()).collect();
-                    if let (Some(pdf), [page, x0, y0, x1, y1]) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), numbers.as_slice()) { pdf.update(cx, |pdf, cx| pdf.set_cut((*page as usize).saturating_sub(1), [*x0, *y0, *x1, *y1], cx)) }
+                    let page = |n: f32| (n as usize).saturating_sub(1);
+                    let ends = match numbers.as_slice() { [p, x0, y0, x1, y1] => Some(((page(*p), *x0, *y0), (page(*p), *x1, *y1))), [p, x0, y0, q, x1, y1] => Some(((page(*p), *x0, *y0), (page(*q), *x1, *y1))), _ => None };
+                    if let (Some(pdf), Some((from, to))) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), ends) { pdf.update(cx, |pdf, cx| pdf.set_cut(from, to, cx)) }
                     return;
                 }
                 "markcut" => {

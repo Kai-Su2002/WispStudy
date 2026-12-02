@@ -133,6 +133,16 @@ impl Figure {
         self.paper_id.is_empty() && self.origin == UPLOADED
     }
 
+    /// Whether its picture holds more than its box on its page: a piece cut over a page break, kept where it begins
+    /// (its page, its box there) with the pieces of the pages after it under that in the picture. Its picture is taller
+    /// for its width than the box by more than the pixels' rounding.
+    pub fn over_pages(&self) -> bool {
+        let Some([x0, y0, x1, y1]) = self.bbox else { return false };
+        let (wide, tall) = (x1 - x0, y1 - y0);
+        if wide <= 0. || tall <= 0. || self.width == 0 || self.height == 0 { return false }
+        self.height as f32 / self.width as f32 > tall / wide * 1.1
+    }
+
     /// What stands for the figure in a line: its number, else the start of its legend.
     pub fn headline(&self) -> &str {
         if !self.label.trim().is_empty() { return self.label.trim() }
@@ -638,6 +648,16 @@ mod tests {
         assert!(holding(&figures, "R1", 4, whole).is_none());
         assert!(holding(&figures, "R2", 3, whole).is_none());
         assert!(holding(&figures, "", 3, whole).is_none());
+    }
+
+    #[test]
+    fn a_figure_cut_over_a_page_break() {
+        // Its box is the part on the page it begins on; its picture also has the part of the next page under it.
+        let one = Figure { bbox: Some([50., 500., 300., 750.]), width: 625, height: 625, ..Default::default() };
+        let two = Figure { height: 1200, ..one.clone() };
+        assert!(!one.over_pages() && two.over_pages());
+        // A picture with no box, or no size known, is of no page.
+        assert!(!Figure { bbox: None, ..two.clone() }.over_pages() && !Figure { width: 0, ..two }.over_pages());
     }
 
     /// A PNG's first bytes, saying it is `width` by `height`.

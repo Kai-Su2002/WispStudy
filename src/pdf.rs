@@ -36,7 +36,7 @@ pub enum PdfEvent {
     /// No view shows the map any more (closed, or told to show something else): under 分屏 自由 the owner parts
     /// a file split on itself into two viewers again, as it does when 译文 is put away.
     MapGone,
-    /// A passage selected on a 1-based page is to be a node of the paper's mind map.
+    /// A passage selected on a 1-based page (where it begins) is to be a node of the paper's mind map.
     MapPassage(usize, String),
     /// The pointer went down or turned the wheel in the viewer: beside a viewer of another file of the paper, this is the one worked in from now on.
     Worked,
@@ -47,8 +47,9 @@ pub enum PdfEvent {
     Copied,
     /// ⌘Z (`true`) or ⇧⌘Z in the viewer: the last change of this file's marks is taken back, or done again.
     StepMarks(bool),
-    /// Add what is selected to a conversation: the 1-based page, the text, and whether to the library's (else the paper's own).
-    Quote(usize, String, bool),
+    /// Add what is selected to a conversation: the 1-based pages it begins and ends on, the text, and whether to the
+    /// library's (else the paper's own).
+    Quote(usize, usize, String, bool),
     /// A piece of a page as a picture (PNG) for the next question, and whether for the library's conversation.
     Picture(Vec<u8>, bool),
     /// A piece of a page to keep in the figure library. The viewer goes back to selecting text, so the page's
@@ -57,13 +58,14 @@ pub enum PdfEvent {
     /// Translate the selected text: the text, and the model service (its id) asked for this once, else the one translation is bound to.
     /// The answer comes back through `PdfView::show_translation`.
     Translate(String, Option<String>),
-    /// Read the selected text aloud (朗读): its 1-based page and the text.
+    /// Read the selected text aloud (朗读): the 1-based page it begins on and the text.
     ReadAloud(usize, String),
-    /// 收藏为方法 / 收藏为导言: the selected text, on its 1-based page, as the words of a passage of that kind
+    /// 收藏为方法 / 收藏为导言: the selected text, from the 1-based page it begins on, as the words of a passage of that kind
     /// (`excerpt::METHOD`, `INTRO`) to keep.
     Excerpt(&'static str, usize, String),
-    /// Reading metadata, saved by the owner before the viewer redraws it.
-    Annotate { paper: String, resource: String, page: usize, kind: Kind, quote: String, boxes: Vec<[f32; 4]> },
+    /// Reading metadata, saved by the owner before the viewer redraws it: a mark on each page the selection covers
+    /// (its 1-based page, the words it covers there, one box a line), kept as one change.
+    Annotate { paper: String, resource: String, kind: Kind, parts: Vec<(usize, String, Vec<[f32; 4]>)> },
     AnnotationNote { resource: String, id: String, note: String },
     /// A highlight or a box takes another colour, a key of `annotation::COLORS`; its range stays.
     RecolorAnnotation { resource: String, id: String, color: &'static str },
@@ -243,11 +245,13 @@ struct MarkMenu {
 /// A piece cut out of a page, for the figure library.
 pub struct Piece {
     pub png: Vec<u8>,
-    /// The 1-based page it stands on, and its box there in the page's points.
+    /// The 1-based page it stands on, and its box there in the page's points: where it begins, cut over a page break.
     pub page: usize,
     pub bbox: [f32; 4],
     /// What the page says about it, when a caption stands by it.
     pub caption: Option<wisp_core::figure::Caption>,
+    /// It was cut over a page break: the picture holds more than its box.
+    pub over_pages: bool,
 }
 
 /// A paragraph of a page with its translation, set in its place on the facing copy of the page.
@@ -387,19 +391,11 @@ const FIGURE_CUT_SCALE: f32 = 2.5;
 /// a 0-based page and a box in points), each cut from its page drawn at `FIGURE_CUT_SCALE`, one under the other.
 /// For a file no viewer need have open; `None` when a page cannot be drawn.
 pub(crate) fn figure_picture(path: &Path, pieces: &[(usize, [f32; 4])]) -> Option<Vec<u8>> {
-    let mut cut: Vec<image::RgbImage> = vec![];
+    let mut cut: Vec<(image::RgbImage, f32)> = vec![];
     for &(page, rect) in pieces {
-        cut.extend(cut_from(&page_picture(path, page, FIGURE_CUT_SCALE)?, rect));
+        cut.extend(cut_from(&page_picture(path, page, FIGURE_CUT_SCALE)?, rect).map(|piece| (piece, FIGURE_CUT_SCALE)));
     }
-    if cut.is_empty() { return None }
-    let (width, height) = (cut.iter().map(|piece| piece.width()).max()?, cut.iter().map(|piece| piece.height()).sum::<u32>());
-    let mut whole = image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255]));
-    let mut down = 0;
-    for piece in &cut {
-        image::imageops::replace(&mut whole, piece, 0, down as i64);
-        down += piece.height();
-    }
-    png_of(whole)
+    png_of(stacked(cut)?)
 }
 
 /// Pieces of one 0-based page of a file, each a PNG as `figure_picture` cuts it, the page drawn once: the figures
@@ -520,12 +516,80 @@ fn page_picture(path: &Path, index: usize, scale: f32) -> Option<(u32, u32, Vec<
     Some((pixmap.width() as u32, pixmap.height() as u32, bytes))
 }
 
-/// A stretch of one page's glyphs, from where the pointer went down to where it is.
+/// A stretch of glyphs, from where the pointer went down to where it is: each end a 0-based page and a glyph of
+/// it, the two on one page or on pages apart (a sentence that goes on over a page's foot, #528).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Selection {
-    page: usize,
-    anchor: usize,
-    focus: usize,
+    anchor: (usize, usize),
+    focus: (usize, usize),
+}
+
+impl Selection {
+    /// One glyph, where the pointer went down.
+    fn at(page: usize, glyph: usize) -> Self {
+        Selection { anchor: (page, glyph), focus: (page, glyph) }
+    }
+
+    /// Glyphs `from` to `to` of one page.
+    fn on(page: usize, from: usize, to: usize) -> Self {
+        Selection { anchor: (page, from), focus: (page, to) }
+    }
+
+    /// Its first and its last glyph, in the order the pages read.
+    fn ends(&self) -> ((usize, usize), (usize, usize)) {
+        if self.anchor <= self.focus { (self.anchor, self.focus) } else { (self.focus, self.anchor) }
+    }
+
+    /// The pages it covers, 0-based.
+    fn pages(&self) -> std::ops::RangeInclusive<usize> {
+        let (first, last) = self.ends();
+        first.0..=last.0
+    }
+}
+
+/// The pages a selection or a piece cut out may cover at most: a sentence or a table broken over a page break, a
+/// figure set over two. Past them the drag goes no further, and the bar says why (#527, #528).
+const SPAN_PAGES: usize = 3;
+
+/// A piece being cut out of the pages, or cut out: where the pointer went down and where it is, each a 0-based page
+/// and a point of it in the page's own points. On one page it is the box between the two; over pages apart, a band
+/// as wide as the two are apart down from the first over the pages between to the second (`PdfView::cut_pieces`),
+/// one piece on each page, stacked into one picture (#527).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Cut {
+    from: (usize, f32, f32),
+    to: (usize, f32, f32),
+}
+
+impl Cut {
+    fn at(page: usize, x: f32, y: f32) -> Self {
+        Cut { from: (page, x, y), to: (page, x, y) }
+    }
+
+    /// Whether it goes over a page break.
+    fn spans(&self) -> bool {
+        self.from.0 != self.to.0
+    }
+}
+
+/// Pieces of pages one under the other, the first at the top, as one picture: each drawn at its own pixels to the
+/// point, brought to the largest's so the pieces meet as they met on the pages.
+fn stacked(pieces: Vec<(image::RgbImage, f32)>) -> Option<image::RgbImage> {
+    let most = pieces.iter().map(|(_, scale)| *scale).fold(0., f32::max);
+    let pieces: Vec<image::RgbImage> = pieces.into_iter().map(|(piece, scale)| {
+        if scale >= most * 0.99 { return piece }
+        let grown = |side: u32| ((side as f32 * most / scale).round() as u32).max(1);
+        image::imageops::resize(&piece, grown(piece.width()), grown(piece.height()), image::imageops::FilterType::Triangle)
+    }).collect();
+    let (width, height) = (pieces.iter().map(|piece| piece.width()).max()?, pieces.iter().map(|piece| piece.height()).sum::<u32>());
+    if width == 0 || height == 0 { return None }
+    let mut whole = image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255]));
+    let mut down = 0;
+    for piece in &pieces {
+        image::imageops::replace(&mut whole, piece, 0, down as i64);
+        down += piece.height();
+    }
+    Some(whole)
 }
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -555,6 +619,10 @@ const PREVIEW_SCALE: f32 = 1.5;
 const PAGE_GAP: f32 = 12.;
 /// The room left at either side of a page.
 const MARGIN: f32 = 16.;
+/// A selection or a piece being cut drawn out to within this many pixels of the view's top or foot, or past it, scrolls
+/// the pages; by at most this many pixels a frame, half the pointer's depth into the band.
+const EDGE_BAND: f32 = 24.;
+const EDGE_STEP: f32 = 40.;
 // The bar down the pages stands in the margin beside a page fitted to the width, and covers none of it.
 const _: () = assert!(crate::scrollbar::STRIP <= MARGIN);
 /// Logical pixels a PDF point takes at 100 %: a point is 1/72 inch, a pixel 1/96.
@@ -1530,14 +1598,24 @@ pub struct PdfView {
     marks: HashMap<usize, Arc<Vec<Mark>>>,
     marks_pending: HashSet<usize>,
     selection: Option<Selection>,
+    /// What the selection takes of each of its pages (`selection_runs`), worked out once for the frames that draw it.
+    picked: Option<(Selection, Vec<(usize, Vec<std::ops::Range<usize>>)>)>,
     /// The pointer is held down and drawing the selection out.
     selecting: bool,
+    /// Where the button went down for a selection or a piece being cut, and where the pointer is since it moved off
+    /// that spot: from then on a layer over the window hears it, past the viewer's edge too (`drag_layer`), and held at
+    /// the view's top or foot it scrolls the pages (`edge_scroll`).
+    pressed_at: Option<Point<Pixels>>,
+    reaching: Option<Point<Pixels>>,
+    edge_scroll: Option<Task<()>>,
+    /// The drag went past `SPAN_PAGES` and stopped at the last of them: the bar says so.
+    stretched: bool,
     /// Whether the library's conversation is on show beside the paper's, to offer both for a quotation.
     pub library_chat: bool,
     /// The pointer cuts a piece out of a page instead of selecting its text.
     cutting: bool,
-    /// The piece being cut or cut out: its page, and two corners in the page's points.
-    cut: Option<(usize, [f32; 4])>,
+    /// The piece being cut or cut out.
+    cut: Option<Cut>,
     /// The translation asked for the selection.
     translation: Option<Translation>,
     /// The model services the card offers, by id and name.
@@ -1734,7 +1812,12 @@ impl PdfView {
             marks: HashMap::new(),
             marks_pending: HashSet::new(),
             selection: None,
+            picked: None,
             selecting: false,
+            pressed_at: None,
+            reaching: None,
+            edge_scroll: None,
+            stretched: false,
             library_chat: false,
             cutting: false,
             cut: None,
@@ -2099,12 +2182,16 @@ impl PdfView {
     }
 
     pub fn annotate(&mut self, kind: Kind, cx: &mut Context<Self>) {
-        let Some((page, quote)) = self.selected() else { return };
-        let Some(selection) = self.selection else { return };
-        let Some(marks) = self.marks.get(&selection.page).and_then(|marks| marks.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))) else { return };
-        let boxes = pdftext::mark_boxes(marks);
-        if boxes.is_empty() { return }
-        cx.emit(PdfEvent::Annotate { paper: self.paper_id.clone(), resource: self.resource_id.clone(), page, kind, quote, boxes });
+        let Some(selection) = self.selection.filter(|_| self.selected().is_some()) else { return };
+        // A mark on each page the selection goes over, with the words it covers there.
+        let parts: Vec<(usize, String, Vec<[f32; 4]>)> = self.selection_runs(selection).into_iter().filter_map(|(page, runs)| {
+            let marks = self.marks.get(&page)?;
+            let boxes: Vec<[f32; 4]> = runs.iter().filter_map(|run| marks.get(run.clone())).flat_map(pdftext::mark_boxes).collect();
+            let quote = pdftext::span_text(&[(marks.as_slice(), runs)]);
+            (!boxes.is_empty() && !quote.is_empty()).then_some((page + 1, quote, boxes))
+        }).collect();
+        if parts.is_empty() { return }
+        cx.emit(PdfEvent::Annotate { paper: self.paper_id.clone(), resource: self.resource_id.clone(), kind, parts });
     }
 
     /// The page at the top of the view, 1-based: of a split viewer, the half last worked in.
@@ -2196,7 +2283,7 @@ impl PdfView {
     /// The find bar, with its words selected: those given, else what is selected on a page, else what was looked for last.
     /// For a citation not found, `words` is the first of `search_words` and the rest are tried after it when it finds nothing.
     pub fn open_finder(&mut self, words: Option<String>, missed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let words = words.or_else(|| self.selected().map(|(_, text)| text).filter(|text| text.chars().count() <= 80 && !text.contains('\n')));
+        let words = words.or_else(|| self.selected().map(|(_, _, text)| text).filter(|text| text.chars().count() <= 80 && !text.contains('\n')));
         // The places found are shown on the pages: 页面总览 gives way to them.
         self.overview = false;
         if self.finder.is_none() {
@@ -3080,8 +3167,8 @@ impl PdfView {
                 self.marks_pending.remove(&index);
                 // Of a long paper, the glyphs of the pages read last are enough.
                 if self.marks.len() > 40 {
-                    let keep = self.selection.map(|selection| selection.page);
-                    self.marks.retain(|page, _| Some(*page) == keep || page.abs_diff(index) <= 4);
+                    let keep = self.selection.map(|selection| selection.pages());
+                    self.marks.retain(|page, _| keep.as_ref().is_some_and(|keep| keep.contains(page)) || page.abs_diff(index) <= 4);
                     self.mentions.retain(|page, _| self.marks.contains_key(page));
                     self.links.retain(|page, _| self.marks.contains_key(page));
                 }
@@ -3093,6 +3180,8 @@ impl PdfView {
                 let mentions = figref::mentions(&marks).into_iter().filter_map(|mention| Some((mention, pdftext::mark_boxes(marks.get(mention.from..=mention.to)?)))).collect();
                 self.mentions.insert(index, Arc::new(mentions));
                 self.marks.insert(index, Arc::new(marks));
+                // A selection over this page reads it now.
+                self.picked = None;
             }
             Reply::Figures(read, said, next) => {
                 self.figure_spoken.extend(said);
@@ -3294,17 +3383,15 @@ impl PdfView {
             let _ = self.requests.send(Request::Marks(index));
         }
         // What is selected on this page, under the quotation's marker.
+        self.refresh_picked();
         let selected: Vec<Div> = self
-            .selection
-            .filter(|selection| selection.page == index)
-            .and_then(|selection| Some(pdftext::mark_boxes(self.marks.get(&index)?.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))?)))
-            .unwrap_or_default()
+            .picked_boxes(index)
             .into_iter()
             .map(on)
             .map(|line| div().absolute().left(px(line[0] * scale)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale)).h(px((line[3] - line[1]) * scale)).bg(Theme::selection()))
             .collect();
-        // The piece being cut out of this page.
-        let cut = self.cut.filter(|(page, _)| *page == index).map(|(_, rect)| on(rect)).map(|[x0, y0, x1, y1]| div().absolute().left(px(x0.min(x1) * scale)).top(px(y0.min(y1) * scale)).w(px((x1 - x0).abs() * scale)).h(px((y1 - y0).abs() * scale)).border_2().border_color(Theme::accent()).bg(Theme::selection()));
+        // The piece being cut out of this page: one of those of a cut over a page break.
+        let cut = self.cut.and_then(|cut| self.cut_pieces(cut).into_iter().find(|(page, _)| *page == index)).map(|(_, rect)| on(rect)).map(|[x0, y0, x1, y1]| div().absolute().left(px(x0.min(x1) * scale)).top(px(y0.min(y1) * scale)).w(px((x1 - x0).abs() * scale)).h(px((y1 - y0).abs() * scale)).border_2().border_color(Theme::accent()).bg(Theme::selection()));
         let cutting = self.cutting;
         // Metadata is painted over the current raster at the same scale as
         // the glyphs, independently of both selection and citation marks.
@@ -3520,6 +3607,7 @@ impl PdfView {
         cx.emit(PdfEvent::Pressed);
         (self.selection, self.selecting, self.translation, self.pressed_mark, self.shape_drag, self.frame_drag, self.mark_menu) = (None, false, None, None, None, None, None);
         (self.figure_card, self.pressed_figure, self.link_card, self.pressed_link) = (None, None, None, None);
+        (self.pressed_at, self.reaching, self.edge_scroll, self.stretched) = (Some(event.position), None, None, false);
         // The half pressed in is the one worked in; a drag stays in it. The line between the two is neither.
         let Some(pane) = self.pane_under(event.position) else {
             if self.cutting { self.cut = None }
@@ -3530,10 +3618,10 @@ impl PdfView {
         if self.cutting {
             self.chosen = None;
             // A piece of the page is cut out from here.
-            self.cut = self.locate(pane, event.position).map(|(page, x, y)| (page, [x, y, x, y]));
+            self.cut = self.locate(pane, event.position).map(|(page, x, y)| Cut::at(page, x, y));
             self.selecting = self.cut.is_some();
             // A click on a piece marked before is for that mark, not a new piece.
-            self.pressed_mark = self.cut.and_then(|(page, [x, y, ..])| Some((self.cut_mark_at(page, x, y)?, event.position)));
+            self.pressed_mark = self.cut.and_then(|Cut { from: (page, x, y), .. }| Some((self.cut_mark_at(page, x, y)?, event.position)));
             return cx.notify();
         }
         let Some((page, x, y)) = self.locate(pane, event.position) else {
@@ -3585,13 +3673,13 @@ impl PdfView {
         // A link: a click on it shows where it leads, and opens nothing yet. A highlight or a figure's number has the click.
         if self.pressed_mark.is_none() && self.pressed_figure.is_none() && event.click_count == 1 { self.pressed_link = self.link_at(page, x, y).map(|card| (card, event.position)) }
         if let Some((marks, at)) = self.marks.get(&page).and_then(|marks| Some((marks, pdftext::mark_at(marks, x, y)?))) {
-            self.selection = Some(Selection { page, anchor: at, focus: at });
+            self.selection = Some(Selection::at(page, at));
             self.selecting = true;
             // A double click takes the word, done at once: its bar shows, and no highlight's menu opens.
             if event.click_count == 2 {
                 let (anchor, focus) = pdftext::word_marks(marks, at);
                 // A space alone is nothing to select.
-                let word = (!pdftext::marks_text(&marks[anchor..=focus]).is_empty()).then_some(Selection { page, anchor, focus });
+                let word = (!pdftext::marks_text(&marks[anchor..=focus]).is_empty()).then_some(Selection::on(page, anchor, focus));
                 (self.selection, self.selecting, self.pressed_mark) = (word, false, None);
             }
         }
@@ -3650,32 +3738,117 @@ impl PdfView {
             }
             return cx.notify();
         }
+        // A selection or a piece being cut follows the pointer over the pages, onto the next and past the view's
+        // edge, where the pages scroll on under it. Off the spot it went down on, it is heard over the whole window.
+        if self.drawing.is_none() && (self.cut.is_some() || self.selection.is_some()) {
+            let moved = self.pressed_at.is_some_and(|from| f32::from((event.position.x - from.x).abs()).max(f32::from((event.position.y - from.y).abs())) > 3.);
+            if moved || self.reaching.is_some() { self.reaching = Some(event.position) }
+            self.reach(event.position, cx);
+            return self.keep_scrolling(cx);
+        }
         let Some((page, x, y)) = self.locate(self.held, event.position) else { return };
-        if let Some((draw_page, corners)) = self.drawing.as_mut() {
-            if *draw_page == page {
-                (corners[2], corners[3]) = (x, y);
-                cx.notify();
-            }
-            return;
-        }
-        if let Some((cut_page, corners)) = self.cut.as_mut() {
-            if *cut_page == page {
-                (corners[2], corners[3]) = (x, y);
-                cx.notify();
-            }
-            return;
-        }
-        let Some(at) = self.marks.get(&page).and_then(|marks| pdftext::mark_at(marks, x, y)) else { return };
-        if let Some(selection) = self.selection.as_mut().filter(|selection| selection.page == page && selection.focus != at) {
-            selection.focus = at;
+        if let Some((draw_page, corners)) = self.drawing.as_mut() && *draw_page == page {
+            (corners[2], corners[3]) = (x, y);
             cx.notify();
         }
+    }
+
+    /// The pointer at `position` in the window while a selection or a piece being cut is drawn out: its end goes where
+    /// the pointer is, on the page of the view under it or the one nearest it (between two pages, past the view's top
+    /// or foot), and no further than `SPAN_PAGES` from where it began: past them it stays at the last one's edge.
+    fn reach(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(under) = self.nearest_page(self.held, position) else { return };
+        let begun = match (self.cut, self.selection) { (Some(cut), _) => cut.from.0, (None, Some(selection)) => selection.anchor.0, (None, None) => return };
+        let page = under.clamp(begun.saturating_sub(SPAN_PAGES - 1), begun + SPAN_PAGES - 1);
+        self.stretched = page != under;
+        if let Some(cut) = self.cut {
+            // Kept on its page: a piece of a page is no larger than the page.
+            let Some((x, y)) = self.point_on(self.held, page, position) else { return };
+            let (w, h) = self.page_size(page);
+            let to = (page, x.clamp(0., w), y.clamp(0., h));
+            if cut.to != to {
+                self.cut = Some(Cut { to, ..cut });
+                cx.notify();
+            }
+            return;
+        }
+        let Some(marks) = self.marks.get(&page).filter(|marks| !marks.is_empty()) else { return };
+        let at = if self.stretched {
+            // Held past the last page it may cover: all its text, to the end or from the start, without its furniture there.
+            let (down, height) = (page > begun, self.page_size(page).1);
+            let runs = pdftext::seam_runs(marks, 0, marks.len() - 1, height, !down, down);
+            if down { runs.last().map_or(marks.len() - 1, |run| run.end - 1) } else { runs.first().map_or(0, |run| run.start) }
+        } else {
+            let Some((x, y)) = self.point_on(self.held, page, position) else { return };
+            let Some(at) = pdftext::mark_at(marks, x, y) else { return };
+            at
+        };
+        if let Some(selection) = self.selection.as_mut().filter(|selection| selection.focus != (page, at)) {
+            selection.focus = (page, at);
+            cx.notify();
+        }
+    }
+
+    /// The page of a view under a point of the window, or the one nearest to it up or down: between two pages, or
+    /// past the view's top or foot.
+    fn nearest_page(&self, pane: usize, position: Point<Pixels>) -> Option<usize> {
+        let top = self.panes[pane].list.logical_scroll_top().item_ix;
+        (top.saturating_sub(1)..self.sizes.len().min(top + 8)).filter_map(|index| {
+            let bounds = self.item_bounds(pane, index)?;
+            let (upper, lower) = (f32::from(bounds.top()), f32::from(bounds.top()) + self.shown_size(index).1 * self.scale_of(index));
+            let y = f32::from(position.y);
+            Some(((upper - y).max(y - lower).max(0.), index))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, index)| index)
+    }
+
+    /// How far the pages scroll in a moment while a selection or a piece being cut is drawn out with the pointer held
+    /// at the view's top (up, below 0) or its foot: the further toward the edge or past it, the faster. Nothing
+    /// elsewhere, and nothing once the drag has come to the last page it may cover.
+    fn edge_step(&self) -> f32 {
+        let Some(at) = self.reaching.filter(|_| self.selecting && !self.stretched && (self.cut.is_some() || self.selection.is_some())) else { return 0. };
+        let view = self.panes[self.held].list.viewport_bounds();
+        let (y, top, foot) = (f32::from(at.y), f32::from(view.top()), f32::from(view.bottom()));
+        let depth = if y < top + EDGE_BAND { y - top - EDGE_BAND } else if y > foot - EDGE_BAND { y - foot + EDGE_BAND } else { return 0. };
+        (depth * 0.5).clamp(-EDGE_STEP, EDGE_STEP)
+    }
+
+    /// While the pointer is held at the view's top or foot the pages scroll on a little each frame, and the selection
+    /// or the piece being cut goes along (#528): the pointer does not move meanwhile, so nothing else carries it on.
+    fn keep_scrolling(&mut self, cx: &mut Context<Self>) {
+        if self.edge_scroll.is_some() || self.edge_step() == 0. { return }
+        self.edge_scroll = Some(cx.spawn(async move |this, cx| {
+            let mut was = None;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                if !this.update(cx, |this, cx| this.scroll_edge(&mut was, cx)).unwrap_or(false) { break }
+            }
+        }));
+    }
+
+    /// A moment of `keep_scrolling`: the end follows the pointer over the pages as the last frame laid them out,
+    /// then they move on. False once there is nothing more to scroll for: the pointer left the edge, or the pages
+    /// stand where they stood a moment ago (at the first page's top, or the last one's foot, where a frame takes
+    /// back what went past it). `was` is where they stood then.
+    fn scroll_edge(&mut self, was: &mut Option<(usize, Pixels)>, cx: &mut Context<Self>) -> bool {
+        if let Some(at) = self.reaching { self.reach(at, cx) }
+        let step = self.edge_step();
+        let list = &self.panes[self.held].list;
+        let top = list.logical_scroll_top();
+        if step == 0. || *was == Some((top.item_ix, top.offset_in_item)) {
+            self.edge_scroll = None;
+            return false;
+        }
+        *was = Some((top.item_ix, top.offset_in_item));
+        list.scroll_by(px(step));
+        cx.notify();
+        true
     }
 
     /// The button came up, at `at` in the window when it is known: a pointer that never left its glyph
     /// selected nothing, and one that went down on a highlight and came up close by clicked it.
     fn release(&mut self, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         let (pressed, figure, link) = (self.pressed_mark.take(), self.pressed_figure.take(), self.pressed_link.take());
+        (self.pressed_at, self.reaching, self.edge_scroll) = (None, None, None);
         if !std::mem::take(&mut self.selecting) && pressed.is_none() && figure.is_none() && link.is_none() { return }
         // The dialog's frame let go of: the piece it frames now goes to the dialog.
         if let Some(held) = self.frame_drag.take() {
@@ -3722,7 +3895,7 @@ impl PdfView {
         }
         if self.selection.is_some_and(|selection| selection.anchor == selection.focus) { self.selection = None }
         // A piece too small to show anything was a slip of the hand.
-        if self.cut.is_some_and(|(_, [x0, y0, x1, y1])| (x1 - x0).abs() < 8. || (y1 - y0).abs() < 8.) { self.cut = None }
+        if self.cut.is_some_and(|cut| self.cut_pieces(cut).iter().all(|(_, [x0, y0, x1, y1])| (x1 - x0).abs() < 8. || (y1 - y0).abs() < 8.)) { self.cut = None }
         if let (Some((menu, from)), Some(at)) = (pressed, at) && self.selection.is_none() && self.cut.is_none() && f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) <= 4. {
             // A marked piece clicked within is chosen, as by its edge; a highlight has its menu.
             if self.annotations.iter().any(|a| a.id == menu.id && sizable(a.kind)) { self.chosen = Some(menu.id) } else { self.mark_menu = Some(menu) }
@@ -4372,14 +4545,42 @@ impl PdfView {
         self.cutting
     }
 
-    /// The piece cut out, as a PNG.
+    /// What a cut takes of each page it covers, in order: a 0-based page and a box of it in the page's own points.
+    /// On one page, the box between its corners as drawn; over a page break, a band as wide as the corners are apart
+    /// on the pages as drawn (turned or not), from the first corner down to its page's foot, over the pages between,
+    /// and from the top of the last down to the second corner.
+    fn cut_pieces(&self, cut: Cut) -> Vec<(usize, [f32; 4])> {
+        if !cut.spans() { return vec![(cut.from.0, [cut.from.1, cut.from.2, cut.to.1, cut.to.2])] }
+        let (first, last) = if cut.from.0 < cut.to.0 { (cut.from, cut.to) } else { (cut.to, cut.from) };
+        let ((x0, y0), (x1, y1)) = (self.shown_spot(first.0, (first.1, first.2)), self.shown_spot(last.0, (last.1, last.2)));
+        (first.0..=last.0).map(|page| {
+            let (w, h) = self.shown_size(page);
+            let (top, bottom) = (if page == first.0 { y0 } else { 0. }, if page == last.0 { y1 } else { h });
+            let shown = [x0.min(x1).clamp(0., w), top.clamp(0., h), x0.max(x1).clamp(0., w), bottom.clamp(0., h)];
+            (page, self.own_rect(page, shown))
+        }).collect()
+    }
+
+    /// A box of a page as drawn, in the page's own points: what `shown_rect` turns back.
+    fn own_rect(&self, index: usize, [x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
+        let (turn, size) = (self.turn_of(index), self.page_size(index));
+        let ((ax, ay), (bx, by)) = (unturned_point(turn, size, (x0, y0)), unturned_point(turn, size, (x1, y1)));
+        [ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]
+    }
+
+    /// The piece cut out, as a PNG: over a page break, its pieces one under the other.
     fn cut_picture(&self) -> Option<Vec<u8>> {
-        let (page, rect) = self.cut?;
-        self.picture_of(page, rect)
+        let pieces = self.cut_pieces(self.cut?).into_iter().map(|(page, rect)| self.piece_of(page, rect)).collect::<Option<Vec<_>>>()?;
+        png_of(stacked(pieces)?)
     }
 
     /// A piece of a 0-based page as a PNG: taken from the picture the page is drawn with, turned as it is drawn.
     fn picture_of(&self, page: usize, rect: [f32; 4]) -> Option<Vec<u8>> {
+        png_of(self.piece_of(page, rect)?.0)
+    }
+
+    /// A piece of a 0-based page as `picture_of` takes it, with the pixels to the point it was drawn at.
+    fn piece_of(&self, page: usize, rect: [f32; 4]) -> Option<(image::RgbImage, f32)> {
         let [x0, y0, x1, y1] = self.shown_rect(page, rect);
         let (image, scale, _) = self.images.get(&page)?;
         let (width, height) = (image.size(0).width.0 as u32, image.size(0).height.0 as u32);
@@ -4387,15 +4588,13 @@ impl PdfView {
         let (left, right, top, bottom) = (edge(x0.min(x1), width), edge(x0.max(x1), width), edge(y0.min(y1), height), edge(y0.max(y1), height));
         if right <= left || bottom <= top { return None }
         let pixels = image.as_bytes(0)?;
-        let mut piece = image::RgbaImage::new(right - left, bottom - top);
+        let mut piece = image::RgbImage::new(right - left, bottom - top);
         for (x, y, pixel) in piece.enumerate_pixels_mut() {
             let at = (((top + y) * width + left + x) * 4) as usize;
             // The page is kept as BGRA.
-            *pixel = image::Rgba([pixels[at + 2], pixels[at + 1], pixels[at], 255]);
+            *pixel = image::Rgb([pixels[at + 2], pixels[at + 1], pixels[at]]);
         }
-        let mut png = vec![];
-        image::DynamicImage::ImageRgba8(piece).to_rgb8().write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
-        Some(png)
+        Some((piece, *scale))
     }
 
     /// Hand the piece cut out to a conversation as a picture, and go back to selecting text.
@@ -4409,12 +4608,16 @@ impl PdfView {
     /// Hand the piece cut out to the figure library, with the caption the page gives it. The viewer goes back
     /// to selecting text, so what the page says of the figure can be copied into the dialog standing beside it;
     /// the piece is shown where it was until the dialog is put away (`set_figures`).
+    /// Cut over a page break, it is kept where it begins: its page and its piece there, the picture all its pieces.
     pub fn collect_cut(&mut self, cx: &mut Context<Self>) {
-        let (Some(png), Some((page, [x0, y0, x1, y1]))) = (self.cut_picture(), self.cut) else { return };
-        let bbox = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
-        let caption = self.marks.get(&page).and_then(|marks| wisp_core::figure::caption(marks, bbox));
+        let (Some(png), Some(cut)) = (self.cut_picture(), self.cut) else { return };
+        let pieces = self.cut_pieces(cut);
+        let normal = |[x0, y0, x1, y1]: [f32; 4]| [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        let (page, bbox) = (pieces[0].0, normal(pieces[0].1));
+        // The caption may stand by any of its pieces: under the last, for a figure that goes on over the page.
+        let caption = pieces.iter().find_map(|(page, rect)| self.marks.get(page).and_then(|marks| wisp_core::figure::caption(marks, normal(*rect))));
         (self.cut, self.cutting, self.selecting) = (None, false, false);
-        cx.emit(PdfEvent::Figure(Piece { png, page: page + 1, bbox, caption }));
+        cx.emit(PdfEvent::Figure(Piece { png, page: page + 1, bbox, caption, over_pages: pieces.len() > 1 }));
         cx.notify();
     }
 
@@ -4441,10 +4644,11 @@ impl PdfView {
     }
 
     /// Leave the piece cut out marked on its page, a dashed frame to click later: for the figure library or
-    /// a question then. Cutting stays on for the next one.
+    /// a question then. Cutting stays on for the next one. A piece over a page break is no mark of one page.
     pub(crate) fn mark_cut(&mut self, cx: &mut Context<Self>) {
-        let Some((page, rect)) = self.cut.take() else { return };
-        cx.emit(PdfEvent::AddShape { paper: self.paper_id.clone(), resource: self.resource_id.clone(), page: page + 1, kind: Kind::Cut, rect, note: String::new() });
+        let Some(Cut { from: (page, x0, y0), to: (_, x1, y1) }) = self.cut.filter(|cut| !cut.spans()) else { return };
+        self.cut = None;
+        cx.emit(PdfEvent::AddShape { paper: self.paper_id.clone(), resource: self.resource_id.clone(), page: page + 1, kind: Kind::Cut, rect: [x0, y0, x1, y1], note: String::new() });
         cx.notify();
     }
 
@@ -4461,7 +4665,7 @@ impl PdfView {
         let Some((png, page, bbox)) = self.marked_piece() else { return };
         (self.mark_menu, self.chosen) = (None, None);
         let caption = self.marks.get(&page).and_then(|marks| wisp_core::figure::caption(marks, bbox));
-        cx.emit(PdfEvent::Figure(Piece { png, page: page + 1, bbox, caption }));
+        cx.emit(PdfEvent::Figure(Piece { png, page: page + 1, bbox, caption, over_pages: false }));
         cx.notify();
     }
 
@@ -4473,38 +4677,76 @@ impl PdfView {
         cx.notify();
     }
 
-    /// Mark a piece of a 0-based page as cut out, as a drag would.
-    pub fn set_cut(&mut self, page: usize, bbox: [f32; 4], cx: &mut Context<Self>) {
-        (self.cutting, self.cut, self.selection, self.selecting, self.translation) = (true, Some((page, bbox)), None, false, None);
+    /// Mark a piece as cut out between two corners, each a 0-based page and a point of it in its own points, as a
+    /// drag from one to the other would: over a page break when the pages differ.
+    pub fn set_cut(&mut self, from: (usize, f32, f32), to: (usize, f32, f32), cx: &mut Context<Self>) {
+        (self.cutting, self.cut, self.selection, self.selecting, self.translation) = (true, Some(Cut { from, to }), None, false, None);
         self.held = self.active;
         cx.notify();
     }
 
-    /// The selected text as it reads, and the 1-based page it is on.
-    pub fn selected(&self) -> Option<(usize, String)> {
+    /// What a selection takes of each of its pages whose glyphs are at hand, in the order they read: the runs of the
+    /// page's glyphs it covers, the page's furniture left out where it goes over the page's edge (`pdftext::seam_runs`).
+    fn selection_runs(&self, selection: Selection) -> Vec<(usize, Vec<std::ops::Range<usize>>)> {
+        let (first, last) = selection.ends();
+        selection.pages().filter_map(|page| {
+            let marks = self.marks.get(&page)?;
+            if marks.is_empty() { return Some((page, vec![])) }
+            let (from, to) = (if page == first.0 { first.1 } else { 0 }, if page == last.0 { last.1 } else { marks.len() - 1 });
+            Some((page, pdftext::seam_runs(marks, from, to, self.page_size(page).1, page > first.0, page < last.0)))
+        }).collect()
+    }
+
+    /// `selection_runs` of the selection, worked out when it changed (or more glyphs came), for the frames to draw.
+    fn refresh_picked(&mut self) {
+        match self.selection {
+            None => self.picked = None,
+            Some(selection) if self.picked.as_ref().is_none_or(|(of, _)| *of != selection) => self.picked = Some((selection, self.selection_runs(selection))),
+            Some(_) => {}
+        }
+    }
+
+    /// One box a line for what the selection takes of a 0-based page, as `refresh_picked` last worked it out.
+    fn picked_boxes(&self, page: usize) -> Vec<[f32; 4]> {
+        let Some((_, pages)) = self.picked.as_ref() else { return vec![] };
+        let (Some((_, runs)), Some(marks)) = (pages.iter().find(|(on, _)| *on == page), self.marks.get(&page)) else { return vec![] };
+        runs.iter().filter_map(|run| marks.get(run.clone())).flat_map(pdftext::mark_boxes).collect()
+    }
+
+    /// The last page of the selection that shows some of it, and its boxes there.
+    fn picked_last(&self) -> Option<(usize, Vec<[f32; 4]>)> {
+        self.selection?.pages().rev().map(|page| (page, self.picked_boxes(page))).find(|(_, boxes)| !boxes.is_empty())
+    }
+
+    /// The selected text as it reads, and the 1-based pages it begins and ends on: over a page break, the pages' text
+    /// one going on from the other. Nothing while the glyphs of a page of it are not at hand.
+    pub fn selected(&self) -> Option<(usize, usize, String)> {
         let selection = self.selection?;
-        let marks = self.marks.get(&selection.page)?;
-        let text = pdftext::marks_text(marks.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))?);
-        (!text.is_empty()).then_some((selection.page + 1, text))
+        let runs = self.selection_runs(selection);
+        if runs.len() != selection.pages().count() { return None }
+        let pages: Vec<(&[Mark], Vec<std::ops::Range<usize>>)> = runs.into_iter().map(|(page, runs)| Some((self.marks.get(&page)?.as_slice(), runs))).collect::<Option<_>>()?;
+        let text = pdftext::span_text(&pages);
+        let (first, last) = selection.ends();
+        (!text.is_empty()).then_some((first.0 + 1, last.0 + 1, text))
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
-        let Some((_, text)) = self.selected() else { return };
+        let Some((_, _, text)) = self.selected() else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         cx.emit(PdfEvent::Copied);
     }
 
     /// Hand what is selected to a conversation, and let go of it.
     pub fn quote(&mut self, to_library: bool, cx: &mut Context<Self>) {
-        let Some((page, text)) = self.selected() else { return };
+        let Some((page, last, text)) = self.selected() else { return };
         self.selection = None;
-        cx.emit(PdfEvent::Quote(page, text, to_library));
+        cx.emit(PdfEvent::Quote(page, last, text, to_library));
         cx.notify();
     }
 
     /// 加到导图: what is selected becomes a node of the paper's mind map, pointing back here.
     pub fn map_selection(&mut self, cx: &mut Context<Self>) {
-        let Some((page, text)) = self.selected() else { return };
+        let Some((page, _, text)) = self.selected() else { return };
         self.selection = None;
         cx.emit(PdfEvent::MapPassage(page, text));
         cx.notify();
@@ -4512,18 +4754,19 @@ impl PdfView {
 
     /// 收藏为方法 / 收藏为导言: what is selected becomes the words of a passage of that kind, for the owner's dialog.
     pub fn excerpt_selection(&mut self, kind: &'static str, cx: &mut Context<Self>) {
-        let Some((page, text)) = self.selected() else { return };
+        let Some((page, _, text)) = self.selected() else { return };
         self.selection = None;
         cx.emit(PdfEvent::Excerpt(kind, page, text));
         cx.notify();
     }
 
-    /// Select glyphs `from` to `to` of a 0-based page, as a drag would; nothing when that page's glyphs are not at hand.
-    pub fn select_marks(&mut self, page: usize, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
-        let Some(marks) = self.marks.get(&page) else { return false };
-        if marks.is_empty() { return false }
-        let last = marks.len() - 1;
-        (self.selection, self.selecting, self.translation, self.cut) = (Some(Selection { page, anchor: from.min(last), focus: to.min(last) }), false, None, None);
+    /// Select from glyph `from.1` of a 0-based page to glyph `to.1` of another or the same, as a drag would; nothing
+    /// when the glyphs of either page are not at hand.
+    pub fn select_marks(&mut self, from: (usize, usize), to: (usize, usize), cx: &mut Context<Self>) -> bool {
+        let last = |page: usize| self.marks.get(&page).filter(|marks| !marks.is_empty()).map(|marks| marks.len() - 1);
+        let (Some(first_last), Some(last_last)) = (last(from.0), last(to.0)) else { return false };
+        let selection = Selection { anchor: (from.0, from.1.min(first_last)), focus: (to.0, to.1.min(last_last)) };
+        (self.selection, self.selecting, self.translation, self.cut, self.stretched) = (Some(selection), false, None, None, false);
         self.held = self.active;
         cx.notify();
         true
@@ -4531,7 +4774,7 @@ impl PdfView {
 
     /// Hand the selected text to the window to be read aloud, and let go of it: the sentence heard is marked instead.
     pub fn read_selection_aloud(&mut self, cx: &mut Context<Self>) {
-        let Some((page, text)) = self.selected() else { return };
+        let Some((page, _, text)) = self.selected() else { return };
         self.selection = None;
         cx.emit(PdfEvent::ReadAloud(page, text));
         cx.notify();
@@ -4539,7 +4782,7 @@ impl PdfView {
 
     /// Translate the selected text, with the model service `profile` for this once or the usual one.
     pub fn translate(&mut self, profile: Option<String>, cx: &mut Context<Self>) {
-        let (Some(selection), Some((_, text))) = (self.selection, self.selected()) else { return };
+        let (Some(selection), Some((_, _, text))) = (self.selection, self.selected()) else { return };
         // The model on show stays until the window says which one was asked.
         let model = self.translation.take().map(|t| t.model).unwrap_or_default();
         self.translation = Some(Translation { selection, text: text.clone(), profile: profile.clone(), state: Translated::Busy, model, menu: false });
@@ -4570,12 +4813,10 @@ impl PdfView {
     fn translation_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.selecting { return None }
         let card = self.translation.as_ref().filter(|t| Some(t.selection) == self.selection)?;
-        let selection = card.selection;
-        let boxes = pdftext::mark_boxes(self.marks.get(&selection.page)?.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))?);
-        // Round all the lines, where they stand in the viewer.
+        // Round all the lines, where they stand in the viewer: of the page it ends on, when it goes over a page break.
+        let (page, boxes) = self.picked_last()?;
         let round = boxes.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
-        if boxes.is_empty() { return None }
-        let place = card_place(self.on_sheet(selection.page, round)?, CARD_W, CARD_TALL, (self.width, self.height));
+        let place = card_place(self.on_sheet(page, round)?, CARD_W, CARD_TALL, (self.width, self.height));
         let button = |id: &'static str, label: &'static str| div().id(id).flex().flex_none().items_center().h(text_px(24.)).px(px(8.)).rounded(px(6.)).cursor_pointer().text_color(Theme::accent()).hover(|s| s.bg(Theme::hover())).child(label);
         let body = match &card.state {
             Translated::Busy => div().flex().items_center().gap(px(8.)).text_color(Theme::text_secondary()).child(ui::spinner("pdf-translation-busy", 14., Theme::text_tertiary())).child(t("正在翻译…")),
@@ -4700,14 +4941,19 @@ impl PdfView {
         // The selection's translation takes the bar's place while it is on show.
         if self.cut.is_none() && self.translation.as_ref().is_some_and(|t| Some(t.selection) == self.selection) { return None }
         // What the bar is about: the piece cut out of a page, or the text selected; and the box it stands under.
+        // Over a page break, it is the last page's piece or line.
         let (page, last, piece) = match (self.cut, self.selection) {
-            (Some((page, [x0, y0, x1, y1])), _) => (page, [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)], true),
-            (None, Some(selection)) => {
-                let marks = self.marks.get(&selection.page)?;
-                (selection.page, pdftext::mark_boxes(marks.get(selection.anchor.min(selection.focus)..=selection.anchor.max(selection.focus))?).pop()?, false)
+            (Some(cut), _) => {
+                let (page, [x0, y0, x1, y1]) = *self.cut_pieces(cut).last()?;
+                (page, [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)], true)
+            }
+            (None, Some(_)) => {
+                let (page, mut boxes) = self.picked_last()?;
+                (page, boxes.pop()?, false)
             }
             (None, None) => return None,
         };
+        let spans = self.cut.is_some_and(|cut| cut.spans());
         // Under the last line of the selection, kept inside the viewer.
         let last = self.on_sheet(page, last)?;
         let (left, top) = (last[0], last[3] + 6.);
@@ -4735,6 +4981,8 @@ impl PdfView {
                 .occlude()
                 // A press on the bar is not a press on the page.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // The drag stopped at the last page it may cover: it says so where it stopped.
+                .when(self.stretched, |d| d.child(div().flex_none().px(px(6.)).text_color(Theme::text_tertiary()).child(tf!("最多跨 {} 页", "At most {} pages", SPAN_PAGES))))
                 .when(!piece, |d| d.child(button("pdf-copy", t("复制")).on_click(cx.listener(|this, _, _, cx| this.copy(cx)))))
                 .when(!piece, |d| d.child(button("pdf-underline", t("下划线")).on_click(cx.listener(|this, _, _, cx| this.annotate(Kind::Underline, cx)))).child(button("pdf-highlight", t("高亮")).on_click(cx.listener(|this, _, _, cx| this.annotate(Kind::Highlight, cx)))))
                 .when(!piece && self.library_chat, |d| d.child(button("pdf-quote-library", t("加到文献库对话")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| this.quote(true, cx)))).child(button("pdf-quote-paper", t("加到这篇的对话")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| this.quote(false, cx)))))
@@ -4748,7 +4996,7 @@ impl PdfView {
                 .when(piece && self.library_chat, |d| d.child(button("pdf-cut-library", t("截图加到文献库对话")).on_click(cx.listener(|this, _, _, cx| this.send_cut(true, cx)))).child(button("pdf-cut-paper", t("截图加到这篇的对话")).on_click(cx.listener(|this, _, _, cx| this.send_cut(false, cx)))))
                 .when(piece && !self.library_chat, |d| d.child(button("pdf-cut-paper", t("用这张截图提问")).on_click(cx.listener(|this, _, _, cx| this.send_cut(false, cx)))))
                 // Or left on the page as a mark, to come back to.
-                .when(piece, |d| d.child(button("pdf-cut-mark", t("标记")).tooltip(ui::tip(t("在页面上留一圈虚线，之后点它再收藏或提问"))).on_click(cx.listener(|this, _, _, cx| this.mark_cut(cx)))))
+                .when(piece && !spans, |d| d.child(button("pdf-cut-mark", t("标记")).tooltip(ui::tip(t("在页面上留一圈虚线，之后点它再收藏或提问"))).on_click(cx.listener(|this, _, _, cx| this.mark_cut(cx)))))
                 .when(piece, |d| d.child(button("pdf-cut-cancel", t("取消")).on_click(cx.listener(|this, _, _, cx| this.toggle_cutting(cx)))))
                 .into_any_element(),
         )
@@ -4757,15 +5005,22 @@ impl PdfView {
     /// While a mark or the figure's frame is held, a layer over the whole window hears the pointer: an element
     /// hears only the moves made over itself, and a handle is often dragged past the viewer's edge. It keeps the
     /// pointer's look of what is done (a closed hand moving, the arrows of the way it is sized) wherever it goes.
+    /// So does a selection or a piece being cut once the pointer has moved off where it went down: drawn out past the
+    /// viewer's top or foot, the pages scroll on under it (`edge_scroll`). A click is not taken from what it fell on.
     fn drag_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let grab = self.shape_drag.as_ref().or(self.frame_drag.as_ref())?.grab;
+        let cursor = match self.shape_drag.as_ref().or(self.frame_drag.as_ref()) {
+            Some(held) => grab_cursor(held.grab),
+            None if self.selecting && self.reaching.is_some() && self.cut.is_some() => CursorStyle::Crosshair,
+            None if self.selecting && self.reaching.is_some() && self.selection.is_some() => CursorStyle::IBeam,
+            None => return None,
+        };
         let size = window.viewport_size();
         let layer = div()
             .id("pdf-drag-layer")
             .w(size.width)
             .h(size.height)
             .occlude()
-            .cursor(grab_cursor(grab))
+            .cursor(cursor)
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| this.drag(event, window, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &MouseUpEvent, window, cx| this.release(Some(event.position), window, cx)));
         Some(deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(3).into_any_element())

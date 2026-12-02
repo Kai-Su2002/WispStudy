@@ -134,8 +134,9 @@ pub struct ChatQuote {
     pub paper_id: String,
     /// The file it was selected in: the paper's main text or an attachment.
     pub file_id: String,
-    /// The 1-based page it stands on.
+    /// The 1-based page it stands on: where it begins, and where it ends (the same but over a page break).
     pub page: usize,
+    pub last: usize,
     pub text: String,
 }
 
@@ -696,7 +697,7 @@ mod tests {
         let mut asked = queued(1, "");
         assert_eq!(asked.carries(), (0, 0, 0));
         // Passages of a PDF and of the manuscript are both quoted passages; a Word file and a long pasted text are both files.
-        asked.quotes.push(ChatQuote { paper_id: "p".into(), file_id: "f".into(), page: 2, text: "原文".into() });
+        asked.quotes.push(ChatQuote { paper_id: "p".into(), file_id: "f".into(), page: 2, last: 2, text: "原文".into() });
         asked.documents.push("a.docx".into());
         asked.pastes.push(PendingPaste::from_text("很长的一段".into(), None));
         assert_eq!(asked.carries(), (0, 1, 2));
