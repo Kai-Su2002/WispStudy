@@ -3183,5 +3183,15 @@
   "设为默认后，双击 PDF 就在 Wisp Study 里打开。": "Once it is the default, a double click on a PDF opens it in Wisp Study.",
   "系统还不认识这一份 Wisp Study：用安装程序（setup）装一次，这里就能设。": "The system does not know this copy of Wisp Study: install it once with the setup to set this here.",
   "这次是直接运行的程序，不是安装好的应用，设不了。": "This is the program run by itself, not an installed app, so it cannot be set.",
-  "先把 Wisp Study 拖进「应用程序」，从那里打开再设。": "Drag Wisp Study into Applications and open it from there first."
+  "先把 Wisp Study 拖进「应用程序」，从那里打开再设。": "Drag Wisp Study into Applications and open it from there first.",
+  "最新在前": "Newest first",
+  "最早在前": "Oldest first",
+  "还没有对话": "No conversations yet",
+  "在首页的助手或文献库里提过的问题会列在这里，点一行就回到那次对话。": "Questions asked of the assistant on the home page or in a library are listed here. Click a row to go back to that conversation.",
+  "没有匹配的对话": "No matching conversations",
+  "换一个搜索词，或者在左边选「全部」。": "Try other words, or choose “All” on the left.",
+  "点一行回到那次对话 · 文献库里的对话在那个文献库的「历史」里重命名和删除": "Click a row to go back to it · A library’s conversations are renamed and removed in that library’s History",
+  "首页的对话": "On the home page",
+  "所有对话": "All conversations",
+  "助手：所有对话": "Assistant: all conversations"
 }
