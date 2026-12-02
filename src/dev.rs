@@ -361,6 +361,84 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Referee)
                 }
+                // 核查 (`audit.rs`). `audit:<table>[+<table>…][;paper=<file.pdf>][;rules][;<what to mind>]` starts one as the home
+                // box's 核查一份数据 does (with `rules` no model is asked); `auditset:on|off|rules|model` is the box's chip and its
+                // switch; `auditload:<audit.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with nothing
+                // asked (the PDF is taken in as its paper, and `auditbind` then ties the record to it, so a note's page opens);
+                // `auditshow:leads|tables|paper` chooses the part read, `auditcut:5` / `auditcut:-5` strikes a lead out or takes it
+                // up again, `auditdetail:5` unfolds its cells, `auditdo:stop|go|hand|digest|copy|close|show` is the rest.
+                "audit" => {
+                    let mut parts = arg.split(';');
+                    let tables: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split('+').filter(|path| !path.is_empty()).map(Into::into).collect();
+                    let (mut setup, mut note, mut paper) = (crate::audit::Setup::default(), vec![], None);
+                    for part in parts {
+                        match part {
+                            "rules" => setup.review = false,
+                            words => match words.strip_prefix("paper=") {
+                                Some(file) => paper = Some(std::path::PathBuf::from(file)),
+                                None => note.push(words),
+                            },
+                        }
+                    }
+                    self.audit_begin(paper, tables, setup, note.join(";"), window, cx);
+                    None
+                }
+                "auditset" => {
+                    use crate::draft::Do;
+                    Some(Cmd::Draft(match arg {
+                        "off" => Do::Auditing(false),
+                        "rules" => Do::AuditReview(false),
+                        "model" => Do::AuditReview(true),
+                        _ => Do::Auditing(true),
+                    }))
+                }
+                "auditload" => {
+                    let (record, file) = arg.split_once(';').map_or((arg, None), |(record, file)| (record, Some(file)));
+                    match std::fs::read_to_string(record).map_err(|err| err.to_string()).and_then(|body| serde_json::from_str::<wisp_core::audit::Auditing>(&body).map_err(|err| err.to_string())) {
+                        Ok(run) => match libraries::create_draft(&self.root, &run.title) {
+                            Ok(info) => {
+                                let saved = wisp_core::store::Store::open(&info.dir).and_then(|mut store| store.save_auditing(&run.resumed()));
+                                if let Err(err) = saved { eprintln!("auditload: {err:#}") }
+                                self.libraries = libraries::list(&self.root);
+                                self.open_library(&info.id, window, cx);
+                                if let Some(file) = file { self.draft_take_pdf(info.id.clone(), file.into(), cx) }
+                            }
+                            Err(err) => eprintln!("auditload: {err:#}"),
+                        },
+                        Err(err) => eprintln!("auditload: {record}: {err}"),
+                    }
+                    None
+                }
+                "auditbind" => {
+                    if let Some(lib) = self.lib.as_mut() {
+                        let paper = lib.papers.first().map(|paper| paper.id.clone()).unwrap_or_default();
+                        if let Some(ck) = lib.auditing.as_mut() {
+                            ck.run.paper = paper;
+                            if let Err(err) = lib.store.save_auditing(&ck.run) { eprintln!("auditbind: {err:#}") }
+                        }
+                    }
+                    None
+                }
+                "auditshow" => Some(Cmd::Audit(crate::audit::Do::Show(match arg {
+                    "tables" => crate::audit::Shown::Tables,
+                    "paper" => crate::audit::Shown::Paper,
+                    _ => crate::audit::Shown::Leads,
+                }))),
+                "auditcut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Cut(id, !arg.starts_with('-')))),
+                "auditdetail" => arg.parse::<usize>().ok().map(|id| Cmd::Audit(crate::audit::Do::Detail(id))),
+                "auditdo" => {
+                    use crate::audit::Do;
+                    match arg {
+                        "stop" => Some(Do::Stop),
+                        "go" => Some(Do::Go),
+                        "hand" => Some(Do::Hand(None)),
+                        "digest" => Some(Do::Digest),
+                        "copy" => Some(Do::Copy),
+                        "close" => Some(Do::Beside(false)),
+                        "show" => Some(Do::Beside(true)),
+                        _ => None,
+                    }.map(Cmd::Audit)
+                }
                 "homeask" => {
                     if !arg.is_empty() { self.home.input.update(cx, |input, cx| input.set_text(arg, cx)) }
                     Some(Cmd::Draft(crate::draft::Do::Send))

@@ -56,6 +56,7 @@ mod explore;
 mod explore_detail;
 mod explore_library;
 mod referee;
+mod audit;
 mod elsewhere;
 mod excerpts;
 mod guide;

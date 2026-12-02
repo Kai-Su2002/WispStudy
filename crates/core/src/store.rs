@@ -223,6 +223,14 @@ CREATE TABLE IF NOT EXISTS refereeings (
     updated_at TEXT NOT NULL
 );
 
+-- A check of a paper's data (`audit::Auditing` as JSON): the files read, the
+-- leads and how each was read. Kept whole after every step, as a review is.
+CREATE TABLE IF NOT EXISTS auditings (
+    id TEXT PRIMARY KEY NOT NULL,
+    body TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 -- Translations already made, so that a title or an abstract is translated
 -- once. The key is `translation_key`: the source text and the instructions.
 CREATE TABLE IF NOT EXISTS translations (
@@ -1737,6 +1745,21 @@ impl Store {
         bodies.iter().map(|body| Ok(serde_json::from_str::<crate::referee::Refereeing>(body).context("一次审稿的记录读不出来")?.resumed())).collect()
     }
 
+    /// Keep a check of a paper's data as it stands, in place of what was kept of it.
+    pub fn save_auditing(&mut self, run: &crate::audit::Auditing) -> Result<()> {
+        if run.id.trim().is_empty() { bail!("这次核查没有编号，无法保存。") }
+        self.db.execute("INSERT INTO auditings(id, body, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at", params![run.id, serde_json::to_string(run)?, now_iso()])?;
+        Ok(())
+    }
+
+    /// The checks kept here, the one last worked on first. A step that was being done when one was kept waits
+    /// again (`Auditing::resumed`).
+    pub fn auditings(&self) -> Result<Vec<crate::audit::Auditing>> {
+        let mut rows = self.db.prepare("SELECT body FROM auditings ORDER BY updated_at DESC, rowid DESC")?;
+        let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::Auditing>(body).context("一次核查的记录读不出来")?.resumed())).collect()
+    }
+
     /// The translation kept under a `translation_key`, if there is one.
     pub fn translation(&self, key: &str) -> Result<Option<String>> {
         Ok(self.db.query_row("SELECT translated_text FROM translations WHERE cache_key = ?1", [key], |r| r.get(0)).optional()?)
@@ -2912,6 +2935,20 @@ mod tests {
         // A name given counts as the title.
         store.rename_conversation(&roots, "根的笔记").unwrap();
         assert_eq!(found(&store, "根的笔记"), [roots]);
+    }
+
+    #[test]
+    fn a_check_is_kept_as_it_stands() {
+        use crate::audit::{Auditing, Plan};
+        let mut store = Store::in_memory(Path::new("/tmp/wisp-auditings")).unwrap();
+        assert!(store.auditings().unwrap().is_empty() && store.save_auditing(&Auditing::default()).is_err());
+        let mut run = Auditing::new("data.xlsx", None, vec![], Plan::default());
+        assert!(run.next_job().is_some());
+        store.save_auditing(&run).unwrap();
+        store.save_auditing(&run).unwrap();
+        // Kept once, and what was being done when it was kept waits again.
+        let kept = store.auditings().unwrap();
+        assert_eq!((kept.len(), kept[0].title.as_str(), kept[0].queue()), (1, "data.xlsx", vec![0]));
     }
 
     #[test]
