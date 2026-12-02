@@ -412,6 +412,17 @@ impl Workspace {
                     let id = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).and_then(|lk| lk.run.figures.get(arg.parse::<usize>().unwrap_or(0))).map(|figure| figure.id);
                     id.map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Figure(id))))
                 }
+                // `riafile:0` is the click on the first file's chip, `riapage:3` shows the third page of the file on show and
+                // `riatake:3` ticks it; `riaframe:0` / `riawhole:0` / `riaback:0` are the tick on the first figure without a
+                // photograph, 改用整页 and 不要这张图, by its place among the figures.
+                "riafile" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::File(at))),
+                "riapage" => arg.parse().ok().map(|page| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Page(page)))),
+                "riatake" => arg.parse().ok().map(|page| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Take(page)))),
+                "riaframe" | "riawhole" | "riaback" => {
+                    use crate::audit_pictures::Act;
+                    let id = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).and_then(|lk| lk.run.figures.get(arg.parse::<usize>().unwrap_or(0))).map(|figure| figure.id);
+                    id.map(|id| match name { "riaframe" => Act::Frame(id), "riawhole" => Act::Whole(id), _ => Act::GiveBack(id) }).map(|act| Cmd::Audit(crate::audit::Do::Picture(act)))
+                }
                 "rialeave" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Leave(id, !arg.starts_with('-'))))),
                 "riapick" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Pick(id)))),
                 "riaopen" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Open(id)))),
@@ -1113,7 +1124,7 @@ impl Workspace {
                 // `screen` starts the assistant on the pending papers, `screen:decided` on the decided ones, `screen:included` on the included ones;
                 // `screen:unincluded` asks to move the decided papers not included to the trash.
                 // `screen:single`, `screen:titles`, `screen:confirm` and `screen:batch` are the page's faces; `screen:go;<n>` the n-th paper of a round;
-                // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones;
+                // `screen:tickall` ticks every row of 过标题 and `screen:include` includes the ticked ones; `screen:translate` is its 翻译题目;
                 // `screen:close` the × of 确认's row in full under the list; `screen:undo` takes the visit's last step back, as Z does.
                 // 筛选记录 is `menu:record`.
                 "screen" => Some(match arg {
@@ -1125,6 +1136,7 @@ impl Workspace {
                     "tickall" => Cmd::Titles(crate::screen_titles::Do::TickAll(true)),
                     "include" => Cmd::Titles(crate::screen_titles::Do::Decide("included".into())),
                     "exclude" => Cmd::Titles(crate::screen_titles::Do::Decide("irrelevant".into())),
+                    "translate" => Cmd::Titles(crate::screen_titles::Do::Translate),
                     "confirm" => Cmd::ScreenMode(ScreenMode::Confirm),
                     "batch" => Cmd::ScreenMode(ScreenMode::Batch),
                     "learn" => Cmd::ScreenMode(ScreenMode::Learn),

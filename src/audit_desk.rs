@@ -22,6 +22,9 @@
 //! taken away (its chip's ×), and only the module it concerns is at its choice again; what is there of the other files
 //! stays as the person left it. Where leads would go with that, the person is asked first.
 //!
+//! A chip is also the way to its file (`Do::File`): a PDF's figures and pages alone, a picture's figure, a table file's
+//! tables.
+//!
 //! Each module goes by steps the person takes: the files are read first, what was found in them is shown to choose
 //! from, and nothing is screened or compared before the person says so. For the tables that choice is this file's
 //! (`audit_choosing`): the files and the tables found in each, a tick on each that is to be screened and one on a
@@ -331,7 +334,9 @@ impl Workspace {
         let mut again = vec![];
         for one in self.audit_stuff() {
             let Some(at) = paths.iter().position(|path| path.display().to_string() == one.from) else { continue };
-            if one.error.is_empty() { paths.remove(at); } else { again.push(one) }
+            // So is a picture whose figure was removed: handed in again, it is wanted again.
+            let empty = one.source.is_some_and(|at| !is_pdf(Path::new(&one.from)) && self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).is_some_and(|lk| lk.run.figures.iter().all(|figure| figure.source != at)));
+            if one.error.is_empty() && !empty { paths.remove(at); } else { again.push(one) }
         }
         for one in again.iter().rev() { self.audit_drop_now(one, cx) }
         if paths.is_empty() { return cx.notify() }
@@ -439,6 +444,20 @@ impl Workspace {
                 if show { lib.library_chat.input.read(cx).focus(window) } else { window.focus(&self.focus) }
             }
             Do::Files => self.audit_pick(window, cx),
+            Do::File(at) => {
+                let stuff = self.audit_stuff();
+                let one = stuff.get(at)?;
+                let lib = self.lib.as_mut()?;
+                window.focus(&self.focus);
+                if let Some(source) = one.source {
+                    (lib.audit_desk.module, lib.audit_desk.placed) = (Module::Pictures, false);
+                    self.run_picture(crate::audit_pictures::Act::File(source), window, cx);
+                } else if let Some(file) = one.material {
+                    (lib.audit_desk.module, lib.audit_desk.placed) = (Module::Tables, false);
+                    lib.audit_desk.folded_files.remove(&file);
+                    if let Some(first) = lib.auditing.as_ref().and_then(|ck| ck.run.found.iter().position(|table| table.file == file)) { lib.audit_desk.look = first }
+                }
+            }
             Do::Add => {
                 self.modal = None;
                 let held = self.lib.as_mut().map(|lib| std::mem::take(&mut lib.audit_desk.held)).unwrap_or_default();
@@ -516,6 +535,8 @@ impl Workspace {
             }
             "x" if module == Module::Tables && !self.audit_choosing_tables() => self.audit_strike(cx),
             "x" if module == Module::Pictures => self.picture_strike(cx),
+            "backspace" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Delete, window, cx),
+            "undo" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Undo, window, cx),
             _ => {}
         }
     }
@@ -652,8 +673,13 @@ impl Workspace {
         let chips: Vec<Stateful<Div>> = stuff.iter().enumerate().map(|(n, one)| {
             let busy = (one.source.is_some() && busy_pictures) || ((one.material.is_some() || one.paper || one.source.is_none()) && busy_tables);
             let bad = !one.error.is_empty();
-            let tip = if bad { format!("{}\n{}", one.name, crate::i18n::reasons(&one.error)) } else { one.name.clone() };
-            div().id(("audit-file", n)).flex().flex_none().items_center().gap(px(4.)).max_w(px(220.)).h(text_px(26.)).pl(px(9.)).pr(px(if busy { 9. } else { 3. })).rounded(px(7.)).border_1().border_color(if bad { Theme::warning() } else { Theme::line() }).text_size(text_px(12.)).text_color(if bad { Theme::warning() } else { Theme::text_secondary() }).tooltip(ui::tip(tip))
+            let pages = one.source.is_some() && is_pdf(Path::new(&one.from));
+            let says = [bad.then(|| crate::i18n::reasons(&one.error)), pages.then(|| t("点开只看这个文件：它的图，和没取的每一页").to_string())];
+            let tip = std::iter::once(one.name.clone()).chain(says.into_iter().flatten()).collect::<Vec<_>>().join("\n");
+            let on = one.source.is_some() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.file() == one.source));
+            let goes = one.source.is_some() || one.material.is_some();
+            div().id(("audit-file", n)).flex().flex_none().items_center().gap(px(4.)).max_w(px(220.)).h(text_px(26.)).pl(px(9.)).pr(px(if busy { 9. } else { 3. })).rounded(px(7.)).border_1().border_color(if on { Theme::accent() } else if bad { Theme::warning() } else { Theme::line() }).when(on, |d| d.bg(Theme::accent_soft())).text_size(text_px(12.)).text_color(if on { Theme::accent() } else if bad { Theme::warning() } else { Theme::text_secondary() }).tooltip(ui::tip(tip))
+                .when(goes, |d| d.cursor_pointer().when(!on, |d| d.hover(|s| s.bg(Theme::hover()))).on_click(self.on(Cmd::Audit(Do::File(n)), cx)))
                 .children(bad.then(|| ui::icon("triangle-alert", 11., Theme::warning())))
                 .child(div().min_w_0().truncate().child(SharedString::from(ui::one_line(&one.name))))
                 .when(!busy, |d| d.child(div().id(("audit-file-drop", n)).flex().flex_none().items_center().justify_center().size(px(18.)).rounded(px(5.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).tooltip(ui::tip(t("去掉这个文件"))).child(ui::icon("x", 11., Theme::text_tertiary())).on_click(self.on_alone(Cmd::Audit(Do::Drop(n, false)), cx))))

@@ -84,6 +84,8 @@ pub enum Do {
     /// The panel of the system for files; files that waited for a yes added; a file handed in taken away, by its
     /// place among the chips, the person asked first when leads go with it or not.
     Files,
+    /// A file's chip: that file's figures and pages, or its tables.
+    File(usize),
     Add,
     Drop(usize, bool),
     /// A table found, chosen or left out; every table of a file that the search shows.
@@ -469,7 +471,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ck) = lib.auditing.as_mut() else { return };
         match what {
-            Do::Module(_) | Do::Files | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) => return,
+            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) => return,
             Do::Pick(at, on) => ck.run.pick(at, on),
             Do::Confirm => {
                 // Whether a model reads the leads is decided here, where the screening starts.

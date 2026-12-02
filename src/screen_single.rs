@@ -73,9 +73,9 @@ impl Workspace {
                         lib.screen.confirmed = None;
                         lib.screen.confirm_scroll = UniformListScrollHandle::new();
                     }
-                    // The titles afresh, the keys on the paper that was open.
+                    // The titles afresh, the keys on the paper that was open; the titles 翻译题目 asked for stay asked.
                     ScreenMode::Titles => {
-                        lib.screen.titles = crate::screen_titles::Titles { cursor: lib.selected.clone(), ..Default::default() };
+                        lib.screen.titles = crate::screen_titles::Titles { cursor: lib.selected.clone(), asked: std::mem::take(&mut lib.screen.titles.asked), ..Default::default() };
                         lib.screen.titles_scroll = UniformListScrollHandle::new();
                     }
                     ScreenMode::Batch | ScreenMode::Learn => {}

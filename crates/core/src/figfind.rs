@@ -612,6 +612,41 @@ pub fn figures(marks: &[Mark], drawings: &[Drawing], page: (f32, f32), captions:
     layers(marks, drawings, page, captions, frame).found
 }
 
+/// A page that is a figure by itself: the page a program exports a figure to, without a caption and often without a
+/// margin, which `figures` takes for the page's own ground. It draws over a good part of itself and holds next to no
+/// running text. A scan is one too, for all its drawing says: one picture over the whole page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    Figure,
+    Scan,
+}
+
+/// Whether a page is a figure by itself. What stands outside the page (the rest of one that was cropped) does not count.
+pub fn sheet(marks: &[Mark], drawings: &[Drawing], page: (f32, f32)) -> Option<Sheet> {
+    /// The most of the page running text may cover, and the least that what is drawn reaches over.
+    const PROSE: f32 = 0.08;
+    const DRAWN: f32 = 0.2;
+    let whole = [0., 0., page.0, page.1];
+    let size = area(whole);
+    if size <= 0. { return None }
+    let marks: Vec<Mark> = marks.iter().filter(|mark| mark.x0 >= 0. && mark.x1 <= page.0 && mark.y >= 0. && mark.y <= page.1).cloned().collect();
+    let runs = runs(&marks);
+    let prose: f32 = stacks(&runs).iter().filter(|stack| stack.len() >= 3 && is_prose(&runs, stack)).flat_map(|stack| stack.iter().map(|at| area(runs[*at].rect))).sum();
+    if prose > size * PROSE { return None }
+    let drawn: Vec<&Drawing> = drawings.iter().filter(|drawing| !drawing.pale && drawing.ink != Ink::Sideways && shared(drawing.rect, whole) > 0.).collect();
+    // The ground a program lays under its figure is no figure, nor are a title and the rule under it.
+    let shown: Vec<Rect> = drawn.iter().filter(|drawing| drawing.ink == Ink::Picture || shared(drawing.rect, whole) < size * 0.9).map(|drawing| clip(drawing.rect, whole)).collect();
+    let pictured = drawn.iter().any(|drawing| drawing.ink == Ink::Picture);
+    if !pictured && shown.len() < 12 { return None }
+    if shown.iter().copied().reduce(union).is_none_or(|reach| area(reach) < size * DRAWN) { return None }
+    let scan = runs.is_empty() && shown.iter().any(|rect| area(*rect) >= size * 0.9);
+    Some(if scan { Sheet::Scan } else { Sheet::Figure })
+}
+
+fn clip(a: Rect, b: Rect) -> Rect {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -639,6 +674,30 @@ mod tests {
     /// How many lines of a page's text are taken for prose.
     fn prose(marks: &[Mark]) -> usize {
         layers(marks, &[], PAGE, &[], None).prose.len()
+    }
+
+    #[test]
+    fn a_page_that_is_a_figure_by_itself() {
+        let photo = |rect: Rect| drawing(rect, Ink::Picture);
+        let labels = text(20., 60., 8., 200., &["A  Stages of regeneration", "B  Cell division", "C"]);
+        // Photographs over the page and the names beside them; the same with a legend of a few lines under them.
+        let grid = [photo([40., 40., 290., 300.]), photo([300., 40., 560., 300.]), photo([40., 320., 560., 700.])];
+        assert_eq!(sheet(&labels, &grid, PAGE), Some(Sheet::Figure));
+        let legend = [labels.clone(), text(730., 60., 9., 11., &[LINE, LINE, LINE])].concat();
+        assert_eq!(sheet(&legend, &grid, PAGE), Some(Sheet::Figure));
+        // One picture from edge to edge: a figure exported flat, or a page scanned.
+        assert_eq!(sheet(&[], &[photo([0., 0., 595., 842.])], PAGE), Some(Sheet::Scan));
+        // Drawn altogether, over a ground laid under it.
+        let mut plot: Vec<Drawing> = (0..30).map(|n| drawing([60. + 15. * n as f32, 200., 70. + 15. * n as f32, 600.], Ink::Fill)).collect();
+        plot.push(drawing([0., 0., 595., 842.], Ink::Fill));
+        assert_eq!(sheet(&labels, &plot, PAGE), Some(Sheet::Figure));
+        // A page of text with a photograph in it, a title with a rule under it, an empty page, a page with a small mark.
+        let page: Vec<&str> = std::iter::repeat_n(LINE, 50).collect();
+        assert_eq!(sheet(&text(60., 60., 10., 12., &page), &grid[..1], PAGE), None);
+        assert_eq!(sheet(&labels, &[drawing([60., 60., 500., 61.], Ink::Line)], PAGE), None);
+        assert_eq!((sheet(&[], &[], PAGE), sheet(&labels, &[photo([60., 60., 120., 120.])], PAGE)), (None, None));
+        // What a cropped page no longer shows does not count.
+        assert_eq!(sheet(&text(900., 60., 10., 12., &page), &grid, PAGE), Some(Sheet::Figure));
     }
 
     #[test]
