@@ -1232,6 +1232,11 @@ fn text_of(script: &Script, body: &[String]) -> (String, usize) {
     (out, read_to)
 }
 
+/// A manuscript's body as a model is handed it, its reference list taken off: for whoever else reads one (核查).
+pub(crate) fn body_text(script: &Script) -> (String, usize) {
+    text_of(script, &parted(script).body)
+}
+
 /// A text's sentences, its lines made one.
 fn sentences(text: &str) -> Vec<String> {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
