@@ -825,6 +825,7 @@ impl Workspace {
             // A file was read through for its figures: `@` in the paper's conversation offers them now.
             PdfEvent::FiguresRead => self.want_figures(cx),
             PdfEvent::KeepFigures(keeps) => self.keep_pdf_figures(&view, keeps.clone(), cx),
+            PdfEvent::FigureReport => self.write_figure_report(&view, None, cx),
             PdfEvent::Reframe { page, bbox, png } => {
                 let resource = view.read(cx).resource_id().to_string();
                 self.reframe_piece(&resource, *page, *bbox, png, cx);

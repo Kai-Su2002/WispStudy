@@ -1201,9 +1201,17 @@ impl Workspace {
                 // is a click on its n-th picture (from 0), `gallery:keep;<n>` that figure's star, `gallery:keepall` 全部收藏,
                 // `gallery:only` / `gallery:pages` 只看图片 and back.
                 "gallery" if arg.is_empty() => Some(Cmd::PdfFigures),
+                // `gallery:report;<path>` writes 反馈's report there without the panel; `gallery:wrong;<n>;<too_wide|cut_short|
+                // not_a_figure|wrong_caption|none>` marks the n-th figure wrong for that reason (as its menu does), `gallery:menu;<n>` opens that menu.
+                "gallery" if arg.starts_with("report;") => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { self.write_figure_report(&pdf, Some(std::path::PathBuf::from(&arg["report;".len()..])), cx) }
+                    return;
+                }
                 "gallery" => {
                     let (what, n) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (n, reason) = n.split_once(';').unwrap_or((n, ""));
                     let n = n.parse::<usize>().ok();
+                    let reason = wisp_core::figreport::Wrong::ALL.into_iter().find(|wrong| wrong.key() == reason);
                     if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) {
                         pdf.update(cx, |pdf, cx| match (what, n) {
                             // As a click does: from 只看图片, the pages come back for it.
@@ -1212,6 +1220,8 @@ impl Workspace {
                             ("keepall", _) => pdf.keep_from_gallery(None, cx),
                             ("only", _) => pdf.figures_only(true, cx),
                             ("pages", _) => pdf.figures_only(false, cx),
+                            ("wrong", Some(n)) => pdf.mark_wrong(n, reason, cx),
+                            ("menu", Some(n)) => pdf.open_wrong_menu(n, cx),
                             _ => {}
                         })
                     }
@@ -1256,10 +1266,15 @@ impl Workspace {
                 "paneclose" => self.lib.as_ref().and_then(|l| l.pins.get(arg.parse::<usize>().unwrap_or(0)).map(|pin| Cmd::ClosePane(pin.paper.clone()))),
                 "pdfbeside" => self.lib.as_ref().and_then(|lib| lib.selected.as_deref().and_then(|paper| lib.pdf_choices(paper).into_iter().nth(arg.parse::<usize>().unwrap_or(0)))).map(|(id, _)| Cmd::PdfBeside(id)),
                 // `pdfcut:<page>;<x0>;<y0>;<x1>;<y1>` marks a piece of a 1-based page of the PDF on show as cut out, in the page's
-                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does.
+                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does, and
+                // `markcut` leaves it as a dashed frame on its page, as 标记 does.
                 "pdfcut" => {
                     let numbers: Vec<f32> = arg.split(';').filter_map(|n| n.parse().ok()).collect();
                     if let (Some(pdf), [page, x0, y0, x1, y1]) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), numbers.as_slice()) { pdf.update(cx, |pdf, cx| pdf.set_cut((*page as usize).saturating_sub(1), [*x0, *y0, *x1, *y1], cx)) }
+                    return;
+                }
+                "markcut" => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.mark_cut(cx)) }
                     return;
                 }
                 "collect" => {

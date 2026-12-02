@@ -2,11 +2,15 @@
 //! and keeping in 图片库 what the column hands over (`PdfEvent::KeepFigures`). A figure kept from there is kept
 //! as a hand-cut one is, with its paper, file, page, box, number and legend, so that both are the same thing
 //! afterwards; its picture is drawn as a figure for a question is (`pdf::page_pieces`), off the main thread.
+//!
+//! And 反馈: a report of what was found in the file (`wisp_core::figreport`), the PDF byte for byte with the boxes
+//! as data and what the person marked wrong, written where they choose, for an issue. The app sends nothing.
 
-use crate::app::Workspace;
+use crate::app::{Cmd, Pick, Workspace};
 use crate::i18n::t;
 use crate::pdf::PdfView;
 use gpui::*;
+use std::path::PathBuf;
 use std::sync::Arc;
 use wisp_core::figref::Keep;
 use wisp_core::figure::{self, Figure};
@@ -73,6 +77,55 @@ impl Workspace {
                 if failed > 0 { said.push_str(&tf!("{failed} 张画不出来，没有收。", " {failed} could not be drawn and were not kept.")) }
                 this.say(said, cx);
             });
+        })
+        .detach();
+    }
+
+    /// 图片's 反馈: the report of what was found in the file a viewer shows, written where the person chooses (or to
+    /// `to`, the debug step's path, without asking), off the main thread. The toast says where it is, that it holds the
+    /// whole PDF, whether it is too large for GitHub, and has the two next steps: the file in the file manager, and
+    /// the project's page for a new issue.
+    pub(crate) fn write_figure_report(&mut self, view: &Entity<PdfView>, to: Option<PathBuf>, cx: &mut Context<Self>) {
+        let Some(found) = view.read(cx).figure_report() else { return self.say(t("这篇 PDF 里的图还没读完，读完再生成反馈文件。"), cx) };
+        // The file under the name the person knows it by (its title, as the PDF's bar shows it), not the one it is stored under.
+        let resource = view.read(cx).resource_id().to_string();
+        let title = self.lib.as_ref().and_then(|lib| lib.files.iter().find(|file| file.id == resource)).map(|file| file.title.clone()).unwrap_or_default();
+        let stem = wisp_core::archive::file_stem(&std::path::Path::new(&title).file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default(), "paper");
+        let name = format!("{stem}.pdf");
+        let offered = tf!("{stem}（图片提取反馈）.zip", "{stem} (figure report).zip");
+        let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
+        let picked = to.is_none().then(|| self.pick_new_path(Pick::FigureReport, &directory, &offered, cx));
+        cx.spawn(async move |this, cx| {
+            let mut path = match (picked, to) {
+                (Some(picked), _) => match picked.await { Ok(Ok(Some(path))) => path, _ => return },
+                (None, Some(to)) => to,
+                (None, None) => return,
+            };
+            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+                let mut named = path.into_os_string();
+                named.push(".zip");
+                path = PathBuf::from(named);
+            }
+            let target = path.clone();
+            let written = cx.background_executor().spawn(async move {
+                let pdf = std::fs::read(&found.path).map_err(|err| format!("{}：{err}", found.path.display()))?;
+                // What the file sets its text in is read from it again, as the viewer's worker read it.
+                let frame = wisp_core::figref::file_frame(pdf.clone(), crate::pdf::FIGURE_PAGES);
+                let report = wisp_core::figreport::Report { app: env!("CARGO_PKG_VERSION"), name: &name, index: &found.index, sizes: &found.sizes, frame, shown: &found.shown, own: &found.own };
+                let zip = wisp_core::figreport::zip(&report, &pdf);
+                std::fs::write(&target, &zip).map_err(|err| format!("{}：{err}", target.display()))?;
+                Ok::<u64, String>(zip.len() as u64)
+            }).await;
+            this.update(cx, |this, cx| match written {
+                Ok(size) => {
+                    let megabytes = |bytes: u64| bytes as f64 / 1024. / 1024.;
+                    let mut said = tf!("已生成反馈文件 {}（{:.1} MB）。里面有整篇 PDF，能不能公开发由你判断。", "Wrote the report {} ({:.1} MB). It holds the whole PDF: whether it may be posted in public is yours to judge.", path.display(), megabytes(size));
+                    if size > wisp_core::figreport::ATTACH_MOST { said.push_str(&tf!("它比 GitHub 附件的上限 25 MB 大 {:.1} MB，附不上去，可以换个地方分享再贴链接。", " It is {:.1} MB over GitHub's 25 MB limit for attachments: share it elsewhere and link to it.", megabytes(size - wisp_core::figreport::ATTACH_MOST))) }
+                    this.say_with_two(said, (crate::ui::reveal_label().into(), Cmd::RevealPath(path.clone())), (t("新建 issue").into(), Cmd::OpenUrl(format!("{}/issues/new", wisp_core::update::PROJECT_URL))), cx);
+                }
+                Err(err) => this.fail(tf!("没有生成反馈文件：{err}", "The report was not written: {err}"), cx),
+            })
+            .ok();
         })
         .detach();
     }

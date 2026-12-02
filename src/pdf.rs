@@ -105,6 +105,8 @@ pub enum PdfEvent {
     FiguresRead,
     /// 图片 (`gallery.rs`): figures of the file to keep in 图片库. The owner answers with `gallery_kept`.
     KeepFigures(Vec<figref::Keep>),
+    /// 图片's 反馈: the owner writes a report of the figures found (`PdfView::figure_report`), the file and what was found.
+    FigureReport,
     /// A page of the file (its resource id) was turned (旋转): the owner keeps how its pages are turned
     /// (`PdfView::turns`) and turns them so in the file's other viewers.
     Turned(String),
@@ -477,7 +479,7 @@ const SAID_W: f32 = 460.;
 const SAID_LEAD: f32 = 48.;
 /// Pages read at a time for where the file shows its figures, and the pages of a long file that are read.
 const FIGURE_CHUNK: usize = 4;
-const FIGURE_PAGES: usize = 400;
+pub(crate) const FIGURE_PAGES: usize = 400;
 /// How many pages' text is measured at a time for what the file sets its text in, before its figures are looked for.
 const FRAME_CHUNK: usize = 16;
 /// Places 前往原位置 keeps to come back to.
@@ -4193,7 +4195,7 @@ impl PdfView {
 
     /// Leave the piece cut out marked on its page, a dashed frame to click later: for the figure library or
     /// a question then. Cutting stays on for the next one.
-    fn mark_cut(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn mark_cut(&mut self, cx: &mut Context<Self>) {
         let Some((page, rect)) = self.cut.take() else { return };
         cx.emit(PdfEvent::AddShape { paper: self.paper_id.clone(), resource: self.resource_id.clone(), page: page + 1, kind: Kind::Cut, rect, note: String::new() });
         cx.notify();

@@ -186,6 +186,8 @@ pub struct Toast {
     pub at: Instant,
     /// What was just done can be taken back: the word on the button and what it runs.
     pub action: Option<(SharedString, Cmd)>,
+    /// A second thing to do next, after the first.
+    pub also: Option<(SharedString, Cmd)>,
 }
 
 /// A row of the list of papers: a paper on show (its place in `Library::papers`) or, under a paper unfolded, one
@@ -922,7 +924,7 @@ impl Workspace {
         let settings_path = settings_file();
         let mut toast = None;
         let mut settings = Settings::load(&settings_path).unwrap_or_else(|err| {
-            toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None });
+            toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None, also: None });
             Settings::default()
         });
         // Who writes here, for the change records of every library (`changes`): made once, kept in the settings,
@@ -1027,6 +1029,12 @@ impl Workspace {
         self.show_toast(message.into(), false, Some((label.into(), cmd)), cx);
     }
 
+    /// What was done, with the two things to do next as buttons beside it.
+    pub fn say_with_two(&mut self, message: impl Into<SharedString>, first: (SharedString, Cmd), second: (SharedString, Cmd), cx: &mut Context<Self>) {
+        self.show_toast(message.into(), false, Some(first), cx);
+        if let Some(toast) = self.toast.as_mut() { toast.also = Some(second) }
+    }
+
     pub fn say_undoable(&mut self, message: impl Into<SharedString>, undo: Cmd, cx: &mut Context<Self>) {
         self.say_with(message, t("撤销"), undo, cx);
     }
@@ -1037,7 +1045,7 @@ impl Workspace {
         let at = Instant::now();
         // Errors stay longer: they usually need reading twice. One with a way back stays until it can be reached.
         let seconds = if action.is_some() { 10 } else if error { 7 } else { 3 };
-        self.toast = Some(Toast { message, error, at, action });
+        self.toast = Some(Toast { message, error, at, action, also: None });
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(seconds)).await;

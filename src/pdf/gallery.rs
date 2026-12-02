@@ -18,9 +18,17 @@
 //! 只看图片 (the expand mark at the end of the column's head) shows the same figures over the whole viewer, several
 //! to a row, as 页面总览 shows the pages: a click on one brings the pages back at that figure, and the shrink mark in
 //! the same place, or Esc, brings them back as they were.
+//!
+//! 反馈, for figures that came out wrong: each picture has a quiet mark to say what is wrong with it (`Wrong`: a box
+//! too wide, one that cuts the figure short, no figure, the wrong number or legend), one reason a figure, kept as
+//! long as the viewer is and written nowhere but into the report; marking keeps and changes nothing. A figure not
+//! found at all is framed with 截图 → 标记, whose dashed frames go into the report as the person's own boxes, with
+//! the figures of the library cut from this file that match none found (`figreport::own_boxes`). The head's 反馈
+//! hands the owner what the report needs (`figure_report`, `PdfEvent::FigureReport`).
 
 use super::*;
 use wisp_core::figref::Keep;
+use wisp_core::figreport::{Own, Wrong};
 
 /// The longest edge a figure's picture is kept at, in pixels: enough to tell one figure from the next.
 const PICTURE_EDGE: u32 = 720;
@@ -50,11 +58,23 @@ pub(super) struct Gallery {
     /// 只看图片: the figures over the whole viewer in place of the pages, and the rows they stand in there.
     only: bool,
     grid: UniformListScrollHandle,
+    /// What the person marked wrong, by place in `found`, and the figure whose menu of reasons is open.
+    wrong: HashMap<usize, Wrong>,
+    wrong_menu: Option<usize>,
+}
+
+/// What a report of the file's figures needs from the viewer (`PdfView::figure_report`); the owner reads the file.
+pub(crate) struct ReportFrom {
+    pub path: PathBuf,
+    pub index: figref::Index,
+    pub sizes: Vec<(f32, f32)>,
+    pub shown: Vec<(Keep, Option<Wrong>)>,
+    pub own: Vec<Own>,
 }
 
 impl Gallery {
     pub(super) fn new() -> Self {
-        Gallery { found: None, pictures: HashMap::new(), drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, grid: UniformListScrollHandle::new() }
+        Gallery { found: None, pictures: HashMap::new(), drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None }
     }
 
     /// Every picture, to be let go of.
@@ -146,6 +166,38 @@ impl PdfView {
         for picture in self.gallery.drain() { cx.drop_image(picture, None) }
     }
 
+    /// The n-th figure is marked wrong for this reason, or (`None`) no longer. Nothing is kept or changed: it is what the report will say.
+    pub fn mark_wrong(&mut self, at: usize, wrong: Option<Wrong>, cx: &mut Context<Self>) {
+        match wrong {
+            Some(wrong) => { self.gallery.wrong.insert(at, wrong); }
+            None => { self.gallery.wrong.remove(&at); }
+        }
+        self.gallery.wrong_menu = None;
+        cx.notify();
+    }
+
+    /// The menu of reasons of the n-th figure, as a click on its mark opens it.
+    pub fn open_wrong_menu(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.gallery.wrong_menu = Some(at);
+        cx.notify();
+    }
+
+    /// What a report of the file's figures needs (`figreport`): its path, the index and pages read, what the gallery
+    /// shows with what was marked wrong, and the person's own boxes (the dashed frames of 截图 → 标记, and figures of
+    /// the library cut from this file that match none found). `None` until the file is read through.
+    pub(crate) fn figure_report(&self) -> Option<ReportFrom> {
+        if !self.figures_settled { return None }
+        let found = match self.gallery.found.as_ref() {
+            Some(found) => found.as_ref().clone(),
+            None => figref::to_keep(&self.figure_places, |page| self.sizes.get(page).copied().unwrap_or((595., 842.)), "", &[]),
+        };
+        let shown = found.iter().enumerate().map(|(at, keep)| (Keep { held: self.gallery_held(keep), ..keep.clone() }, self.gallery.wrong.get(&at).copied())).collect();
+        let marked: Vec<(usize, [f32; 4])> = self.annotations.iter().filter(|mark| mark.kind == Kind::Cut).map(|mark| (mark.page, self.rect_of(mark))).collect();
+        let kept: Vec<(usize, [f32; 4])> = self.figures.iter().map(|figure| (figure.page, figure.rect)).collect();
+        let own = wisp_core::figreport::own_boxes(&marked, &kept, &found);
+        Some(ReportFrom { path: self.path.clone(), index: self.figure_places.clone(), sizes: self.sizes.clone(), shown, own })
+    }
+
     /// Whether the library holds this figure already: a figure of it cut from this file, on its page, of nearly its box.
     fn gallery_held(&self, keep: &Keep) -> bool {
         self.figures.iter().any(|figure| figure.page == keep.page && wisp_core::figure::same_piece(figure.rect, keep.bbox))
@@ -212,9 +264,19 @@ impl PdfView {
                 head.child(div().flex_shrink().min_w_0().truncate().child(said)).children(all)
             }
         };
+        // 反馈: quiet while nothing is marked; with marks it says how many, and is the same one click.
+        let marked = self.gallery.wrong.len();
+        let report = (found.is_some() && self.figures_settled).then(|| {
+            let about = t("提取得不对？生成反馈文件：这篇 PDF 和找到的每张图的位置打成一个文件，可以附在 GitHub 的 issue 里。文件里有整篇 PDF，能不能公开发由你判断。漏掉的图先用「截图」→「标记」框出来，也会写进去。");
+            let tip = if marked > 0 { format!("{}\n{about}", tf!("已标 {marked} 张不对。", "{marked} marked wrong.")) } else { about.to_string() };
+            let button = ui::ghost_button(if only { "pdf-gallery-only-report" } else { "pdf-gallery-report" }, None, None).flex_none().h(text_px(24.)).min_w(px(24.)).px(px(if marked > 0 { 5. } else { 0. })).gap(px(3.)).text_size(text_px(12.)).tooltip(ui::tip(tip));
+            // Marked, it says how many by the mark the figures carry; the words are in its tooltip, the head being narrow.
+            let button = if marked > 0 { button.text_color(Theme::warning()).child(ui::icon("triangle-alert", 13., Theme::warning())).child(marked.to_string()) } else { button.child(ui::icon("triangle-alert", 14., Theme::text_tertiary())) };
+            button.on_click(cx.listener(|_, _, _, cx| cx.emit(PdfEvent::FigureReport)))
+        });
         // 只看图片 and back are one pair in one place (design.md, 操作直觉 24): the figures over the whole viewer, the pages again.
         let (id, icon, tip) = if only { ("pdf-gallery-pages", "shrink", t("回到页面（Esc）")) } else { ("pdf-gallery-only", "expand", t("只看图片：图片铺满阅读区，点一张回到页面上的它")) };
-        head.child(div().flex_1()).child(ui::ghost_button(id, None, None).flex_none().size(px(24.)).child(ui::icon(icon, 14., Theme::text_secondary())).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.figures_only(!only, cx))))
+        head.child(div().flex_1()).children(report).child(ui::ghost_button(id, None, None).flex_none().size(px(24.)).child(ui::icon(icon, 14., Theme::text_secondary())).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.figures_only(!only, cx))))
     }
 
     /// What stands under the head when there is no list: a file with no figures says so.
@@ -288,6 +350,26 @@ impl PdfView {
             ui::ghost_button(id("pdf-gallery-keep"), None, None).flex_none().size(px(24.)).child(ui::icon("star", 14., Theme::text_secondary())).tooltip(ui::tip(t("收藏到图片库"))).on_click(cx.listener(move |this, _, _, cx| this.keep_from_gallery(Some(at), cx))).into_any_element()
         };
         let page = keep.page;
+        let wrong = self.gallery.wrong.get(&at).copied();
+        // What is wrong with it: quiet until marked, then the reason in the warning colour; a click has the reasons.
+        let open = self.gallery.wrong_menu == Some(at) && self.gallery.only == only;
+        let menu = open.then(|| {
+            let rows = Wrong::ALL.into_iter().map(|reason| ui::menu_row(id(match reason { Wrong::TooWide => "pdf-gallery-too-wide", Wrong::CutShort => "pdf-gallery-cut-short", Wrong::NotAFigure => "pdf-gallery-not-figure", Wrong::WrongCaption => "pdf-gallery-wrong-caption" }), t(reason.label()), wrong == Some(reason), None).on_click(cx.listener(move |this, _, _, cx| this.mark_wrong(at, Some(reason), cx))).into_any_element());
+            let clear = wrong.is_some().then(|| ui::menu_row(id("pdf-gallery-not-wrong"), t("取消标记"), false, None).on_click(cx.listener(move |this, _, _, cx| this.mark_wrong(at, None, cx))).into_any_element());
+            deferred(anchored().anchor(Corner::TopRight).snap_to_window_with_margin(px(8.)).child(
+                ui::popover().id(id("pdf-gallery-wrong-menu")).w(px(224.)).p(px(5.)).mt(px(26.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| if this.gallery.wrong_menu.take().is_some() { cx.notify() }))
+                    .child(div().px(px(8.)).py(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(t("这张哪里不对？只写进反馈文件")))
+                    .children(rows)
+                    .children(clear),
+            )).with_priority(2)
+        });
+        let flag = div().relative().flex_none().child(
+            ui::ghost_button(id("pdf-gallery-wrong"), None, None).size(px(24.)).child(ui::icon("triangle-alert", 13., if wrong.is_some() { Theme::warning() } else { Theme::text_placeholder() }))
+                .tooltip(ui::tip(match wrong { Some(reason) => tf!("标为不对：{}。点一下改或取消", "Marked wrong: {}. Click to change or clear", t(reason.label())), None => t("这张提取得不对？标出来，写进反馈文件").to_string() }))
+                .on_click(cx.listener(move |this, _, _, cx| if this.gallery.wrong_menu == Some(at) { this.gallery.wrong_menu = None; cx.notify() } else { this.open_wrong_menu(at, cx) })),
+        ).children(menu);
         Some(
             div()
                 .id(id("pdf-gallery-card"))
@@ -329,9 +411,10 @@ impl PdfView {
                                 .flex_1()
                                 .min_w_0()
                                 .gap(px(2.))
-                                .child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if keep.label.is_empty() { Theme::text_tertiary() } else { Theme::text() }).child(label)).child(div().flex_none().text_color(Theme::text_tertiary()).child(tf!("第 {page} 页", "Page {page}"))))
+                                .child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if keep.label.is_empty() { Theme::text_tertiary() } else { Theme::text() }).child(label)).child(div().flex_none().text_color(Theme::text_tertiary()).child(tf!("第 {page} 页", "Page {page}"))).children(wrong.map(|reason| div().min_w_0().truncate().text_color(Theme::warning()).child(t(reason.label())))))
                                 .children(legend.map(|legend| div().w_full().truncate().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(legend))),
                         )
+                        .child(flag)
                         .child(mark),
                 ),
         )
