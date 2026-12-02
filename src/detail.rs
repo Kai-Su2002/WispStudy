@@ -776,8 +776,16 @@ impl Workspace {
         let Some(file) = lib.pdf_file(&p.id) else {
             let looking = lib.fetching.as_ref().is_some_and(|run| run.running() && (run.working.contains(&p.id)));
             let last = lib.fetching.as_ref().and_then(|run| run.rows.iter().rev().find(|row| row.paper_id == p.id)).map(|row| row.detail.clone()).filter(|detail| !detail.is_empty());
-            return ui::empty_state("file-text", t("这篇文献还没有 PDF"), t("添加后可以在这里预览，全文也会用于提问。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。"))
-                .child(div().flex().flex_wrap().gap(px(8.)).child(ui::primary_button("pdf-attach", t("添加 PDF")).on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx))).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }))
+            // Another library may hold it already: that comes before a search on the network, and the file picker steps back.
+            let near = self.pdf_elsewhere(&p.id);
+            let about = match &near {
+                Some((library, _)) => tf!("文献库「{library}」里有这篇的 PDF，可以在这里也放一份：在同一块磁盘上不多占空间，标注和笔记留在那边。", "The library “{library}” has this paper's PDF. You can put it here too: on the same disk it takes no extra space, and the marks and notes stay there."),
+                None => t("添加后可以在这里预览，全文也会用于提问。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。").to_string(),
+            };
+            let attach = if near.is_some() { ui::secondary_button("pdf-attach", t("添加 PDF")) } else { ui::primary_button("pdf-attach", t("添加 PDF")) }.on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx));
+            let take = near.map(|(library, taking)| if taking { ui::primary_button("pdf-near", t("正在放…")).opacity(0.5) } else { ui::primary_button("pdf-near", tf!("用「{library}」里的 PDF", "Use the PDF in “{library}”")).on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::Take(p.id.clone())), cx)) });
+            return ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
+                .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
                 .size_full()
                 .into_any_element();

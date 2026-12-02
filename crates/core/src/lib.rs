@@ -12,6 +12,7 @@
 //! - `extension` what a program outside the window may count on: the contract's version, the file that says where `wisp` is
 //! - `extract`  提取: a model's proposals for the custom fields of a paper, each with a sentence of the source
 //! - `figure`   图片库: pieces of PDF pages kept as pictures, and the caption a page gives each
+//! - `elsewhere` the PDFs other libraries hold of papers this one has without, and one brought here on the same bytes
 //! - `excerpt`  方法库 and 导言库: methods and introductions kept in a paper's own words, leading back to their page
 //! - `journals` 期刊分区与影响因子: the JCR, 中科院 and 新锐 tables the app carries, and finding a paper's journal in them
 //! - `lookup`   Crossref / Europe PMC records → `Paper`
@@ -78,6 +79,7 @@ pub mod csl;
 pub mod discuss;
 pub mod copied;
 pub mod docx;
+pub mod elsewhere;
 pub mod endnote;
 pub mod explore;
 pub mod export;

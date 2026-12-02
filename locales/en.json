@@ -2954,5 +2954,9 @@
   "起始思路": "First ideas",
   "同时查": "At once",
   "发送后模型先提出几个思路。之后每个思路查到的文献还会引出新的思路": "How many ideas the model proposes once you send. The papers found for each then lead to further ideas",
-  "同时查几个思路的文献。多了快一些，也同时向数据库和模型服务发更多请求，容易碰到限流": "How many ideas are looked up at a time. More is sooner, and sends more requests to the databases and the model service at once, which may hit their rate limits"
+  "同时查几个思路的文献。多了快一些，也同时向数据库和模型服务发更多请求，容易碰到限流": "How many ideas are looked up at a time. More is sooner, and sends more requests to the databases and the model service at once, which may hit their rate limits",
+  "这几篇不再提示。要用时在「缺 PDF」里还能放过来。": "These are not offered again. They can still be brought from Missing PDF.",
+  "正在放…": "Bringing…",
+  "这几篇不再提示；「缺 PDF」里还能放过来": "Not offered again; they can still be brought from Missing PDF",
+  "只带正文 PDF 和读出的文字；标注和笔记留在原来的文献库": "Only the main PDF and the text read from it come; marks and notes stay in the library they are in"
 }
