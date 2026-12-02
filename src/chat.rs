@@ -1037,7 +1037,7 @@ impl Workspace {
         };
         let (scope, brief) = if draft {
             let kept = lib.papers.len();
-            let line = if kept == 0 { t("还没有文献库：需要文献时，助手到文献数据库里检索").to_string() } else { tf!("这次对话收进了 {kept} 篇文献", "{kept} papers kept in this conversation") };
+            let line = if kept == 0 { t("还没有文献库：需要文献时，助手到文献数据库里检索").to_string() } else { tn!("这次对话收进了 {n} 篇文献", "{n} kept in this conversation", kept, "paper") };
             (line.clone(), line)
         } else {
             (scope, brief)
@@ -2128,7 +2128,7 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let count = lib.papers.len();
         if count == 0 || self.home.later.as_ref().is_some_and(|(id, at)| *id == lib.info.id && *at >= count) { return None }
-        let words = tf!("这次对话收进了 {count} 篇文献。建成文献库后，它会出现在首页。", "This conversation has taken in {count} papers. Make it a library to see it on the home page.");
+        let words = tn!("这次对话收进了 {n} 篇文献。建成文献库后，它会出现在首页。", "This conversation has taken in {n}. Make it a library to see it on the home page.", count, "paper");
         Some(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken())
             .child(div().flex_1().min_w(px(240.)).line_height(theme::body_line(21.)).child(words))
             .child(div().flex().flex_none().items_center().gap(px(8.))

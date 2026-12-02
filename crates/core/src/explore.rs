@@ -111,6 +111,14 @@ pub enum Status {
     Refuted,
 }
 
+impl Status {
+    /// The status in words, for what a model reads (the record, 复核's question): a key such as `alive` in a Chinese
+    /// record is echoed into a Chinese answer.
+    pub fn said(self) -> &'static str {
+        match self { Status::Alive => "仍然值得做", Status::Done => "核心已有人做", Status::Refuted => "前提被否定" }
+    }
+}
+
 /// What a paper means for an idea.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -819,7 +827,7 @@ impl Exploration {
                 (true, _) => "用户剪掉了这一支".to_string(),
                 (_, State::Waiting | State::Working) => "还没有查文献".to_string(),
                 (_, State::Unread) => format!("没有读到文献。{}", idea.verdict),
-                (_, State::Checked) => format!("{}。{}", match idea.status { Status::Alive => "alive", Status::Done => "done", Status::Refuted => "refuted" }, in_words(&idea.verdict, &labels)),
+                (_, State::Checked) => format!("{}。{}", idea.status.said(), in_words(&idea.verdict, &labels)),
             };
             record.push_str(&format!("\nI{} {}{}（{origin}）\n  {}\n  状态：{standing}\n", idea.id, idea.title, if idea.starred { "（用户标了星）" } else { "" }, idea.statement));
             for searched in &idea.searched {
@@ -1328,7 +1336,7 @@ mod tests {
         assert_eq!((run.again(3), run.again(9), run.again(1)), (false, false, true));
         assert_eq!((run.queue(), run.ideas[0].state, run.ideas[0].known()), (vec![1, 3], State::Waiting, State::Checked));
         // While it waits, the record tells what the last round read.
-        assert!(run.record().contains("状态：alive。[P1] 做了一部分，[P2] 无关。") && run.about(1).contains("读过文献之后"), "{}", run.record());
+        assert!(run.record().contains("状态：仍然值得做。[P1] 做了一部分，[P2] 无关。") && run.about(1).contains("读过文献之后"), "{}", run.record());
         let job = run.next_job().unwrap();
         assert_eq!((job.idea, job.expand, job.read.iter().map(|paper| paper.title.as_str()).collect::<Vec<_>>()), (1, true, vec!["Paper 101"]));
         // A round that did not come takes nothing from the idea, and it is still wanted when it is tried again.
@@ -1367,8 +1375,8 @@ mod tests {
         assert!(run.tidy() && !run.tidy() && run.moved(3) == (0., 0.));
         // Told to a conversation, a paper is called by its author and year, the two of one year apart; the record's own labels stay P1, P2.
         let (own, told) = (run.record(), run.record_named());
-        assert!(own.contains("状态：alive。[P1] 做了一部分，[P2] 无关。") && own.contains("P1 Li (2025) Paper 1."), "{own}");
-        assert!(told.contains("状态：alive。〔Li 2025a〕 做了一部分，〔Li 2025b〕 无关。") && told.contains("由 I1 读 〔Li 2025a〕 的摘要引出") && told.contains("〔Li 2025c〕 Li (2025) Paper 2.") && !told.contains("P1"), "{told}");
+        assert!(own.contains("状态：仍然值得做。[P1] 做了一部分，[P2] 无关。") && own.contains("P1 Li (2025) Paper 1."), "{own}");
+        assert!(told.contains("状态：仍然值得做。〔Li 2025a〕 做了一部分，〔Li 2025b〕 无关。") && told.contains("由 I1 读 〔Li 2025a〕 的摘要引出") && told.contains("〔Li 2025c〕 Li (2025) Paper 2.") && !told.contains("P1"), "{told}");
         let about = run.about_named(3);
         assert!(about.contains("读 〔Li 2025a〕《Paper 1》的摘要想到") && about.contains("〔Li 2025a〕 Li (2025) Paper 1. Plant Cell. doi:10.1000/p1"), "{about}");
         // The plan used up, more is asked of it: those only looked for go back into the queue, the starred first.

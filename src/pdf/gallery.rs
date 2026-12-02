@@ -244,13 +244,14 @@ impl PdfView {
     }
 
     /// The head of the column, and of 只看图片 (`only`): what was found, 全部收藏, and at its end the way between the two.
-    fn gallery_head(&self, only: bool, cx: &mut Context<Self>) -> Div {
+    /// In the column it starts `label_room` from its left edge, clear of the view's label.
+    fn gallery_head(&self, only: bool, label_room: f32, cx: &mut Context<Self>) -> Div {
         let found = self.gallery.found.clone();
         let held = found.as_ref().map_or(0, |found| found.iter().filter(|keep| self.gallery_held(keep)).count());
         let keeping = !self.gallery.keeping.is_empty();
         // In the column: after the view's label at the left, and clear of 标注's button over the viewer's top right corner.
         let head = div().flex().flex_none().items_center().gap(px(8.)).h(px(HEAD_H)).text_size(text_px(12.)).text_color(Theme::text_tertiary());
-        let head = if only { head.px(px(GAP + 8.)) } else { head.pl(px(64.)).pr(px(ANNOTATIONS_W)) };
+        let head = if only { head.px(px(GAP + 8.)) } else { head.pl(px(label_room)).pr(px(ANNOTATIONS_W)) };
         let head = match found.as_ref() {
             // Still read: not an empty column, as if the paper had none.
             None => head.child(ui::spinner(if only { "pdf-gallery-only-reading" } else { "pdf-gallery-reading" }, 12., Theme::text_tertiary())).child(div().min_w_0().truncate().child(t("正在读这篇 PDF 里的图…"))),
@@ -285,9 +286,9 @@ impl PdfView {
     }
 
     /// The column: its head, then the figures one under another, the rows in view built.
-    pub(super) fn gallery_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn gallery_view(&mut self, label_room: f32, cx: &mut Context<Self>) -> AnyElement {
         let (width, height) = self.pane_size();
-        let head = self.gallery_head(false, cx);
+        let head = self.gallery_head(false, label_room, cx);
         let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
         let body = if count == 0 { self.gallery_empty() } else {
             let inner = (width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
@@ -304,7 +305,7 @@ impl PdfView {
     /// 只看图片 over the whole viewer: the head, then the figures in rows of as many as the width has room for.
     pub(super) fn gallery_layer(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.gallery.only { return None }
-        let head = self.gallery_head(true, cx);
+        let head = self.gallery_head(true, 0., cx);
         let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
         let body = if count == 0 { self.gallery_empty() } else {
             let room = (self.width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
