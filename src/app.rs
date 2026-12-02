@@ -416,6 +416,10 @@ pub struct Library {
     pub panes_shown: usize,
     /// The paper on show is to stay in a pane beside when another is chosen (留在旁边, `Cmd::KeepPane`): `select` pins it then.
     pub keep: bool,
+    /// 版面 图库: every paper is opened on its figures (只看图片), not its pages, so choosing papers one after another
+    /// previews each one's figures. It holds while the PDF tab is on show without 译文 (`layout_mode`); a click on a
+    /// figure, or Esc, shows that paper's pages, and the next paper chosen opens on its figures again.
+    pub figure_layout: bool,
     /// The conversation's width dragged while papers are kept beside (`Workspace::pane_frame`); 0 is its share.
     /// It goes with this arrangement: the width beside one paper is the reader's habit (`Settings::chat_width`).
     pub pane_chat: f32,
@@ -1350,6 +1354,7 @@ impl Workspace {
             panes_from: 0,
             panes_shown: 1,
             keep: false,
+            figure_layout: false,
             pane_chat: 0.,
             bar_level: 0,
             focus_box: None,

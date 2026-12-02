@@ -97,8 +97,9 @@ pub struct Preset {
 }
 
 /// The layouts offered, the plainest first. `ask` is the window's layout for a paper asked about.
-pub const PRESETS: [Preset; 6] = [
+pub const PRESETS: [Preset; 7] = [
     Preset { key: "read", name: "阅读", columns: &[column(Pane::Paper, 8)] },
+    Preset { key: "figures", name: "图库", columns: &[column(Pane::Paper, 8)] },
     Preset { key: "ask", name: "提问", columns: &[column(Pane::List, 2), column(Pane::Chat, 3), column(Pane::Paper, 3)] },
     Preset { key: "translate", name: "对照译文", columns: &[column(Pane::Paper, 4), column(Pane::Translation, 4)] },
     Preset { key: "compare", name: "两篇对照", columns: &[column(Pane::Paper, 4), column(Pane::Paper, 4)] },
@@ -112,21 +113,23 @@ pub fn preset(key: &str) -> Option<&'static Preset> {
 
 /// How the papers on show are read, whatever their number: each paper alone (阅读), each with its translation
 /// (对照译文), the list and the conversation beside them (提问), each with its translation and the conversation
-/// (精读). A mode's columns repeat each paper's (`columns`); with one paper they are the `PRESETS` of its key.
+/// (精读), each by its figures alone (图库: the columns of 阅读, every paper opened on its figures, not its pages). A mode's columns repeat each paper's (`columns`); with one paper they are the `PRESETS` of its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read,
+    Figures,
     Translate,
     Ask,
     Study,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Read, Mode::Translate, Mode::Ask, Mode::Study];
+    pub const ALL: [Mode; 5] = [Mode::Read, Mode::Figures, Mode::Translate, Mode::Ask, Mode::Study];
 
     pub fn key(self) -> &'static str {
         match self {
             Mode::Read => "read",
+            Mode::Figures => "figures",
             Mode::Translate => "translate",
             Mode::Ask => "ask",
             Mode::Study => "study",
@@ -511,6 +514,7 @@ mod tests {
         // Each further paper has the columns the first has: its share is not split among them.
         let units = |mode: Mode, papers: usize| columns(mode, papers).iter().map(|c| (c.pane, c.units)).collect::<Vec<_>>();
         assert_eq!(units(Mode::Read, 3), vec![(Pane::Paper, 8); 3]);
+        assert_eq!(columns(Mode::Figures, 2), columns(Mode::Read, 2));
         assert_eq!(units(Mode::Translate, 2), vec![(Pane::Paper, 4), (Pane::Translation, 4), (Pane::Paper, 4), (Pane::Translation, 4)]);
         assert_eq!(units(Mode::Ask, 3), vec![(Pane::List, 2), (Pane::Chat, 3), (Pane::Paper, 3), (Pane::Paper, 3), (Pane::Paper, 3)]);
         assert_eq!(units(Mode::Study, 2), vec![(Pane::Paper, 3), (Pane::Translation, 3), (Pane::Paper, 3), (Pane::Translation, 3), (Pane::Chat, 2)]);

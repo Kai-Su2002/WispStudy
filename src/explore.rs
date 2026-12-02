@@ -5,11 +5,13 @@
 //! (`Store::save_exploration`), so the canvas is there again when its library is opened.
 //!
 //! The canvas (`ExploreView`) is a sheet moved about and drawn larger or smaller as the mind map is; it only draws
-//! and says what was pointed at (`MapEvent`). What the person does with an idea or a paper is in the card under
-//! the canvas and the column's head, all `Cmd::Explore(Do)`: cut a branch, star an idea, write one of their own,
-//! take a paper into the library, hand an idea or the whole canvas to the conversation beside it.
+//! and says what was pointed at (`MapEvent`). What the person does with an idea or a paper is in the column beside
+//! the canvas (`explore_detail.rs`) and the canvas's head, all `Cmd::Explore(Do)`: cut a branch, star an idea, write one of their own,
+//! take a paper into the library, hand an idea or the whole canvas to the conversation beside it. A right click
+//! says where it was (`MapEvent::Menu`): on the ground, the menu that has the model propose one more idea or the
+//! person write one, to stand where the click was; on an idea, the menu of that idea, with another round from it.
 
-use crate::app::{Cmd, Edge, Talk, Workspace};
+use crate::app::{Cmd, Edge, MenuItem, MenuKind, Talk, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
 use crate::shortcuts::{ZoomFit, ZoomIn, ZoomOut};
@@ -63,6 +65,9 @@ pub enum MapEvent {
     Moved(usize, (f32, f32)),
     /// Every idea is to go back where it is placed.
     Tidy,
+    /// A right click: on an idea or on the ground, where in the window, and for the ground the point of the canvas
+    /// (in its own points) an idea made there is to stand at.
+    Menu(Option<usize>, Point<Pixels>, (f32, f32)),
 }
 
 /// What the pointer holds on the canvas.
@@ -90,6 +95,8 @@ pub struct ExploreView {
     kept: Vec<bool>,
     /// The first ideas are being asked for.
     seeding: bool,
+    /// One more idea is being asked of the model: where on the canvas it is to stand, or under the rest.
+    thinking: Option<Option<(f32, f32)>>,
     focus: FocusHandle,
     zoom: f32,
     pan: (f32, f32),
@@ -120,15 +127,31 @@ impl Focusable for ExploreView {
 
 impl ExploreView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, dragged: false, follows: true, fit: true, reveal: false, marked: None, reveal_again: false }
+        ExploreView { run: Exploration::default(), doing: HashMap::new(), chosen: None, kept: vec![], seeding: false, thinking: None, focus: cx.focus_handle(), zoom: 1., pan: (0., 0.), view: Rc::default(), grab: None, dragged: false, follows: true, fit: true, reveal: false, marked: None, reveal_again: false }
     }
 
     /// The record as it stands now.
-    pub fn set(&mut self, run: Exploration, doing: HashMap<usize, String>, chosen: Option<Pick>, kept: Vec<bool>, seeding: bool, cx: &mut Context<Self>) {
+    pub fn set(&mut self, run: Exploration, doing: HashMap<usize, String>, chosen: Option<Pick>, kept: Vec<bool>, seeding: bool, thinking: Option<Option<(f32, f32)>>, cx: &mut Context<Self>) {
         if self.follows && run.ideas.len() != self.run.ideas.len() { self.fit = true }
         if chosen.is_some() && chosen != self.chosen { self.reveal = true }
-        (self.run, self.doing, self.chosen, self.kept, self.seeding) = (run, doing, chosen, kept, seeding);
+        (self.run, self.doing, self.chosen, self.kept, self.seeding, self.thinking) = (run, doing, chosen, kept, seeding, thinking);
         cx.notify();
+    }
+
+    /// The person had an idea made at a place of the canvas: what they put somewhere stays there, so the canvas no
+    /// longer fits itself anew when it comes.
+    pub fn stay(&mut self) {
+        self.follows = false;
+    }
+
+    /// A right click, for the menu of what is under it: `on` an idea, or on the ground.
+    fn menu(&mut self, on: Option<usize>, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        window.focus(&self.focus);
+        let at = self.in_view(event.position);
+        // The point of the canvas under the pointer, and an idea made there with the pointer on its number.
+        let spot = ((at.0 - self.pan.0) / self.zoom - 14., (at.1 - self.pan.1) / self.zoom - NODE.1 / 2.);
+        cx.emit(MapEvent::Menu(on, event.position, spot));
     }
 
     fn in_view(&self, at: Point<Pixels>) -> (f32, f32) {
@@ -228,6 +251,7 @@ impl ExploreView {
             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(1., None, cx)));
         div().absolute().right(px(10.)).bottom(px(10.)).flex().items_center().gap(px(1.)).p(px(2.)).rounded(px(7.)).bg(Theme::bg_body()).border_1().border_color(Theme::line())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(button("explore-zoom-out", "minus", "缩小").on_click(cx.listener(|this, _, _, cx| this.zoom_to(this.zoom / ZOOM_STEP, None, cx))))
             .child(percent)
             .child(button("explore-zoom-in", "plus", "放大").on_click(cx.listener(|this, _, _, cx| this.zoom_to(this.zoom * ZOOM_STEP, None, cx))))
@@ -240,6 +264,7 @@ impl ExploreView {
     fn standing(&self, idea: &Idea, cut: bool) -> String {
         if cut { return t("已剪掉").into() }
         match idea.state {
+            State::Waiting if idea.known() == State::Checked => t("排队，等着再展开一轮").into(),
             State::Waiting => t("排队，还没查").into(),
             State::Working => self.doing.get(&idea.id).cloned().unwrap_or_else(|| t("正在查…").into()),
             State::Unread => t("没有读到文献").into(),
@@ -274,7 +299,10 @@ impl Render for ExploreView {
             let left = if idea.paper.is_some() { x - GAP.0 / 2. - PAPER.0 / 2. } else { *x };
             (least, most) = ((least.0.min(left), least.1.min(*y)), (most.0.max(x + NODE.0), most.1.max(y + NODE.1)));
         }
-        if at.is_empty() { (least, most) = ((0., 0.), (0., 0.)) }
+        // The idea being asked of the model has its place already: where the person clicked, or under the rest.
+        let ghost = self.thinking.map(|spot| spot.unwrap_or(if at.is_empty() { (0., 0.) } else { (least.0, most.1 + GAP.1) }));
+        if let Some((x, y)) = ghost { (least, most) = ((least.0.min(x), least.1.min(y)), (most.0.max(x + NODE.0), most.1.max(y + NODE.1))) }
+        if at.is_empty() && ghost.is_none() { (least, most) = ((0., 0.), (0., 0.)) }
         let own = (most.0 - least.0, most.1 - least.1);
         if self.fit && wide > 0. && own.0 > 0. {
             self.fit = false;
@@ -396,7 +424,7 @@ impl Render for ExploreView {
                 .border_1()
                 .border_color(if chosen || marked { Theme::accent() } else if seed && !cut && idea.state != State::Waiting { Theme::accent_soft() } else { Theme::line_strong() })
                 // Not yet set beside the literature: its edge is not yet a whole line.
-                .when(idea.state == State::Waiting && !chosen, |d| d.border_dashed())
+                .when(idea.state == State::Waiting && idea.known() != State::Checked && !chosen, |d| d.border_dashed())
                 .when(chosen, |d| d.shadow(vec![BoxShadow { color: Theme::accent().opacity(0.35), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.5) }]))
                 .cursor_pointer()
                 .when(cut_short, |d| d.tooltip(ui::tip(title.clone())))
@@ -417,6 +445,7 @@ impl Render for ExploreView {
                     this.grab = Some(Grab::Idea { id, from: event.position, moved, moving: false });
                     cx.notify();
                 }))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, window, cx| this.menu(Some(id), event, window, cx)))
                 // A click points at it; the click that ends a drag of it does not.
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.grab.is_some_and(|grab| grab.moving()) || std::mem::take(&mut this.dragged) { return }
@@ -461,14 +490,24 @@ impl Render for ExploreView {
                     cx.stop_propagation();
                     window.focus(&this.focus);
                 }))
+                // A paper has no menu, and is not the ground.
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(MapEvent::Pick(Some(Pick::Paper(paper))))));
             nodes.push(chip.with_animation(("explore-paper-in", id), Animation::new(Duration::from_millis(450)).with_easing(ease_out_quint()), move |chip, shown| chip.opacity(shown * chip_fade)).into_any_element());
         }
+        // The idea the model is thinking of: a place held for it, where it will come to stand.
+        if let Some((x, y)) = ghost {
+            nodes.push(div().absolute().left(px((x - least.0) * zoom)).top(px((y - least.1) * zoom)).w(px(node_w)).h(px(node_h)).flex().items_center().gap(px(8. * zoom)).px(px(10. * zoom)).rounded(px(8. * zoom)).bg(Theme::bg_body()).border_1().border_dashed().border_color(Theme::accent())
+                .text_size(text_px(12.) * zoom).text_color(Theme::text_tertiary())
+                .child(ui::spinner("explore-thinking", 12. * zoom, Theme::accent()))
+                .child(div().min_w_0().truncate().child(t("模型正在想一个新思路…")))
+                .into_any_element());
+        }
         // Before anything is on it, the canvas says what is coming.
-        let waiting = self.run.ideas.is_empty().then(|| {
+        let waiting = (self.run.ideas.is_empty() && ghost.is_none()).then(|| {
             div().absolute().inset_0().flex().items_center().justify_center().gap(px(8.)).text_size(text_px(13.)).text_color(Theme::text_tertiary())
                 .when(self.seeding, |d| d.child(ui::spinner("explore-seeding", 13., Theme::accent())).child(t("模型正在提出最初的几个思路…")))
-                .when(!self.seeding, |d| d.child(t("画布还是空的：写下一个自己的想法，它就是第一个节点。")))
+                .when(!self.seeding, |d| d.child(t("画布还是空的：在空白处点右键，写下一个自己的想法，或让模型提一个。")))
         });
         let sheet = div().absolute().left(px(self.pan.0 + least.0 * zoom)).top(px(self.pan.1 + least.1 * zoom)).w(px(own.0 * zoom + 40.)).h(px(own.1 * zoom + 40.)).child(links).children(nodes);
         let moving = self.grab.is_some_and(|grab| grab.moving());
@@ -499,6 +538,7 @@ impl Render for ExploreView {
                 this.grab = Some(Grab::Ground { from: event.position, pan: this.pan, moving: false });
                 cx.notify();
             }))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, window, cx| this.menu(None, event, window, cx)))
             // Where the view stands in the window, for the pointer; and while the ground is held, the pointer anywhere.
             .child(canvas(move |bounds_now, _, _| bounds.set(bounds_now), move |_, _, window, _| {
                 if !held { return }
@@ -520,7 +560,7 @@ impl Render for ExploreView {
 /// What the person can do with an exploration.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Do {
-    /// Something on the canvas was pointed at, or the card closed.
+    /// Something on the canvas was pointed at, or the column of it closed.
     Pick(Option<Pick>),
     /// Hand out no more ideas; those being looked for come back.
     Stop,
@@ -536,6 +576,12 @@ pub enum Do {
     Tidy,
     /// The field for an idea of one's own: under that idea, beside the seeds (`Some(None)`), or closed.
     Own(Option<Option<usize>>),
+    /// The field for an idea of one's own beside the seeds, to stand at this point of the canvas.
+    OwnAt((f32, f32)),
+    /// Have the model propose one more idea beside those there are, to stand at this point of the canvas when one is given.
+    Think(Option<(f32, f32)>),
+    /// Another round from an idea that was looked for: looked for again, and asked what else its papers open.
+    Again(usize),
     /// What the field holds goes onto the canvas.
     AddOwn,
     /// Take a paper of the record into the library, or all that are tied to an idea still standing.
@@ -638,6 +684,10 @@ pub(crate) struct Exploring {
     /// The field for an idea of one's own, and where the idea would go (`Do::Own`).
     pub own: Entity<TextInput>,
     pub under: Option<Option<usize>>,
+    /// Where on the canvas the idea being written is to stand, when the field was opened by a right click on the ground.
+    pub own_at: Option<(f32, f32)>,
+    /// One more idea is being asked of the model (`Do::Think`): where it is to stand, or under the rest.
+    pub thinking: Option<Option<(f32, f32)>>,
     /// Something was looked for since the window has it: its end is worth saying.
     pub ran: bool,
     pub card_scroll: ScrollHandle,
@@ -654,6 +704,8 @@ impl Exploring {
                 MapEvent::Hover(pick, on) => this.run_explore(Do::Hover(*pick, *on), window, cx),
                 MapEvent::Moved(id, by) => this.run_explore(Do::Move(*id, *by), window, cx),
                 MapEvent::Tidy => this.run_explore(Do::Tidy, window, cx),
+                MapEvent::Menu(Some(id), at, _) => this.open_menu(MenuKind::ExploreIdea(*id), *at, cx),
+                MapEvent::Menu(None, at, spot) => this.open_menu(MenuKind::ExploreGround(*spot), *at, cx),
             }),
             cx.subscribe_in(&own, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Submit => this.run_explore(Do::AddOwn, window, cx),
@@ -663,19 +715,25 @@ impl Exploring {
         ];
         // Read back with ideas waiting, it waits for the person: opening a library asks nothing of a model.
         let stopped = !run.queue().is_empty();
-        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), chosen: None, away: false, own, under: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
+        Exploring { run, view, out: 0, stopped, seeding: false, error: String::new(), doing: HashMap::new(), held: Held::default(), chosen: None, away: false, own, under: None, own_at: None, thinking: None, ran: false, card_scroll: ScrollHandle::new(), _heard: heard }
     }
 
-    /// Whether it is at work: asking for the first ideas, looking for some, about to hand the next out, or waiting
-    /// to try again what the network kept from coming.
+    /// Whether it is at work: asking for the first ideas or for one more, looking for some, about to hand the next
+    /// out, or waiting to try again what the network kept from coming.
     pub fn busy(&self) -> bool {
-        self.seeding || self.out > 0 || !self.held.waiting.is_empty() || (!self.stopped && !self.run.queue().is_empty())
+        self.seeding || self.thinking.is_some() || self.out > 0 || !self.held.waiting.is_empty() || (!self.stopped && !self.run.queue().is_empty())
     }
 
     /// The ideas whose branch stands, and of those the ones that were looked for.
     pub fn counts(&self) -> (usize, usize) {
         let standing: Vec<&Idea> = self.run.ideas.iter().filter(|idea| !self.run.is_cut(idea.id)).collect();
         (standing.iter().filter(|idea| matches!(idea.state, State::Checked | State::Unread)).count(), standing.len())
+    }
+
+    /// The person asked for something to be looked for. A stop holds back what waits: with nothing waiting and
+    /// nothing out it holds nothing, and what is asked now is looked for without 继续 being pressed first.
+    fn asked(&mut self) {
+        if self.out == 0 && self.run.queue().is_empty() { self.stopped = false }
     }
 
     /// What was held goes back into the queue.
@@ -693,6 +751,13 @@ impl Exploring {
         tied.dedup();
         tied
     }
+}
+
+/// Have an idea stand at a point of the canvas: moved there from where the tree places it and its branch stands.
+fn stand_at(run: &mut Exploration, id: usize, spot: (f32, f32)) {
+    let Some(placed) = run.layout().into_iter().find(|placed| placed.id == id) else { return };
+    let branch = run.idea(id).and_then(|idea| idea.parent).map_or((0., 0.), |parent| run.moved(parent));
+    run.move_to(id, (spot.0 - placed.depth as f32 * (NODE.0 + GAP.0) - branch.0, spot.1 - placed.row * (NODE.1 + GAP.1) - branch.1));
 }
 
 /// What is being done for an idea, in the few words its node has room for.
@@ -763,6 +828,46 @@ impl Workspace {
         self.explore_keep(cx);
     }
 
+    /// Ask the model for one more idea beside those there are, to stand at `spot` of the canvas when one is given.
+    /// It is the person's ask, so it is made whether the queue is stopped or not; one is asked for at a time.
+    fn explore_think(&mut self, spot: Option<(f32, f32)>, cx: &mut Context<Self>) {
+        let profile = self.settings.profile_for_or_default(Task::Chat);
+        if let Some(missing) = profile.missing() {
+            return self.fail(tf!("探索需要一个模型服务（{}）。在设置 › AI 里配置后再开始。", "Exploring needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
+        }
+        let Some(lib) = self.lib.as_mut() else { return };
+        let library = lib.info.id.clone();
+        let Some(ex) = lib.exploring.as_mut().filter(|ex| !ex.seeding && ex.thinking.is_none()) else { return };
+        (ex.thinking, ex.ran) = (Some(spot), true);
+        if spot.is_some() { ex.view.update(cx, |view, _| view.stay()) }
+        let (id, prompt, known) = (ex.run.id.clone(), ex.run.another_prompt(), ex.run.clone());
+        let work = cx.background_executor().spawn(async move {
+            let ask = || ai::talk_request(&profile, explore::SYSTEM, &[&prompt]).and_then(|request| wisp_net::complete(request, profile.protocol));
+            // An answer that gives nothing new to look for is asked for once more, as an idea's answers are.
+            ask().and_then(|reply| if known.clone().take_another(&reply).is_ok() { Ok(reply) } else { ask() })
+        });
+        cx.spawn(async move |this, cx| {
+            let reply = work.await;
+            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(ex) = this.lib.as_mut().and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == id) else { return };
+                ex.thinking = None;
+                ex.asked();
+                match reply.and_then(|reply| ex.run.take_another(&reply)) {
+                    Ok(idea) => {
+                        if let Some(spot) = spot { stand_at(&mut ex.run, idea, spot) }
+                        // What was asked for is shown, unless the person is reading something else by now.
+                        if ex.chosen.is_none() { ex.chosen = Some(Pick::Idea(idea)) }
+                        // The first ideas did not come, and this one did: the canvas has its start.
+                        ex.error.clear();
+                    }
+                    Err(error) => this.fail(tf!("没有得到新的思路：{}", "No new idea came: {}", crate::i18n::reasons(&error)), cx),
+                }
+                this.explore_pump(cx);
+            }));
+        }).detach();
+        self.explore_show(cx);
+    }
+
     /// Hand ideas to the background while the queue has some and fewer than `AT_ONCE` are out, and keep the record.
     fn explore_pump(&mut self, cx: &mut Context<Self>) {
         let profile = self.settings.profile_for_or_default(Task::Chat);
@@ -811,10 +916,10 @@ impl Workspace {
         let lib = self.lib.as_mut().filter(|lib| lib.info.id == library).or_else(|| self.parked.iter_mut().find(|lib| lib.info.id == library));
         let Some(ex) = lib.and_then(|lib| lib.exploring.as_mut()).filter(|ex| ex.run.id == run) else { return };
         if ex.run.idea(id).is_some_and(|idea| idea.state == State::Working) { ex.doing.insert(id, doing_words(progress)); }
-        let (view, shown, doing, chosen, seeding) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding);
+        let (view, shown, doing, chosen, seeding, thinking) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding, ex.thinking);
         view.update(cx, |view, cx| {
             let kept = std::mem::take(&mut view.kept);
-            view.set(shown, doing, chosen, kept, seeding, cx)
+            view.set(shown, doing, chosen, kept, seeding, thinking, cx)
         });
     }
 
@@ -874,8 +979,8 @@ impl Workspace {
         let Some(ex) = lib.exploring.as_ref() else { return };
         // A paper of the record the library holds, told as an import tells it.
         let kept: Vec<bool> = ex.run.papers.iter().map(|held| lib.store.existing_paper(&held.paper).ok().flatten().is_some()).collect();
-        let (view, shown, doing, chosen, seeding) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding);
-        view.update(cx, |view, cx| view.set(shown, doing, chosen, kept, seeding, cx));
+        let (view, shown, doing, chosen, seeding, thinking) = (ex.view.clone(), ex.run.clone(), ex.doing.clone(), ex.chosen, ex.seeding, ex.thinking);
+        view.update(cx, |view, cx| view.set(shown, doing, chosen, kept, seeding, thinking, cx));
         cx.notify();
     }
 
@@ -913,19 +1018,36 @@ impl Workspace {
             Do::Move(id, by) => ex.run.move_to(id, by),
             Do::Tidy => { ex.run.tidy(); }
             Do::Star(id, starred) => {
+                if starred { ex.asked() }
                 ex.run.star(id, starred);
                 // A star on an idea that was only looked for is going on from it.
                 return self.explore_pump(cx);
             }
+            Do::Again(id) => {
+                ex.asked();
+                if !ex.run.again(id) { return }
+                return self.explore_pump(cx);
+            }
+            Do::Think(spot) => return self.explore_think(spot, cx),
             Do::Own(under) => {
-                ex.under = under;
+                (ex.under, ex.own_at) = (under, None);
                 if under.is_some() { ex.own.read(cx).focus(window) } else { window.focus(&ex.view.focus_handle(cx)) }
+            }
+            Do::OwnAt(spot) => {
+                (ex.under, ex.own_at) = (Some(None), Some(spot));
+                ex.own.read(cx).focus(window);
             }
             Do::AddOwn => {
                 let words = ex.own.read(cx).text().trim().to_string();
                 let Some(under) = ex.under.take() else { return };
+                let spot = ex.own_at.take();
                 ex.own.update(cx, |input, cx| input.set_text("", cx));
+                ex.asked();
                 let Some(id) = ex.run.add_own(under, "", &words) else { return cx.notify() };
+                if let Some(spot) = spot {
+                    stand_at(&mut ex.run, id, spot);
+                    ex.view.update(cx, |view, _| view.stay());
+                }
                 ex.chosen = Some(Pick::Idea(id));
                 return self.explore_pump(cx);
             }
@@ -974,6 +1096,34 @@ impl Workspace {
             Do::Hover(pick, on) => return self.explore_hover(pick, on, cx),
         }
         self.explore_keep(cx);
+    }
+
+    /// The menu of a right click on the canvas. On the ground: an idea made where the click was, the model's or the
+    /// person's. On an idea: another round from it, and what the column's head icons do, by the same names.
+    pub(crate) fn explore_menu(&self, kind: &MenuKind) -> (Vec<MenuItem>, Vec<usize>) {
+        let item = |label: &str, cmd: Do| MenuItem { label: label.to_string().into(), checked: false, note: None, cmd: Cmd::Explore(cmd) };
+        let (mut items, mut breaks) = (vec![], vec![]);
+        let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) else { return (items, breaks) };
+        match kind {
+            MenuKind::ExploreGround(spot) => {
+                // One is asked for at a time, and not while the first are.
+                if !ex.seeding && ex.thinking.is_none() { items.push(item(t("让模型再提一个思路"), Do::Think(Some(*spot)))) }
+                items.push(item(t("写一个自己的想法"), Do::OwnAt(*spot)));
+            }
+            MenuKind::ExploreIdea(id) => {
+                let Some(idea) = ex.run.idea(*id) else { return (items, breaks) };
+                let cut = ex.run.is_cut(*id);
+                if !cut && idea.state == State::Checked { items.push(item(t("再展开一轮"), Do::Again(*id))) }
+                items.push(item(t("在它之下写一个自己的想法"), Do::Own(Some(Some(*id)))));
+                breaks.push(items.len());
+                items.push(item(if idea.starred { t("取消星标") } else { t("加星") }, Do::Star(*id, !idea.starred)));
+                if !cut || idea.cut { items.push(item(if idea.cut { t("恢复这一支") } else { t("剪掉这一支") }, Do::Cut(*id, !idea.cut))) }
+                breaks.push(items.len());
+                items.push(item(t("把这个思路交给对话"), Do::Hand(Some(*id))));
+            }
+            _ => {}
+        }
+        (items, breaks)
     }
 
     /// The assistant's page with the canvas beside the conversation: the conversation at the left, the canvas, which
@@ -1057,7 +1207,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The canvas's column: its head, the canvas, what comes next under it, and the card of what is pointed at.
+    /// The canvas's column: its head, the canvas, what comes next on it, the field for an idea of one's own, and the
+    /// box that asks a folded conversation.
     pub(crate) fn render_exploration(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) else { return div() };
         let (looked, standing) = ex.counts();
@@ -1068,6 +1219,8 @@ impl Workspace {
             t("正在停下：等正在查的做完").to_string()
         } else if !ex.held.waiting.is_empty() {
             tn!("{n} 个思路没有查成，等着再试", "{n} did not come and will be tried again", ex.held.waiting.len(), "idea")
+        } else if ex.thinking.is_some() && ex.out == 0 {
+            t("模型正在想一个新思路").to_string()
         } else if busy {
             tf!("思路 {} · 查过 {} · 正在查 {}", "{} ideas · {} looked for · {} under way", standing, looked, ex.out)
         } else if ex.stopped && !ex.run.queue().is_empty() {
@@ -1076,6 +1229,8 @@ impl Workspace {
             tf!("思路 {} · 文献 {}", "{} ideas · {} papers", standing, ex.tied().len())
         };
         let waiting = !ex.run.queue().is_empty();
+        // What stop and go are about: the queue. One more idea being asked for is neither stopped nor in their way.
+        let running = ex.out > 0 || !ex.held.waiting.is_empty() || (!ex.stopped && waiting);
         let failed = ex.run.failed().len();
         let unkept = ex.tied().into_iter().filter(|paper| !ex.view.read(cx).kept.get(*paper).copied().unwrap_or(false)).count();
         // More can be asked of the plan once it is used up and something was only looked for.
@@ -1086,8 +1241,8 @@ impl Workspace {
             .child(div().flex_1().min_w_0().flex().flex_col().pl(px(4.))
                 .child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ex.run.keyword.clone())))
                 .child(div().truncate().text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(state)))
-            .when(busy && !ex.seeding, |d| d.child(act("explore-stop", "pause", t("停下：正在查的做完，不再查下一个").into(), Do::Stop, self, cx)))
-            .when(!busy && (waiting || failed > 0 || (ex.run.ideas.is_empty() && !ex.error.is_empty())), |d| d.child(act("explore-go", "play", if failed > 0 && !waiting { t("把没有查成的再查一次").into() } else { t("继续").into() }, Do::Go, self, cx)))
+            .when(running && !ex.seeding, |d| d.child(act("explore-stop", "pause", t("停下：正在查的做完，不再查下一个").into(), Do::Stop, self, cx)))
+            .when(!running && !ex.seeding && (waiting || failed > 0 || (ex.run.ideas.is_empty() && !ex.error.is_empty())), |d| d.child(act("explore-go", "play", if failed > 0 && !waiting { t("把没有查成的再查一次").into() } else { t("继续").into() }, Do::Go, self, cx)))
             .child(act("explore-own", "pen-line", t("写一个自己的想法").into(), Do::Own(Some(None)), self, cx))
             .when(unkept > 0, |d| d.child(act("explore-keep", "library", tn!("把连着思路的 {n} 篇文献收进来", "Take the {n} tied to an idea in", unkept, "paper"), Do::Keep(None), self, cx)))
             .when(!ex.run.ideas.is_empty(), |d| d.child(act("explore-hand", "quote", t("把整张画布交给对话").into(), Do::Hand(None), self, cx)).child(act("explore-copy", "copy", t("复制为大纲").into(), Do::Copy, self, cx)))
@@ -1112,7 +1267,7 @@ impl Workspace {
         } else {
             None
         };
-        let next = next.map(|row| row.absolute().left(px(10.)).bottom(px(10.)).flex().items_center().gap(px(8.)).px(px(8.)).py(px(5.)).rounded(px(8.)).bg(Theme::bg_body()).border_1().border_color(Theme::line()));
+        let next = next.map(|row| row.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).absolute().left(px(10.)).bottom(px(10.)).flex().items_center().gap(px(8.)).px(px(8.)).py(px(5.)).rounded(px(8.)).bg(Theme::bg_body()).border_1().border_color(Theme::line()));
         let own = ex.under.map(|under| {
             let under_words = match under.and_then(|id| ex.run.idea(id)) {
                 Some(idea) => tf!("接在 I{} 之下", "Under I{}", idea.id),
@@ -1191,13 +1346,16 @@ impl Workspace {
                     rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if idea.basis == Basis::Own { t("你写的。") } else { t("起点：查文献之前由模型提出。") }).into_any_element());
                 }
                 // What the model made of it: a remark, not a decision.
+                // An idea going another round still says what the last one read.
+                let again = idea.known() == State::Checked;
                 match idea.state {
-                    State::Waiting => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("还在排队，没有查过文献。")).into_any_element()),
+                    State::Waiting => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if again { t("排队，等着再展开一轮：再查一遍，看它的文献还能引出什么。") } else { t("还在排队，没有查过文献。") }).into_any_element()),
                     State::Working => rows.push(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(t("正在检索和阅读。")).into_any_element()),
-                    State::Unread | State::Checked => {
-                        rows.push(caption(t("读过文献之后，模型的看法")).into_any_element());
-                        rows.push(body(self.selectable(format!("explore-verdict-{id}"), idea.verdict.clone(), cx)).into_any_element());
-                    }
+                    State::Unread | State::Checked => {}
+                }
+                if matches!(idea.state, State::Unread | State::Checked) || (again && !idea.verdict.is_empty()) {
+                    rows.push(caption(t("读过文献之后，模型的看法")).into_any_element());
+                    rows.push(body(self.selectable(format!("explore-verdict-{id}"), idea.verdict.clone(), cx)).into_any_element());
                 }
                 if !idea.links.is_empty() { rows.push(caption(t("连着的文献")).into_any_element()) }
                 // What counts is whether each sentence was found in the text; the roles are the model's.
