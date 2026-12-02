@@ -338,7 +338,7 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Referee)
                 }
-                // 核查 (`audit.rs`). `audit:<table>[,<table>…][;paper=<file.pdf>][;rules][;<what to mind>]` starts one as the home
+                // 核查 (`audit.rs`). `audit:<table>[+<table>…][;paper=<file.pdf>][;rules][;<what to mind>]` starts one as the home
                 // box's 核查一份数据 does (with `rules` no model is asked); `auditset:on|off|rules|model` is the box's chip and its
                 // switch; `auditload:<audit.json>[;<file.pdf>]` opens a conversation holding a record a probe wrote, with nothing
                 // asked (the PDF is taken in as its paper, and `auditbind` then ties the record to it, so a note's page opens);
@@ -346,7 +346,7 @@ impl Workspace {
                 // up again, `auditdetail:5` unfolds its cells, `auditdo:stop|go|hand|digest|copy|close|show` is the rest.
                 "audit" => {
                     let mut parts = arg.split(';');
-                    let tables: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split(',').filter(|path| !path.is_empty()).map(Into::into).collect();
+                    let tables: Vec<std::path::PathBuf> = parts.next().unwrap_or("").split('+').filter(|path| !path.is_empty()).map(Into::into).collect();
                     let (mut setup, mut note, mut paper) = (crate::audit::Setup::default(), vec![], None);
                     for part in parts {
                         match part {

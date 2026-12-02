@@ -631,6 +631,8 @@ impl Workspace {
         let card = div().flex().flex_col().gap(px(6.)).py(px(10.)).border_b_1().border_color(Theme::line()).child(head);
         if lead.cut { return card.into_any_element() }
         let place = match run.sheet(lead.file, &lead.table) {
+            // A table that is its worksheet is named once.
+            Some(sheet) if sheet.worksheet == lead.table => format!("{} {}", run.table_name(lead.file, &lead.table), sheet.range),
             Some(sheet) => format!("{} · {} {}", run.table_name(lead.file, &lead.table), sheet.worksheet, sheet.range),
             None => run.table_name(lead.file, &lead.table),
         };
