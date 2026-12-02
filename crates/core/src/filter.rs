@@ -3,6 +3,7 @@
 
 use crate::journals;
 use crate::model::Paper;
+use crate::taglook::{TagLook, name_order};
 use crate::time;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -587,11 +588,12 @@ pub struct TagNode {
 }
 
 /// The library's tags as a tree, read off their names (`tag_levels`): every row before the rows under it, the
-/// rows of one parent by how many papers they are on, the most first, as the flat list was. A parent no paper
+/// rows of one parent in the order `look` has them: those kept at the top, then by name, or by how many papers
+/// they are on, the most first. A parent no paper
 /// holds under its own name still has a row, for its branch. One that has a single row under it has none: it is
 /// written on that row (`Zotero/植物`), so a tag whose slash divides nothing (`PD-1/PD-L1`, with no other tag
 /// beginning `PD-1/`) reads as it always did, and a tree is drawn only where the names branch.
-pub fn tag_tree(papers: &[Paper]) -> Vec<TagNode> {
+pub fn tag_tree(papers: &[Paper], look: &TagLook) -> Vec<TagNode> {
     #[derive(Default)]
     struct Build {
         levels: Vec<String>,
@@ -631,8 +633,17 @@ pub fn tag_tree(papers: &[Paper]) -> Vec<TagNode> {
     for (key, node) in built.iter().filter(|(_, node)| node.spellings > 0) {
         for branch in branches_of(std::slice::from_ref(key)) { *tags_in.entry(branch.to_string()).or_default() += node.spellings }
     }
-    let order = |list: &mut Vec<String>| list.sort_by(|a, b| papers_in.get(b).cmp(&papers_in.get(a)).then_with(|| a.cmp(b)));
-    order(&mut roots);
+    // A branch without a row of its own (below) is kept at the top as the row it is written on, which is what was clicked.
+    let row_key = |key: &str, built: &std::collections::HashMap<String, Build>| {
+        let mut at = key.to_string();
+        while let Some(node) = built.get(&at) && node.own.is_none() && node.under.len() == 1 { at = node.under[0].clone() }
+        at
+    };
+    let order = |list: &mut Vec<String>, built: &std::collections::HashMap<String, Build>| list.sort_by_cached_key(|key| {
+        let place = if look.pinned.is_empty() { None } else { look.place(&row_key(key, built)) };
+        (place.unwrap_or(usize::MAX), std::cmp::Reverse(if look.by_count { papers_in.get(key).copied().unwrap_or(0) } else { 0 }), name_order(key))
+    });
+    order(&mut roots, &built);
     // Not by recursion: a name may have as many levels as it has slashes.
     let mut tree = vec![];
     let mut todo: Vec<(String, usize, String)> = roots.into_iter().rev().map(|key| (key, 0, String::new())).collect();
@@ -643,35 +654,23 @@ pub fn tag_tree(papers: &[Paper]) -> Vec<TagNode> {
             todo.push((node.under.remove(0), depth, format!("{label}/")));
             continue;
         }
-        order(&mut node.under);
+        order(&mut node.under, &built);
         tree.push(TagNode { path: node.own.take().unwrap_or_else(|| node.levels.join("/")), label, depth, papers: papers_in.get(&key).copied().unwrap_or(0), tags: tags_in.get(&key).copied().unwrap_or(0), held: node.spellings > 0, parent: !node.under.is_empty(), key });
         todo.extend(node.under.into_iter().rev().map(|under| (under, depth + 1, String::new())));
     }
     tree
 }
 
-/// The rows of the tree as the sidebar lists them, by their place in it, and how many tags it leaves out. A
-/// folded parent (`open` says no) hides what is under it. Past `limit` top rows the rest are left out with their
-/// whole branches, never a branch cut in the middle, save those `kept` asks for (a branch with a tag chosen or
-/// excluded in it); what is under an open parent is all listed, since opening it asked for that.
-pub fn tag_rows(tree: &[TagNode], open: impl Fn(&TagNode) -> bool, kept: impl Fn(&TagNode) -> bool, limit: usize) -> (Vec<usize>, usize) {
-    let (mut rows, mut unlisted, mut top) = (vec![], 0, 0);
+/// The rows of the tree on show in the sidebar, by their place in it: a folded parent (`open` says no) hides what is
+/// under it, whatever is open below.
+pub fn tag_rows(tree: &[TagNode], open: impl Fn(&TagNode) -> bool) -> Vec<usize> {
     let mut hidden_below: Option<usize> = None;
-    for (at, node) in tree.iter().enumerate() {
-        if hidden_below.is_some_and(|depth| node.depth > depth) { continue }
-        hidden_below = None;
-        if node.depth == 0 {
-            top += 1;
-            if top > limit && !kept(node) {
-                unlisted += node.tags;
-                hidden_below = Some(0);
-                continue;
-            }
-        }
-        rows.push(at);
-        if node.parent && !open(node) { hidden_below = Some(node.depth) }
-    }
-    (rows, unlisted)
+    (0..tree.len()).filter(|&at| {
+        let node = &tree[at];
+        if hidden_below.is_some_and(|depth| node.depth > depth) { return false }
+        hidden_below = (node.parent && !open(node)).then_some(node.depth);
+        true
+    }).collect()
 }
 
 /// The rows of the tree whose path holds the words typed into the sidebar's tag search (`tag_matches`), by their
@@ -992,6 +991,11 @@ mod tests {
         }).collect()
     }
 
+    /// The tree with the most used first, as the sidebar has it when asked for.
+    fn by_count(papers: &[Paper]) -> Vec<TagNode> {
+        tag_tree(papers, &TagLook { by_count: true, ..Default::default() })
+    }
+
     /// The tree as lines: each row indented by its depth, its label and how many papers it is on.
     fn drawn(tree: &[TagNode]) -> Vec<String> {
         tree.iter().map(|node| format!("{}{} {}", "  ".repeat(node.depth), node.label, node.papers)).collect()
@@ -1038,7 +1042,7 @@ mod tests {
     #[test]
     fn tags_are_drawn_as_a_tree() {
         let papers = tagged_library(&[&["单细胞/植物"], &["单细胞/植物", "AI/虚拟细胞"], &["单细胞/肿瘤"], &["综述"], &["综述", "单细胞/肿瘤/免疫"], &["综述"], &["综述"]]);
-        let tree = tag_tree(&papers);
+        let tree = by_count(&papers);
         // The most used first among the rows of one parent, by name where two are on as many; a parent no paper holds
         // by its own name has a row and counts its branch, each paper once. `AI` has one row under it and so none of its own.
         assert_eq!(drawn(&tree), ["单细胞 4", "  植物 2", "  肿瘤 2", "    免疫 1", "综述 4", "AI/虚拟细胞 1"]);
@@ -1050,36 +1054,36 @@ mod tests {
         let mut papers = papers;
         papers[0].screening = "irrelevant".into();
         papers[1].tags = vec!["单细胞/植物".into()];
-        assert_eq!(drawn(&tag_tree(&papers)), ["综述 4", "单细胞 3", "  肿瘤 2", "    免疫 1", "  植物 1"]);
-        assert!(tag_tree(&[]).is_empty());
+        assert_eq!(drawn(&by_count(&papers)), ["综述 4", "单细胞 3", "  肿瘤 2", "    免疫 1", "  植物 1"]);
+        assert!(by_count(&[]).is_empty());
     }
 
     #[test]
     fn a_tree_is_drawn_only_where_names_branch() {
         // A slash that divides nothing leaves the tag as it reads; a second tag beginning the same makes the parent.
-        let tree = tag_tree(&tagged_library(&[&["PD-1/PD-L1"], &["and/or"]]));
+        let tree = by_count(&tagged_library(&[&["PD-1/PD-L1"], &["and/or"]]));
         assert_eq!(drawn(&tree), ["and/or 1", "PD-1/PD-L1 1"]);
-        let tree = tag_tree(&tagged_library(&[&["PD-1/PD-L1"], &["PD-1/TIM-3"]]));
+        let tree = by_count(&tagged_library(&[&["PD-1/PD-L1"], &["PD-1/TIM-3"]]));
         assert_eq!(drawn(&tree), ["PD-1 2", "  PD-L1 1", "  TIM-3 1"]);
         // `a/b` with `a` and without: a parent papers hold has its row even over a single one.
-        assert_eq!(drawn(&tag_tree(&tagged_library(&[&["a/b"], &["a"], &["a", "a/b"]]))), ["a 3", "  b 2"]);
-        assert_eq!(drawn(&tag_tree(&tagged_library(&[&["a/b"]]))), ["a/b 1"]);
+        assert_eq!(drawn(&by_count(&tagged_library(&[&["a/b"], &["a"], &["a", "a/b"]]))), ["a 3", "  b 2"]);
+        assert_eq!(drawn(&by_count(&tagged_library(&[&["a/b"]]))), ["a/b 1"]);
         // As Zotero's collections come: the levels that do not branch are written on one row.
-        let tree = tag_tree(&tagged_library(&[&["Zotero/植物/根"], &["Zotero/植物/根", "Zotero/植物/叶"], &["Zotero/植物/根/根毛"]]));
+        let tree = by_count(&tagged_library(&[&["Zotero/植物/根"], &["Zotero/植物/根", "Zotero/植物/叶"], &["Zotero/植物/根/根毛"]]));
         assert_eq!(drawn(&tree), ["Zotero/植物 3", "  根 3", "    根毛 1", "  叶 1"]);
         assert_eq!((tree[0].path.as_str(), tree[0].key.as_str(), tree[0].tags), ("Zotero/植物", "zotero/植物", 3));
         // Stray slashes and the full-width one put a tag where its levels say; a name of slashes alone is a row.
-        let tree = tag_tree(&tagged_library(&[&["/a//b/"], &["a／c"], &["/"], &["a/b"]]));
+        let tree = by_count(&tagged_library(&[&["/a//b/"], &["a／c"], &["/"], &["a/b"]]));
         assert_eq!(drawn(&tree), ["a 3", "  b 2", "  c 1", "/ 1"]);
         // Two spellings of one tag are one row, named as most papers spell it, and its count is of both.
         assert_eq!((tree[1].path.as_str(), tree[1].tags, tree[2].path.as_str()), ("/a//b/", 2, "a／c"));
         // Case aside `A/b` and `a/c` are one branch, spelt as its most used tag spells it.
-        let tree = tag_tree(&tagged_library(&[&["a/c"], &["A/b"], &["A/b"]]));
+        let tree = by_count(&tagged_library(&[&["a/c"], &["A/b"], &["A/b"]]));
         assert_eq!(drawn(&tree), ["A 3", "  b 2", "  c 1"]);
         assert_eq!((tree[0].path.as_str(), tree[2].path.as_str()), ("A", "a/c"));
         // Very many levels are no trouble.
         let deep = vec!["x"; 5000].join("/");
-        let tree = tag_tree(&tagged_library(&[&[deep.as_str()]]));
+        let tree = by_count(&tagged_library(&[&[deep.as_str()]]));
         assert_eq!((tree.len(), tree[0].label.len()), (1, deep.len()));
     }
 
@@ -1099,7 +1103,7 @@ mod tests {
         // A name that only begins the same is another tag.
         assert_eq!(shown(&["单"], &[]).len(), 0);
         // Each row's number is what the list shows with the row added to the chosen ones, parents too.
-        let tree = tag_tree(&papers);
+        let tree = by_count(&papers);
         for f in [Filters::default(), Filters { tags: vec!["单细胞".into()], ..Default::default() }, Filters { tags: vec!["综述".into()], not_tags: vec!["AI".into()], ..Default::default() }, Filters { not_tags: vec!["单细胞/植物".into()], ..Default::default() }] {
             let c = counts(&papers, &f, 0);
             for node in tree.iter().filter(|node| !f.excluded(&node.path) && !f.not_tags.iter().any(|not| tag_under(&node.path, not))) {
@@ -1161,30 +1165,25 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_lists_whole_branches() {
-        let mut tags: Vec<Vec<String>> = (0..40).map(|i| vec![format!("t{i:02}")]).collect();
-        // Flat tags t00 to t39, each on 40 - i papers, and a branch on one paper each, so it comes last.
-        let mut papers: Vec<Paper> = vec![];
-        for (i, tag) in tags.iter_mut().enumerate() {
-            for _ in 0..40 - i { papers.extend(tagged_library(&[&[tag[0].as_str()]])) }
-        }
-        papers.extend(tagged_library(&[&["Zotero/植物/根"], &["Zotero/动物"]]));
-        let tree = tag_tree(&papers);
-        let labels = |rows: &[usize]| rows.iter().map(|&at| tree[at].label.clone()).collect::<Vec<_>>();
-        // The thirty most used top rows; the rest are counted as the tags they are.
-        let (rows, unlisted) = tag_rows(&tree, |_| false, |_| false, 30);
-        assert_eq!((rows.len(), labels(&rows)[29].as_str(), unlisted), (30, "t29", 12));
-        // A branch kept (a tag chosen in it) is listed past the thirty, folded; open, all of it is.
-        let (rows, unlisted) = tag_rows(&tree, |_| false, |node| node.key == "zotero", 30);
-        assert_eq!((rows.len(), labels(&rows)[30].as_str(), unlisted), (31, "Zotero", 10));
-        let (rows, _) = tag_rows(&tree, |node| node.key == "zotero", |node| node.key == "zotero", 30);
-        assert_eq!(labels(&rows)[30..], ["Zotero", "动物", "植物/根"]);
+    fn the_rows_of_one_parent_are_by_name_or_by_count_after_those_kept_at_the_top() {
+        let papers = tagged_library(&[&["综述", "单细胞/植物"], &["综述", "atlas"], &["单细胞/肿瘤", "Zotero/根/根毛"], &["单细胞/肿瘤", "BMP"]]);
+        let names = |look: &TagLook| tag_tree(&papers, look).into_iter().map(|node| format!("{}{}", "  ".repeat(node.depth), node.label)).collect::<Vec<_>>();
+        assert_eq!(names(&TagLook::default()), ["atlas", "BMP", "Zotero/根/根毛", "单细胞", "  植物", "  肿瘤", "综述"]);
+        assert_eq!(names(&TagLook { by_count: true, ..Default::default() }), ["单细胞", "  肿瘤", "  植物", "综述", "atlas", "BMP", "Zotero/根/根毛"]);
+        // Kept at the top of its branch; a row that stands for levels without rows of their own is kept as that row.
+        let mut look = TagLook::default();
+        for tag in ["单细胞/肿瘤", "综述", "Zotero/根/根毛"] { look.pin(tag, true) }
+        assert_eq!(names(&look), ["Zotero/根/根毛", "综述", "atlas", "BMP", "单细胞", "  肿瘤", "  植物"]);
+    }
+
+    #[test]
+    fn the_sidebar_lists_what_is_unfolded() {
         // Folded, a parent hides every row under it, whatever is open below.
-        let tree = tag_tree(&tagged_library(&[&["a/b/c"], &["a/b/d"], &["a/e"], &["f"]]));
+        let tree = by_count(&tagged_library(&[&["a/b/c"], &["a/b/d"], &["a/e"], &["f"]]));
         let labels = |rows: &[usize]| rows.iter().map(|&at| tree[at].label.clone()).collect::<Vec<_>>();
-        assert_eq!(labels(&tag_rows(&tree, |node| node.key == "a/b", |_| false, 30).0), ["a", "f"]);
-        assert_eq!(labels(&tag_rows(&tree, |node| node.key == "a", |_| false, 30).0), ["a", "b", "e", "f"]);
-        assert_eq!(labels(&tag_rows(&tree, |_| true, |_| false, 30).0), ["a", "b", "c", "d", "e", "f"]);
+        assert_eq!(labels(&tag_rows(&tree, |node| node.key == "a/b")), ["a", "f"]);
+        assert_eq!(labels(&tag_rows(&tree, |node| node.key == "a")), ["a", "b", "e", "f"]);
+        assert_eq!(labels(&tag_rows(&tree, |_| true)), ["a", "b", "c", "d", "e", "f"]);
         // Found by words anywhere in its path, a parent before what is under it, the most used first.
         let paths = |words: &str| tag_hits(&tree, words).into_iter().map(|at| tree[at].path.clone()).collect::<Vec<_>>();
         assert_eq!(paths("b"), ["a/b", "a/b/c", "a/b/d"]);

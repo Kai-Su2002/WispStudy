@@ -216,9 +216,8 @@ impl Workspace {
                     let label = t(label);
                     items.push(MenuItem { label: tf!("标为{label}", "Mark as {label}").into(), checked: p.reading == value, note: None, cmd: Cmd::SetReading(id.clone(), value.into()) });
                 }
-                // The dialogs of several papers marked, for this one (#412): where they stand in that menu.
-                items.push(item(t("添加标签…"), Cmd::TagPapers(vec![id.clone()])));
-                if !p.tags.is_empty() { items.push(item(t("去掉标签…"), Cmd::UntagPapers(vec![id.clone()]))) }
+                // The dialog of several papers marked, for this one (#412): where it stands in that menu.
+                items.push(item(t("管理标签…"), Cmd::TagPapers(vec![id.clone()])));
 
                 breaks.push(items.len());
                 items.push(item(t("编辑题目、信息与词条…"), Cmd::EditPaper(id.clone())));
@@ -268,8 +267,7 @@ impl Workspace {
                     let label = t(label);
                     items.push(MenuItem { label: tf!("标为{label}", "Mark as {label}").into(), checked: papers.iter().all(|p| p.reading == value), note: None, cmd: Cmd::ReadPapers(ids.clone(), value.into()) });
                 }
-                items.push(item(t("添加标签…"), Cmd::TagPapers(ids.clone())));
-                if papers.iter().any(|p| !p.tags.is_empty()) { items.push(item(t("去掉标签…"), Cmd::UntagPapers(ids.clone()))) }
+                items.push(item(t("管理标签…"), Cmd::TagPapers(ids.clone())));
                 if self.can_file(ids) { items.push(item(t("归入已有文献…"), Cmd::AskFileInto(ids.clone()))) }
                 // Those without a PDF that have a number to be looked up by.
                 let lacking: Vec<String> = papers.iter().filter(|p| lib.pdf_file(&p.id).is_none() && wisp_core::openaccess::lookable(p)).map(|p| p.id.clone()).collect();
@@ -331,6 +329,10 @@ impl Workspace {
                     items.push(MenuItem { label: t("排除此标签").into(), checked: false, note: Some(held_click(true).into()), cmd: Cmd::ExcludeTag(tag.clone()) });
                 }
                 breaks.push(items.len());
+                // To the very top of its branch, again too: a few of them are put in order by taking them there one after another.
+                let (look, key) = (&lib.info.tag_look, wisp_core::filter::branch_key(tag));
+                if look.place(&key) != Some(0) { items.push(item(if look.pinned(tag) { t("移到最前") } else { t("置顶") }, Cmd::TagList(crate::tag_list::Do::Pin(tag.clone(), true)))) }
+                if look.pinned(tag) { items.push(item(t("取消置顶"), Cmd::TagList(crate::tag_list::Do::Pin(tag.clone(), false)))) }
                 items.push(item(t("重命名…"), Cmd::RenameTag(tag.clone())));
                 items.push(item(t("复制标签名"), Cmd::CopyText(tag.clone())));
                 breaks.push(items.len());

@@ -98,6 +98,8 @@ pub enum MenuKind {
     TrashedMany(Vec<String>),
     File(String),
     Tag(String),
+    /// The order of the sidebar's tags.
+    TagOrder,
     /// A tag of the paper in the detail panel, clicked there: the paper, the tag.
     PaperTag(String, String),
     Conversation(Talk, String),
@@ -324,6 +326,7 @@ impl Workspace {
         match kind {
             MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
+            MenuKind::TagOrder => items = self.tag_order_menu(),
             MenuKind::Excerpt(id) => (items, breaks) = self.excerpt_menu(&id),
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
             MenuKind::Add => {

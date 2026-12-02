@@ -122,7 +122,7 @@ impl Render for Workspace {
             // wherever it goes: an element only hears the moves made over it.
             .children(self.resizing.map(|edge| {
                 // The band between halves one over the other is dragged up and down.
-                let rows = edge == Edge::Halves && self.lib.as_ref().and_then(|lib| lib.beside.as_ref()).is_some_and(|beside| beside.split == crate::pdf::Split::Stacked);
+                let rows = edge == Edge::Tags || edge == Edge::Halves && self.lib.as_ref().and_then(|lib| lib.beside.as_ref()).is_some_and(|beside| beside.split == crate::pdf::Split::Stacked);
                 div()
                     .id("resize-layer")
                     .absolute()
@@ -139,6 +139,7 @@ impl Render for Workspace {
                         Edge::Manuscript => this.drag_manuscript(event, window, cx),
                         Edge::Column => this.drag_column(event, cx),
                         Edge::Halves => this.drag_halves(event, cx),
+                        Edge::Tags => this.drag_tags(event, cx),
                         Edge::Canvas => this.drag_canvas(event, window, cx),
                         Edge::CanvasDetail => this.drag_canvas_detail(event, window, cx),
                     }))
@@ -223,6 +224,8 @@ impl Workspace {
         }
         let mut rows: Vec<AnyElement> = vec![];
         for (i, item) in menu.items.iter().enumerate() {
+            // A tag's colours stand under what it is named and where it stands, over what takes it off.
+            if let crate::menus::MenuKind::Tag(tag) = &menu.kind && menu.breaks.last() == Some(&i) { rows.push(self.render_tag_colors(tag, cx)) }
             // A line between two groups of a longer menu.
             if menu.breaks.contains(&i) { rows.push(div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line()).into_any_element()) }
             rows.push(ui::menu_row(("menu", i), item.label.clone(), item.checked, item.note.clone()).when(menu.active == Some(i), |d| d.bg(Theme::hover())).on_click(self.on(item.cmd.clone(), cx)).into_any_element());

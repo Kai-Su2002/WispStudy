@@ -525,14 +525,34 @@ impl Workspace {
                 "fileto" => self.file_targets(cx).get(arg.parse::<usize>().unwrap_or(0)).map(|id| Cmd::ChooseFileTarget(id.clone())),
                 // `toastbutton` presses the button of whatever toast is up (打开 after 移到文献库); like a click, the toast goes.
                 "undofiling" | "undotagging" | "toastbutton" => self.toast.take().and_then(|toast| toast.action).map(|(_, cmd)| cmd),
-                // 给这 N 篇加标签 for the papers on show (`tagshown`) and 去掉标签 for the marked ones (`untag`): `tagtext:<tags>` writes
-                // in the first dialog's box, `offertag:<tag>` is a click on a tag offered under it, `chooseuntag:<tag>` one on a tag of
-                // the second; `submit` writes, `undotagging` is the toast's 撤销. `renametag:<tag>` is the sidebar's 重命名… for a tag,
-                // its box written with `tagtext:` too.
+                // 管理标签 for the papers on show (`tagshown`), the marked ones (`tagmarked`) or the selected one (`tagone`):
+                // `tagtext:<tags>` writes in the dialog's box and `submit` is Enter there (it joins what is to be added, and with
+                // the box empty ends the dialog), `offertag:<tag>` is a click on a tag offered, `picktag:<tag>` one on a tag held,
+                // `picktag:+<tag>` with Shift, `picktags:all|none` 全部去掉 / 全部留下, `tagsdone` is 确定, `undotagging` the toast's
+                // 撤销. `renametag:<tag>` is the sidebar's 重命名… for a tag, its box written with `tagtext:` too.
                 "tagshown" => Some(Cmd::TagShown),
+                "tagmarked" => self.lib.as_ref().map(|lib| Cmd::TagPapers(lib.marked.clone())),
+                "tagone" => self.lib.as_ref().and_then(|lib| lib.selected.clone()).map(|id| Cmd::TagPapers(vec![id])),
+                "picktag" => Some(Cmd::TagForm(crate::tag_form::Do::Pick(arg.trim_start_matches('+').to_string(), arg.starts_with('+')))),
+                "picktags" => Some(Cmd::TagForm(crate::tag_form::Do::PickAll(arg == "all"))),
+                "tagsdone" => Some(Cmd::TagForm(crate::tag_form::Do::Done)),
                 "renametag" => Some(Cmd::RenameTag(arg.to_string())),
                 // The sidebar's tree of tags: `removetag:<tag>` is 去掉这个标签… (the question, `submit` answers it), `foldtag:<tag>` a click
-                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it).
+                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it), `tagmenu:<tag>` its right
+                // click's menu, `pintag:<tag>` 置顶, `painttag:<color>;<tag>` a colour, `tagorder:count|name` the order, `foldtags` a
+                // click on the caption, `tagsheight:<px>` the height its edge is dragged to.
+                "tagmenu" => {
+                    self.open_menu(MenuKind::Tag(arg.to_string()), point(px(120.), px(420.)), cx);
+                    None
+                }
+                "pintag" => Some(Cmd::TagList(crate::tag_list::Do::Pin(arg.to_string(), true))),
+                "painttag" => arg.split_once(';').map(|(color, tag)| Cmd::TagList(crate::tag_list::Do::Paint(tag.to_string(), color.to_string()))),
+                "tagorder" => Some(Cmd::TagList(crate::tag_list::Do::ByCount(arg == "count"))),
+                "foldtags" => Some(Cmd::TagList(crate::tag_list::Do::Fold)),
+                "tagsheight" => {
+                    self.settings.tags_height = arg.parse().unwrap_or(0.);
+                    None
+                }
                 "removetag" => Some(Cmd::AskRemoveTag(arg.to_string())),
                 "foldtag" => Some(Cmd::FoldTag(wisp_core::filter::branch_key(arg))),
                 "findtag" => {
@@ -540,12 +560,12 @@ impl Workspace {
                     None
                 }
                 "tagtext" => {
-                    if let Some(Modal::TagPapers { name, .. } | Modal::Tag { name, .. }) = &self.modal { name.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    let name = match &self.modal { Some(Modal::TagPapers(form)) => Some(form.name.clone()), Some(Modal::Tag { name, .. }) => Some(name.clone()), _ => None };
+                    if let Some(name) = name { name.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    self.tag_typed(cx);
                     None
                 }
                 "offertag" => Some(Cmd::OfferTag(arg.to_string())),
-                "untag" => self.lib.as_ref().map(|lib| Cmd::UntagPapers(lib.marked.clone())),
-                "chooseuntag" => Some(Cmd::ChooseUntag(arg.to_string())),
                 "files" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::UnfoldFiles(l.papers[i].id.clone()))),
                 "importdoc" => {
                     self.import_manuscript_files(vec![PathBuf::from(arg)], cx);
