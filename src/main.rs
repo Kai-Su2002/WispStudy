@@ -39,6 +39,7 @@ mod comments;
 mod compare;
 mod context;
 mod custom;
+mod default_reader;
 mod detail;
 mod diagram;
 mod extract;

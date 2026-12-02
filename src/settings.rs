@@ -533,6 +533,7 @@ impl Workspace {
         self.modal_subscriptions.clear();
         // What was put into the skills' folder meanwhile is read on opening the page.
         if page == SettingsPage::Customize { self.load_skills() }
+        if page == SettingsPage::General { self.read_default_reader(cx) }
         match self.settings_view.as_mut() {
             Some(view) => {
                 if view.page != page {
@@ -1663,6 +1664,7 @@ impl Workspace {
                 let detail = if cfg!(target_os = "macos") { t("关闭窗口后应用留在程序坞中，检索同步、筛选和导入照常进行；点程序坞图标回到窗口，⌘Q 退出。") } else { t("关闭窗口后应用留在通知区域，检索同步、筛选和导入照常进行；点托盘图标回到窗口，在它的菜单里退出。") };
                 d.child(group(Some(t("后台")), vec![row(t("关闭窗口后在后台运行"), Some(detail.into()), switch("keep-running", self.settings.keep_running).on_click(self.on(Cmd::ToggleKeepRunning, cx))).into_any_element()]))
             })
+            .when(crate::default_reader::SUPPORTED, |d| d.child(group(Some("PDF"), vec![self.default_reader_row(cx)])))
             .child(group(
                 Some(t("更新")),
                 [

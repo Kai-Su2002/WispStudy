@@ -3173,5 +3173,15 @@
   "压缩后的文件和原文件读起来不一样，没有保存。": "the compressed file does not read as the original does.",
   "压缩时出了错。": "the compression failed.",
   "没有选中要导出的页面。": "No pages were chosen to export.",
-  "无法写出新的 PDF": "The new PDF could not be written"
+  "无法写出新的 PDF": "The new PDF could not be written",
+  "默认 PDF 阅读器": "Default PDF reader",
+  "设为默认": "Make default",
+  "打开系统设置…": "Open system settings…",
+  "现在是 Wisp Study。要换回别的，在系统的「默认应用」里改。": "Wisp Study is the default. To go back, use Default apps in the system’s settings.",
+  "现在是 Wisp Study。要换回别的，在访达里用 PDF 的「显示简介 › 打开方式 › 全部更改」。": "Wisp Study is the default. To go back, use Get Info › Open with › Change All on a PDF in Finder.",
+  "Windows 只让你自己来选：点开系统的「默认应用」，把 .pdf 换成 Wisp Study。": "Windows leaves this to you: open Default apps and change .pdf to Wisp Study.",
+  "设为默认后，双击 PDF 就在 Wisp Study 里打开。": "Once it is the default, a double click on a PDF opens it in Wisp Study.",
+  "系统还不认识这一份 Wisp Study：用安装程序（setup）装一次，这里就能设。": "The system does not know this copy of Wisp Study: install it once with the setup to set this here.",
+  "这次是直接运行的程序，不是安装好的应用，设不了。": "This is the program run by itself, not an installed app, so it cannot be set.",
+  "先把 Wisp Study 拖进「应用程序」，从那里打开再设。": "Drag Wisp Study into Applications and open it from there first."
 }

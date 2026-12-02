@@ -3,10 +3,13 @@
 //! already holds the same file (its bytes, `Store::paper_holding`; the conversation of an earlier reading
 //! included), or else in a new conversation named after the file (a draft, as a first question's PDF makes):
 //! Esc leaves the reading for that conversation, where the paper is asked about, and 建成文献库 keeps it.
+//! Left with nothing done in it, that conversation goes again, with its copy of the file (`wisp_core::glance`): a PDF
+//! only looked at leaves nothing behind. Several files handed over at once are put on PDF 模式's page instead.
 
-use crate::app::{Cmd, Tab, Workspace};
+use crate::app::{Cmd, Library, Tab, Talk, Workspace};
 use gpui::*;
 use std::path::{Path, PathBuf};
+use wisp_core::glance;
 use wisp_core::libraries;
 use wisp_core::lookup::{self, Identifier};
 use wisp_core::store::Store;
@@ -60,16 +63,53 @@ impl Workspace {
         self.import_paths(paths, cx)
     }
 
-    /// Files handed over from outside the window (Finder, Explorer, the command line): the first PDF is read,
-    /// wherever the window was, and the window comes to the front.
+    /// Files handed over from outside the window (Finder, Explorer, the command line): one PDF is read, several are put
+    /// together on PDF 模式's page, wherever the window was, and the window comes to the front.
     pub(crate) fn open_handed(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let pdfs: Vec<PathBuf> = paths.into_iter().filter(|path| is_pdf(path)).collect();
         let Some(first) = pdfs.first().cloned() else { return };
         window.activate_window();
         self.settings_view = None;
         self.modal = None;
-        self.read_pdf(first, window, cx);
-        if pdfs.len() > 1 { self.say(tf!("一次打开一篇：其余 {} 个 PDF 没有打开。", "One at a time: the other {} PDFs were not opened.", pdfs.len() - 1), cx) }
+        if pdfs.len() == 1 { return self.read_pdf(first, window, cx) }
+        self.run(Cmd::GoHome, window, cx);
+        if self.tutorials.is_some() { self.run(Cmd::Tutorial(crate::tutorial::Do::Close), window, cx) }
+        self.run(Cmd::PdfMode(crate::pdf_mode::Do::Open), window, cx);
+        self.say(tf!("{} 个 PDF 放在了一起。要读哪个，点它的名字选「阅读」。", "{} PDFs put together here. To read one, click its name and choose “Read”.", pdfs.len()), cx);
+        self.pdf_mode_add(pdfs, cx);
+    }
+
+    /// A conversation made of a file to be read is left, and at rest: with nothing done in it, it goes; else it is like
+    /// any other from now on.
+    pub(crate) fn let_glance_go(&mut self, mut lib: Library, cx: &App) {
+        if lib.info.glance.is_none() { return }
+        // What is typed and not sent, or asked and not answered, is not in the database.
+        let begun = lib.at_work() || [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| {
+            let chat = lib.chat(talk);
+            !chat.messages.is_empty() || !chat.input.read(cx).text().trim().is_empty() || !chat.pastes.is_empty() || !chat.attachments.is_empty() || !chat.documents.is_empty() || chat.attaching > 0
+        });
+        if begun || !glance::untouched(&lib.info, &lib.store) {
+            let _ = glance::keep(&mut lib.info);
+            return;
+        }
+        // Its database must be closed before its folder can go. One that will not go now is tried again at the next start.
+        let info = lib.info.clone();
+        drop(lib);
+        match glance::remove(&self.root, &info) {
+            Ok(()) => self.libraries.retain(|known| known.id != info.id),
+            Err(err) => eprintln!("{err:#}"),
+        }
+    }
+
+    /// The window is put away: from a PDF only looked at it goes home, so it does not come back on it.
+    pub(crate) fn leave_glance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some() && !lib.at_work() && glance::untouched(&lib.info, &lib.store)) { self.run(Cmd::GoHome, window, cx) }
+    }
+
+    /// Something is done with the conversation's copy of the file that its database does not say (shown in its folder,
+    /// opened elsewhere, written out): it stays.
+    pub(crate) fn keep_glance(&mut self) {
+        if let Some(lib) = self.lib.as_mut() { let _ = glance::keep(&mut lib.info); }
     }
 
     /// The library that holds the file is looked for off the main thread (the one on show first, the
@@ -122,6 +162,9 @@ impl Workspace {
             let name = path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
             return self.fail(tf!("「{name}」没能打开。", "Could not open “{name}”."), cx);
         };
+        // Made of this file, and nothing done so far. One that cannot say so stays like any other.
+        if let Some(lib) = self.lib.as_mut() { let _ = glance::mark(&mut lib.info, &lib.store, path); }
+        self.libraries = libraries::list(&self.root);
         self.show_reading(&paper, window, cx);
         let Some(doi) = doi else { return };
         let work = cx.background_executor().spawn(async move { wisp_net::lookup_paper(&Identifier::Doi(doi)).ok() });
@@ -138,6 +181,8 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref().filter(|lib| lib.info.id == library) else { return };
         let Some(held) = lib.paper(paper).cloned() else { return };
         if !held.doi.is_empty() { return }
+        // What the lookup writes is the app's doing: a conversation nothing was done in before it is one after it.
+        let source = lib.info.glance.as_ref().map(|glance| glance.source.clone()).filter(|_| glance::untouched(&lib.info, &lib.store));
         let mut blank = held.clone();
         if blank.title.trim() == stem.trim() { blank.title.clear() }
         let mut merged = lookup::merge_lookup(blank, found);
@@ -149,6 +194,10 @@ impl Workspace {
             lib.info.name = libraries::draft_title(&title);
             let _ = libraries::save(&lib.info);
             window.set_window_title(&format!("{} — Wisp Study", lib.info.name));
+            self.libraries = libraries::list(&self.root);
+        }
+        if let Some(source) = source && let Some(lib) = self.lib.as_mut() {
+            let _ = glance::mark(&mut lib.info, &lib.store, &source);
             self.libraries = libraries::list(&self.root);
         }
         cx.notify();
@@ -176,10 +225,17 @@ impl Workspace {
         })
         .detach();
         #[cfg(target_os = "windows")]
-        cx.observe_window_activation(window, |this, window, cx| {
+        cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() { return }
-            let paths = crate::background::take_handed();
-            if !paths.is_empty() { this.open_handed(paths, window, cx) }
+            let mut paths = crate::background::take_handed();
+            if paths.is_empty() { return }
+            // Explorer starts the app once for each of several files opened together: those that come right after are waited for.
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                paths.extend(crate::background::take_handed());
+                this.update_in(cx, |this, window, cx| this.open_handed(paths, window, cx)).ok();
+            })
+            .detach();
         })
         .detach();
     }

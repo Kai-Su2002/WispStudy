@@ -58,6 +58,8 @@ pub fn watch(workspace: Entity<crate::app::Workspace>, window: &mut Window, cx: 
     tray::start(window, cx);
     window.on_window_should_close(cx, move |window, cx| {
         let keep = workspace.read(cx).settings.keep_running;
+        // Put away, the window would come back on a PDF that was looked at and done with.
+        if SUPPORTED && keep { workspace.update(cx, |workspace, cx| workspace.leave_glance(window, cx)) }
         close(keep, window, cx)
     });
 }

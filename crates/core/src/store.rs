@@ -2286,7 +2286,7 @@ fn shown_name(name: &str) -> String {
     clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect()
 }
 
-fn file_hash(source: &Path) -> Result<String> {
+pub(crate) fn file_hash(source: &Path) -> Result<String> {
     let mut input = std::fs::File::open(source)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 16];

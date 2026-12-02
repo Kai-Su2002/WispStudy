@@ -129,6 +129,16 @@ impl Workspace {
                 // 写作 from the home page: `written` opens it as the pen does, `written:all` / `written:unbound` / `written:library:<n>` show a place, `written:go:<n>` goes to the n-th row, `written:new` is 新稿件, `written:bind:<n>` opens the dialog that binds the n-th row (in a conversation's window: that conversation), `written:to:<n>` picks the n-th library in it (`submit` binds).
                 "written" => self.written_step(arg, cx),
                 // PDF 模式: `pdfmode` opens its page as the sheets on the home page do, `pdfmode:add=<a.pdf>|<b.pdf>` puts files in, and the rest is in `pdf_mode_step`.
+                // The window's close button while the app stays in the background: what is done before the window is hidden, which a scripted one is not.
+                "putaway" => {
+                    self.leave_glance(window, cx);
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                "defaultfor" => {
+                    Self::default_for_step(arg);
+                    return;
+                }
                 "pdfmode" => {
                     self.pdf_mode_step(arg, window, cx);
                     None
@@ -736,7 +746,7 @@ impl Workspace {
                 }
                 // `openfile:<path>`: a file handed over as Finder's or Explorer's 打开方式 hands it.
                 "openfile" => {
-                    self.open_handed(vec![PathBuf::from(arg)], window, cx);
+                    self.open_handed(arg.split('|').map(PathBuf::from).collect(), window, cx);
                     return;
                 }
                 // `shot:<file.png>` writes the window as it is drawn to a picture, without the screen:
