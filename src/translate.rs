@@ -40,11 +40,12 @@ pub(crate) enum Run {
 
 impl Workspace {
     /// Switching the list to translations also restores titles kept by an
-    /// earlier session, without making any new requests for the list.
+    /// earlier session, without making any new requests for the list: of the
+    /// library's papers and of those waiting in its inbox, which 过标题 shows.
     pub(crate) fn load_title_translations(&mut self) {
         let prompt = ai::translation_prompt(&self.settings.translation_prompt);
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.show_translation) else { return };
-        for paper in &lib.papers {
+        for paper in lib.papers.iter().chain(&lib.inbox) {
             let key = translation_key(&paper.title, prompt);
             if !lib.translations.contains_key(&key) && let Ok(Some(text)) = lib.store.translation(&key) {
                 lib.translations.insert(key, Translated::Done(text));
