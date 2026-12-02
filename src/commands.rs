@@ -282,6 +282,8 @@ pub enum Cmd {
     OpenImported(String),
     /// Look for the open full text of one paper, or of every paper of the current list that has no PDF.
     FindPdfs(Option<String>),
+    /// The PDFs other libraries hold of papers without one here (`elsewhere.rs`).
+    Elsewhere(crate::elsewhere::Do),
     StopFetch,
     ShowFetch,
     CloseFetch,
@@ -1308,6 +1310,7 @@ impl Workspace {
                 self.select(Some(id), window, cx);
             }
             Cmd::FindPdfs(only) => self.fetch_start(only, cx),
+            Cmd::Elsewhere(what) => self.run_elsewhere(what, window, cx),
             Cmd::StopFetch => {
                 if let Some(run) = self.lib.as_mut().and_then(|lib| lib.fetching.as_mut()) {
                     run.stop();

@@ -45,7 +45,7 @@ pub struct Taken {
 }
 
 /// The rows of `table` whose `column` is `key`: the names of the columns and each row's values.
-fn rows(db: &Connection, table: &str, column: &str, key: &str) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
+pub(crate) fn rows(db: &Connection, table: &str, column: &str, key: &str) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
     let mut statement = db.prepare(&format!("SELECT * FROM {table} WHERE {column} = ?1"))?;
     let names: Vec<String> = statement.column_names().into_iter().map(String::from).collect();
     let count = names.len();
@@ -54,7 +54,7 @@ fn rows(db: &Connection, table: &str, column: &str, key: &str) -> Result<(Vec<St
 }
 
 /// The value of a column of a row read by `rows`, as text.
-fn text(names: &[String], row: &[Value], column: &str) -> String {
+pub(crate) fn text(names: &[String], row: &[Value], column: &str) -> String {
     match names.iter().position(|name| name == column).map(|at| &row[at]) {
         Some(Value::Text(value)) => value.clone(),
         Some(Value::Integer(value)) => value.to_string(),
@@ -65,7 +65,7 @@ fn text(names: &[String], row: &[Value], column: &str) -> String {
 /// Write rows into `table`, each changed first by `change` (a column's name, its value); a row whose key is
 /// already there stays as it is, or, with `over`, takes the values that come (updated, not deleted and written
 /// again, so nothing hanging from it goes). How many were written.
-fn put(tx: &Transaction, table: &str, names: &[String], rows: Vec<Vec<Value>>, over: bool, change: impl Fn(&str, &mut Value)) -> Result<usize> {
+pub(crate) fn put(tx: &Transaction, table: &str, names: &[String], rows: Vec<Vec<Value>>, over: bool, change: impl Fn(&str, &mut Value)) -> Result<usize> {
     let marks: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
     let sql = if over {
         let set: Vec<String> = names.iter().map(|name| format!("{name} = excluded.{name}")).collect();
@@ -82,7 +82,7 @@ fn put(tx: &Transaction, table: &str, names: &[String], rows: Vec<Vec<Value>>, o
 }
 
 /// The rows of each table a file's id keys, from one library to another under the file's new id.
-fn put_by_file(from: &Connection, tx: &Transaction, old: &str, new: &str) -> Result<()> {
+pub(crate) fn put_by_file(from: &Connection, tx: &Transaction, old: &str, new: &str) -> Result<()> {
     for table in ["fulltext_text", "structures", "sentences", "file_origins", "reading_places", "ocr_pages"] {
         let (names, found) = rows(from, table, "resource_id", old)?;
         put(tx, table, &names, found, false, |name, value| if name == "resource_id" { *value = Value::Text(new.into()) })?;

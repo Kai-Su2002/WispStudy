@@ -48,6 +48,10 @@ pub struct LibraryInfo {
     /// title. Not written while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub writing: bool,
+    /// The papers whose PDF another library holds and the person said is not needed here (`elsewhere`): the list does
+    /// not offer theirs again, 缺 PDF does. Not written while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pdfs_declined: Vec<String>,
     #[serde(skip)]
     pub dir: PathBuf,
     #[serde(skip)]

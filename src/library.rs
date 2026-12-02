@@ -479,6 +479,7 @@ impl Workspace {
 
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let detail_width = self.detail_width(window);
+        self.tend_elsewhere(cx);
         // Reading mode: nothing but the paper.
         if detail_width > 0. && self.lib.as_ref().is_some_and(|l| l.reading) { return div().size_full().child(self.render_detail(detail_width, window, cx)).into_any_element() }
         // Into or out of the layout for asking, the rows change their height: the list finds its paper again.
@@ -1125,8 +1126,12 @@ impl Workspace {
 
         let total = filter::view_count(&lib.papers, View::All, 0);
         let shown = lib.shown.len();
-        // Of the papers on show, those without a PDF that have a number to be looked up by.
-        let lookable = if lib.filters.view == View::NoPdf { lib.shown.iter().filter(|&&i| wisp_core::openaccess::lookable(&lib.papers[i])).count() } else { 0 };
+        // Of the papers on show, those without a PDF that have a number to be looked up by; not those another library holds, offered over them.
+        let lookable = if lib.filters.view == View::NoPdf { lib.only_online().count() } else { 0 };
+        let unnumbered = if lookable > 0 { lib.shown.iter().filter(|&&i| !wisp_core::openaccess::lookable(&lib.papers[i]) && !lib.elsewhere.holds(&lib.papers[i].id)).count() } else { 0 };
+        let nearer = self.render_pdf_offer(cx);
+        let one_offer = nearer.is_none();
+        let find_label = tf!("为 {lookable} 篇查找开放全文", "Find open full text for {lookable} papers");
         let body = if shown == 0 {
             if lib.papers.is_empty() && !lib.inbox.is_empty() {
                 // Only what searches brought in, all of it waiting: the list fills as it is decided.
@@ -1224,6 +1229,8 @@ impl Workspace {
                     this.open_menu(MenuKind::Columns, event.position, cx);
                 }))
                 .children(header)))
+            // The PDFs another library holds are nearer than the network: offered first.
+            .when(!finding, |d| d.children(nearer))
             // The papers without a PDF: the open ones among them can be fetched in one go.
             .when(!finding && lib.filters.view == View::NoPdf && lookable > 0 && lib.fetching.as_ref().is_none_or(|run| !run.running()), |d| {
                 d.child(
@@ -1237,8 +1244,8 @@ impl Workspace {
                         .border_b_1()
                         .border_color(Theme::line())
                         .bg(Theme::accent_soft())
-                        .child(div().flex_1().min_w_0().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(tf!("这些文献还没有 PDF。可以替你找开放获取的全文（arXiv、开放获取期刊、作者存档的版本），下载后附到各自的条目上；要付费或登录的不会去取。查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。{}", "Find open access full text from arXiv, journals and author repositories, then attach it to each paper. Paid or login-only files are skipped. DOI or PMID will be sent to OpenAlex, Europe PMC and publishers.{}", if lookable < shown { tf!("另有 {} 篇没有 DOI、PMID 或 arXiv 编号，查不了。", "Another {} papers have no DOI, PMID or arXiv ID and cannot be searched.", shown - lookable) } else { String::new() })))
-                        .child(ui::primary_button("find-pdfs", tf!("为 {lookable} 篇查找开放全文", "Find open full text for {lookable} papers")).h(text_px(30.)).flex_none().on_click(self.on(Cmd::FindPdfs(None), cx))),
+                        .child(div().flex_1().min_w_0().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(tf!("这些文献还没有 PDF。可以替你找开放获取的全文（arXiv、开放获取期刊、作者存档的版本），下载后附到各自的条目上；要付费或登录的不会去取。查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。{}", "Find open access full text from arXiv, journals and author repositories, then attach it to each paper. Paid or login-only files are skipped. DOI or PMID will be sent to OpenAlex, Europe PMC and publishers.{}", if unnumbered > 0 { tf!("另有 {} 篇没有 DOI、PMID 或 arXiv 编号，查不了。", "Another {} papers have no DOI, PMID or arXiv ID and cannot be searched.", unnumbered) } else { String::new() })))
+                        .child(if one_offer { ui::primary_button("find-pdfs", find_label) } else { ui::secondary_button("find-pdfs", find_label) }.h(text_px(30.)).flex_none().on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::FindRest), cx))),
                 )
             })
             .child(if finding { self.render_found(width, cx) } else { body })

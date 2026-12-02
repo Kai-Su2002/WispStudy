@@ -752,6 +752,12 @@ impl Workspace {
                 // `findpdf` asks about the papers of the list on show, `findpdf:one` about the selected paper; `fetched` shows what came of it.
                 "findpdf" => Some(Cmd::FindPdfs(if arg == "one" { self.lib.as_ref().and_then(|lib| lib.selected.clone()) } else { None })),
                 "fetched" => Some(Cmd::ShowFetch),
+                // The PDFs other libraries hold (elsewhere.rs): `elsewhere` brings those the list offers, `elsewhere:one` the selected paper's, `elsewhere:decline` is 不用.
+                "elsewhere" => match arg {
+                    "decline" => Some(Cmd::Elsewhere(crate::elsewhere::Do::Decline)),
+                    "one" => self.lib.as_ref().and_then(|lib| lib.selected.clone()).map(|id| Cmd::Elsewhere(crate::elsewhere::Do::Take(id))),
+                    _ => Some(Cmd::Elsewhere(crate::elsewhere::Do::TakeOffered)),
+                },
                 // 批量补全 (complete_many.rs): `completemany` is the marked rows' menu item, `completemany:show|write|undo|stop|clear`,
                 // `completemany:tick;<n>` / `look;<n>` the n-th row of the table as it lists them, `completemany:dump;<file>` its rows as JSON.
                 "completemany" => {
