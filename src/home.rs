@@ -23,6 +23,9 @@ impl Render for Workspace {
         } else if self.home.open {
             // The assistant's page with nothing said yet: the box of a first question and the conversations (`draft.rs`).
             self.render_start_page(window, cx)
+        } else if self.home.talks.every.is_some() {
+            // 所有对话 (`talks.rs`): under whatever was opened from it.
+            self.render_every_talk(window, cx)
         } else if self.collected.is_some() {
             // 收藏 of every library (`collected.rs`): under whatever was opened from it.
             self.render_collected(window, cx)

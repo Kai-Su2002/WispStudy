@@ -148,6 +148,7 @@ impl Workspace {
             fixed.push(("folder-open", "加入共享文件夹", "", Cmd::ShareJoin));
             fixed.push(("star", "所有文献库的收藏", "", Cmd::Collected(crate::collected::Do::Open)));
             fixed.push(("pen-line", "写作：所有稿件", "", Cmd::Written(crate::written::Do::Open)));
+            fixed.push(("message-square", "助手：所有对话", "", Cmd::Talks(crate::talks::Do::Open)));
             fixed.push(("pen-line", "写一篇稿件", "", Cmd::Draft(crate::draft::Do::Write)));
         }
         fixed.push(("folder-open", "数据目录", "", Cmd::RevealFolder));
