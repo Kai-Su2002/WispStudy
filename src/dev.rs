@@ -1146,7 +1146,7 @@ impl Workspace {
                     }
                     return;
                 }
-                // `pdfview:<n>;pages|theirs|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
+                // `pdfview:<n>;pages|theirs|map|figures|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
                 // it shows the pages / their translation, changes places with the view before / after it, is closed, or opens its menu.
                 // `pdfmap`: 导图 on the PDF's bar. `pdfmap:add` makes what is selected a node (after `pdfpick:`), `pdfmap:draft`
                 // asks the model for a draft, and anything else is a step in the map (`MindMapView::script`: `child:<words>`,
@@ -1172,6 +1172,7 @@ impl Workspace {
                             "pages" => pdf.show_in_view(view, Shows::Pages, cx),
                             "theirs" => pdf.show_in_view(view, Shows::Theirs, cx),
                             "map" => pdf.show_in_view(view, Shows::Map, cx),
+                            "figures" => pdf.show_in_view(view, Shows::Figures, cx),
                             "before" => pdf.move_view(view, view.saturating_sub(1), cx),
                             "after" => pdf.move_view(view, view + 1, cx),
                             "close" => pdf.close_view(view, cx),
@@ -1200,10 +1201,36 @@ impl Workspace {
                 }),
                 "wide" => Some(Cmd::ToggleWide),
                 "cut" => Some(Cmd::PdfCut),
-                // `allfigures` opens 一键提取's dialog for the PDF on show, `allfigures:<n>` ticks or unticks its n-th figure
-                // (from 0), `allfigures:keep` keeps those ticked (as its button does, once their pictures are drawn).
-                "allfigures" if arg == "keep" => Some(Cmd::SubmitModal),
-                "allfigures" => Some(Cmd::AllFigures(arg.parse::<usize>().map_or(crate::all_figures::Do::Open, crate::all_figures::Do::Tick))),
+                // `gallery` shows or hides 图片, the column of the figures of the PDF on show (as its button does); `gallery:go;<n>`
+                // is a click on its n-th picture (from 0), `gallery:keep;<n>` that figure's star, `gallery:keepall` 全部收藏,
+                // `gallery:only` / `gallery:pages` 只看图片 and back.
+                "gallery" if arg.is_empty() => Some(Cmd::PdfFigures),
+                // `gallery:report;<path>` writes 反馈's report there without the panel; `gallery:wrong;<n>;<too_wide|cut_short|
+                // not_a_figure|wrong_caption|none>` marks the n-th figure wrong for that reason (as its menu does), `gallery:menu;<n>` opens that menu.
+                "gallery" if arg.starts_with("report;") => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { self.write_figure_report(&pdf, Some(std::path::PathBuf::from(&arg["report;".len()..])), cx) }
+                    return;
+                }
+                "gallery" => {
+                    let (what, n) = arg.split_once(';').unwrap_or((arg, ""));
+                    let (n, reason) = n.split_once(';').unwrap_or((n, ""));
+                    let n = n.parse::<usize>().ok();
+                    let reason = wisp_core::figreport::Wrong::ALL.into_iter().find(|wrong| wrong.key() == reason);
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) {
+                        pdf.update(cx, |pdf, cx| match (what, n) {
+                            // As a click does: from 只看图片, the pages come back for it.
+                            ("go", Some(n)) => { pdf.figures_only(false, cx); pdf.go_to_gallery(n, cx) }
+                            ("keep", Some(n)) => pdf.keep_from_gallery(Some(n), cx),
+                            ("keepall", _) => pdf.keep_from_gallery(None, cx),
+                            ("only", _) => pdf.figures_only(true, cx),
+                            ("pages", _) => pdf.figures_only(false, cx),
+                            ("wrong", Some(n)) => pdf.mark_wrong(n, reason, cx),
+                            ("menu", Some(n)) => pdf.open_wrong_menu(n, cx),
+                            _ => {}
+                        })
+                    }
+                    return;
+                }
                 // `readaloud` reads the PDF on show aloud from the page in view (again stops it); `readaloud:selection` reads what is selected on it.
                 "readaloud" if arg == "selection" => {
                     if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.read_selection_aloud(cx)) }
@@ -1243,10 +1270,15 @@ impl Workspace {
                 "paneclose" => self.lib.as_ref().and_then(|l| l.pins.get(arg.parse::<usize>().unwrap_or(0)).map(|pin| Cmd::ClosePane(pin.paper.clone()))),
                 "pdfbeside" => self.lib.as_ref().and_then(|lib| lib.selected.as_deref().and_then(|paper| lib.pdf_choices(paper).into_iter().nth(arg.parse::<usize>().unwrap_or(0)))).map(|(id, _)| Cmd::PdfBeside(id)),
                 // `pdfcut:<page>;<x0>;<y0>;<x1>;<y1>` marks a piece of a 1-based page of the PDF on show as cut out, in the page's
-                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does.
+                // points (after a `shot:` has drawn the page); `collect` hands it to the figure library, as 收藏到图片库 does, and
+                // `markcut` leaves it as a dashed frame on its page, as 标记 does.
                 "pdfcut" => {
                     let numbers: Vec<f32> = arg.split(';').filter_map(|n| n.parse().ok()).collect();
                     if let (Some(pdf), [page, x0, y0, x1, y1]) = (self.lib.as_ref().and_then(|l| l.pdf.clone()), numbers.as_slice()) { pdf.update(cx, |pdf, cx| pdf.set_cut((*page as usize).saturating_sub(1), [*x0, *y0, *x1, *y1], cx)) }
+                    return;
+                }
+                "markcut" => {
+                    if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.mark_cut(cx)) }
                     return;
                 }
                 "collect" => {
@@ -1347,11 +1379,11 @@ impl Workspace {
                     "triple" => Split::Triple,
                     _ => Split::Off,
                 })),
-                // `pdfnext`: 下一页 beside the pages of the PDF on show, on or off. `pdfshow:<view>;<pages|theirs|next|map>` is a view's label told what to show.
+                // `pdfnext`: 下一页 beside the pages of the PDF on show, on or off. `pdfshow:<view>;<pages|theirs|next|map|figures>` is a view's label told what to show.
                 "pdfnext" => Some(Cmd::PdfNext),
                 "pdfshow" => {
                     let (view, what) = arg.split_once(';').unwrap_or((arg, "pages"));
-                    let shows = match what { "theirs" => crate::pdf::Shows::Theirs, "next" => crate::pdf::Shows::Next, "map" => crate::pdf::Shows::Map, _ => crate::pdf::Shows::Pages };
+                    let shows = match what { "theirs" => crate::pdf::Shows::Theirs, "next" => crate::pdf::Shows::Next, "map" => crate::pdf::Shows::Map, "figures" => crate::pdf::Shows::Figures, _ => crate::pdf::Shows::Pages };
                     if let (Some(pdf), Ok(view)) = (self.lib.as_ref().and_then(|lib| lib.pdf.clone()), view.parse::<usize>()) { pdf.update(cx, |pdf, cx| pdf.show_in_view(view, shows, cx)) }
                     None
                 }

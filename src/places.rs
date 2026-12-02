@@ -50,6 +50,8 @@ pub(crate) enum Pick {
     Share,
     /// The folder that holds every library (设置 › 通用).
     DataFolder,
+    /// A report of the figures found in a PDF, for an issue (图片's 反馈).
+    FigureReport,
 }
 
 impl Pick {
@@ -76,6 +78,7 @@ impl Pick {
             Pick::Skill => "skill",
             Pick::Share => "share",
             Pick::DataFolder => "dataFolder",
+            Pick::FigureReport => "figureReport",
         }
     }
 }
@@ -141,7 +144,7 @@ mod tests {
 
     #[test]
     fn every_pick_has_a_word_of_its_own() {
-        let all = [Pick::Zotero, Pick::References, Pick::Pdfs, Pick::PdfFolders, Pick::Attachment, Pick::LibraryFile, Pick::Export, Pick::Manuscript, Pick::Package, Pick::Picture, Pick::Figure, Pick::Note, Pick::Podcast, Pick::AnnotatedPdf, Pick::Slides, Pick::ChatFile, Pick::CiteStyle, Pick::Skill, Pick::Share, Pick::DataFolder];
+        let all = [Pick::Zotero, Pick::References, Pick::Pdfs, Pick::PdfFolders, Pick::Attachment, Pick::LibraryFile, Pick::Export, Pick::Manuscript, Pick::Package, Pick::Picture, Pick::Figure, Pick::Note, Pick::Podcast, Pick::AnnotatedPdf, Pick::Slides, Pick::ChatFile, Pick::CiteStyle, Pick::Skill, Pick::Share, Pick::DataFolder, Pick::FigureReport];
         let mut keys: Vec<&str> = all.iter().map(|pick| pick.key()).collect();
         keys.sort_unstable();
         keys.dedup();
