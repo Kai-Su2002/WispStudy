@@ -7,11 +7,14 @@
 //!
 //!     cargo run -p wisp_net --example explore_probe -- --base http://127.0.0.1:3425/v1 --key … --model m --keyword "…"
 //!         [--seeds 4] [--expand 8] [--papers 5] [--abstracts] [--sources europepmc] [--language zh]
-//!         [--parallel 4] [--cut 2,5] [--star 3] [--out dir] [--protocol openai|anthropic|responses] [--effort low]
+//!         [--parallel 4] [--cut 2,5] [--star 3] [--another 2] [--again 1,3] [--out dir]
+//!         [--protocol openai|anthropic|responses] [--effort low]
 //!
 //! `--abstracts` reads no full text (about a fifth of the characters sent). `--cut` and `--star` do to the seeds
-//! of those numbers what the person would in the window, before anything is looked for. Nothing of a library is
-//! read or written.
+//! of those numbers what the person would in the window, before anything is looked for. Once the queue is
+//! through, `--another` asks for that many more ideas beside those there are, one at a time (the canvas's 让模型再
+//! 提一个思路), and `--again` has the ideas of those numbers go another round (再展开一轮); each is looked for
+//! before the summary is written. Nothing of a library is read or written.
 
 use wisp_core::ai::{self, Profile};
 use wisp_core::explore::{self, Basis, Exploration, Idea, Job, Outcome, Outside, Plan, Progress, State, Status};
@@ -23,7 +26,7 @@ fn main() {
     let number = |name: &str, or: usize| value(name).and_then(|text| text.parse().ok()).unwrap_or(or);
     let numbers = |name: &str| -> Vec<usize> { value(name).unwrap_or_default().split(',').filter_map(|n| n.trim().parse().ok()).collect() };
     let (Some(base), Some(model), Some(keyword)) = (value("--base"), value("--model"), value("--keyword")) else {
-        eprintln!("usage: explore_probe --base <url> --model <m> --keyword <words> [--key …] [--seeds 4] [--expand 8] [--papers 5] [--abstracts] [--sources europepmc] [--language zh] [--parallel 4] [--cut 2,5] [--star 3] [--out dir] [--protocol openai|anthropic|responses] [--effort low]");
+        eprintln!("usage: explore_probe --base <url> --model <m> --keyword <words> [--key …] [--seeds 4] [--expand 8] [--papers 5] [--abstracts] [--sources europepmc] [--language zh] [--parallel 4] [--cut 2,5] [--star 3] [--another 2] [--again 1,3] [--out dir] [--protocol openai|anthropic|responses] [--effort low]");
         std::process::exit(2);
     };
     let protocol = match value("--protocol").as_deref() {
@@ -56,7 +59,8 @@ fn main() {
     for id in numbers("--cut") { run.cut(id, true) }
     for id in numbers("--star") { run.star(id, true) }
 
-    loop {
+    // Look for all that waits.
+    let look = |run: &mut Exploration| loop {
         // As many at once as the window would run, taken in the queue's order.
         let jobs: Vec<Job> = std::iter::from_fn(|| run.next_job()).take(parallel).collect();
         if jobs.is_empty() { break }
@@ -78,12 +82,25 @@ fn main() {
         for (job, outcome) in jobs.iter().zip(outcomes) {
             let Some(outcome) = outcome else { continue };
             let born = run.finish(job.idea, outcome);
-            said(&run, &run.ideas[job.idea - 1]);
+            said(run, &run.ideas[job.idea - 1]);
             for id in born {
                 let child = &run.ideas[id - 1];
                 println!("    ⇒ I{} [{}{}，P{} {}{}] {}\n        {}\n        “{}”", child.id, if child.basis == Basis::Fulltext { "全文" } else { "摘要" }, if child.far { "，远" } else { "" }, child.paper.map_or(0, |n| n + 1), mark(child.spark_found), child.spark_page.map_or(String::new(), |page| format!(" p.{page}")), child.title, child.statement, child.spark);
             }
         }
+    };
+    look(&mut run);
+    // What the person asks for on the canvas once it stands: one more idea beside those there are, and another round from one.
+    for _ in 0..number("--another", 0) {
+        match ask(explore::SYSTEM, &run.another_prompt()).and_then(|reply| run.take_another(&reply)) {
+            Ok(id) => println!("\n+++ 再提一个：I{id} {}\n    {}", run.ideas[id - 1].title, run.ideas[id - 1].statement),
+            Err(error) => eprintln!("!!! 再提一个：{error}"),
+        }
+        look(&mut run);
+    }
+    for id in numbers("--again") {
+        if run.again(id) { println!("\n+++ 再展开一轮：I{id}") } else { eprintln!("!!! 再展开一轮：I{id} 还没有查过") }
+        look(&mut run);
     }
 
     let prompt = run.summary_prompt();

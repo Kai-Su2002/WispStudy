@@ -191,13 +191,16 @@ impl Workspace {
                     Some(Cmd::Explore(Do::Pick(pick)))
                 }
                 "explorecut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Cut(id, !arg.starts_with('-')))),
+                "exploreagain" => arg.parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Again(id))),
                 "explorestar" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Explore(crate::explore::Do::Star(id, !arg.starts_with('-')))),
                 "exploreown" => {
                     let (under, words) = match arg.split_once(';') {
                         Some((id, words)) if id.parse::<usize>().is_ok() => (id.parse().ok(), words),
                         _ => (None, arg),
                     };
-                    self.run(Cmd::Explore(crate::explore::Do::Own(Some(under))), window, cx);
+                    // A field a right click on the ground opened is written into as it stands: its idea has a place already.
+                    let open = under.is_none() && self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()).is_some_and(|ex| ex.under == Some(None));
+                    if !open { self.run(Cmd::Explore(crate::explore::Do::Own(Some(under))), window, cx) }
                     if let Some(ex) = self.lib.as_ref().and_then(|lib| lib.exploring.as_ref()) { ex.own.update(cx, |input, cx| input.set_text(words, cx)) }
                     (!words.is_empty()).then_some(Cmd::Explore(crate::explore::Do::AddOwn))
                 }
@@ -213,6 +216,7 @@ impl Workspace {
                         "copy" => Some(Do::Copy),
                         "close" => Some(Do::Show(false)),
                         "show" => Some(Do::Show(true)),
+                        "think" => Some(Do::Think(None)),
                         _ => None,
                     }.map(Cmd::Explore)
                 }

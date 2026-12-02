@@ -238,6 +238,29 @@ fn judgement(request: &str) -> Option<String> {
     Some(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()))
 }
 
+/// What 探索 is answered: ideas with queries Europe PMC has records for, each named apart from those there are; of
+/// an idea's hits the first, with words of its abstract as the sentence, and (when asked) an idea it opens.
+fn exploring(request: &str) -> String {
+    let asked: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
+    let last = &asked["messages"].as_array().and_then(|messages| messages.last()).map(|message| message["content"].clone()).unwrap_or_default();
+    let prompt = last.as_str().map(String::from).unwrap_or_else(|| last.as_array().into_iter().flatten().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"));
+    const QUERIES: [&str; 5] = ["root hair AND auxin", "soil compaction AND root", "cell wall AND root growth", "drought AND root architecture", "nitrate AND lateral root"];
+    let idea = |title: String, n: usize| serde_json::json!({"title": title, "statement": "（假模型）用现成的材料做一组对照，预期看到差别。", "queries": [{"source": "europepmc", "query": QUERIES[n % QUERIES.len()]}]});
+    // How many ideas there are already, by the list the question gives: a new one is named past them.
+    let have = prompt.matches("\n- ").count();
+    if prompt.contains("就这个方向提出") {
+        let wanted = prompt.split("提出 ").nth(1).and_then(|rest| rest.split(' ').next()).and_then(|n| n.parse::<usize>().ok()).unwrap_or(4);
+        return serde_json::json!({"ideas": (0..wanted).map(|n| idea(format!("假思路 {}", n + 1), n)).collect::<Vec<_>>()}).to_string();
+    }
+    if prompt.contains("再提出 1 个研究思路") { return serde_json::json!({"ideas": [idea(format!("另起的假思路 {}", have + 1), have)]}).to_string() }
+    if prompt.contains("为这个思路写检索式") { return serde_json::json!({"queries": [{"source": "europepmc", "query": QUERIES[have % QUERIES.len()]}]}).to_string() }
+    if prompt.contains("的全文") { return serde_json::json!({"open": [], "evidence": [], "children": [], "status": "alive", "verdict": "（假模型）全文没有做这个思路。"}).to_string() }
+    // The first hit's abstract is the line after its title: its first words are the sentence.
+    let quote: String = prompt.split("\n[1] ").nth(1).and_then(|rest| rest.lines().nth(1)).map(|line| line.split(' ').take(8).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+    let children = if prompt.contains("children") { vec![serde_json::json!({"title": format!("引出的假思路 {}", have + 1), "statement": "（假模型）换一种材料再做一次。", "from": 1, "quote": quote, "reach": if have.is_multiple_of(3) { "far" } else { "near" }, "queries": [{"source": "europepmc", "query": QUERIES[have % QUERIES.len()]}]})] } else { vec![] };
+    serde_json::json!({"papers": [{"n": 1, "role": "gap", "quote": quote, "note": "（假模型）文中说这一点还没有人看过。"}], "status": "alive", "verdict": "（假模型）还值得做，见 [1]。", "children": children}).to_string()
+}
+
 fn main() {
     let port = std::env::args().nth(1).unwrap_or_else(|| "8787".into());
     let delay: u64 = std::env::args().nth(2).and_then(|ms| ms.parse().ok()).unwrap_or(0);
@@ -414,6 +437,11 @@ fn answer(mut stream: TcpStream, delay: u64) {
             }
             events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
             events.push_str(&event(&serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": serde_json::Value::Object(reply).to_string()}}).to_string()));
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
+        } else if request.contains("为一个方向找值得做的研究思路") {
+            // 探索 (`explore::SYSTEM`): the first ideas, one more, an idea's queries, its abstracts read, a full text read.
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(&exploring(&request)))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#));
         } else if request.contains("写作检索词助手") {
             // 写作 asking for groups of search words: five, whatever was written, two kinds of them twice, as models give them.
