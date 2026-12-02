@@ -750,7 +750,7 @@ fn grid_cell(words: &str, width: f32, colour: Hsla, fill: Option<Hsla>) -> Div {
 /// the rest quieter. It scrolls sideways where the column is narrower than its cells.
 fn excerpt_grid(key: SharedString, excerpt: &screen::Excerpt) -> Stateful<Div> {
     let head = div().flex().border_b_1().border_color(Theme::line())
-        .child(grid_cell(if excerpt.sideways { &t("列") } else { &t("行") }, ROW_W, Theme::text_tertiary(), None))
+        .child(grid_cell(if excerpt.sideways { t("列") } else { t("行") }, ROW_W, Theme::text_tertiary(), None))
         .children(excerpt.columns.iter().map(|column| div().flex_none().w(px(CELL_W)).px(px(5.)).py(px(2.)).flex().flex_col()
             .child(div().truncate().font_weight(if column.flagged { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(if column.flagged { Theme::text() } else { Theme::text_secondary() }).child(SharedString::from(ui::one_line(&column.name))))
             .child(div().truncate().text_color(Theme::text_tertiary()).child(SharedString::from(column.at.clone())))));
