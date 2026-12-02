@@ -505,8 +505,6 @@ pub struct Library {
     pub excerpts: crate::excerpts::Excerpts,
     /// 写作's 资料库, and the pictures the manuscript on show draws (`write_figures.rs`).
     pub write_figures: crate::write_figures::Shelf,
-    /// 一键提取: the figures of a PDF listed to be kept in 图片库, while its dialog is open (`all_figures.rs`).
-    pub all_figures: Option<crate::all_figures::Harvest>,
     /// 提取: the assistant's proposals for the custom fields, its run over the papers, and their confirmation.
     pub extract: crate::extract::Extract,
     /// Conversations set aside while they were answering, with their places: the library's by 新对话 (or another taken up
@@ -1399,7 +1397,6 @@ impl Workspace {
             gallery,
             excerpts,
             write_figures,
-            all_figures: None,
             extract: crate::extract::Extract::new(),
             aside: vec![],
             paper_talks: HashMap::new(),

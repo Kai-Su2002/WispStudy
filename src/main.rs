@@ -44,7 +44,7 @@ mod diagram;
 mod extract;
 mod facing;
 mod figures;
-mod all_figures;
+mod pdf_figures;
 mod leafing;
 mod filing;
 mod floating;

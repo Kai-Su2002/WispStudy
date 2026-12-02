@@ -19,6 +19,7 @@ use wisp_core::handles::{self, Grab};
 use wisp_core::pdflink::{self, Goes, Link, Verdict, Warning};
 use wisp_core::pdftext::{self, Mark};
 
+mod gallery;
 mod links;
 use links::LinkCard;
 
@@ -102,6 +103,8 @@ pub enum PdfEvent {
     FigureReturn { back: Return, trail: Vec<Return> },
     /// The file has been read through for its figures (`figure_places`), and what was read is kept for `file_figures`.
     FiguresRead,
+    /// 图片 (`gallery.rs`): figures of the file to keep in 图片库. The owner answers with `gallery_kept`.
+    KeepFigures(Vec<figref::Keep>),
     /// A page of the file (its resource id) was turned (旋转): the owner keeps how its pages are turned
     /// (`PdfView::turns`) and turns them so in the file's other viewers.
     Turned(String),
@@ -396,11 +399,16 @@ pub(crate) fn figure_picture(path: &Path, pieces: &[(usize, [f32; 4])]) -> Optio
 }
 
 /// Pieces of one 0-based page of a file, each a PNG as `figure_picture` cuts it, the page drawn once: the figures
-/// of a page 一键提取 keeps (`all_figures.rs`). `None` for a piece that comes to nothing, all of them when the page
+/// of a page 图片 keeps (`pdf_figures.rs`). `None` for a piece that comes to nothing, all of them when the page
 /// cannot be drawn.
 pub(crate) fn page_pieces(path: &Path, page: usize, rects: &[[f32; 4]]) -> Vec<Option<Vec<u8>>> {
+    page_cuts(path, page, rects).into_iter().map(|cut| cut.and_then(png_of)).collect()
+}
+
+/// `page_pieces` as pictures, before they are made PNGs: what 图片 shows of each figure (`gallery.rs`).
+fn page_cuts(path: &Path, page: usize, rects: &[[f32; 4]]) -> Vec<Option<image::RgbImage>> {
     let Some(drawn) = page_picture(path, page, FIGURE_CUT_SCALE) else { return vec![None; rects.len()] };
-    rects.iter().map(|rect| cut_from(&drawn, *rect).and_then(png_of)).collect()
+    rects.iter().map(|rect| cut_from(&drawn, *rect)).collect()
 }
 
 /// A box of a page drawn by `page_picture` at `FIGURE_CUT_SCALE` (its size in pixels and its BGRA bytes), as RGB.
@@ -593,8 +601,8 @@ impl Split {
 
 /// What a view of the reader shows: the pages, the pages with their paragraphs translated, the page after the
 /// one the pages beside it are at (下一页: two pages across are a column more, not another way to lay pages
-/// out), or the paper's mind map (`crate::mindmap`), which is no view of the pages and stands among them as a
-/// column of its own.
+/// out), the paper's mind map (`crate::mindmap`) or the file's figures (图片, `gallery.rs`): the last two are no
+/// view of the pages and stand among them as columns of their own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Shows {
     #[default]
@@ -603,6 +611,15 @@ pub enum Shows {
     /// The pages again, a page on from those it is read with (`ahead`).
     Next,
     Map,
+    Figures,
+}
+
+impl Shows {
+    /// Whether the view is a column of its own beside the pages (the map, the figures), not a view of them: it scrolls
+    /// with nothing, has no page to speak of, and is never the last view of the paper.
+    pub fn sheet(self) -> bool {
+        matches!(self, Shows::Map | Shows::Figures)
+    }
 }
 
 /// A view of the reader: what it shows, and whom it scrolls with. Views of one `group` are read as one, the
@@ -646,7 +663,7 @@ fn views(shows: &[Shows]) -> Shown {
                 let theirs = |n: &usize| shows[*n] == Shows::Theirs;
                 (0..at).rev().find(|n| pages(*n)).or_else(|| (at + 1..len).find(|n| pages(*n))).or_else(|| (0..at).rev().find(theirs)).or_else(|| (at + 1..len).find(theirs)).unwrap_or(at)
             }
-            Shows::Pages | Shows::Map => at,
+            Shows::Pages | Shows::Map | Shows::Figures => at,
         };
         views[at] = View { shows: shows[at], group: group as u8 };
     }
@@ -673,14 +690,14 @@ fn pages_on(tall: &[f32], top: (usize, f32), by: isize) -> (usize, f32) {
 }
 
 /// The view that goes when `shown` views are one too many: pages scrolled on their own, then a translation
-/// scrolled on its own (of two alike, the one not worked in), then the map, before the pages and their
-/// translation are parted. The paper itself stays: the last view that is not the map never goes for it.
+/// scrolled on its own (of two alike, the one not worked in), then the map or the figures, before the pages and their
+/// translation are parted. The paper itself stays: the last view that is no such column never goes for it.
 fn spare(shown: &[View], active: usize) -> usize {
     let alone = |at: usize| shown.iter().filter(|view| view.group == shown[at].group).count() == 1;
     let last = |shows: Shows, but: Option<usize>| (0..shown.len()).rev().find(|&at| Some(at) != but && shown[at].shows == shows && alone(at));
-    let paper = shown.iter().filter(|view| view.shows != Shows::Map).count();
+    let paper = shown.iter().filter(|view| !view.shows.sheet()).count();
     let of_paper = || last(Shows::Pages, Some(active)).or_else(|| last(Shows::Pages, None)).or_else(|| last(Shows::Theirs, Some(active))).or_else(|| last(Shows::Theirs, None));
-    (if paper > 1 { of_paper() } else { None }).or_else(|| shown.iter().rposition(|view| view.shows == Shows::Map)).unwrap_or(shown.len().saturating_sub(1))
+    (if paper > 1 { of_paper() } else { None }).or_else(|| shown.iter().rposition(|view| view.shows.sheet())).unwrap_or(shown.len().saturating_sub(1))
 }
 
 /// The band between the two halves, in logical pixels: wide enough to tell a page that both halves show from one page.
@@ -1421,6 +1438,8 @@ pub struct PdfView {
     figures_asked: bool,
     /// The file has been read through for `figure_places`, and they are settled.
     figures_settled: bool,
+    /// 图片: the file's figures as a column of the reader (`gallery.rs`).
+    gallery: gallery::Gallery,
     /// Where the file's text speaks of figures, each mention with its paragraph: read with `figure_places`.
     figure_spoken: Vec<figref::Spoken>,
     /// Where each page's text speaks of a figure, with one box per line of the words: kept as `marks` is.
@@ -1502,6 +1521,7 @@ impl PdfView {
         cx.on_release(|this: &mut Self, cx| {
             for (_, (image, ..)) in this.images.drain() { cx.drop_image(image, None) }
             for (_, image) in this.foreign.drain(..) { cx.drop_image(image, None) }
+            for image in this.gallery.drain() { cx.drop_image(image, None) }
         })
         .detach();
         PdfView {
@@ -1589,6 +1609,7 @@ impl PdfView {
             figure_places: figref::Index::default(),
             figures_asked: false,
             figures_settled: false,
+            gallery: gallery::Gallery::new(),
             figure_spoken: vec![],
             mentions: HashMap::new(),
             pressed_figure: None,
@@ -2161,17 +2182,17 @@ impl PdfView {
     }
 
     /// The view scrolled apart from the one worked in, where there is one: where something is kept in sight
-    /// (固定对照) while the reading goes on. The map is no place for a page.
+    /// (固定对照) while the reading goes on. The map and the figures are no place for a page.
     fn apart(&self) -> Option<usize> {
         let shown = self.shown();
-        (0..shown.len()).find(|pane| shown[*pane].shows != Shows::Map && shown[*pane].group != shown[self.active.min(shown.len() - 1)].group)
+        (0..shown.len()).find(|pane| !shown[*pane].shows.sheet() && shown[*pane].group != shown[self.active.min(shown.len() - 1)].group)
     }
 
     /// Whether 固定对照 has a view to keep something in: one scrolled on its own that is there, or one that can
     /// still come (not beside a translation, which has that place, nor as a fourth view). A figure of another
     /// file goes to a second viewer, which has the reader to itself.
     fn can_keep(&self, other_file: bool) -> bool {
-        if other_file { return !self.facing_beside() && !self.map_shown() }
+        if other_file { return !self.facing_beside() && !self.sheet_shown() }
         self.apart().is_some() || (!self.facing_beside() && self.split.views() < 3)
     }
 
@@ -2196,7 +2217,7 @@ impl PdfView {
     fn stand(&mut self, split: Split, cx: &mut Context<Self>) {
         if split == self.split { return }
         let (was, now) = (self.split.views(), split.views());
-        let of_paper = || self.shows[..was].iter().filter(|shows| **shows != Shows::Map);
+        let of_paper = || self.shows[..was].iter().filter(|shows| !shows.sheet());
         let theirs = of_paper().count() > 0 && of_paper().all(|shows| *shows == Shows::Theirs);
         for n in (now..was).rev() {
             let view = spare(&views(&self.shows[..n + 1]), self.active);
@@ -2244,8 +2265,8 @@ impl PdfView {
             if self.shows[at] == Shows::Next && views(&self.shows[..count])[at].group as usize == at { self.shows[at] = Shows::Pages }
         }
         let shown = self.shown();
-        let paper = (0..shown.len()).find(|at| shown[*at].shows != Shows::Map).unwrap_or(0);
-        let of_paper = |pane: usize| if shown.get(pane).is_some_and(|view| view.shows != Shows::Map) { pane } else { paper };
+        let paper = (0..shown.len()).find(|at| !shown[*at].shows.sheet()).unwrap_or(0);
+        let of_paper = |pane: usize| if shown.get(pane).is_some_and(|view| !view.shows.sheet()) { pane } else { paper };
         (self.active, self.held) = (of_paper(self.active), of_paper(self.held));
         (self.led, self.view_menu) = ([0, 1, 2], None);
         if self.carrying.is_some_and(|(view, _)| view >= shown.len()) { self.carrying = None }
@@ -2284,9 +2305,9 @@ impl PdfView {
     pub fn close_view(&mut self, view: usize, cx: &mut Context<Self>) {
         let (count, shown) = (self.split.views(), self.shown());
         if count < 2 || view >= count { return }
-        // The paper itself stays: its last view is not closed for the map.
-        if shown[view].shows != Shows::Map && shown.iter().filter(|other| other.shows != Shows::Map).count() < 2 { return }
-        let had_map = self.map_shown();
+        // The paper itself stays: its last view is not closed for the map or the figures.
+        if !shown[view].shows.sheet() && shown.iter().filter(|other| !other.shows.sheet()).count() < 2 { return }
+        let had_map = self.sheet_shown();
         self.take_out(view, count);
         let split = if count == 3 { self.stood } else { Split::Off };
         self.resize((0., 0.), |this| this.split = split);
@@ -2337,20 +2358,23 @@ impl PdfView {
             }
             // One map, and never in place of the last view of the paper.
             Shows::Map if shown[view].shows != Shows::Map => {
-                if shown.iter().any(|other| other.shows == Shows::Map) || shown.iter().filter(|other| other.shows != Shows::Map).count() < 2 { return cx.notify() }
+                if shown.iter().any(|other| other.shows == Shows::Map) || (!shown[view].shows.sheet() && shown.iter().filter(|other| !other.shows.sheet()).count() < 2) { return cx.notify() }
                 if self.map.is_none() {
                     cx.emit(PdfEvent::Map(Some(view)));
                     return cx.notify();
                 }
             }
+            // One column of figures, likewise.
+            Shows::Figures if shown[view].shows != Shows::Figures && (shown.iter().any(|other| other.shows == Shows::Figures) || (!shown[view].shows.sheet() && shown.iter().filter(|other| !other.shows.sheet()).count() < 2)) => return cx.notify(),
             _ => {}
         }
-        let had_map = self.map_shown();
+        let had_map = self.sheet_shown();
         self.shows[view] = shows;
         self.facing_auto = false;
         self.settle();
         self.say_facing(cx);
         self.say_map(had_map, cx);
+        if shows == Shows::Figures { self.want_gallery(cx) }
         cx.notify();
     }
 
@@ -2365,9 +2389,11 @@ impl PdfView {
         if self.facing.is_some() && !self.shown().iter().any(|view| view.shows == Shows::Theirs) { cx.emit(PdfEvent::Facing(false)) }
     }
 
-    /// The map was shown and no view shows it now: the owner hears it (`PdfEvent::MapGone`).
+    /// The map or the figures were shown and no view shows either now: the owner hears it (`PdfEvent::MapGone`).
+    /// The figures' pictures are let go of once no view shows them.
     fn say_map(&mut self, had: bool, cx: &mut Context<Self>) {
-        if had && !self.map_shown() { cx.emit(PdfEvent::MapGone) }
+        if !self.figures_shown() && !self.figures_only_open() { self.let_gallery_go(cx) }
+        if had && !self.sheet_shown() { cx.emit(PdfEvent::MapGone) }
     }
 
     /// The paper's mind map for this viewer, from its owner, who hears of what is done in it.
@@ -2382,6 +2408,16 @@ impl PdfView {
     /// Whether a view shows the map.
     pub fn map_shown(&self) -> bool {
         self.shown().iter().any(|view| view.shows == Shows::Map)
+    }
+
+    /// Whether a view shows the file's figures (图片).
+    pub fn figures_shown(&self) -> bool {
+        self.shown().iter().any(|view| view.shows == Shows::Figures)
+    }
+
+    /// Whether a view is a column of its own beside the pages: the map or the figures.
+    pub fn sheet_shown(&self) -> bool {
+        self.shown().iter().any(|view| view.shows.sheet())
     }
 
     /// Whether the viewer has as many views as it can show: one more has nowhere to come.
@@ -2424,7 +2460,7 @@ impl PdfView {
     /// worked in stays here, whole. `None` unless the viewer shows two views of the paper each scrolled on its own: not
     /// while it is whole, nor while the pages stand with their translation or with the map.
     pub fn part(&mut self, cx: &mut Context<Self>) -> Option<(Split, (usize, f32), bool)> {
-        if self.split.views() != 2 || self.facing_beside() || self.map_shown() || self.sizes.is_empty() { return None }
+        if self.split.views() != 2 || self.facing_beside() || self.sheet_shown() || self.sizes.is_empty() { return None }
         let (split, other) = (self.split, 1 - self.active.min(1));
         let place = self.pane_place(other);
         self.set_split(Split::Off, cx);
@@ -2672,8 +2708,8 @@ impl PdfView {
         let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
         let view = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let pane = pane_at(self.split, view, at);
-        // Over the map, the wheel is the map's.
-        if self.shown().get(pane).is_none_or(|view| view.shows == Shows::Map) { return false }
+        // Over the map or the figures, the wheel is theirs.
+        if self.shown().get(pane).is_none_or(|view| view.shows.sheet()) { return false }
         if pane != self.active {
             self.active = pane;
             cx.notify();
@@ -2777,11 +2813,6 @@ impl PdfView {
         &self.path
     }
 
-    /// Where the file shows its figures, with its pages' sizes in points, once it has been read through for them
-    /// (`PdfEvent::FiguresRead`); `None` while it is read.
-    pub fn figures_read(&self) -> Option<(&figref::Index, &[(f32, f32)])> {
-        self.figures_settled.then_some((&self.figure_places, self.sizes.as_slice()))
-    }
 
     /// Bring a mark taken back or done again into the view (`rect` on a 1-based page, in its points), unless it is there already.
     pub fn reveal(&mut self, page: usize, rect: [f32; 4], cx: &mut Context<Self>) {
@@ -2907,6 +2938,7 @@ impl PdfView {
                     None => {
                         self.figure_places.settle();
                         self.figures_settled = true;
+                        self.want_gallery(cx);
                         keep_file_figures(&self.path, Arc::new(figref::Read { index: self.figure_places.clone(), spoken: self.figure_spoken.clone(), sizes: self.sizes.clone() }));
                         cx.emit(PdfEvent::FiguresRead);
                     }
@@ -3204,7 +3236,7 @@ impl PdfView {
     /// The view a point of the window is in.
     fn pane_under(&self, position: Point<Pixels>) -> Option<usize> {
         let shown = self.shown();
-        (0..shown.len()).find(|pane| shown[*pane].shows != Shows::Map && self.panes[*pane].list.viewport_bounds().contains(&position))
+        (0..shown.len()).find(|pane| !shown[*pane].shows.sheet() && self.panes[*pane].list.viewport_bounds().contains(&position))
     }
 
     /// Where a page's sheet stands in the viewer, in the half its selection, cut or highlight was made in: its top left corner.
@@ -3698,14 +3730,22 @@ impl PdfView {
         let Some(target) = self.take_figure() else { return };
         if self.sizes.is_empty() { return }
         let (page, down, across) = self.figure_start(&target);
-        let here = self.here();
         if let Some((sibling, _)) = target.file.and_then(|n| self.siblings.get(n)) {
             let file = sibling.resource.clone();
+            let here = self.here();
             self.returns.push(here);
             let trail = self.trail();
             cx.emit(PdfEvent::FigureGo { file, page, top: down, mark: vec![], trail });
             return cx.notify();
         }
+        self.go_to_spot(page, down, across, cx);
+    }
+
+    /// The view worked in goes to what stands `down` points down a 0-based page and `across` points in (前往原位置, and
+    /// a figure of 图片), the place left kept for 返回刚才位置.
+    pub(crate) fn go_to_spot(&mut self, page: usize, down: f32, across: f32, cx: &mut Context<Self>) {
+        if self.sizes.is_empty() { return }
+        let here = self.here();
         self.returns.push(here);
         if self.returns.len() > RETURNS { self.returns.remove(0); }
         let index = page.min(self.sizes.len() - 1);
@@ -4513,7 +4553,7 @@ impl PdfView {
                 .cursor_pointer()
                 .hover(|s| s.bg(Theme::hover()))
                 .occlude()
-                .child(t(match shows { Shows::Pages => "原文", Shows::Theirs => "译文", Shows::Next => "下一页", Shows::Map => "导图" }))
+                .child(t(match shows { Shows::Pages => "原文", Shows::Theirs => "译文", Shows::Next => "下一页", Shows::Map => "导图", Shows::Figures => "图片" }))
                 .child(ui::icon("chevron-down", 10., Theme::text_tertiary()))
                 .tooltip(ui::tip(t("点击更改，拖动换位")))
                 // A press on the label is not a press on the page under it: it takes hold of the view.
@@ -4541,15 +4581,16 @@ impl PdfView {
         let line = || div().flex_none().h(px(1.)).mx(px(6.)).my(px(4.)).bg(Theme::line());
         let pages = ui::menu_row("pdf-view-pages", t("显示原文"), here.shows == Shows::Pages, None).on_click(cx.listener(move |this, _, _, cx| this.show_in_view(view, Shows::Pages, cx)));
         // The map where the owner can give one: one of them, and not in place of the last view of the paper.
-        let room = here.shows == Shows::Map || (!self.map_shown() && shown.iter().filter(|other| other.shows != Shows::Map).count() > 1);
-        let map = (self.maps && room).then(|| ui::menu_row("pdf-view-map", t("显示导图"), here.shows == Shows::Map, None).on_click(cx.listener(move |this, _, _, cx| this.show_in_view(view, Shows::Map, cx))));
+        let room = |shows: Shows| here.shows == shows || (!shown.iter().any(|other| other.shows == shows) && (here.shows.sheet() || shown.iter().filter(|other| !other.shows.sheet()).count() > 1));
+        let map = (self.maps && room(Shows::Map)).then(|| ui::menu_row("pdf-view-map", t("显示导图"), here.shows == Shows::Map, None).on_click(cx.listener(move |this, _, _, cx| this.show_in_view(view, Shows::Map, cx))));
+        let figures = room(Shows::Figures).then(|| ui::menu_row("pdf-view-figures", t("显示图片"), here.shows == Shows::Figures, None).on_click(cx.listener(move |this, _, _, cx| this.show_in_view(view, Shows::Figures, cx))));
         // A translation is offered where the owner can start one, or one is on show already.
         let theirs = (self.translates || self.facing.is_some()).then(|| ui::menu_row("pdf-view-theirs", t("显示译文"), here.shows == Shows::Theirs, None).on_click(cx.listener(move |this, _, _, cx| this.show_in_view(view, Shows::Theirs, cx))));
         // The next page where there are pages for it to be the next of: another view that shows them.
         let next = (here.shows == Shows::Next || (0..shown.len()).any(|at| at != view && matches!(shown[at].shows, Shows::Pages | Shows::Theirs))).then(|| ui::menu_row("pdf-view-next", t("显示下一页"), here.shows == Shows::Next, None).on_click(cx.listener(move |this, _, _, cx| this.show_in_view(view, Shows::Next, cx))));
         let before = (view > 0).then(|| ui::menu_row("pdf-view-before", t(if stacked { "移到上面" } else { "移到左边" }), false, None).on_click(cx.listener(move |this, _, _, cx| this.move_view(view, view - 1, cx))));
         let after = (view + 1 < shown.len()).then(|| ui::menu_row("pdf-view-after", t(if stacked { "移到下面" } else { "移到右边" }), false, None).on_click(cx.listener(move |this, _, _, cx| this.move_view(view, view + 1, cx))));
-        let closes = here.shows == Shows::Map || shown.iter().filter(|other| other.shows != Shows::Map).count() > 1;
+        let closes = here.shows.sheet() || shown.iter().filter(|other| !other.shows.sheet()).count() > 1;
         let close = ui::menu_row("pdf-view-close", t(if stacked { "关闭这一半" } else { "关闭这一栏" }), false, None).on_click(cx.listener(move |this, _, _, cx| this.close_view(view, cx)));
         const WIDTH: f32 = 168.;
         Some(
@@ -4567,6 +4608,7 @@ impl PdfView {
                 .children(next)
                 .children(theirs)
                 .children(map)
+                .children(figures)
                 .child(line())
                 .children(before)
                 .children(after)
@@ -4860,12 +4902,17 @@ impl Render for PdfView {
         let view_menu = self.view_menu(cx);
         // A view's pages, with its sideways bar over their foot.
         let map = self.map().cloned();
+        let mut gallery = if self.figures_shown() { Some(self.gallery_view(cx)) } else { if !self.figures_only_open() { self.let_gallery_go(cx) } None };
         let mut pane = |pane: usize| {
             let entity = cx.entity();
-            // The map is no list of pages: its own view, under the same label.
+            // The map is no list of pages: its own view, under the same label. The figures likewise (`gallery.rs`).
             if shown.get(pane).is_some_and(|view| view.shows == Shows::Map) {
                 bars.next();
                 return div().size_full().relative().children(map.clone()).children(labels.next().flatten());
+            }
+            if shown.get(pane).is_some_and(|view| view.shows == Shows::Figures) {
+                bars.next();
+                return div().size_full().relative().children(gallery.take()).children(labels.next().flatten());
             }
             let pages = list(self.panes[pane].list.clone(), move |index, _, cx| entity.update(cx, |this, cx| this.page(pane, index, cx))).size_full().pt(px(PAGE_GAP));
             // Up the right edge, the bar that goes down the pages; it stops above the sideways bar. Pressed, its view is the one worked in, and leads its group.
@@ -4936,7 +4983,9 @@ impl Render for PdfView {
             // Esc puts a highlight's menu away before it does anything else.
             // Then lets a chosen mark go, then a note's card, then a tool in use.
             .on_action(cx.listener(|this, _: &crate::shortcuts::Dismiss, window, cx| {
-                if this.overview {
+                if this.figures_only_open() {
+                    this.figures_only(false, cx);
+                } else if this.overview {
                     this.overview = false;
                 } else if this.text_edit.is_some() {
                     this.finish_text(true, cx);
@@ -5011,6 +5060,7 @@ impl Render for PdfView {
             .children(self.drag_layer(window, cx))
             // Over all of it: the pages are not read while one of them is looked for.
             .children(self.overview_layer(cx))
+            .children(self.gallery_layer(cx))
             .into_any_element()
     }
 }
@@ -5148,6 +5198,13 @@ mod tests {
         // The map goes before a pair is parted, after a second copy of the pages, and never leaves the reader without the paper.
         assert_eq!((spare(&views(&[p, t, m]), 0), spare(&views(&[p, p, m]), 0), spare(&views(&[p, m, p]), 2)), (2, 1, 0));
         assert_eq!((spare(&views(&[p, m]), 0), spare(&views(&[m, p]), 1), spare(&views(&[m, t]), 1)), (1, 0, 0));
+        // The figures (图片) are a column as the map is: they go first in its place, and the map and they go before the paper.
+        let f = Shows::Figures;
+        assert_eq!((spare(&views(&[p, f]), 0), spare(&views(&[f, p]), 1), spare(&views(&[p, t, f]), 0), spare(&views(&[p, f, p]), 2)), (1, 0, 2, 0));
+        assert_eq!(spare(&views(&[p, m, f]), 0), 2);
+        // They scroll with nothing: a translation beside them is of the pages, not of them.
+        assert_eq!(views(&[p, f, t]).iter().map(|view| view.group).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(views(&[p, t, f]).iter().map(|view| view.group).collect::<Vec<_>>(), vec![0, 0, 2]);
     }
 
     #[test]
