@@ -8,6 +8,15 @@
 //! handles (`wisp_core::handles`, as a frame on a PDF page is), or removed. The list of figures is in the order it came
 //! to when the files were read (`Looking::order`): a tick moves no row of it.
 //!
+//! What the reading did not find is the person's to take. A file's chip shows that file alone (`Act::File`): its
+//! figures, and after them the pages nothing was taken of, drawn for this in the background (`leaves`). A page is ticked
+//! as a figure is, and is one then, whole, with panels to compare (`Act::Take`); so is a figure without a photograph, and
+//! a figure that is only a part of what its page shows is changed for the page (`Act::Whole`). These are done one after
+//! another (`wanted`) while the rest can be worked on. A tick on a figure in the list is all its panels'.
+//!
+//! Backspace or Delete removes the panel picked, and picks the next; with none picked, the figure on show
+//! (`Act::Delete`). ⌘Z has the last thing removed back (`gone`).
+//!
 //! Nothing is compared before the person says so (`Act::Compare`). The comparing is one of the runs that go on when
 //! their library is left (`works.rs`), and can be stopped: what was compared is kept beside the record
 //! (`wisp_core::audit::pictures::Kept`), and the next comparing goes on from it, as does one after a panel was changed.
@@ -18,8 +27,8 @@
 //! however many panels of it are shown.
 //!
 //! The record is kept after every change (`Store::save_picturing`). A comparison that the window was closed on
-//! waits for the person again. Not built: the figure moved and made larger, a bar beside the frame picked, undo, and
-//! the two panels of a lead laid over one another.
+//! waits for the person again. Not built: the figure moved and made larger, a bar beside the frame picked, undo of
+//! more than a removal, photographs parted by a line thinner than a gutter (a grid set close is one panel), and the two panels of a lead laid over one another.
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::audit::{current_mark, stepped, Do};
@@ -73,12 +82,25 @@ pub enum Act {
     Figure(usize),
     /// The figures without a panel listed, or folded to a line.
     Bare,
+    /// A file's figures and pages alone, or every file's again; a page of it that is no figure.
+    File(usize),
+    Page(usize),
+    /// A page of the file on show taken for a figure, or no longer waiting to be; a figure's panels made for it.
+    Take(usize),
+    Frame(usize),
+    /// The page a figure was found on in its place; a figure that is none after all.
+    Whole(usize),
+    GiveBack(usize),
+    /// Backspace: the panel picked, else the figure on show; and what was last removed back again.
+    Delete,
+    Undo,
     /// A panel picked, in the tray as on the figure; pointed at, or no longer.
     Pick(usize),
     Hover(usize, bool),
     /// A panel left out of comparing, or taken in; every panel of the figure on show.
     Leave(usize, bool),
     LeaveAll(bool),
+    LeaveFigure(usize, bool),
     Remove(usize),
     /// Compare the panels that are to be compared, or go on with it; stop it.
     Compare,
@@ -139,6 +161,40 @@ enum Busy {
     Finding(String),
     /// The panels are compared: how far, once that is known.
     Comparing(Option<Progress>),
+    /// The first of `Looking::wanted` is made a figure.
+    Taking,
+}
+
+/// Something the person wants compared that is not yet: a page of a file (from 1), perhaps in the place of the figures
+/// found on it, or a figure without panels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    Page { source: usize, page: usize, instead: bool },
+    Panels(usize),
+}
+
+/// A page of the file on show as it is drawn to be looked at: its number, its picture and its size.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Leaf {
+    page: usize,
+    picture: String,
+    w: usize,
+    h: usize,
+}
+
+/// Something removed, to be had back with Undo: a figure with its place in the record and in the list, and panels with
+/// theirs.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Gone {
+    figure: Option<(usize, usize, Figure)>,
+    panels: Vec<(usize, pictures::Panel)>,
+}
+
+/// A row of the list while one file is on show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Figure(usize),
+    Page(usize),
 }
 
 /// A library's check of figures as the window holds it.
@@ -153,6 +209,15 @@ pub(crate) struct Looking {
     /// The figures in the order they are listed: those with panels to compare, those with panels, those with none.
     order: Vec<usize>,
     bare: bool,
+    /// The file shown alone, by its place among the sources, its pages, why they could not be drawn, and the one of
+    /// them on show in place of a figure.
+    file: Option<usize>,
+    leaves: Vec<Leaf>,
+    leaves_error: String,
+    page: Option<usize>,
+    wanted: Vec<Want>,
+    /// What was removed, the last last. It is let go of when a file comes or goes.
+    gone: Vec<Gone>,
     /// The figure on show, the panel picked and the one pointed at, by their ids.
     figure: usize,
     picked: Option<usize>,
@@ -176,7 +241,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], gone: vec![], figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -186,12 +251,53 @@ impl Looking {
         self.busy.is_some()
     }
 
+    /// Whether the panels are as they are: files are read, or the panels compared. A page being taken changes none.
+    fn fixed(&self) -> bool {
+        matches!(self.busy, Some(Busy::Finding(_) | Busy::Comparing(_)))
+    }
+
+    /// The file on show, by its place.
+    pub(crate) fn file(&self) -> Option<usize> {
+        self.file
+    }
+
+    /// The rows of the file on show: its figures, then its pages no figure is of.
+    fn rows(&self) -> Vec<Row> {
+        let Some(at) = self.file else { return vec![] };
+        let of = |id: &usize| self.run.figure(*id).filter(|figure| figure.source == at);
+        let figures: Vec<usize> = self.order.iter().copied().filter(|id| of(id).is_some()).collect();
+        let held: Vec<usize> = figures.iter().filter_map(of).map(|figure| figure.page).collect();
+        figures.into_iter().map(Row::Figure).chain(self.leaves.iter().map(|leaf| leaf.page).filter(|page| !held.contains(page)).map(Row::Page)).collect()
+    }
+
+    /// Show a row.
+    fn show(&mut self, row: Row) {
+        match row {
+            Row::Figure(id) => (self.figure, self.page) = (id, None),
+            Row::Page(page) => self.page = Some(page),
+        }
+        (self.picked, self.hover, self.drag, self.over) = (None, None, None, None);
+        self.tray = ScrollHandle::new();
+    }
+
+    /// With one file on show, something of it is: what is, else its first row.
+    fn stay(&mut self) {
+        let rows = self.rows();
+        let now = self.page.map_or(Row::Figure(self.figure), Row::Page);
+        if self.file.is_some() && !rows.contains(&now) {
+            match rows.first() {
+                Some(row) => self.show(*row),
+                None => self.page = None,
+            }
+        }
+    }
+
     /// How far the comparing is, in panels: of as many as are compared. None while none goes on and none did.
     pub(crate) fn compared(&self) -> Option<(usize, usize)> {
         let of = self.run.pairs().0;
         match &self.busy {
             Some(Busy::Comparing(progress)) => Some(((progress.map_or(0., Progress::whole) * of as f32).floor() as usize, of)),
-            Some(Busy::Finding(_)) => None,
+            Some(Busy::Finding(_) | Busy::Taking) => None,
             None if !self.ran => None,
             None => match (self.run.stage, self.run.stopped) {
                 (Stage::Done, _) => Some((of, of)),
@@ -229,9 +335,74 @@ impl Looking {
 
     /// A file is taken away.
     pub(crate) fn drop_source(&mut self, at: usize) {
+        self.all_files();
+        self.gone.clear();
         self.run.drop_source(at);
         self.drop_kept_choice();
         self.sort();
+    }
+
+    /// A page became a figure: it is listed last, so that no row moves, and shown where its page was. `instead`, the
+    /// figures found on the page go.
+    fn took(&mut self, source: usize, page: usize, instead: bool, figure: Figure, panels: Vec<pictures::Proposed>) {
+        let gone: Vec<usize> = self.run.figures.iter().filter(|one| instead && one.source == source && one.page == page).map(|one| one.id).collect();
+        // It is that figure still, by its legend, where it was the only one there.
+        let label = if let [one] = gone[..] { self.run.figure(one).map(|one| one.label.clone()).unwrap_or_default() } else { String::new() };
+        let Some(id) = self.run.take(source, Figure { label, ..figure }, panels) else { return };
+        let place = self.order.iter().position(|one| gone.contains(one)).unwrap_or(self.order.len());
+        self.order.insert(place, id);
+        for one in &gone { self.run.give_back(*one) }
+        self.order.retain(|one| !gone.contains(one));
+        if gone.contains(&self.figure) && self.page.is_none() || (self.file, self.page) == (Some(source), Some(page)) || self.run.figures.len() == 1 { self.show(Row::Figure(id)) }
+    }
+
+    /// A panel goes, and the next one of its figure is picked when it was: the key goes on from panel to panel.
+    fn remove_panel(&mut self, id: usize) {
+        let Some(at) = self.run.panels.iter().position(|panel| panel.id == id) else { return };
+        let panel = self.run.panels[at].clone();
+        let own: Vec<usize> = self.run.panels_of(panel.figure).map(|panel| panel.id).collect();
+        let nth = own.iter().position(|one| *one == id).unwrap_or(0);
+        let next = own.get(nth + 1).or(nth.checked_sub(1).and_then(|before| own.get(before))).copied();
+        self.run.remove(id);
+        self.gone.push(Gone { panels: vec![(at, panel)], ..Default::default() });
+        if self.picked == Some(id) { self.picked = next }
+        if self.hover == Some(id) { self.hover = None }
+    }
+
+    /// A figure goes with its panels, and the next of the list is on show; with one file on show, its page, to be ticked
+    /// again.
+    fn remove_figure(&mut self, id: usize) {
+        let Some(at) = self.run.figures.iter().position(|figure| figure.id == id) else { return };
+        let figure = self.run.figures[at].clone();
+        let place = self.order.iter().position(|one| *one == id).unwrap_or(self.order.len());
+        // The one after it in the order they are listed, whether or not its panels went before it.
+        let next = self.order.get(place + 1).or(place.checked_sub(1).and_then(|before| self.order.get(before))).copied();
+        self.gone.push(Gone { figure: Some((at, place, figure.clone())), panels: self.run.panels.iter().cloned().enumerate().filter(|(_, panel)| panel.figure == id).collect() });
+        self.run.give_back(id);
+        self.order.retain(|one| *one != id);
+        if self.figure == id {
+            self.show(Row::Figure(next.unwrap_or(0)));
+            if self.file.is_some() { self.page = Some(figure.page) }
+        }
+        self.stay();
+    }
+
+    /// What was last removed is there again, and on show. Whether there was something.
+    fn undo(&mut self) -> bool {
+        let Some(gone) = self.gone.pop() else { return false };
+        let (figure, panel) = (gone.figure.as_ref().map(|(_, _, figure)| figure.id).or(gone.panels.first().map(|(_, panel)| panel.figure)), gone.panels.first().map(|(_, panel)| panel.id));
+        let alone = gone.figure.is_none();
+        if let Some((_, place, figure)) = &gone.figure { self.order.insert((*place).min(self.order.len()), figure.id) }
+        self.run.restore(gone.figure.map(|(at, _, figure)| (at, figure)), gone.panels);
+        if let Some(figure) = figure { self.show(Row::Figure(figure)) }
+        if alone { self.picked = panel }
+        true
+    }
+
+    /// Every file's figures again.
+    fn all_files(&mut self) {
+        (self.file, self.page, self.leaves, self.leaves_error) = (None, None, vec![], String::new());
+        if self.run.figure(self.figure).is_none() { self.figure = self.order.first().copied().unwrap_or(0) }
     }
 
     /// The leads listed, by their ids: those not struck out, of the kind chosen.
@@ -275,8 +446,9 @@ fn boxed(rect: [usize; 4]) -> [f32; 4] {
 /// its own (`Picturing::figure_name`).
 fn figure_words(run: &Picturing, id: usize) -> String {
     let Some(figure) = run.figure(id) else { return String::new() };
-    if figure.page == 0 { return run.sources.get(figure.source).map_or(String::new(), |source| source.name.clone()) }
+    if run.is_file(figure) { return run.sources.get(figure.source).map_or(String::new(), |source| source.name.clone()) }
     if !figure.label.is_empty() { return figure.label.clone() }
+    if figure.whole { return tf!("第 {} 页", "Page {}", figure.page) }
     let nth = run.figures.iter().filter(|other| other.source == figure.source && other.page == figure.page).position(|other| other.id == id).unwrap_or(0) + 1;
     tf!("第 {} 页图 {nth}", "Page {}, figure {nth}", figure.page)
 }
@@ -305,7 +477,7 @@ fn panel_words(run: &Picturing, id: usize) -> String {
     let Some(panel) = run.panel(id) else { return String::new() };
     let nth = run.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1;
     let figure = figure_words(run, panel.figure);
-    let file = run.figure(panel.figure).filter(|figure| figure.page > 0 && several(run)).and_then(|figure| run.sources.get(figure.source)).map_or(String::new(), |source| format!("{} · ", source.name));
+    let file = run.figure(panel.figure).filter(|figure| !run.is_file(figure) && several(run)).and_then(|figure| run.sources.get(figure.source)).map_or(String::new(), |source| format!("{} · ", source.name));
     format!("{file}{figure} · {}", tf!("子图 {nth}", "panel {nth}"))
 }
 
@@ -395,6 +567,8 @@ impl Workspace {
         let looking = lib.picturing.get_or_insert_with(|| Looking::new(Picturing::new(&title, vec![])));
         let first = looking.run.reading(files.iter().map(|(_, source)| source.clone()).collect());
         looking.drop_kept_choice();
+        looking.all_files();
+        looking.gone.clear();
         looking.busy = Some(Busy::Finding(t("正在找图…").into()));
         let (library, id) = (lib.info.id.clone(), looking.run.id.clone());
         let folder = lib.store.check_folder(&id);
@@ -414,11 +588,119 @@ impl Workspace {
                 let (sources, figures) = found.unwrap_or_else(|error| (names.into_iter().map(|source| Source { error: error.clone(), ..source }).collect(), vec![]));
                 lk.run.read(first, sources, figures);
                 lk.sort();
+                // Nothing to go on: the pages themselves are.
+                let bare = lk.run.sources.iter().position(has_pages).filter(|_| lk.run.figures.is_empty());
                 this.audit_place();
+                if let Some(at) = bare { this.picture_file(at, cx) }
                 this.picture_keep(cx);
             }));
         }).detach();
         self.picture_keep(cx);
+    }
+
+    /// A file shown alone, with its pages drawn in the background for what was not found in them; shown already, every
+    /// file is again. A picture has no pages: it is gone to.
+    fn picture_file(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(lk) = lib.picturing.as_mut().filter(|lk| at < lk.run.sources.len()) else { return };
+        let again = lk.file == Some(at);
+        lk.all_files();
+        lk.list = ScrollHandle::new();
+        let path = PathBuf::from(&lk.run.sources[at].from);
+        if again { return cx.notify() }
+        if !pictured::is_pdf(&path) {
+            let first = lk.run.figures.iter().find(|figure| figure.source == at).map(|figure| figure.id);
+            if let Some(id) = first { lk.show(Row::Figure(id)) }
+            return cx.notify();
+        }
+        lk.file = Some(at);
+        lk.stay();
+        let (library, id, folder) = (lib.info.id.clone(), lk.run.id.clone(), lib.store.check_folder(&lk.run.id));
+        let (said, heard) = async_channel::unbounded::<Leaf>();
+        let work = cx.background_executor().spawn(async move {
+            // Nobody listening any more, the drawing ends.
+            pictured::leaves(&path, &folder, &leaf_tag(&path), &mut |page, picture, (w, h)| said.try_send(Leaf { page, picture, w: w as usize, h: h as usize }).is_ok())
+        });
+        cx.spawn(async move |this, cx| {
+            while let Ok(leaf) = heard.recv().await {
+                let on = this.update(cx, |this, cx| {
+                    let Some(lk) = this.picture_of(&library, &id).filter(|lk| lk.file == Some(at)) else { return false };
+                    if !lk.leaves.iter().any(|one| one.page == leaf.page) { lk.leaves.push(leaf) }
+                    lk.leaves.sort_by_key(|leaf| leaf.page);
+                    if lk.page.is_none() { lk.stay() }
+                    cx.notify();
+                    true
+                });
+                if !on.unwrap_or(false) { return }
+            }
+            if let Err(error) = work.await {
+                let _ = this.update(cx, |this, cx| if let Some(lk) = this.picture_of(&library, &id).filter(|lk| lk.file == Some(at)) {
+                    lk.leaves_error = error;
+                    cx.notify();
+                });
+            }
+        }).detach();
+        cx.notify();
+    }
+
+    /// A check of figures by its library and its own id, on show or left.
+    fn picture_of(&mut self, library: &str, run: &str) -> Option<&mut Looking> {
+        self.lib.as_mut().filter(|lib| lib.info.id == library)?.picturing.as_mut().filter(|lk| lk.run.id == run)
+    }
+
+    /// Something wanted as well; wanted already and not begun, it is not any more.
+    fn picture_want(&mut self, want: Want, cx: &mut Context<Self>) {
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| !lk.fixed()) else { return };
+        match lk.wanted.iter().position(|one| *one == want) {
+            Some(0) => return,
+            Some(at) => { lk.wanted.remove(at); }
+            None => lk.wanted.push(want),
+        }
+        self.picture_take(cx);
+        cx.notify();
+    }
+
+    /// The first thing wanted is made a figure with panels in the background, and the next after it.
+    fn picture_take(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(lk) = lib.picturing.as_mut().filter(|lk| lk.busy.is_none()) else { return };
+        let Some(want) = lk.wanted.first().copied() else { return };
+        let (library, id, folder) = (lib.info.id.clone(), lk.run.id.clone(), lib.store.check_folder(&lk.run.id));
+        lk.busy = Some(Busy::Taking);
+        let (path, picture) = match want {
+            Want::Page { source, .. } => (lk.run.sources.get(source).map(|source| PathBuf::from(&source.from)).unwrap_or_default(), String::new()),
+            Want::Panels(figure) => (PathBuf::new(), lk.run.figure(figure).map(|figure| figure.picture.clone()).unwrap_or_default()),
+        };
+        let tag = since_epoch().to_string();
+        let work = cx.background_executor().spawn(async move {
+            match want {
+                Want::Page { page, .. } => pictured::take(&path, page, &folder, &tag).map(|(figure, panels)| (Some(figure), panels)),
+                Want::Panels(_) => pictured::wanted(&folder.join(picture), vec![]).map(|panels| (None, panels)),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let came = work.await;
+            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.id == id) else { return };
+                lk.busy = None;
+                lk.wanted.retain(|one| *one != want);
+                let failed = match (came, want) {
+                    (Ok((Some(figure), panels)), Want::Page { source, page, instead }) => {
+                        lk.took(source, page, instead, figure, panels);
+                        None
+                    }
+                    (Ok((_, panels)), Want::Panels(figure)) => {
+                        lk.run.repropose(figure, panels);
+                        None
+                    }
+                    (Ok(_), _) => None,
+                    (Err(error), _) => Some(error),
+                };
+                if let Some(error) = failed { this.fail(crate::i18n::reasons(&error), cx) }
+                this.picture_keep(cx);
+                this.picture_take(cx);
+            }));
+        }).detach();
     }
 
     /// What the background work says it is at, for the library on show or one left at work.
@@ -491,11 +773,26 @@ impl Workspace {
     pub(crate) fn run_picture(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(lk) = lib.picturing.as_mut() else { return };
+        let mut removed = None;
         match act {
             Act::Figure(id) => {
-                (lk.figure, lk.picked, lk.hover, lk.drag, lk.over) = (id, None, None, None, None);
-                lk.tray = ScrollHandle::new();
+                lk.show(Row::Figure(id));
                 return cx.notify();
+            }
+            Act::Page(page) => {
+                lk.show(Row::Page(page));
+                return cx.notify();
+            }
+            Act::File(at) => return self.picture_file(at, cx),
+            Act::Take(page) => {
+                let Some(source) = lk.file else { return };
+                return self.picture_want(Want::Page { source, page, instead: false }, cx);
+            }
+            Act::Frame(id) => return self.picture_want(Want::Panels(id), cx),
+            Act::Whole(id) => {
+                let Some(figure) = lk.run.figure(id).filter(|figure| figure.page > 0 && !figure.whole) else { return };
+                let want = Want::Page { source: figure.source, page: figure.page, instead: true };
+                return self.picture_want(want, cx);
             }
             Act::Bare => {
                 // Folded while one of them is on show, the first of the others is.
@@ -549,12 +846,31 @@ impl Workspace {
                 for at in (0..lk.run.sources.len()).rev() { if read_again(&lk.run.sources[at]) { lk.run.drop_source(at) } }
                 return self.picture_add(again, cx);
             }
-            _ if lk.busy.is_some() => return,
+            _ if lk.fixed() => return,
             Act::Leave(id, left) => lk.run.leave(id, left),
             Act::LeaveAll(left) => lk.run.leave_figure(lk.figure, left),
-            Act::Remove(id) => {
-                lk.run.remove(id);
-                if lk.picked == Some(id) { lk.picked = None }
+            Act::LeaveFigure(id, left) => lk.run.leave_figure(id, left),
+            Act::GiveBack(id) => {
+                lk.remove_figure(id);
+                removed = Some(t("去掉了这张图。"));
+            }
+            Act::Remove(id) => lk.remove_panel(id),
+            Act::Delete => {
+                // Only while the panels are settled: among the leads the key strikes nothing out.
+                if lk.run.stage != Stage::Choosing || lk.drag.is_some() || lk.page.is_some() { return }
+                match lk.picked {
+                    Some(id) => lk.remove_panel(id),
+                    None if lk.run.figure(lk.figure).is_some() => {
+                        lk.remove_figure(lk.figure);
+                        removed = Some(t("去掉了这张图。"));
+                    }
+                    None => return,
+                }
+            }
+            Act::Undo => {
+                if matches!(lk.run.stage, Stage::Done) || !lk.undo() { return }
+                // The way back that was said is gone back.
+                self.toast = None;
             }
             Act::Back => lk.run.choose_again(),
             Act::Leads => lk.run.back_to_leads(),
@@ -564,6 +880,8 @@ impl Workspace {
                 lk.run.see(id);
             }
         }
+        // A panel is seen to go from the tray; a figure is more, and the way back is said.
+        if let Some(words) = removed { self.say_undoable(words, Cmd::Audit(Do::Picture(Act::Undo)), cx) }
         self.picture_keep(cx);
     }
 
@@ -577,6 +895,15 @@ impl Workspace {
                 self.picture_keep(cx);
             }
             Stage::Choosing | Stage::Comparing => {
+                if lk.file.is_some() {
+                    // The rows by their places, since a figure and a page may have one number.
+                    let rows = lk.rows();
+                    let now = lk.page.map_or(Row::Figure(lk.figure), Row::Page);
+                    let Some(to) = stepped(&(0..rows.len()).collect::<Vec<_>>(), rows.iter().position(|row| *row == now), nav) else { return };
+                    lk.show(rows[to]);
+                    lk.list.scroll_to_item(to + 1 + usize::from(matches!(rows[to], Row::Page(_))));
+                    return cx.notify();
+                }
                 let (mut listed, bare) = lk.listed();
                 if lk.bare_listed() { listed.extend(bare) }
                 let Some(to) = stepped(&listed, Some(lk.figure), nav) else { return };
@@ -603,7 +930,7 @@ impl Workspace {
     fn picture_at(&self, position: Point<Pixels>) -> Option<((f32, f32), f32)> {
         let lk = self.lib.as_ref()?.picturing.as_ref()?;
         let (bounds, scale) = (lk.bounds.get(), lk.scale.get());
-        if scale <= 0. || lk.busy.is_some() || lk.run.stage != Stage::Choosing { return None }
+        if scale <= 0. || lk.fixed() || lk.page.is_some() || lk.run.stage != Stage::Choosing { return None }
         Some(((f32::from(position.x - bounds.origin.x) / scale, f32::from(position.y - bounds.origin.y) / scale), scale))
     }
 
@@ -729,6 +1056,8 @@ impl Workspace {
     pub(crate) fn picture_page(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> (Div, Option<Foot>) {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return (div(), None) };
         match lk.run.stage {
+            // With nothing found, the pages of the file on show are what there is to choose from.
+            Stage::Finding if lk.file.is_some() && !lk.fixed() => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
             Stage::Finding => self.picture_finding(cx),
             Stage::Done => (self.picture_leads(width, height + f32::from(text_px(52.)), cx), None),
             _ => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
@@ -743,8 +1072,11 @@ impl Workspace {
             return (page(div().flex().items_center().gap(px(8.)).text_size(text_px(13.)).text_color(Theme::text_secondary()).child(ui::spinner("picture-finding", 14., Theme::accent())).child(words.clone()).into_any_element()), None);
         }
         let none = lk.run.sources.iter().all(|source| source.error == pictured::NO_FIGURE);
-        let line = if none { div().max_w(px(560.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(t("这份 PDF 里没有找到图。扫描件请直接给图片文件。")).into_any_element() } else { ui::error_line(&crate::i18n::reasons(&lk.run.error)).into_any_element() };
-        let act = if lk.run.sources.iter().any(read_again) { ui::primary_button("picture-again", t("再读一次")).on_click(self.on(Cmd::Audit(Do::Picture(Act::Again)), cx)) } else { ui::primary_button("picture-more", t("添加文件")).on_click(self.on(Cmd::Audit(Do::Files), cx)) };
+        let quiet = |words: &'static str| div().max_w(px(560.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(words).into_any_element();
+        // Nothing went wrong: the person removed them all.
+        let emptied = lk.run.sources.iter().all(|source| source.error.is_empty());
+        let line = if emptied { quiet(t("图都去掉了。撤销可以找回来；PDF 还可以点上面的文件，从它的页里重新勾。")) } else if none { quiet(t("没有自动找到图。点上面的文件看它的每一页，把有图的页勾上。")) } else { ui::error_line(&crate::i18n::reasons(&lk.run.error)).into_any_element() };
+        let act = if lk.run.sources.iter().any(read_again) { ui::primary_button("picture-again", t("再读一次")).on_click(self.on(Cmd::Audit(Do::Picture(Act::Again)), cx)) } else if let Some(at) = lk.run.sources.iter().position(has_pages) { ui::primary_button("picture-pages", t("看每一页")).on_click(self.on(Cmd::Audit(Do::Picture(Act::File(at))), cx)) } else { ui::primary_button("picture-more", t("添加文件")).on_click(self.on(Cmd::Audit(Do::Files), cx)) };
         (page(line), Some(Foot::words(t("还没有可以比对的图").into(), act.into_any_element())))
     }
 
@@ -762,6 +1094,13 @@ impl Workspace {
             let state = div().flex().flex_1().min_w_0().items_center().gap(px(12.)).child(div().flex_none().w(text_px(150.)).truncate().child(words)).child(bar);
             let stop = if lk.halting { div().into_any_element() } else { ui::secondary_button("picture-stop", t("停下")).tooltip(ui::tip(t("比过的会留着，之后接着比"))).on_click(self.on(act(Act::Stop), cx)).into_any_element() };
             return Foot { state: state.into_any_element(), act: stop };
+        }
+        if lk.busy == Some(Busy::Taking) {
+            let words = match lk.wanted.len() {
+                0 | 1 => t("正在取这一页…").to_string(),
+                n => tf!("正在取，还有 {} 个在等", "Taking it, {} more waiting", n - 1),
+            };
+            return Foot { state: div().flex().flex_1().items_center().gap(px(8.)).child(ui::spinner("picture-taking", 12., Theme::accent())).child(words).into_any_element(), act: div().into_any_element() };
         }
         let (panels, pairs) = run.pairs();
         let compared = run.counts().1;
@@ -786,6 +1125,7 @@ impl Workspace {
         let folder = lib.store.check_folder(&run.id);
         let wide = width >= STACK_UNDER;
         let list = self.picture_list(&folder, wide, cx);
+        if let Some(page) = lk.page { return div().flex().flex_1().min_h_0().when(!wide, |d| d.flex_col()).child(list).child(self.picture_leaf(&folder, page, if wide { width - LIST_W } else { width }, height - if wide { 0. } else { 136. }, cx)) }
         let Some(figure) = run.figure(lk.figure) else { return div().flex().flex_1().min_h_0().child(list).child(div().flex_1()) };
         let own: Vec<&pictures::Panel> = run.panels_of(figure.id).collect();
         let picked = lk.picked.and_then(|id| own.iter().position(|panel| panel.id == id));
@@ -798,11 +1138,17 @@ impl Workspace {
         let left = (height - if wide { 0. } else { 136. } - TRAY_HEAD * 2. - tray - 2. * GROUND - 20.).max(160.);
         let scale = ((room - 2. * GROUND) / figure.w.max(1) as f32).min(left / figure.h.max(1) as f32).min(1.5);
         lk.scale.set(scale);
-        let file = run.sources.get(figure.source).filter(|_| several(run) && figure.page > 0).map(|source| source.name.clone());
+        let file = run.sources.get(figure.source).filter(|_| several(run) && !run.is_file(figure)).map(|source| source.name.clone());
         let about = [file, (figure.page > 0 && !figure.label.is_empty()).then(|| tf!("第 {} 页", "Page {}", figure.page))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let head = div().flex().flex_none().items_center().gap(px(8.)).h(px(TRAY_HEAD))
             .child(div().min_w_0().truncate().text_size(text_px(13.5)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ui::one_line(&figure_words(run, figure.id)))))
-            .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(about));
+            .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(about))
+            // The figure as it was cut is not what the page shows: the page in its place, or no figure at all.
+            .when(!lk.fixed() && figure.page > 0, |d| if figure.whole {
+                d.child(ui::ghost_button("picture-give-back", None, Some(t("不要这张图").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("从图里去掉（退格键也行）；之后还能从这个文件的页里勾回来"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::GiveBack(figure.id))), cx)))
+            } else {
+                d.child(ui::ghost_button("picture-whole", None, Some(t("改用整页").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("图没有截全时：用这一页的全部内容代替在这一页上找到的图"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::Whole(figure.id))), cx)))
+            });
         let ground = div().flex().flex_none().justify_center().w_full().py(px(GROUND)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(self.picture_view(&folder, figure, &own, scale, cx));
         let view = div().flex().flex_col().flex_1().min_w_0().min_h_0()
             .child(div().id("picture-pane").flex().flex_col().flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(10.)).child(head).child(ground).child(self.picture_tray(&folder, figure, &own, picked, tray, cx)));
@@ -817,19 +1163,55 @@ impl Workspace {
         let entry = |id: usize, this: &Self, cx: &mut Context<Self>| {
             let figure = run.figure(id)?;
             let (of, on) = (run.panels_of(id).count(), run.panels_of(id).filter(|panel| !panel.left).count());
-            let chosen = id == lk.figure;
+            let chosen = id == lk.figure && lk.page.is_none();
             let name = figure_words(run, id);
-            let file = run.sources.get(figure.source).filter(|_| several(run) && figure.page > 0).map(|source| source.name.clone());
+            let file = run.sources.get(figure.source).filter(|_| several(run) && !run.is_file(figure)).map(|source| source.name.clone());
             let tip = file.as_ref().map_or_else(|| name.clone(), |file| format!("{file} · {name}"));
             let small = panel_picture(folder, figure, [0, 0, figure.w, figure.h], LIST_PICTURE, 1., vec![]);
+            let ticked = if on == 0 { Some(false) } else if on == of { Some(true) } else { None };
+            let (toggle, says) = if of == 0 { (Act::Frame(id), t("把这张图也拿来比：自动框出子图")) } else if on == of { (Act::LeaveFigure(id, true), t("这张图都不比")) } else { (Act::LeaveFigure(id, false), t("这张图都比")) };
+            let waits = lk.wanted.contains(&Want::Panels(id));
             Some(div().id(("picture-figure", id)).flex().flex_col().flex_none().gap(px(3.)).p(px(5.)).rounded(px(8.)).border_1().border_color(if chosen { Theme::accent() } else { Theme::line() }).when(chosen, |d| d.bg(Theme::accent_soft())).cursor_pointer().hover(|s| s.bg(if chosen { Theme::accent_soft() } else { Theme::hover() })).tooltip(ui::tip(tip))
-                .child(div().flex().items_center().justify_center().w(px(LIST_PICTURE.0)).h(px(LIST_PICTURE.1)).rounded(px(4.)).overflow_hidden().bg(gpui::white()).when(of == 0, |d| d.opacity(0.7)).child(small))
+                .child(div().relative().flex().items_center().justify_center().w(px(LIST_PICTURE.0)).h(px(LIST_PICTURE.1)).rounded(px(4.)).overflow_hidden().bg(gpui::white()).child(div().when(of == 0, |d| d.opacity(0.7)).child(small))
+                    .child(this.picture_tick(SharedString::from(format!("picture-figure-tick-{id}")), ticked, waits, says, toggle, cx)))
                 .child(div().flex().items_center().gap(px(6.)).w(px(LIST_PICTURE.0)).text_size(text_px(12.)).line_height(text_px(17.))
                     .child(div().flex_1().min_w_0().truncate().text_color(if on > 0 || chosen { Theme::text() } else { Theme::text_secondary() }).child(SharedString::from(ui::one_line(&name))))
                     .children((of > 0).then(|| div().flex_none().text_size(text_px(11.)).text_color(if on > 0 { Theme::text_secondary() } else { Theme::text_tertiary() }).child(format!("{on} / {of}")))))
                 .when_some(file, |d, file| d.child(div().w(px(LIST_PICTURE.0)).truncate().text_size(text_px(10.5)).line_height(text_px(14.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&file)))))
                 .on_click(this.on(act(Act::Figure(id)), cx)))
         };
+        let place = |list: Stateful<Div>| if wide { list.flex_col().flex_none().items_center().overflow_y_scroll().w(px(LIST_W)).h_full().border_r_1().border_color(Theme::line()) } else { list.flex_none().overflow_x_scroll().w_full().h(px(136.)).border_b_1().border_color(Theme::line()) };
+        // One file alone: its figures, and the pages nothing was taken of.
+        if let Some(source) = lk.file.and_then(|at| run.sources.get(at)) {
+            let all = lk.rows();
+            let others = all.iter().filter(|row| matches!(row, Row::Page(_))).count();
+            let back = || div().id("picture-all-files").flex().flex_none().items_center().gap(px(5.)).when(wide, |d| d.w_full()).h(text_px(24.)).px(px(6.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).text_size(text_px(12.)).text_color(Theme::accent()).tooltip(ui::tip(tf!("现在只列出 {}", "Only {} is listed now", source.name)))
+                .child(ui::icon("arrow-left", 12., Theme::accent())).child(t("所有文件的图")).on_click(self.on(act(Act::File(lk.file.unwrap_or(0))), cx)).into_any_element();
+            // Of one file nothing was found in, there is nothing else to go back to.
+            let mut rows: Vec<AnyElement> = (run.sources.len() > 1 || !run.figures.is_empty()).then(back).into_iter().collect();
+            let first = all.iter().position(|row| matches!(row, Row::Page(_)));
+            for (n, row) in all.into_iter().enumerate() {
+                match row {
+                    Row::Figure(id) => rows.extend(entry(id, self, cx).map(IntoElement::into_any_element)),
+                    Row::Page(page) => {
+                        if first == Some(n) { rows.push(div().flex().flex_none().items_center().when(wide, |d| d.w_full()).px(px(6.)).text_size(text_px(11.5)).line_height(text_px(17.)).text_color(Theme::text_tertiary()).child(tf!("没取的页 {} · 勾上就当作图", "Pages not taken {} · tick to take", others)).into_any_element()) }
+                        let Some(leaf) = lk.leaves.iter().find(|leaf| leaf.page == page) else { continue };
+                        let chosen = lk.page == Some(page);
+                        let waits = lk.wanted.iter().any(|want| matches!(want, Want::Page { source, page: one, .. } if Some(*source) == lk.file && *one == page));
+                        let scale = (LIST_PICTURE.0 / leaf.w.max(1) as f32).min(LIST_PICTURE.1 / leaf.h.max(1) as f32);
+                        rows.push(div().id(("picture-page", page)).flex().flex_col().flex_none().gap(px(3.)).p(px(5.)).rounded(px(8.)).border_1().border_dashed().border_color(if chosen { Theme::accent() } else { Theme::line_strong() }).when(chosen, |d| d.bg(Theme::accent_soft())).cursor_pointer().hover(|s| s.bg(if chosen { Theme::accent_soft() } else { Theme::hover() }))
+                            .child(div().relative().flex().items_center().justify_center().w(px(LIST_PICTURE.0)).h(px(LIST_PICTURE.1)).rounded(px(4.)).overflow_hidden().bg(gpui::white())
+                                .child(img(folder.join(&leaf.picture)).w(px(leaf.w as f32 * scale)).h(px(leaf.h as f32 * scale)))
+                                .child(self.picture_tick(SharedString::from(format!("picture-page-tick-{page}")), Some(false), waits, t("把这一页当作图"), Act::Take(page), cx)))
+                            .child(div().w(px(LIST_PICTURE.0)).truncate().text_size(text_px(12.)).line_height(text_px(17.)).text_color(if chosen { Theme::text() } else { Theme::text_secondary() }).child(tf!("第 {} 页", "Page {}", page)))
+                            .on_click(self.on(act(Act::Page(page)), cx)).into_any_element());
+                    }
+                }
+            }
+            if !lk.leaves_error.is_empty() { rows.push(ui::error_line(&crate::i18n::reasons(&lk.leaves_error)).into_any_element()) }
+            else if lk.leaves.len() < source.pages { rows.push(div().flex().flex_none().items_center().gap(px(6.)).px(px(6.)).text_size(text_px(11.5)).text_color(Theme::text_tertiary()).child(ui::spinner("picture-leaves", 11., Theme::accent())).child(tf!("画出各页 {} / {}", "Drawing the pages {} of {}", lk.leaves.len(), source.pages)).into_any_element()) }
+            return place(div().id("picture-figures").flex().track_scroll(&lk.list).p(px(8.)).gap(px(8.)).children(rows));
+        }
         let (with, without) = lk.listed();
         let open = lk.bare_listed();
         let mut rows: Vec<AnyElement> = with.iter().filter_map(|id| entry(*id, self, cx)).map(IntoElement::into_any_element).collect();
@@ -839,15 +1221,39 @@ impl Workspace {
             rows.push(div().flex().flex_none().when(wide, |d| d.w_full()).py(px(4.)).child(if with.is_empty() { line.into_any_element() } else { line.on_click(self.on(act(Act::Bare), cx)).into_any_element() }).into_any_element());
             if open { rows.extend(without.iter().filter_map(|id| entry(*id, self, cx)).map(IntoElement::into_any_element)) }
         }
-        let list = div().id("picture-figures").flex().track_scroll(&lk.list).p(px(8.)).gap(px(8.)).children(rows);
-        if wide { list.flex_col().flex_none().items_center().overflow_y_scroll().w(px(LIST_W)).h_full().border_r_1().border_color(Theme::line()) } else { list.flex_none().overflow_x_scroll().w_full().h(px(136.)).border_b_1().border_color(Theme::line()) }
+        place(div().id("picture-figures").flex().track_scroll(&lk.list).p(px(8.)).gap(px(8.)).children(rows))
+    }
+
+    /// The tick on a picture of the list; a turning mark while what it asks for is being done or waits to be.
+    fn picture_tick(&self, id: SharedString, on: Option<bool>, waits: bool, says: &'static str, what: Act, cx: &mut Context<Self>) -> Stateful<Div> {
+        let fixed = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).is_none_or(|lk| lk.fixed());
+        let mark = if waits { div().size(text_px(15.)).flex().items_center().justify_center().rounded(px(4.)).bg(Theme::bg_body()).child(ui::spinner(SharedString::from(format!("{id}-waits")), 12., Theme::accent())) } else { tick(on) };
+        // Larger than the box is drawn: the picture under it has a click of its own.
+        div().id(id).absolute().top_0().left_0().p(px(4.)).child(mark).when(!fixed, |d| d.cursor_pointer().tooltip(ui::tip(says)).on_click(self.on_alone(Cmd::Audit(Do::Picture(what)), cx)))
+    }
+
+    /// A page no figure is of, as large as there is room for, and the way to take it.
+    fn picture_leaf(&self, folder: &Path, page: usize, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div() };
+        let Some(leaf) = lk.leaves.iter().find(|leaf| leaf.page == page) else { return div().flex_1() };
+        let (wide, tall) = ((width - 32. - 2. * GROUND).max(80.), (height - TRAY_HEAD - 2. * GROUND - 20.).max(120.));
+        let scale = (wide / leaf.w.max(1) as f32).min(tall / leaf.h.max(1) as f32).min(1.);
+        let waits = lk.wanted.iter().any(|want| matches!(want, Want::Page { source, page: one, .. } if Some(*source) == lk.file && *one == page));
+        let name = lk.file.and_then(|at| lk.run.sources.get(at)).map(|source| source.name.clone()).unwrap_or_default();
+        let head = div().flex().flex_none().items_center().gap(px(8.)).h(px(TRAY_HEAD + 8.))
+            .child(div().flex_none().text_size(text_px(13.5)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(tf!("第 {} 页", "Page {}", page)))
+            .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(format!("{name} · {}", t("这一页还没有取作图"))))
+            .when(!lk.fixed() && !waits, |d| d.child(ui::secondary_button("picture-take", t("把这一页当作图")).h(text_px(28.)).text_size(text_px(12.5)).on_click(self.on(Cmd::Audit(Do::Picture(Act::Take(page))), cx))))
+            .when(waits, |d| d.child(ui::spinner("picture-leaf-waits", 13., Theme::accent())));
+        div().flex().flex_col().flex_1().min_w_0().min_h_0().child(div().id("picture-leaf").flex().flex_col().flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(10.)).child(head)
+            .child(div().flex().flex_none().justify_center().w_full().py(px(GROUND)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken()).child(img(folder.join(&leaf.picture)).w(px(leaf.w as f32 * scale)).h(px(leaf.h as f32 * scale)))))
     }
 
     /// The figure on show with its panels framed: those compared with a full line and their number hung outside the
     /// corner, those left out with a thin broken line, and their number once they are pointed at.
     fn picture_view(&self, folder: &Path, figure: &Figure, own: &[&pictures::Panel], scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div().id("picture-view") };
-        let comparing = lk.busy.is_some();
+        let comparing = lk.fixed();
         let (w, h) = (figure.w as f32 * scale, figure.h as f32 * scale);
         let frames = own.iter().enumerate().map(|(nth, panel)| {
             let (picked, lit) = (lk.picked == Some(panel.id), lk.hover == Some(panel.id) && lk.drag.is_none());
@@ -895,7 +1301,7 @@ impl Workspace {
     fn picture_tray(&self, folder: &Path, figure: &Figure, own: &[&pictures::Panel], picked: Option<usize>, tall: f32, cx: &mut Context<Self>) -> Div {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div() };
         let act = |act: Act| Cmd::Audit(Do::Picture(act));
-        let comparing = lk.busy.is_some();
+        let comparing = lk.fixed();
         let on = own.iter().filter(|panel| !panel.left).count();
         let quiet = |id: &'static str, words: &'static str, what: Act, this: &Self, cx: &mut Context<Self>| ui::ghost_button(id, None, Some(t(words).into())).h(text_px(26.)).text_size(text_px(12.)).on_click(this.on(act(what), cx));
         let head = div().flex().flex_none().items_center().gap(px(6.)).h(px(TRAY_HEAD)).text_size(text_px(12.)).text_color(Theme::text_secondary())
@@ -903,7 +1309,7 @@ impl Workspace {
             .when(!own.is_empty(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(tf!("{} / {} 参与", "{} of {} compared", on, own.len()))))
             .children(picked.filter(|_| !comparing).map(|nth| div().flex().flex_none().items_center().gap(px(2.)).ml(px(8.)).pl(px(10.)).border_l_1().border_color(Theme::line()).text_color(Theme::accent())
                 .child(tf!("选中了 {}", "{} picked", nth + 1))
-                .child(ui::icon_action("picture-remove", "bin", Theme::text_secondary(), t("删掉这个框")).on_click(self.on(act(Act::Remove(own[nth].id)), cx)))))
+                .child(ui::icon_action("picture-remove", "bin", Theme::text_secondary(), t("删掉这个框（退格键）")).on_click(self.on(act(Act::Remove(own[nth].id)), cx)))))
             .child(div().flex_1())
             .when(!comparing && !own.is_empty(), |d| d.child(quiet("picture-all", "都参与", Act::LeaveAll(false), self, cx)).child(quiet("picture-none", "都不参与", Act::LeaveAll(true), self, cx)));
         if own.is_empty() { return div().flex().flex_col().flex_none().child(head).child(div().h(px(tall)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("这张图没有找到照片：在图上拖一下，框出要比对的子图。"))) }
@@ -1032,6 +1438,19 @@ fn read_again(source: &Source) -> bool {
     !source.error.is_empty() && source.error != pictured::NO_FIGURE && Path::new(&source.from).is_file()
 }
 
+/// Whether a file nothing was found in has pages to look at and take from.
+fn has_pages(source: &Source) -> bool {
+    (source.error.is_empty() || source.error == pictured::NO_FIGURE) && pictured::is_pdf(Path::new(&source.from)) && Path::new(&source.from).is_file()
+}
+
+/// What the pictures of a file's pages are named by: the file, and when it was last written.
+fn leaf_tag(path: &Path) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (path, std::fs::metadata(path).ok().and_then(|about| about.modified().ok())).hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
 /// A number no earlier one is like, for the names of files.
 fn since_epoch() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis())
@@ -1039,7 +1458,7 @@ fn since_epoch() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{conclusion, how_long, pair_words, panel_words, progress_words, Busy, Group, Looking};
+    use super::{conclusion, how_long, pair_words, panel_words, progress_words, Busy, Group, Leaf, Looking, Row};
     use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source};
     use wisp_core::audit::reuse::Match;
 
@@ -1065,6 +1484,51 @@ mod tests {
         lk.run.draw(ids[0], [0, 0, 50, 50], "");
         assert_eq!((lk.listed().0.len(), lk.bare_listed()), (3, false));
         assert_eq!((Looking::new(Picturing::default()).figure, Looking::new(Picturing::default()).bare_listed()), (0, true));
+    }
+
+    #[test]
+    fn a_file_shown_alone_lists_its_pages_and_one_taken_is_a_figure_in_its_place() {
+        let mut lk = looking();
+        let leaf = |page: usize| Leaf { page, w: 10, h: 10, ..Default::default() };
+        let (bare, mixed, full) = (lk.run.figures[0].id, lk.run.figures[1].id, lk.run.figures[2].id);
+        assert!(lk.rows().is_empty());
+        (lk.file, lk.leaves) = (Some(0), (1..=5).map(leaf).collect());
+        // Its figures as they are listed, then the pages no figure is of.
+        assert_eq!(lk.rows(), vec![Row::Figure(full), Row::Figure(mixed), Row::Figure(bare), Row::Page(4), Row::Page(5)]);
+        lk.show(Row::Page(5));
+        let panel = || vec![Proposed { rect: [0, 0, 9, 9], left: false, why: "" }];
+        // Taken, it is listed last of the figures and shown where its page was.
+        lk.took(0, 5, false, Figure { page: 5, whole: true, ..Default::default() }, panel());
+        let taken = lk.figure;
+        assert_eq!((lk.page, lk.rows()), (None, vec![Row::Figure(full), Row::Figure(mixed), Row::Figure(bare), Row::Figure(taken), Row::Page(4)]));
+        // The page in the place of the figure found on it.
+        lk.show(Row::Figure(full));
+        lk.took(0, 3, true, Figure { page: 3, whole: true, ..Default::default() }, panel());
+        assert!(lk.run.figure(full).is_none() && lk.order[0] == lk.figure && lk.figure != full);
+        assert_eq!(lk.run.figure_name(lk.figure), "Figure 3");
+        // Every file again: something is still on show.
+        lk.show(Row::Page(4));
+        lk.all_files();
+        assert!(lk.page.is_none() && lk.file.is_none() && lk.run.figure(lk.figure).is_some());
+    }
+
+    #[test]
+    fn what_is_removed_comes_back_where_it_was() {
+        let mut lk = looking();
+        let (before, order, full) = (lk.run.clone(), lk.order.clone(), lk.run.figures[2].id);
+        let own: Vec<usize> = lk.run.panels_of(full).map(|panel| panel.id).collect();
+        // Panel after panel, then the figure: the next of the list is on show.
+        lk.picked = Some(own[0]);
+        lk.remove_panel(own[0]);
+        assert_eq!(lk.picked, Some(own[1]));
+        lk.remove_panel(own[1]);
+        assert_eq!((lk.picked, lk.run.panels_of(full).count()), (None, 0));
+        lk.remove_figure(full);
+        assert_eq!((lk.run.figures.len(), lk.figure, lk.order.contains(&full)), (2, before.figures[1].id, false));
+        // And back, the last first.
+        assert!(lk.undo() && lk.figure == full && lk.order == order);
+        assert!(lk.undo() && lk.picked == Some(own[1]) && lk.undo() && !lk.undo());
+        assert_eq!((lk.run.figures, lk.run.panels), (before.figures, before.panels));
     }
 
     #[test]

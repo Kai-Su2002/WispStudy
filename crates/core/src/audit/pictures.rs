@@ -102,6 +102,8 @@ pub struct Figure {
     pub label: String,
     /// Where on the page, in points from the top left.
     pub rect: [f32; 4],
+    /// The whole of its page but for the margins, not a part found on it.
+    pub whole: bool,
     /// The picture's file name in the check's folder, and its size in pixels.
     pub picture: String,
     pub w: usize,
@@ -510,12 +512,18 @@ impl Picturing {
         self.leads.iter().find(|lead| lead.id == id)
     }
 
+    /// Whether a figure is all there is of its file, which it is called by: a picture, or a page that is the whole PDF.
+    pub fn is_file(&self, figure: &Figure) -> bool {
+        figure.page == 0 || figure.whole && figure.label.is_empty() && self.sources.get(figure.source).is_some_and(|source| source.pages == 1)
+    }
+
     /// What a figure is called: by its legend, else by its page, else by its file.
     pub fn figure_name(&self, id: usize) -> String {
         let Some(figure) = self.figure(id) else { return String::new() };
         let file = if self.sources.len() > 1 { self.sources.get(figure.source).map_or(String::new(), |source| format!("{} · ", source.name)) } else { String::new() };
-        if figure.page == 0 { return self.sources.get(figure.source).map_or(String::new(), |source| source.name.clone()) }
+        if self.is_file(figure) { return self.sources.get(figure.source).map_or(String::new(), |source| source.name.clone()) }
         if !figure.label.is_empty() { return format!("{file}{}", figure.label) }
+        if figure.whole { return format!("{file}第 {} 页", figure.page) }
         let nth = self.figures.iter().filter(|other| other.source == figure.source && other.page == figure.page).position(|other| other.id == id).unwrap_or(0) + 1;
         format!("{file}第 {} 页图 {nth}", figure.page)
     }
@@ -559,6 +567,35 @@ impl Picturing {
             }
             self.figures.push(figure);
         }
+        self.settle();
+    }
+
+    /// A page the person took for a figure, of a file read before: it comes after the figures there. Its id. A file
+    /// nothing was found in is one something was found in now.
+    pub fn take(&mut self, source: usize, mut figure: Figure, proposed: Vec<Proposed>) -> Option<usize> {
+        self.sources.get_mut(source)?.error.clear();
+        let id = self.next.max(1);
+        (figure.id, figure.source, self.next) = (id, source, id + 1);
+        self.figures.push(figure);
+        self.repropose(id, proposed);
+        self.settle();
+        Some(id)
+    }
+
+    /// What was removed comes back to its place: a figure, and panels, each with where it stood. They have the numbers
+    /// they had, so what was compared of them holds.
+    pub fn restore(&mut self, figure: Option<(usize, Figure)>, panels: Vec<(usize, Panel)>) {
+        if let Some((at, figure)) = figure { self.figures.insert(at.min(self.figures.len()), figure) }
+        for (at, panel) in panels { self.panels.insert(at.min(self.panels.len()), panel) }
+        self.touched();
+        self.settle();
+    }
+
+    /// A figure is none after all: it goes, with its panels.
+    pub fn give_back(&mut self, figure: usize) {
+        self.figures.retain(|one| one.id != figure);
+        self.panels.retain(|panel| panel.figure != figure);
+        self.touched();
         self.settle();
     }
 
@@ -760,6 +797,16 @@ mod tests {
         run.remove(6);
         run.repropose(4, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]);
         assert_eq!(run.panels_of(4).map(|panel| (panel.id, panel.by_hand)).collect::<Vec<_>>(), vec![(7, false)]);
+        // A page taken for a figure by hand, and given back.
+        run.sources[0].error = "没有找到图。".into();
+        let id = run.take(0, Figure { page: 7, whole: true, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]).unwrap();
+        assert_eq!((id, run.figure(id).map(|figure| (figure.whole, figure.source)), run.panels_of(id).count(), run.sources[0].error.as_str(), run.figure_name(id)), (8, Some((true, 0)), 1, "", "第 7 页".to_string()));
+        run.sources[0].pages = 1;
+        assert_eq!(run.figure_name(id), "paper.pdf");
+        run.sources[0].pages = 9;
+        run.give_back(id);
+        assert_eq!((run.figure(id), run.panels_of(id).count(), run.stage), (None, 0, Stage::Choosing));
+        assert_eq!(run.take(9, Figure::default(), vec![]), None);
         // Several files: a figure says which it is of; a picture file is called by its name.
         run.sources.push(Source { name: "blot.png".into(), ..Default::default() });
         run.figures.push(Figure { id: 20, source: 1, ..Default::default() });

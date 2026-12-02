@@ -1,6 +1,7 @@
 //! 图片分析's hands: what `wisp_core::audit::pictures` decides is done to files here. The figures of a PDF are
 //! cut out of its pages as pictures (the pages drawn with hayro, as the window draws them, where `figref` says
-//! the figures are), a picture file is read as a figure by itself, the panels of a record are read out of their
+//! the figures are; a PDF that is a figure itself, exported to a page of its own, is taken whole, and so is any page
+//! the person takes, `take`), a picture file is read as a figure by itself, the panels of a record are read out of their
 //! figures' pictures to be compared, and what was found is drawn as a picture a person can look at: the two
 //! panels side by side with the region they share outlined.
 
@@ -9,6 +10,7 @@ use image::{Rgb, RgbImage};
 use std::path::{Path, PathBuf};
 use wisp_core::audit::gray::{Gray, Tones};
 use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
+use wisp_core::figfind::{self, Sheet};
 use wisp_core::figref;
 use wisp_core::pdftext::{self, Ink};
 
@@ -111,42 +113,147 @@ fn picture_figure(path: &Path, source: usize, folder: &Path, tag: &str, figures:
     Ok(())
 }
 
-/// The figures of a PDF: where `figref` finds them, cut out of the pages as they are drawn.
+/// The pictures the pages of a PDF embed, each with its page from 0: a figure's photographs, where its charts are drawn.
+fn embedded_on(data: Vec<u8>, pages: &[usize]) -> Vec<(usize, [f32; 4])> {
+    let mut embedded = vec![];
+    pdftext::pages_drawn(data, PAGES, &mut |page, _, drawings, _| {
+        if pages.contains(&page) { embedded.extend(drawings.iter().filter(|drawing| drawing.ink == Ink::Picture && !drawing.pale).map(|drawing| (page, drawing.rect))) }
+    });
+    embedded
+}
+
+/// The scale a figure is cut at, for a page of this size.
+fn scale_of(w: f32, h: f32) -> f32 {
+    SCALE.min(LONGEST / w.max(h).max(1.))
+}
+
+/// Cut a box out of a drawn page as a figure, with the panels it proposes; its picture is written under `name`.
+/// Nothing for a box too small to be one.
+fn cut(page: &image::RgbaImage, number: usize, scale: f32, rect: [f32; 4], embedded: &[(usize, [f32; 4])], folder: &Path, name: String) -> Result<Option<(Figure, Vec<Proposed>)>, String> {
+    let [x0, y0, x1, y1] = rect.map(|v| (v * scale).round().max(0.) as u32);
+    let (x1, y1) = (x1.min(page.width()), y1.min(page.height()));
+    if x1 <= x0 + 8 || y1 <= y0 + 8 { return Ok(None) }
+    let picture = image::DynamicImage::ImageRgba8(image::imageops::crop_imm(page, x0, y0, x1 - x0, y1 - y0).to_image()).to_rgb8();
+    keep(&picture, folder, &name)?;
+    let here: Vec<[f32; 4]> = embedded.iter().filter(|(page, _)| page + 1 == number).map(|(_, rect)| *rect).collect();
+    let panels = proposed_in(&picture, rect, &here, scale);
+    Ok(Some((Figure { page: number, rect, picture: name, w: picture.width() as usize, h: picture.height() as usize, ..Default::default() }, panels)))
+}
+
+/// The part of a drawn page that holds something, in points with a little room around it: the page without its margins.
+fn held(page: &image::RgbaImage, scale: f32) -> [f32; 4] {
+    const ROOM: f32 = 6.;
+    const NEAR: i32 = 8;
+    let ground = page.get_pixel(0, 0).0;
+    let (mut x0, mut y0, mut x1, mut y1) = (page.width(), page.height(), 0, 0);
+    for (x, y, pixel) in page.enumerate_pixels() {
+        if (0..3).any(|at| (pixel.0[at] as i32 - ground[at] as i32).abs() > NEAR) { (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)) }
+    }
+    let (w, h) = (page.width() as f32 / scale, page.height() as f32 / scale);
+    if x1 <= x0 || y1 <= y0 { return [0., 0., w, h] }
+    [(x0 as f32 / scale - ROOM).max(0.), (y0 as f32 / scale - ROOM).max(0.), (x1 as f32 / scale + ROOM).min(w), (y1 as f32 / scale + ROOM).min(h)]
+}
+
+/// The pages of a PDF in which nothing was found that are a figure by themselves (`figfind::sheet`), from 0. Where they
+/// are scans, only of a file of a few: a longer one is a paper that was scanned, and its pages are the person's to take.
+fn sheets(data: Vec<u8>) -> Vec<usize> {
+    const FEW: usize = 3;
+    let mut found = vec![];
+    pdftext::pages_drawn(data, PAGES, &mut |page, marks, drawings, size| found.extend(figfind::sheet(marks, drawings, size).map(|sheet| (page, sheet))));
+    let scans = found.iter().filter(|(_, sheet)| *sheet == Sheet::Scan).count();
+    found.into_iter().filter(|(_, sheet)| *sheet == Sheet::Figure || scans <= FEW).map(|(page, _)| page).collect()
+}
+
+/// The figures of a PDF: where `figref` finds them, cut out of the pages as they are drawn. A file in which it finds
+/// none with a legend is often a figure itself, exported to a page of its own: such pages are taken whole, not the pieces of them.
 fn pdf_figures(path: &Path, source: usize, folder: &Path, tag: &str, line: &mut Source, figures: &mut Vec<(Figure, Vec<Proposed>)>) -> Result<(), String> {
     let data = std::fs::read(path).map_err(|err| format!("无法读取文件：{err}"))?;
     let read = figref::file_index(data.clone(), PAGES).ok_or("无法解析这个 PDF。")?;
     let sizes = read.sizes.clone();
     line.pages = sizes.len();
     let kept = figref::to_keep(&read.index, |page| sizes.get(page).copied().unwrap_or((595., 842.)), "", &[]);
-    let pages: Vec<usize> = kept.iter().map(|keep| keep.page - 1).collect();
-    // What each of those pages embeds as a picture: a figure's photographs, where its charts are drawn.
-    let mut embedded: Vec<(usize, [f32; 4])> = vec![];
-    pdftext::pages_drawn(data.clone(), PAGES, &mut |page, _, drawings, _| {
-        if pages.contains(&page) { embedded.extend(drawings.iter().filter(|drawing| drawing.ink == Ink::Picture && !drawing.pale).map(|drawing| (page, drawing.rect))) }
-    });
+    // With a legend anywhere the file is a paper, and what is found on its pages stands.
+    let alone = if kept.iter().all(|keep| keep.label.is_empty()) { sheets(data.clone()) } else { vec![] };
+    let pages: Vec<usize> = kept.iter().map(|keep| keep.page - 1).chain(alone.iter().copied()).collect();
+    if pages.is_empty() { return Ok(()) }
+    let embedded = embedded_on(data.clone(), &pages);
     let mut failed = None;
-    pages::draw(data, |index| pages.contains(&index), pages.len().max(1), |w, h| SCALE.min(LONGEST / w.max(h).max(1.)), &mut |index, drawn| {
+    pages::draw(data, |index| pages.contains(&index), pages.len(), scale_of, &mut |index, drawn| {
         let scale = drawn.width as f32 / drawn.size.0.max(1.);
         let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };
-        for (nth, one) in kept.iter().filter(|keep| keep.page - 1 == index).enumerate() {
-            let [x0, y0, x1, y1] = one.bbox.map(|v| (v * scale).round().max(0.) as u32);
-            let (x1, y1) = (x1.min(drawn.width), y1.min(drawn.height));
-            if x1 <= x0 + 8 || y1 <= y0 + 8 { continue }
-            let picture = image::DynamicImage::ImageRgba8(image::imageops::crop_imm(&page, x0, y0, x1 - x0, y1 - y0).to_image()).to_rgb8();
-            let name = format!("{tag}s{source}-p{}-{}.png", index + 1, nth + 1);
-            if let Err(error) = keep(&picture, folder, &name) {
-                failed = Some(error);
-                continue;
+        let boxes: Vec<([f32; 4], String)> = if alone.contains(&index) { vec![(held(&page, scale), String::new())] } else { kept.iter().filter(|keep| keep.page - 1 == index).map(|keep| (keep.bbox, keep.label.clone())).collect() };
+        for (nth, (rect, label)) in boxes.into_iter().enumerate() {
+            match cut(&page, index + 1, scale, rect, &embedded, folder, format!("{tag}s{source}-p{}-{}.png", index + 1, nth + 1)) {
+                Ok(Some((figure, panels))) => figures.push((Figure { source, label, whole: alone.contains(&index), ..figure }, panels)),
+                Ok(None) => {}
+                Err(error) => failed = Some(error),
             }
-            let here: Vec<[f32; 4]> = embedded.iter().filter(|(page, _)| *page == index).map(|(_, rect)| *rect).collect();
-            let panels = proposed_in(&picture, one.bbox, &here, scale);
-            figures.push((Figure { source, page: index + 1, label: one.label.clone(), rect: one.bbox, picture: name, w: picture.width() as usize, h: picture.height() as usize, ..Default::default() }, panels));
         }
         Ok(())
     })?;
     match failed {
         Some(error) if figures.is_empty() => Err(error),
         _ => Ok(()),
+    }
+}
+
+/// A page the person takes for a figure (from 1), whole but for its margins, with panels to compare whatever the page
+/// says of itself: the photographs it embeds, else what its gutters part, else all of it.
+pub fn take(path: &Path, number: usize, folder: &Path, tag: &str) -> Result<(Figure, Vec<Proposed>), String> {
+    let data = std::fs::read(path).map_err(|err| format!("无法读取文件：{err}"))?;
+    std::fs::create_dir_all(folder).map_err(|err| format!("无法建立存放图片的文件夹：{err}"))?;
+    let embedded = embedded_on(data.clone(), &[number.saturating_sub(1)]);
+    let mut taken = None;
+    pages::draw(data, |index| index + 1 == number, 1, scale_of, &mut |_, drawn| {
+        let scale = drawn.width as f32 / drawn.size.0.max(1.);
+        let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };
+        taken = cut(&page, number, scale, held(&page, scale), &embedded, folder, format!("{tag}-p{number}.png"))?;
+        Ok(())
+    })?;
+    let (figure, panels) = taken.ok_or("这一页没有内容。")?;
+    let panels = wanted(&folder.join(&figure.picture), panels)?;
+    Ok((Figure { whole: true, ..figure }, panels))
+}
+
+/// Panels for a figure the person wants compared: those it proposed when one of them is compared, else what its gutters
+/// part, else the figure as it is. Something is always compared: the person said so.
+pub fn wanted(picture: &Path, panels: Vec<Proposed>) -> Result<Vec<Proposed>, String> {
+    if panels.iter().any(|panel| !panel.left) { return Ok(panels) }
+    let picture = open(picture)?;
+    let mut parted = if panels.is_empty() { proposed(&picture) } else { panels };
+    if parted.iter().all(|panel| panel.left) {
+        for panel in parted.iter_mut().filter(|panel| panel.why == pictures::PLOT) { (panel.left, panel.why) = (false, "") }
+    }
+    if parted.iter().all(|panel| panel.left) { parted = vec![Proposed { rect: [0, 0, picture.width() as usize, picture.height() as usize], left: false, why: "" }] }
+    Ok(parted)
+}
+
+/// How long a page is drawn to be looked at.
+const LEAF: f32 = 1100.0;
+
+/// The pages of a PDF as pictures to look at and take from, in `folder`: each is handed to `each` as it is written,
+/// with its number from 1, its file's name and its size; one that is there already is not drawn again. `each` says
+/// whether to go on.
+pub fn leaves(path: &Path, folder: &Path, tag: &str, each: &mut dyn FnMut(usize, String, (u32, u32)) -> bool) -> Result<usize, String> {
+    const ENOUGH: &str = "enough";
+    let data = std::fs::read(path).map_err(|err| format!("无法读取文件：{err}"))?;
+    std::fs::create_dir_all(folder).map_err(|err| format!("无法建立存放图片的文件夹：{err}"))?;
+    let name = |index: usize| format!("leaf-{tag}-{}.png", index + 1);
+    let mut there = vec![];
+    for index in 0..PAGES {
+        let Ok(size) = image::image_dimensions(folder.join(name(index))) else { continue };
+        there.push(index);
+        if !each(index + 1, name(index), size) { return Ok(0) }
+    }
+    let drawn = pages::draw(data, |index| !there.contains(&index), PAGES, |w, h| LEAF / w.max(h).max(1.), &mut |index, drawn| {
+        let size = (drawn.width, drawn.height);
+        let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };
+        keep(&image::DynamicImage::ImageRgba8(page).to_rgb8(), folder, &name(index))?;
+        if each(index + 1, name(index), size) { Ok(()) } else { Err(ENOUGH.into()) }
+    });
+    match drawn {
+        Err(error) if error == ENOUGH => Ok(0),
+        drawn => drawn,
     }
 }
 
@@ -275,6 +382,30 @@ mod tests {
                 picture.put_pixel(x, y, Rgb([tone, tone, tone]));
             }
         }
+    }
+
+    #[test]
+    fn a_figure_without_a_panel_is_given_some_when_it_is_wanted() {
+        let folder = std::env::temp_dir().join(format!("wisp-wanted-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("figure.png");
+        let mut figure = RgbImage::from_pixel(520, 260, Rgb([255, 255, 255]));
+        paint(&mut figure, [10, 10, 250, 250], 7);
+        paint(&mut figure, [270, 10, 510, 250], 9);
+        figure.save(&file).unwrap();
+        // What its gutters part; those proposed stay when one of them is compared.
+        assert_eq!(wanted(&file, vec![]).unwrap().iter().map(|one| (one.rect, one.left)).collect::<Vec<_>>(), vec![([10, 10, 250, 250], false), ([270, 10, 510, 250], false)]);
+        let one = vec![Proposed { rect: [0, 0, 80, 80], left: false, why: "" }];
+        assert_eq!(wanted(&file, one.clone()).unwrap(), one);
+        // All left out as plots: compared, since the person said so. Nothing there to compare: all of it.
+        assert!(wanted(&file, vec![Proposed { rect: [0, 0, 80, 80], left: true, why: pictures::PLOT }]).unwrap().iter().all(|one| !one.left));
+        assert_eq!(wanted(&file, vec![Proposed { rect: [0, 0, 9, 9], left: true, why: pictures::SMALL }]).unwrap().iter().map(|one| one.rect).collect::<Vec<_>>(), vec![[0, 0, 520, 260]]);
+        // A page without its margins.
+        let mut page = image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 255, 255, 255]));
+        page.put_pixel(60, 40, image::Rgba([0, 0, 0, 255]));
+        page.put_pixel(120, 70, image::Rgba([0, 0, 0, 255]));
+        assert_eq!((held(&page, 2.), held(&image::RgbaImage::from_pixel(20, 10, image::Rgba([9, 9, 9, 255])), 2.)), ([24., 14., 66.5, 41.5], [0., 0., 10., 5.]));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

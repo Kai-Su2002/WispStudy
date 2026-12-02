@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkAll, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -168,6 +168,8 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
     for key in ["n", "3"] { bindings.push(KeyBinding::new(key, DecideIrrelevant, screening)) }
     for key in ["p", "0"] { bindings.push(KeyBinding::new(key, DecidePending, screening)) }
     bindings.extend([KeyBinding::new("space", TickSuggestion, screening), KeyBinding::new("x", StrikeOut, screening)]);
+    // What is picked in the column beside the conversation (`audit_desk.rs`); anywhere else the key goes on.
+    for key in ["backspace", "delete"] { bindings.push(KeyBinding::new(key, RemoveShown, Some("Workspace && !TextInput && !PdfView && !MindMap"))) }
     // A list gone through without the arrows, where one is (`audit_desk.rs`); anywhere else the key goes on.
     bindings.extend([KeyBinding::new("j", StepDown, screening), KeyBinding::new("k", StepUp, screening)]);
     bindings.extend([KeyBinding::new("a", TakeSuggestion, screening), KeyBinding::new("s", StarScreened, screening), KeyBinding::new("t", TranslateScreened, screening), KeyBinding::new("z", UndoDecision, screening), KeyBinding::new("g", AskAssistant, screening)]);
