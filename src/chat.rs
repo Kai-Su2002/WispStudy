@@ -1140,6 +1140,8 @@ impl Workspace {
                     .when(talk == Talk::Library && !self.home.listing && lib.exploring.as_ref().is_some_and(|ex| ex.away), |d| d.child(ui::ghost_button("explore-show", Some("git-branch"), None).tooltip(ui::tip(t("把探索的画布放回对话右边"))).on_click(self.on(Cmd::Explore(crate::explore::Do::Show(true)), cx))))
                     // And the report of a review (`referee.rs`).
                     .when(talk == Talk::Library && !self.home.listing && lib.refereeing.as_ref().is_some_and(|rv| rv.away), |d| d.child(ui::ghost_button("referee-show", Some("scan-text"), None).tooltip(ui::tip(t("把审稿报告放回对话右边"))).on_click(self.on(Cmd::Referee(crate::referee::Do::Beside(true)), cx))))
+                    // And the record of a check of its data (`audit.rs`).
+                    .when(talk == Talk::Library && !self.home.listing && lib.auditing.as_ref().is_some_and(|ck| ck.away), |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
                     .when(draft && !self.home.listing && self.draft_manuscript() && lib.writing.away, |d| d.child(ui::ghost_button("draft-manuscript-show", Some("file-text"), Some(t("稿件").into())).tooltip(ui::tip(t("把稿件放回对话右边"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(true)), cx))))
                     // What it holds can go into a library there already (绑定到文献库, `written.rs`), or become a new one.

@@ -55,6 +55,7 @@ mod draft;
 mod explore;
 mod explore_detail;
 mod referee;
+mod audit;
 mod excerpts;
 mod guide;
 mod home;

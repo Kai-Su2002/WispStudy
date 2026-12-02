@@ -325,7 +325,7 @@ impl Workspace {
     /// How wide the column of what is pointed at was last drawn beside the canvas: 0 when it was not, or when the
     /// page on show is another that shares the conversation's edge (审稿's has the page before 探索's).
     pub(crate) fn explore_detail_drawn(&self) -> f32 {
-        if self.referee_on_show() || !self.explore_on_show() { return 0. }
+        if self.referee_on_show() || self.audit_on_show() || !self.explore_on_show() { return 0. }
         self.lib.as_ref().map_or(0., |lib| lib.explore_side.detail)
     }
 

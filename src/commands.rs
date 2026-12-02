@@ -118,6 +118,8 @@ pub enum Cmd {
     Explore(crate::explore::Do),
     /// 审稿: the review beside the conversation (`referee.rs`).
     Referee(crate::referee::Do),
+    /// 核查: the check of a paper's data beside the conversation (`audit.rs`).
+    Audit(crate::audit::Do),
     RevealFolder,
     OpenUrl(String),
     /// The home page's invitation to star the project, answered: true opens the project's page first; either way it is not made again.
@@ -940,6 +942,7 @@ impl Workspace {
             Cmd::Draft(what) => self.run_draft(what, window, cx),
             Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::Referee(what) => self.run_referee(what, window, cx),
+            Cmd::Audit(what) => self.run_audit(what, window, cx),
             Cmd::AskMovePapers(papers) => self.ask_move_papers(papers, false, cx),
             Cmd::AskCopyPapers(papers) => self.ask_move_papers(papers, true, cx),
             Cmd::ChooseMoveTarget(id) => self.choose_move_target(id),

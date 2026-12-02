@@ -504,6 +504,8 @@ pub struct Library {
     pub explore_side: crate::explore_detail::Side,
     /// 审稿: the review of a manuscript this library keeps, when it has one (`referee.rs`).
     pub refereeing: Option<crate::referee::Reviewing>,
+    /// 核查: the check of a paper's data tables this library keeps, when it has one (`audit.rs`).
+    pub auditing: Option<crate::audit::Checking>,
     /// Where the fetched files came from, by file: (address, who listed it, version).
     pub origins: BTreeMap<String, (String, String, String)>,
     pub writing: Writing,
@@ -1409,6 +1411,7 @@ impl Workspace {
             exploring: None,
             explore_side,
             refereeing: None,
+            auditing: None,
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
             writing,
@@ -1437,6 +1440,7 @@ impl Workspace {
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
         self.explore_take_up(window, cx);
         self.referee_take_up(window, cx);
+        self.audit_take_up();
         self.extract_missing(cx);
     }
 
