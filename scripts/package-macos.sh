@@ -119,7 +119,7 @@ cat >"${app}/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Wisp Study needs access to your microphone for voice input.</string>
   <key>NSHumanReadableCopyright</key><string>© 2026 xuzhougeng</string>
-  <!-- PDFs open with the app (Open With, a file dropped on the Dock icon) without it taking them over as their default. -->
+  <!-- PDFs open with the app (Open With, a file dropped on the Dock icon). Alternate: installing it does not take them over; the person makes it the default in its settings (src/default_reader.rs). -->
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

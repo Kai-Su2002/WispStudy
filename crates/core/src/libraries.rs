@@ -55,6 +55,10 @@ pub struct LibraryInfo {
     /// not offer theirs again, 缺 PDF does. Not written while empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pdfs_declined: Vec<String>,
+    /// Such a conversation made of a PDF handed over to be read, with nothing done in it so far (`glance`): once it is
+    /// left it goes. Not written while there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glance: Option<crate::glance::Glance>,
     #[serde(skip)]
     pub dir: PathBuf,
     #[serde(skip)]
@@ -164,7 +168,7 @@ pub fn create_writing(root: &Path, name: &str, language: &str) -> Result<(Librar
 /// is copied or moved: its papers, conversations and manuscripts are the library's from now on.
 pub fn promote(info: &mut LibraryInfo, name: &str, topic: &str, color: &str) -> Result<()> {
     check(name, topic, &info.criteria, color)?;
-    let mut made = LibraryInfo { name: name.trim().into(), topic: topic.trim().into(), color: color.into(), draft: false, writing: false, ..info.clone() };
+    let mut made = LibraryInfo { name: name.trim().into(), topic: topic.trim().into(), color: color.into(), draft: false, writing: false, glance: None, ..info.clone() };
     made.dir = info.dir.clone();
     save(&made)?;
     *info = made;

@@ -29,6 +29,12 @@ rodio = { version = "0.23", default-features = false, features = ["playback"] }
 # 语音输入's microphone capture (`src/voice.rs`).
 cpal = "0.18"
 
+# 默认 PDF 阅读器 (`src/default_reader.rs`): NSWorkspace and LaunchServices, with the crates `wisp_net` reads pages with.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
 # The tray icon that a window closed into the background comes back from (`src/background.rs`).
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon = { version = "0.25", default-features = false }

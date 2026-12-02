@@ -140,6 +140,8 @@ pub enum Cmd {
     Written(crate::written::Do),
     /// PDF 模式 from the home page: files put together, their pages taken out of, turned, moved and saved (`pdf_mode.rs`).
     PdfMode(crate::pdf_mode::Do),
+    /// 默认 PDF 阅读器's button in 设置 › 通用 (`default_reader.rs`).
+    BecomeDefaultReader,
     /// 所有对话: every conversation of the home side and of the libraries, on a page of its own (`talks.rs`).
     Talks(crate::talks::Do),
     /// 写作模板: 设置 › 写作's list and 新建稿件's dialog (`templates.rs`).
@@ -1006,9 +1008,13 @@ impl Workspace {
                 }
                 self.libraries = libraries::list(&self.root);
             }
-            Cmd::ExportLibrary(id, attachments) => self.export_library(&id, attachments, cx),
+            Cmd::ExportLibrary(id, attachments) => {
+                self.keep_glance();
+                self.export_library(&id, attachments, cx)
+            }
             Cmd::ImportLibrary => self.pick_library_file(cx),
             Cmd::RevealFolder => {
+                self.keep_glance();
                 let path = self.lib.as_ref().map_or(self.root.clone(), |l| l.info.dir.clone());
                 cx.open_with_system(&path);
             }
@@ -1025,6 +1031,7 @@ impl Workspace {
             Cmd::Collected(what) => self.collected_do(what, window, cx),
             Cmd::Written(what) => self.written_do(what, window, cx),
             Cmd::PdfMode(what) => self.pdf_mode_do(what, window, cx),
+            Cmd::BecomeDefaultReader => self.become_default_reader(cx),
             Cmd::Talks(what) => self.talks_do(what, window, cx),
             Cmd::Template(what) => self.template_do(what, window, cx),
             Cmd::DismissContactHint => {
@@ -1676,11 +1683,11 @@ impl Workspace {
             }
             Cmd::AttachPdf(id) => self.pick_attachment(id, None, cx),
             Cmd::OpenFile(id) => {
-                if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) {
-                    cx.open_with_system(&lib.store.file_path(file));
-                }
+                self.keep_glance();
+                if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) { self.open_elsewhere(&lib.store.file_path(file), cx) }
             }
             Cmd::RevealFile(id) => {
+                self.keep_glance();
                 if let Some(lib) = &self.lib && let Some(file) = lib.files.iter().find(|f| f.id == id) {
                     cx.reveal_path(&lib.store.file_path(file));
                 }

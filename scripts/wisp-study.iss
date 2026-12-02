@@ -96,6 +96,14 @@ Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\Applications\WispStudy.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Wisp Study"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\WispStudy.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\WispStudy.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\WispStudy.exe"" ""%1"""
+; The app among Default apps of the system's settings, where the person may choose it for PDFs (src/default_reader.rs opens
+; them at the name under RegisteredApplications). It is listed there, no more: the default stays what it was.
+Root: HKA; Subkey: "Software\Wisp Study"; Flags: uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Wisp Study\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Wisp Study"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Wisp Study\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A literature library that reads PDFs"
+Root: HKA; Subkey: "Software\Wisp Study\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\WispStudy.exe,0"
+Root: HKA; Subkey: "Software\Wisp Study\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "WispStudy.pdf"
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Wisp Study"; ValueData: "Software\Wisp Study\Capabilities"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\WispStudy.exe"; Description: "{cm:LaunchProgram,Wisp Study}"; Flags: nowait postinstall skipifsilent

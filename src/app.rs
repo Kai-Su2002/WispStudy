@@ -571,6 +571,8 @@ pub struct Workspace {
     /// PDF 模式: the files put together on its page, while it is open over the home page and under whatever was gone to
     /// from it, and after it was left with something not saved (`pdf_mode.rs`).
     pub(crate) pdf_mode: Option<crate::pdf_mode::PdfMode>,
+    /// What the system opens PDFs with, as it last said (`default_reader.rs`).
+    pub(crate) default_reader: Option<crate::default_reader::Reader>,
     /// 设置, shown instead of the home page or the library while it is open.
     pub settings_view: Option<SettingsView>,
     /// 连接器: where the connection of each one tried stands (`custom.rs`).
@@ -963,6 +965,8 @@ impl Workspace {
         wisp_net::set_contact(settings.contact());
         let root = settings.data_root(&default_root());
         let _ = std::fs::create_dir_all(&root);
+        // A PDF was being read when the app ended, and nothing was done with it: its conversation goes as it does when it is left.
+        wisp_core::glance::sweep(&root);
         let focus = cx.focus_handle();
         window.focus(&focus);
         theme::set_accent("blue");
@@ -975,7 +979,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1010,6 +1014,7 @@ impl Workspace {
         // Quitting with a paper open: its file opens where it was left next time too (#194).
         cx.on_app_quit(|this, cx| {
             if let Some(lib) = this.lib.as_mut() { lib.keep_places(cx) }
+            if this.lib.as_ref().is_some_and(|lib| lib.info.glance.is_some()) && let Some(lib) = this.lib.take() { this.let_glance_go(lib, cx) }
             async {}
         })
         .detach();
@@ -1121,7 +1126,13 @@ impl Workspace {
         lib.keep_places(cx);
         // A paper's own window belongs to its library.
         for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); }
-        if lib.at_work() { self.parked.push(lib) }
+        if lib.at_work() {
+            // Something is going on in it: it stays, whatever comes of that.
+            let _ = wisp_core::glance::keep(&mut lib.info);
+            self.parked.push(lib)
+        } else {
+            self.let_glance_go(lib, cx)
+        }
         // A wait answered before leaving is over.
         self.bell_prune();
     }
@@ -1451,6 +1462,8 @@ impl Workspace {
         let draft = lib.info.draft;
         if draft { lib.page = Page::Ask }
         let last = if draft { lib.store.list_conversations("").ok().and_then(|list| list.into_iter().next()) } else { None };
+        // Opened anew where it was open already, it is not left.
+        if let Some(open) = self.lib.as_mut().filter(|open| open.info.id == lib.info.id) { open.info.glance = None }
         self.close_library(cx);
         self.lib = Some(lib);
         self.share_watch(cx);

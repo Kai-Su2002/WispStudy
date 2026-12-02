@@ -13,6 +13,8 @@ impl Workspace {
         announce_wisp();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() { this.catch_up_outside(cx) }
+            // Back from the system's own settings, maybe with another default there.
+            if window.is_window_active() && this.settings_view.is_some() { this.read_default_reader(cx) }
         })
         .detach();
     }
