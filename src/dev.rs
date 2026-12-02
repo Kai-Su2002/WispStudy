@@ -229,6 +229,29 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Explore)
                 }
+                // 探索 and the library (`explore_library.rs`): `explorestart` is the button that begins a canvas in a library
+                // (`explorestart:<n>;<n>` from the n-th papers of the list, from 0), `explorebegin:<direction>` writes the
+                // direction and begins, `exploretake:<n>` opens the n-th canvas kept there, `explorepapers` is the list of
+                // the canvas's papers, `explorefill[:<p>]` and `explorecheck[:<p>]` are 补全文 and 读全文复核 of all or of
+                // one, `exploreopen:<p>[;page]` opens one where it is held, and `exploreadopt:<idea>;<n>` /
+                // `exploreleave:<idea>;<n>` answer the n-th correction of an idea, from 0.
+                "explorestart" => {
+                    let papers = self.lib.as_ref().map(|lib| arg.split(';').filter_map(|n| n.parse::<usize>().ok()).filter_map(|n| lib.shown.get(n)).map(|&i| lib.papers[i].id.clone()).collect()).unwrap_or_default();
+                    Some(Cmd::Explore(crate::explore::Do::Start(papers)))
+                }
+                "explorebegin" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.explore_side.keyword.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    Some(Cmd::Explore(crate::explore::Do::Begin))
+                }
+                "exploretake" => self.lib.as_ref().and_then(|lib| lib.explore_side.start.as_ref()).and_then(|start| start.kept.get(arg.parse::<usize>().unwrap_or(0))).map(|(id, ..)| Cmd::Explore(crate::explore::Do::Take(id.clone()))),
+                "explorepapers" => Some(Cmd::Explore(crate::explore::Do::Pick(Some(crate::explore::Pick::Papers)))),
+                "explorefill" => Some(Cmd::Explore(crate::explore::Do::Fill(arg.parse::<usize>().ok().map(|n| n.saturating_sub(1))))),
+                "explorecheck" => Some(Cmd::Explore(crate::explore::Do::Check(arg.parse::<usize>().ok().map(|n| n.saturating_sub(1))))),
+                "exploreopen" => {
+                    let (paper, page) = arg.split_once(';').unwrap_or((arg, ""));
+                    paper.parse::<usize>().ok().map(|n| Cmd::Explore(crate::explore::Do::Open(n.saturating_sub(1), page.parse().ok(), String::new())))
+                }
+                "exploreadopt" | "exploreleave" => arg.split_once(';').and_then(|(id, n)| Some((id.parse().ok()?, n.parse().ok()?))).map(|(id, n)| Cmd::Explore(if name == "exploreadopt" { crate::explore::Do::Adopt(id, n) } else { crate::explore::Do::Leave(id, n) })),
                 // 探索's page (`explore_detail.rs`): `explorefold:on|off` is the canvas head's button, `exploreask:<words>`
                 // sends them from the box under a canvas whose conversation is folded, `explorehover:i3|p2|` has the
                 // pointer over an idea or a paper (nothing: off what it was over), `explorekey:left|right|up|down` an

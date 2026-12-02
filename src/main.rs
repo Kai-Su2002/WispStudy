@@ -54,6 +54,7 @@ mod dialogs;
 mod draft;
 mod explore;
 mod explore_detail;
+mod explore_library;
 mod referee;
 mod elsewhere;
 mod excerpts;

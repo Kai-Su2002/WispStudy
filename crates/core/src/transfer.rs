@@ -338,7 +338,7 @@ impl Store {
     /// not on the shelf) into this library. Its papers come as `take_paper` brings them, one it already holds
     /// joined, and a paper in its trash that a manuscript cites comes too, since the reference list names it. Its
     /// manuscripts come with their sections and earlier versions, the file each began from, their comments and
-    /// the passages their citations rest on; its conversations, the manuscripts' among them. A citation keeps the
+    /// the passages their citations rest on; its conversations, the manuscripts' among them; its canvases of 探索. A citation keeps the
     /// key it was written with where that key is free here or is the same paper's; where another paper has it,
     /// the citation is written with the key the paper has here (`TakenAll::rekeyed`). A picture a manuscript
     /// shows is kept in this library's figures, once by its bytes, and the line that shows it points there.
@@ -476,6 +476,13 @@ impl Store {
                 Ok(())
             };
             talks(&tx, "")?;
+            // The canvases of 探索: a paper is known there by its own record, not by an id of either library.
+            let canvases: Vec<String> = from.db.prepare("SELECT id FROM explorations ORDER BY updated_at")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for canvas in &canvases {
+                let (names, found) = rows(&from.db, "explorations", "id", canvas)?;
+                put(&tx, "explorations", &names, found, false, |_, _| {})?;
+            }
+            taken.explorations = canvases.len();
             for (manuscript, (source_names, source_rows)) in manuscripts.iter().zip(sources) {
                 let (names, found) = rows(&from.db, "manuscripts", "id", &manuscript.id)?;
                 put(&tx, "manuscripts", &names, found, false, |_, _| {})?;
@@ -545,6 +552,8 @@ pub struct TakenAll {
     pub manuscripts: Vec<String>,
     /// The conversations brought: its own, and those about its manuscripts.
     pub conversations: usize,
+    /// The canvases of 探索 brought.
+    pub explorations: usize,
     /// The citation keys another paper has here, each with the key its citations are written with now.
     pub rekeyed: Vec<(String, String)>,
     /// Custom fields with values that this library has no field of the same name and kind for.
@@ -775,8 +784,11 @@ mod tests {
         let mut plain = Store::open(&dir.join("plain")).unwrap();
         let piece = plain.create_piece("", "zh").unwrap();
         plain.save_section_body(&piece.sections[0].id, "写给公众号的一篇。").unwrap();
+        // So does a canvas of 探索, a conversation without a manuscript being bound for it.
+        plain.save_exploration(&crate::explore::Exploration::new("根毛", Default::default())).unwrap();
         to.restore_paper(&here.id).unwrap();
         let taken = to.take_all(&mut plain).unwrap();
+        assert_eq!((taken.explorations, to.explorations().unwrap()[0].keyword.as_str()), (1, "根毛"));
         assert_eq!((taken.papers, taken.manuscripts.len(), taken.conversations, taken.rekeyed.len()), (0, 1, 0, 0));
         assert_eq!(to.manuscript(&piece.id).unwrap().unwrap().sections[0].body, "写给公众号的一篇。");
         std::fs::remove_dir_all(dir).ok();
