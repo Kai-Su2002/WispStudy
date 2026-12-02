@@ -135,6 +135,8 @@ impl Library {
         // The canvas's ideas looked for, once something was since the window has it.
         if let Some(ex) = self.exploring.as_ref().filter(|ex| ex.ran || ex.busy()) {
             let (done, total) = ex.counts();
+            // The full texts being held against the ideas are steps of it too.
+            let (done, total) = if ex.run.checking() > 0 { (done + ex.checks.0, total + ex.checks.1) } else { (done, total) };
             works.push(Work { kind: Kind::Explore, done, total, failed: 0, running: ex.busy(), error: ex.error.clone() });
         }
         // The steps of a review, once one was done since the window has it.

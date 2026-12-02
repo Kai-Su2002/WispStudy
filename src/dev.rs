@@ -229,6 +229,29 @@ impl Workspace {
                         _ => None,
                     }.map(Cmd::Explore)
                 }
+                // 探索 and the library (`explore_library.rs`): `explorestart` is the button that begins a canvas in a library
+                // (`explorestart:<n>;<n>` from the n-th papers of the list, from 0), `explorebegin:<direction>` writes the
+                // direction and begins, `exploretake:<n>` opens the n-th canvas kept there, `explorepapers` is the list of
+                // the canvas's papers, `explorefill[:<p>]` and `explorecheck[:<p>]` are 补全文 and 读全文复核 of all or of
+                // one, `exploreopen:<p>[;page]` opens one where it is held, and `exploreadopt:<idea>;<n>` /
+                // `exploreleave:<idea>;<n>` answer the n-th correction of an idea, from 0.
+                "explorestart" => {
+                    let papers = self.lib.as_ref().map(|lib| arg.split(';').filter_map(|n| n.parse::<usize>().ok()).filter_map(|n| lib.shown.get(n)).map(|&i| lib.papers[i].id.clone()).collect()).unwrap_or_default();
+                    Some(Cmd::Explore(crate::explore::Do::Start(papers)))
+                }
+                "explorebegin" => {
+                    if let Some(lib) = self.lib.as_ref() { lib.explore_side.keyword.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    Some(Cmd::Explore(crate::explore::Do::Begin))
+                }
+                "exploretake" => self.lib.as_ref().and_then(|lib| lib.explore_side.start.as_ref()).and_then(|start| start.kept.get(arg.parse::<usize>().unwrap_or(0))).map(|(id, ..)| Cmd::Explore(crate::explore::Do::Take(id.clone()))),
+                "explorepapers" => Some(Cmd::Explore(crate::explore::Do::Pick(Some(crate::explore::Pick::Papers)))),
+                "explorefill" => Some(Cmd::Explore(crate::explore::Do::Fill(arg.parse::<usize>().ok().map(|n| n.saturating_sub(1))))),
+                "explorecheck" => Some(Cmd::Explore(crate::explore::Do::Check(arg.parse::<usize>().ok().map(|n| n.saturating_sub(1))))),
+                "exploreopen" => {
+                    let (paper, page) = arg.split_once(';').unwrap_or((arg, ""));
+                    paper.parse::<usize>().ok().map(|n| Cmd::Explore(crate::explore::Do::Open(n.saturating_sub(1), page.parse().ok(), String::new())))
+                }
+                "exploreadopt" | "exploreleave" => arg.split_once(';').and_then(|(id, n)| Some((id.parse().ok()?, n.parse().ok()?))).map(|(id, n)| Cmd::Explore(if name == "exploreadopt" { crate::explore::Do::Adopt(id, n) } else { crate::explore::Do::Leave(id, n) })),
                 // 探索's page (`explore_detail.rs`): `explorefold:on|off` is the canvas head's button, `exploreask:<words>`
                 // sends them from the box under a canvas whose conversation is folded, `explorehover:i3|p2|` has the
                 // pointer over an idea or a paper (nothing: off what it was over), `explorekey:left|right|up|down` an
@@ -580,14 +603,34 @@ impl Workspace {
                 "fileto" => self.file_targets(cx).get(arg.parse::<usize>().unwrap_or(0)).map(|id| Cmd::ChooseFileTarget(id.clone())),
                 // `toastbutton` presses the button of whatever toast is up (打开 after 移到文献库); like a click, the toast goes.
                 "undofiling" | "undotagging" | "toastbutton" => self.toast.take().and_then(|toast| toast.action).map(|(_, cmd)| cmd),
-                // 给这 N 篇加标签 for the papers on show (`tagshown`) and 去掉标签 for the marked ones (`untag`): `tagtext:<tags>` writes
-                // in the first dialog's box, `offertag:<tag>` is a click on a tag offered under it, `chooseuntag:<tag>` one on a tag of
-                // the second; `submit` writes, `undotagging` is the toast's 撤销. `renametag:<tag>` is the sidebar's 重命名… for a tag,
-                // its box written with `tagtext:` too.
+                // 管理标签 for the papers on show (`tagshown`), the marked ones (`tagmarked`) or the selected one (`tagone`):
+                // `tagtext:<tags>` writes in the dialog's box and `submit` is Enter there (it joins what is to be added, and with
+                // the box empty ends the dialog), `offertag:<tag>` is a click on a tag offered, `picktag:<tag>` one on a tag held,
+                // `picktag:+<tag>` with Shift, `picktags:all|none` 全部去掉 / 全部留下, `tagsdone` is 确定, `undotagging` the toast's
+                // 撤销. `renametag:<tag>` is the sidebar's 重命名… for a tag, its box written with `tagtext:` too.
                 "tagshown" => Some(Cmd::TagShown),
+                "tagmarked" => self.lib.as_ref().map(|lib| Cmd::TagPapers(lib.marked.clone())),
+                "tagone" => self.lib.as_ref().and_then(|lib| lib.selected.clone()).map(|id| Cmd::TagPapers(vec![id])),
+                "picktag" => Some(Cmd::TagForm(crate::tag_form::Do::Pick(arg.trim_start_matches('+').to_string(), arg.starts_with('+')))),
+                "picktags" => Some(Cmd::TagForm(crate::tag_form::Do::PickAll(arg == "all"))),
+                "tagsdone" => Some(Cmd::TagForm(crate::tag_form::Do::Done)),
                 "renametag" => Some(Cmd::RenameTag(arg.to_string())),
                 // The sidebar's tree of tags: `removetag:<tag>` is 去掉这个标签… (the question, `submit` answers it), `foldtag:<tag>` a click
-                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it).
+                // on the arrow of that parent, `findtag:<words>` what is typed into 找标签 (nothing empties it), `tagmenu:<tag>` its right
+                // click's menu, `pintag:<tag>` 置顶, `painttag:<color>;<tag>` a colour, `tagorder:count|name` the order, `foldtags` a
+                // click on the caption, `tagsheight:<px>` the height its edge is dragged to.
+                "tagmenu" => {
+                    self.open_menu(MenuKind::Tag(arg.to_string()), point(px(120.), px(420.)), cx);
+                    None
+                }
+                "pintag" => Some(Cmd::TagList(crate::tag_list::Do::Pin(arg.to_string(), true))),
+                "painttag" => arg.split_once(';').map(|(color, tag)| Cmd::TagList(crate::tag_list::Do::Paint(tag.to_string(), color.to_string()))),
+                "tagorder" => Some(Cmd::TagList(crate::tag_list::Do::ByCount(arg == "count"))),
+                "foldtags" => Some(Cmd::TagList(crate::tag_list::Do::Fold)),
+                "tagsheight" => {
+                    self.settings.tags_height = arg.parse().unwrap_or(0.);
+                    None
+                }
                 "removetag" => Some(Cmd::AskRemoveTag(arg.to_string())),
                 "foldtag" => Some(Cmd::FoldTag(wisp_core::filter::branch_key(arg))),
                 "findtag" => {
@@ -595,12 +638,12 @@ impl Workspace {
                     None
                 }
                 "tagtext" => {
-                    if let Some(Modal::TagPapers { name, .. } | Modal::Tag { name, .. }) = &self.modal { name.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    let name = match &self.modal { Some(Modal::TagPapers(form)) => Some(form.name.clone()), Some(Modal::Tag { name, .. }) => Some(name.clone()), _ => None };
+                    if let Some(name) = name { name.update(cx, |input, cx| input.set_text(arg, cx)) }
+                    self.tag_typed(cx);
                     None
                 }
                 "offertag" => Some(Cmd::OfferTag(arg.to_string())),
-                "untag" => self.lib.as_ref().map(|lib| Cmd::UntagPapers(lib.marked.clone())),
-                "chooseuntag" => Some(Cmd::ChooseUntag(arg.to_string())),
                 "files" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::UnfoldFiles(l.papers[i].id.clone()))),
                 "importdoc" => {
                     self.import_manuscript_files(vec![PathBuf::from(arg)], cx);
@@ -830,6 +873,12 @@ impl Workspace {
                 // `findpdf` asks about the papers of the list on show, `findpdf:one` about the selected paper; `fetched` shows what came of it.
                 "findpdf" => Some(Cmd::FindPdfs(if arg == "one" { self.lib.as_ref().and_then(|lib| lib.selected.clone()) } else { None })),
                 "fetched" => Some(Cmd::ShowFetch),
+                // The PDFs other libraries hold (elsewhere.rs): `elsewhere` brings those the list offers, `elsewhere:one` the selected paper's, `elsewhere:decline` is 不用.
+                "elsewhere" => match arg {
+                    "decline" => Some(Cmd::Elsewhere(crate::elsewhere::Do::Decline)),
+                    "one" => self.lib.as_ref().and_then(|lib| lib.selected.clone()).map(|id| Cmd::Elsewhere(crate::elsewhere::Do::Take(id))),
+                    _ => Some(Cmd::Elsewhere(crate::elsewhere::Do::TakeOffered)),
+                },
                 // 批量补全 (complete_many.rs): `completemany` is the marked rows' menu item, `completemany:show|write|undo|stop|clear`,
                 // `completemany:tick;<n>` / `look;<n>` the n-th row of the table as it lists them, `completemany:dump;<file>` its rows as JSON.
                 "completemany" => {

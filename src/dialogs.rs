@@ -404,33 +404,7 @@ impl Workspace {
                     )
             }
 
-            Modal::TagPapers { ids, name } => {
-                // The tags the library has, to take with a click: one spelling of a subject is kept by not typing it twice.
-                let offers = self.tag_offers(name, ids, cx);
-                // What Enter would make a tag of that the library does not have: said while it is typed.
-                let fresh = self.tags_fresh(name, cx);
-                ui::dialog(460.)
-                    .child(ui::dialog_title(tn!("为 {n} 篇文献添加标签", "Add tags to {n}", ids.len(), "paper")))
-                    .child(
-                        body()
-                            .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("点选已有的标签，或输入新的；多个用逗号或分号隔开。文献上已有的标签不动，只添加还没有的。")))
-                            .child(ui::field(name, window, cx))
-                            .when(!offers.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(offers)))
-                            .when_some(fresh, |d, fresh| d.child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(fresh)))
-                            .child(error),
-                    )
-                    .child(footer(t("添加"), false, self, cx))
-            }
-
-            Modal::UntagPapers { ids, chosen } => ui::dialog(460.)
-                .child(ui::dialog_title(tn!("从 {n} 篇文献上去掉标签", "Remove tags from {n}", ids.len(), "paper")))
-                .child(
-                    body()
-                        .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("点一下要去掉的标签，再点一下留着。数字是这几篇里有几篇带着它；文献本身不动。")))
-                        .child(div().flex().flex_wrap().gap(px(6.)).children(self.untag_choices(ids, chosen, cx)))
-                        .child(error),
-                )
-                .child(footer(t("去掉"), false, self, cx)),
+            Modal::TagPapers(form) => self.render_tag_form(form, window, cx),
 
             Modal::Note { paper_id, text } => {
                 let title = self.lib.as_ref().and_then(|lib| lib.paper(paper_id)).map(|paper| paper.title.clone()).unwrap_or_default();
@@ -710,7 +684,8 @@ impl Workspace {
 
             Modal::Paper(form) => {
                 let lib = self.lib.as_ref()?;
-                let tag_offers = self.tag_offers(&form.tags, &[], cx);
+                let typing = crate::tagging::typing(form.tags.read(cx).text(), &lib.tags).to_string();
+                let tag_offers = self.tag_offers(&form.tags, &typing, &[], &[], cx);
                 let pair = |a: AnyElement, b: AnyElement| div().flex().gap(px(12.)).child(div().flex_1().min_w_0().child(a)).child(div().flex_1().min_w_0().child(b));
                 let custom: Vec<AnyElement> = lib
                     .fields

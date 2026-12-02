@@ -203,8 +203,19 @@ pub fn title_key(title: &str) -> String {
 
 /// Text without `<tags>`, with whitespace collapsed. A tag opens with a
 /// letter or a slash and closes: a `<` on its own ("IL-6 < 10 pg/mL",
-/// "p<0.05") is a character of the text.
+/// "p<0.05") is a character of the text. A tag written as entities
+/// (`&lt;i&gt;`, as Europe PMC sends a title) goes as well.
 pub fn strip_markup(value: &str) -> String {
+    let stripped = strip_tags(value);
+    let decoded = decode_entities(&stripped);
+    let decoded = if decoded.contains('<') { strip_tags(&decoded) } else { decoded };
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The tags out of `value`. A tag that sets words in a style (`<i>`, `<sub>`, `<jats:italic>`) stands within a word
+/// (`H<sub>2</sub>O`) and goes without a trace; any other one parts what is on either side of it.
+fn strip_tags(value: &str) -> String {
+    const INLINE: [&str; 13] = ["i", "b", "em", "strong", "u", "sub", "sup", "sc", "span", "italic", "bold", "underline", "small-caps"];
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
     while let Some(at) = rest.find('<') {
@@ -212,7 +223,9 @@ pub fn strip_markup(value: &str) -> String {
         let after = &rest[at + 1..];
         match after.find('>').filter(|_| after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/')) {
             Some(end) => {
-                out.push(' ');
+                let name = after[..end].trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+                let name = name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase();
+                if !INLINE.contains(&name.as_str()) { out.push(' ') }
                 rest = &after[end + 1..];
             }
             None => {
@@ -222,7 +235,7 @@ pub fn strip_markup(value: &str) -> String {
         }
     }
     out.push_str(rest);
-    decode_entities(&out).split_whitespace().collect::<Vec<_>>().join(" ")
+    out
 }
 
 /// `&amp;`, `&#x2009;`, `&#8201;` and the like as the characters they stand
@@ -546,6 +559,10 @@ mod tests {
         // A `<` that opens no tag stays, however often the title is normalized.
         assert_eq!((strip_markup("IL-6 < 10 pg/mL in <i>Mus</i>"), strip_markup("Tumours <2 cm: a cohort"), strip_markup("a <b")), ("IL-6 < 10 pg/mL in Mus".to_string(), "Tumours <2 cm: a cohort".to_string(), "a <b".to_string()));
         assert_eq!(normalize_pmid("https://pubmed.ncbi.nlm.nih.gov/32939066/"), "32939066");
+        // Europe PMC sends a title's tags as entities; a style tag stands within a word, a block parts words.
+        assert_eq!(strip_markup("dynamics in adult &lt;i&gt;Drosophila&lt;/i&gt; neurons."), "dynamics in adult Drosophila neurons.");
+        assert_eq!((strip_markup("H<sub>2</sub>O and <jats:italic>Mus</jats:italic>'s"), strip_markup("<jats:title>Abstract</jats:title><jats:p>Text</jats:p>")), ("H2O and Mus's".to_string(), "Abstract Text".to_string()));
+        assert_eq!((strip_markup("IL-6 &lt; 10 pg/mL"), strip_markup("&amp;lt;i&amp;gt;")), ("IL-6 < 10 pg/mL".to_string(), "&lt;i&gt;".to_string()));
     }
 
     #[test]

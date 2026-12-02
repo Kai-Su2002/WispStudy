@@ -4904,7 +4904,10 @@ impl Render for PdfView {
         let view_menu = self.view_menu(cx);
         // A view's pages, with its sideways bar over their foot.
         let map = self.map().cloned();
-        let mut gallery = if self.figures_shown() { Some(self.gallery_view(cx)) } else { if !self.figures_only_open() { self.let_gallery_go(cx) } None };
+        // The figures' head starts after their view's label, which is as wide as its word: 「图片 ∨」 or a wider "Figures ∨".
+        // The label's own room (`view_label`): 6 from the edge, its border and padding, the chevron; then the head's gap.
+        let label_room = (6. + 1. + 7. + ui::text_width(t("图片"), text_px(11.), window) + 2. + 10. + 4. + 1. + 8.).max(64.);
+        let mut gallery = if self.figures_shown() { Some(self.gallery_view(label_room, cx)) } else { if !self.figures_only_open() { self.let_gallery_go(cx) } None };
         let mut pane = |pane: usize| {
             let entity = cx.entity();
             // The map is no list of pages: its own view, under the same label. The figures likewise (`gallery.rs`).

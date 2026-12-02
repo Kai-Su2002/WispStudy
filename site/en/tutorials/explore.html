@@ -38,11 +38,11 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 04 · Collect</p>
     <h1>Explore a direction: a canvas that grows</h1>
-    <p class="lead">New to a direction, you cannot yet say what to do; you have a keyword. Let the model propose a few ideas and look for each in the literature; a sentence of a paper opens the next idea. It is all drawn on a canvas, and you prune it as it grows: star what is worth it, cut what is not, write down an idea of your own. Then have the assistant summarize, and make the papers worth keeping a library.</p>
+    <p class="lead">New to a direction, you cannot yet say what to do; you have a keyword. Let the model propose a few ideas and look for each in the literature; a sentence of a paper opens the next idea. It is all drawn on a canvas, and you prune it as it grows: star what is worth it, cut what is not, write down an idea of your own, and right-click where you want it to grow further. Then have the assistant summarize, and make the papers worth keeping a library.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Looking for a project in plant single-cell transcriptomics, without a paper in hand.</dd></div>
       <div><dt>Needs</dt><dd>A model provider; no library is needed first.</dd></div>
-      <div><dt>Time</dt><dd>About 25 minutes for the canvas to grow (16 ideas here), which you can spend on something else; about 10 minutes of your own.</dd></div>
+      <div><dt>Time</dt><dd>About 20 minutes for the canvas to grow (20 ideas here), which you can spend on something else; about 10 minutes of your own.</dd></div>
     </dl>
   </header>
 
@@ -56,8 +56,9 @@
         <li><a href="#s4">Where an idea came from</a></li>
         <li><a href="#s5">The papers on the lines</a></li>
         <li><a href="#s6">An idea of your own</a></li>
-        <li><a href="#s7">Have the assistant summarize</a></li>
-        <li><a href="#s8">Keep the papers, make a library</a></li>
+        <li><a href="#s7">Right-click: where to grow next</a></li>
+        <li><a href="#s8">Have the assistant summarize</a></li>
+        <li><a href="#s9">Keep the papers, make a library</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -65,141 +66,176 @@
     <article class="prose">
       <section id="s1">
         <h2><i>1</i>Write a keyword</h2>
-        <p>No library is needed. The round button at the bottom right of the home page opens the assistant; the first of the starts under its box is “Explore a direction”. Click it: a mark of that name appears in the box (× takes it away), with a line under the box saying what will happen. Write a keyword or a phrase; here, the topic of the demo library:</p>
+        <p>No library is needed first. The round button at the bottom right of the home page opens the assistant, and the first of the starts under its box is “Explore a direction”. Click it: a mark of that name appears in the box (× takes it away), with two switches beside it:</p>
+        <ul>
+          <li>“First ideas”: how many ideas the model proposes first, 3, 4, 6 or 8, 4 by default.</li>
+          <li>“At once”: how many ideas are looked for in the literature at the same time, 1, 3 or 6, 3 by default. More is faster, and more likely to run into the rate limits of a database or a model provider.</li>
+        </ul>
+        <p>This run keeps both defaults. Write a keyword or a line about the direction; here it is the library's subject, 植物单细胞转录组 (plant single-cell transcriptomics):</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-01-start.jpg" width="1372" height="870" loading="lazy" alt="The home assistant's page: the title “What do you want to work out today?”; in the box a blue mark “Explore a direction” with ×, and the words typed after it, 植物单细胞转录组 (plant single-cell transcriptomics); under the box a grey line saying the model first proposes 4 ideas and looks each up in the literature, and that it can be stopped or a branch cut at any time, with the model codex/gpt-6.1-sol and the thinking level Low at the right; under that the starts: Explore a direction and the others.">
-          <figcaption><b>Figure 1.</b> “Explore a direction”: the mark and the keyword in the box.</figcaption>
+          <img src="../../img/t/explore-01-start.jpg" width="1372" height="870" loading="lazy" alt="The home assistant's page in the Chinese interface: the title “A new research idea? Let's hear it.”; the first line of the box holds the blue mark “Explore a direction” with ×, then “First ideas” 3, 4, 6, 8 (4 chosen) and “At once” 1, 3, 6 (3 chosen); the second line is the keyword typed, 植物单细胞转录组; under the box a grey line saying the model first proposes 4 ideas and looks for 3 at once, and that it can be stopped or a branch cut at any time, with the model claude/claude-sonnet-5-5 and the thinking level Default at the right; under that the starts: Explore a direction, Research an idea, Review a manuscript, Find a few papers, A library from a Word file, Write a manuscript.">
+          <figcaption><b>Figure 1.</b> “Explore a direction”: the mark, the two switches and the keyword in the box.</figcaption>
         </figure>
 
-        <p>Press Enter. The conversation is named after the keyword, a canvas opens at its right, and the conversation with the assistant stays at the left. The model is the one chosen under the box, here codex/gpt-6.1-sol with thinking “Low”.</p>
+        <p>Press Enter. The conversation is named after the keyword, a canvas opens at its right, and the conversation with the assistant stays at the left. The model is the one chosen under the box, here claude/claude-sonnet-5-5 with thinking “Default”.</p>
       </section>
 
       <section id="s2">
         <h2><i>2</i>The canvas grows by itself</h2>
         <p>The model first proposes 4 ideas, in the leftmost column of the canvas (it wrote them in Chinese, the language of the keyword):</p>
         <ul>
-          <li>I1 · Which cells keep a memory of drought</li>
-          <li>I2 · Does polyploidy redistribute a cell's resources</li>
-          <li>I3 · How neighbouring cells divide the defence once a pathogen is in</li>
-          <li>I4 · Which cells are lost when protoplasts are made</li>
+          <li>I1 · The circadian rhythm of cell-wall remodelling in plants, cell by cell</li>
+          <li>I2 · Cross-species single-cell atlases to compare the conserved control of root-tip stem cells</li>
+          <li>I3 · Dual-species single-cell transcriptomes of infected cells in plant–pathogen interactions</li>
+          <li>I4 · Single-cell chromatin accessibility to predict the cell-type effects of non-coding variants</li>
         </ul>
-        <p>Each is a study one could carry out: under its title a paragraph gives the material, the controls and what to expect. Then each idea is looked for in Europe PMC by relevance, the abstracts of the hits are read, and one open full text is read too. Three are looked for at once; a node under way turns, and its second line says what it is doing: the query, how many hits, which paper it is reading.</p>
+        <p>Each is a study one could carry out, and its card gives the material, the controls and what to expect. Then each idea is looked for in Europe PMC by relevance, the abstracts of the hits are read, and one open full text is read too. Three are looked for at once; a node under way turns, and its second line says what it is doing: the query, how many hits, which paper it is reading.</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-02-growing.jpg" width="1372" height="870" loading="lazy" alt="At the left the empty conversation, at the right the canvas, its head reading “植物单细胞转录组” and “6 ideas · 1 looked for · 3 under way”. The leftmost column holds the four ideas I1 to I4; I1, I2 and I4 are turning, their second lines looking for an open full text or showing a query; I3 reads “4 papers tied” and two lines leave it to the right, where two new ideas are being drawn.">
-          <figcaption><b>Figure 2.</b> A little over two minutes in: I3 has been looked for and the papers tied to it opened two new ideas; the other three are still under way.</figcaption>
+          <img src="../../img/t/explore-02-growing.jpg" width="1372" height="870" loading="lazy" alt="At the left the empty conversation, at the right the canvas, its head reading “植物单细胞转录组” and “6 ideas · 1 looked for · 3 under way”, with the pause, pen, bookshelf, quotation-mark, copy, panel and × icons at the top right. The leftmost column holds the four ideas: I1 turns, its second line reading the full text “Cell-type-specific circadian and…”; I2 reads “4 papers tied” and two lines leave it to the right, where two new ideas are being drawn; I3 turns, reading the full text “Applications of single-cell RNA…”; I4 turns, showing its query (“chromatin accessibility” OR ATA…). Zoom 100% at the bottom right.">
+          <figcaption><b>Figure 2.</b> A little over a minute in: I2 has been looked for and the papers tied to it opened two new ideas; the other three are still under way.</figcaption>
         </figure>
 
-        <p>While it reads, a sentence of a paper may give the model a new idea, and it is hung to the right. The paper that opened it stands on the line, with its first author and year; a darker one is a full text the idea came from. By default 8 ideas are taken further; those after them are only looked for, and opened no further.</p>
-        <aside class="note"><b>Tip</b>You can close it midway. Every step is kept in the conversation: in this run the app was closed two and a half minutes in; opened again from “Recent conversations”, the canvas came back as it was, what had not been looked for waiting, and “Resume” in its head went on. Leave the conversation for something else and it goes on in the background, its row in “Recent conversations” showing how far it is.</aside>
+        <p>While it reads, a sentence of a paper may give the model a new idea, and it is hung to the right. The paper that opened it stands on the line, with its first author and year; a darker one is a full text the idea came from. Here every idea taken further opened two: one from reading an abstract, one from reading a full text. By default 8 ideas are taken further; those after them are only looked for, and opened no further.</p>
+        <aside class="note"><b>Tip</b>You can close it midway. Every step is kept in the conversation: in this run the app was closed a few minutes in; opened again from “Recent conversations”, the canvas came back as it was, its head saying it had stopped, what had not been looked for waiting, and ▶ (Resume) in its head went on. Leave the conversation for something else and it goes on in the background, its row in “Recent conversations” showing how far it is.</aside>
       </section>
 
       <section id="s3">
         <h2><i>3</i>Star and cut</h2>
-        <p>As the canvas grows, you decide where it grows. Click an idea and its card opens under the canvas, with four icons at its top right: a star, scissors (cut), a pen (an idea of your own under it) and quotation marks (hand it to the conversation).</p>
-        <p>I1, the memory of drought, is the one most worth doing: star it, and it goes first and is taken further next. I4 is about preparing samples, not a way to go this time: cut it. It and what it opened are looked for no further, and stay on the canvas struck through; the scissors again take the cut back.</p>
+        <p>As the canvas grows, you decide where it grows. Click an idea and a column opens at the right of the canvas, from its head to the bottom of the window: the idea's card. Its head has four icons: a star, scissors (cut this branch), a pen (an idea of your own under it) and quotation marks (hand it to the conversation).</p>
+        <p>I1, the circadian rhythm of the cell wall, is the one most worth doing: star it, and it goes first and is taken further next. I4 is about non-coding variants, not a way to go this time: cut it. It and what it opened are looked for no further, and stay on the canvas struck through; the scissors again take the cut back.</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-03-star-cut.jpg" width="1372" height="870" loading="lazy" alt="The canvas: “5 ideas · 1 looked for · 3 under way”; I1 is turning, its second line reading the abstracts of 12 papers, with a blue ring as the one chosen; I4's title is struck through, “Cut”; the two new ideas I5 and I6 right of I3 read “Waiting, not looked for yet”. Under the canvas I1's card: its title, a yellow star at the top right beside the scissors, pen, quotation marks and ×; its paragraph, then “A seed: proposed by the model before anything was read.” and “Searching and reading.”">
-          <figcaption><b>Figure 3.</b> I1 starred and being read; I4 cut, kept struck through.</figcaption>
+          <img src="../../img/t/explore-03-star-cut.jpg" width="1372" height="870" loading="lazy" alt="Three columns: the conversation at the left, the canvas in the middle reading “9 ideas · 3 looked for · 3 under way”, and I1's column at the right. On the canvas I1 has a yellow star and a blue ring as the one chosen, and reads “4 papers tied”; it is tied to two papers by Berglund, which opened I9 and I10, both “Waiting, not looked for yet”; I2 is tied to Hu 2026 and Yasmeen 20…, which opened I5 (turning, reading 12 abstracts) and I6; I3 is tied to Yao 2026 and Shen 2026, which opened I7 (turning, searching) and I8; I4's title is struck through, “Cut”. The column at the right: its head “I1 Idea” with a yellow star, scissors, pen, quotation marks and ×; the title 单细胞解析植物细胞壁重塑的昼夜节律, a paragraph on the study, “A seed: proposed by the model before anything was read.”; a paragraph of what the model made of it after reading; under “Papers tied to it” a line with a tick saying 4 papers and that 8 of the 8 sentences quoted were found in the text; the group “did a part 2”: P10 Berglund 2026, a line of comment and the English sentence We assayed 12 time points under both light-dark and constant darkness conditions., ticked “found in the abstract”; then P11 Choudhary 2026.">
+          <figcaption><b>Figure 3.</b> I1 starred and looked for, its two new ideas waiting; I4 cut, kept struck through.</figcaption>
         </figure>
 
+        <p>The card gives the study first, then what the model made of it after reading, then a line counting the evidence: how many papers are tied to it, and how many of the sentences quoted were found in the text. For I1 the model found that none of these 12 abstracts follows the circadian rhythm in plants at the level of single cells or nuclei; that a fly study had done such a design, whose pooling of time points could be borrowed; and that sampling every 4 hours would mix the time with the batch, which needs changing.</p>
         <p>The model itself hardly ever turns an idea down, so what is worth doing is yours to say by starring and cutting. An idea that leaves the direction it came from is not held back, only marked: its line and its paper's border take the accent colour, so it shows at a glance (none did in this run).</p>
-        <p>Twenty-odd minutes later the head reads “16 ideas · 40 papers”, and the bottom left of the canvas says “All looked for.”, with two buttons: “Have the assistant summarize” and “4 more”. The I1 branch has grown two layers about chromatin; the two ideas I4 had opened before it was cut stay where they are, struck through as well.</p>
+        <p>About twenty minutes in, the head reads “17 ideas · 49 papers”, and the bottom left of the canvas says “All looked for.”, with two buttons: “Have the assistant summarize” and “4 more”. I4 was being looked for when it was cut; the two ideas it brought back, I17 and I18, are written onto the canvas as well, struck through with it, and are there if the branch is ever taken up again.</p>
+        <p>The panel icon left of × in the canvas's head folds the conversation away and the canvas takes the whole page; click it again and the conversation comes back:</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-04-grown.jpg" width="1372" height="870" loading="lazy" alt="The canvas fully grown: the head reads “16 ideas · 40 papers”. Four columns: I1 to I4; on the lines the papers Yu 2026, Yasmeen 2026, Meschichi 2026, Wang 2026, Hu 2025 and others; the second column I5, I6, I7, I10, I11; on the next lines Denyer 2026, Krela 2026, DiBattista 2026, Zhou 2026, Li 2026; the rightmost column I12 to I19. I4 and its I8 and I9 are struck through, “Cut”. At the bottom left “All looked for.”, “Have the assistant summarize” and “4 more”; at the bottom right the zoom, 83%.">
-          <figcaption><b>Figure 4.</b> The grown canvas. Left to right, each column came of the papers of the one before.</figcaption>
+          <img src="../../img/t/explore-04-grown.jpg" width="1372" height="870" loading="lazy" alt="The conversation folded, the canvas filling the window: its head reads “植物单细胞转录组” and “17 ideas · 49 papers”, the panel icon at the top right lit. Three columns of ideas: at the left I1 (starred) to I4; in the middle I9, I10, I5, I6, I7, I8 and the struck-through I17 and I18; at the right I15, I16, I11, I12, I19, I20, I13 and I14. The papers on the lines are by Berglund, Hu, Yasmeen, Yao, Shen, Liu, Kamran, Carvalho, Xu and others, some of them darker. I4 and its I17 and I18 read “Cut”. At the bottom left “All looked for.”, “Have the assistant summarize” and “4 more”; zoom 83% at the bottom right; along the bottom a box “Ask about this canvas…”.">
+          <figcaption><b>Figure 4.</b> The grown canvas, the conversation folded away. Left to right, each column came of the papers of the one before.</figcaption>
         </figure>
 
-        <p>The canvas is moved and zoomed as a mind map is. Hold an idea and drag it, and it goes where you put it with everything it opened; once one was moved, an icon at the bottom right puts every node back where the tree places it. The edge between the conversation and the canvas can be dragged too.</p>
+        <p>With the conversation folded, a line along the bottom reads “Ask about this canvas…”: a question sent there goes to the conversation at the left, which opens again for it. The canvas is moved and zoomed as a mind map is. Hold an idea and drag it, and it goes where you put it with everything it opened; once one was moved, an icon at the bottom right puts every node back where the tree places it. With the canvas focused the arrow keys walk the tree: ← to the idea it came from, → to the first it opened, ↑ ↓ up and down a column.</p>
       </section>
 
       <section id="s4">
         <h2><i>4</i>Where an idea came from</h2>
-        <p>Click I11, “Do root cells whose expression has gone back keep a memory of drought in open cis-regulatory elements”. Its card gives the study first, then under “Where it came from” how it came about:</p>
+        <p>Click I16 in the rightmost column, “Pooled single-nucleus sequencing in Arabidopsis to tell the cell-type-specific transient response to lights-on apart from the rhythm of cell-wall genes”. Under its title is the path from the seed to it:</p>
+        <p><code>I1 → P10 → I9 → P10 → I16</code></p>
+        <p>I1 read the abstract of P10 and thought of I9; I9 read the full text of the same paper and thought of I16. Click any step to see it; on the canvas the path takes the accent colour.</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-05-idea.jpg" width="1372" height="870" loading="lazy" alt="I11 chosen on the canvas. Its card: the title; a paragraph describing the study (single-nucleus transcriptomes and chromatin accessibility at several early points after rewatering, genes whose expression is back at control level while their elements stay open, then deleting one element); “Where it came from”: from I1, reading the full text of Yasmeen 2026, quoting Multi-omic profiling of the root tip under osmotic stress has identified osmotically responsive transcriptional regulators and established the contribution of chromatin accessibility to their control., and under it a tick, found on page 9; further down “What the model made of it after reading”.">
-          <figcaption><b>Figure 5.</b> The card of I11: it came to mind as I1 read the full text of Yasmeen 2026, and the sentence that opened it was found on page 9.</figcaption>
+          <img src="../../img/t/explore-05-idea.jpg" width="1372" height="870" loading="lazy" alt="On the canvas I16 is chosen, and the line from I9 through Berglund 20… to I16 is blue. The column at the right: “I16 Idea”; the title in Chinese; the blue path “I1 → P10 → I9 → P10 → I16”; a paragraph on the study (borrowing the design of sampling 15, 30 and 60 minutes after lights-on against the same time point without lights, with several natural Arabidopsis accessions pooled for snRNA-seq, to compare the transient induction and the phase of cell-wall genes); under “Where it came from”: from the full text of Berglund 2026, read for I9, quoting the English sentence we isolated circadian nuclei 15 min, 30 min and 1hour after lights-on and the same circadian timepoint without turning lights on, ticked as found on page 8; under that “What the model made of it after reading”.">
+          <figcaption><b>Figure 5.</b> The card of I16: it came to mind as I9 read the full text of Berglund 2026, and the sentence that opened it was found on page 8.</figcaption>
         </figure>
 
-        <p>The sentence that opened an idea is looked for word by word in the text it is said to be from, and the card says whether it was found: “found on page N” in a full text, “found in the abstract”, or “this sentence was not found in the text”, which calls for care. When the canvas had grown, 14 of the 15 sentences that opened ideas had been found, and 95 of the 96 sentences tying papers to ideas.</p>
-        <p>Further down is “What the model made of it after reading”: what the nearest papers have done and not done, and what would make the idea stand; under that each paper tied to it with the sentence it rests on, and the queries run. The model's view is a view; what it gives you is evidence, and the judgment is yours.</p>
+        <p>The sentence under “Where it came from” is looked for word by word in the text it is said to be from, and the card says whether it was found: on page N of a full text, “found in the abstract”, or “this sentence was not found in the text”, which calls for care. By the end, all 20 of the sentences that opened ideas had been found, and 178 of the 183 sentences tying papers to ideas.</p>
+        <p>Further down is “What the model made of it after reading”: what the nearest papers have done and not done, and what would make the idea stand. For I16 the nearest is the fly study P10; pooling Arabidopsis samples has only been tried on roots, so the first thing is to make sure nuclei can be had reliably from the shoot; after reading P10's full text the model added a paragraph. Under that are the papers tied to it with the sentences they rest on, the ideas it opened, and the queries run. Rest the pointer on an idea or paper named in the column and its node is marked on the canvas. The model's view is a view; what it gives you is evidence, and the judgment is yours.</p>
       </section>
 
       <section id="s5">
         <h2><i>5</i>The papers on the lines</h2>
-        <p>Click a paper on a line and the card is that paper: title, authors, journal, DOI, abstract, and every idea it is tied to. Yasmeen 2026 is a review whose open full text was read:</p>
+        <p>Click a paper on a line and the column is that paper: title, authors, journal, DOI, abstract, and every idea it is tied to. P10 is Berglund 2026, a fly study in PNAS whose open full text was read:</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-06-paper.jpg" width="1372" height="870" loading="lazy" alt="The card: P10 Integrated single cell transcriptomics analysis for unraveling heterogeneity and plasticity of root cells for sustainable and regenerative agriculture; Yasmeen, Erum; Riaz, Muhammad; … · Frontiers in plant science · 2026; doi:10.3389/fpls.2026.1881910; “Its open full text was read.”; “Ideas tied to it”: the tag “gives the ground” and I1, with a sentence of the abstract and the tick “found in the abstract”; the tag “left open by the authors” and I1, quoting It should be noted that scRNA-seq yields a fixed snapshot of the transcriptome…; at the top right a bookshelf icon and ×.">
+          <img src="../../img/t/explore-06-paper.jpg" width="1372" height="870" loading="lazy" alt="On the canvas the two papers by Berglund have blue borders. The column at the right: “P10 Papers”, with a bookshelf icon and × at the top right; the title Cell-type-specific circadian and light-responsive transcriptional dynamics in adult Drosophila neurons; Berglund, Gillian; Ojha, Pranav; Ivanova, Maria; Pérez Torres, Melina; Rosbash, Michael · Proceedings of the National Academy of Sciences of the United States of America · 2026; doi:10.1073/pnas.2619143123; “Its open full text was read.”; the ideas tied to it: “did a part” I1, quoting We assayed 12 time points under both light-dark and constant darkness conditions., ticked “found in the abstract”; three times “left open by the authors” I1, quoting Although 6 time points is a sub-optimal cycling criterion… (found on page 11), Although this arrangement could cause batch effects… (page 14) and The above LD vs DD description and data ignore a key difference… (page 8).">
           <figcaption><b>Figure 6.</b> A paper's card: how it bears on each idea, each with a sentence of its own text.</figcaption>
         </figure>
 
-        <p>Each tie has a tag (“gives the ground”, “did a part”, “left open by the authors” and so on), followed by the sentence it rests on and what looking for it found. One paper can be tied to several ideas. The bookshelf icon at the top right of the card takes this paper into the conversation's papers (section 8).</p>
+        <p>Each tie has a tag (“done already”, “did a part”, “gives the ground”, “left open by the authors” and so on), followed by the sentence it rests on and what looking for it found. One paper can be tied to several ideas. What the authors themselves admit in the full text (only 6 time points, possible batch effects) is just where I9 and I16 came from. The bookshelf icon in the column's head takes this paper into the conversation's papers (section 9).</p>
       </section>
 
       <section id="s6">
         <h2><i>6</i>An idea of your own</h2>
-        <p>Reading the I1 branch, a sharper question comes to mind. Click I1, then the pen on its card, and write it under it:</p>
-        <blockquote><cite>Your own idea</cite><p>复水后仍保留开放染色质的根细胞，是否在二次干旱时更早启动ABA应答 (Do root cells that keep open chromatin after rewatering start their ABA response earlier in a second drought?)</p></blockquote>
-        <p>I20 appears on the canvas under I1, starred by itself. Though the canvas had all been looked for, it is looked for as soon as it is written, like any other idea: papers searched and read, and two new ideas, I21 and I22, opened from it. Its card says “Written by you under I1.”, and what the model made of it after reading names the nearest work, a preprint on combined heat and drought stress in potato leaves (Godec 2026), and suggests narrowing the question.</p>
+        <p>Reading the I1 branch, a sharper question comes to mind. Click I1, then the pen in the column's head, and write it under it:</p>
+        <blockquote><cite>Your own idea</cite><p>干旱时根表皮细胞壁基因的昼夜节律相位是否提前 (Does drought advance the circadian phase of cell-wall genes in the root epidermis?)</p></blockquote>
+        <p>I21 appears on the canvas under I1, starred by itself. Though the canvas had all been looked for, it is looked for as soon as it is written, like any other idea: papers searched and read, and two new ideas, I23 and I24, opened from it.</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-07-own.jpg" width="1372" height="870" loading="lazy" alt="The canvas: “19 ideas · 17 looked for · 2 under way”; under I1 a new I20 with a yellow star, tied to two Godec 2026 papers, opening I21 and I22, both turning. Under it the card of I20: “Written by you under I1.”; a paragraph of what the model made of it after reading; under “Papers tied to it” the first one tagged “did a part”, P45 Godec 2026 · Combined heat and drought stress alters chromatin accessibility and primes potato abscisic acid biosynthesis.">
-          <figcaption><b>Figure 7.</b> I20, written by hand, and the two ideas it opened.</figcaption>
+          <img src="../../img/t/explore-07-own.jpg" width="1372" height="870" loading="lazy" alt="The canvas reads “23 ideas · 67 papers”: under I1 is the new I21, starred and chosen, the line from I1 to it blue; it is tied to Chen 2026 and Yasmeen 20…, which opened I23 (on telling a drought-driven shift of the rhythm's phase in the root epidermis apart from faster differentiation, with pseudotime) and I24 (the same drought given at different times of day). The column at the right: “I21 Idea”; the title in Chinese; the path “I1 → I21”; “Written by you under I1.”; a paragraph of what the model made of it after reading; a line with a tick saying 5 papers and that 8 of the 8 sentences quoted were found in the text; “did a part 2”: P56 Sommer 2025 and P58 Ju 2026, each with a line of comment and an English sentence ticked “found in the abstract”; under them “gives the ground 2”.">
+          <figcaption><b>Figure 7.</b> I21, written by hand (when this was taken it had already opened I23 and I24).</figcaption>
         </figure>
 
+        <p>Its card says “Written by you under I1.”. What the model made of it after reading: no abstract among the 12 touches drought, the root epidermis and the circadian phase of cell-wall genes together, so the question looks undone; but the larger risk is that a shift in time in the epidermis under drought may only be faster differentiation, not a change in the clock's phase, so the design must line nuclei up by their differentiation pseudotime to tell the two apart. I23 came of just that point.</p>
         <p>The pen in the canvas's head starts a new seed under no idea; the pause button lets what is under way finish and starts nothing more.</p>
       </section>
 
       <section id="s7">
-        <h2><i>7</i>Have the assistant summarize</h2>
-        <p>Once everything is looked for, “Have the assistant summarize” at the bottom left hands the whole canvas to the conversation at the left as a quotation, and asks:</p>
-        <blockquote><cite>Question</cite><p>汇总这次探索：最值得做的几个思路（各自读过的文献做到了哪里、没做什么、第一步做什么、最可能失败在哪里），放下的思路和原因，以及哪些还没有查到。 (Summarize this exploration: the ideas most worth doing (for each, how far the papers read have got, what they have not done, what to do first, where it would most likely fail), the ideas set aside and why, and what has not been looked for yet.)</p></blockquote>
-        <p>The canvas's record runs to some 66,000 characters, so it is kept as a text file, as a long paste is, and the assistant reads it as it needs (4 times here). In about two minutes the answer is there, in four parts:</p>
-        <ol>
-          <li>The four directions most worth pursuing. The main line joins I1, I11 and the hand-written I20 into one project: first show that a past drought gives a repeatable early advantage in the ABA response, then find the cells and elements that keep it; ERF13, GATA4 and AtCAN1 are mechanistic alternatives. Each says how far the papers have got, what they leave, what to do first and where it would most likely fail.</li>
-          <li>Directions kept but not first: the infection front, soybean rust and polyploidy.</li>
-          <li>Branches set aside: the cut I4 and the I8 and I9 it opened, saying that the record only knows they were cut, without making up a reason.</li>
-          <li>What has not been looked for and must not be taken as established: new ideas not yet searched for, full texts with pages missing, a few quotations not found in their texts.</li>
-        </ol>
+        <h2><i>7</i>Right-click: where to grow next</h2>
+        <p>Right-click an idea for a menu:</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-08-summary.jpg" width="1372" height="870" loading="lazy" alt="At the left, the end of the answer: its fourth part, five numbered points on what has not been looked for, then a bold paragraph recommending that the first step be to show a repeatable early advantage in the ABA response after drought, while checking the materials for the ERF13 pulse experiment; under the answer copy, regenerate and “Save as new manuscript”. At the right the canvas, “19 ideas · 47 papers”, “All looked for.”, “Have the assistant summarize” and “4 more”.">
-          <figcaption><b>Figure 8.</b> The last part of the summary: what has not been looked for, and what to do first.</figcaption>
+          <img src="../../img/t/explore-08-menu.jpg" width="1372" height="870" loading="lazy" alt="The canvas, “23 ideas · 67 papers”, zoom 73%: in the leftmost column I1, I2, I3, the struck-through I4 and I22, with two columns of ideas to their right. A right-click on I21 has opened a menu: “Another round from it”, “Write an idea of your own under it”, a separator, “Remove the star”, “Cut this branch”, another separator, “Hand this idea to the conversation”. At the bottom left “All looked for.”, “Have the assistant summarize” and “4 more”.">
+          <figcaption><b>Figure 8.</b> A right-click on I21.</figcaption>
         </figure>
 
-        <p>The answer calls the papers by author and year, not by the canvas's numbers, so they do not get mixed up with the conversation's own <code>[P3]</code>. One idea alone can be handed over too (the quotation marks on its card) to follow that branch; the quotation marks in the canvas's head put the whole canvas above the box, and the copy icon copies it as an outline.</p>
+        <ul>
+          <li>“Another round from it” looks the idea up again and asks once more what its papers open, even for one taken further before. This round reads another full text where it can; what the last round read in full stays in the column at the right.</li>
+          <li>The others (an idea of your own under it, the star, cutting the branch, handing the idea to the conversation) are the icons of the column's head.</li>
+        </ul>
+        <p>A right-click on empty canvas gives two more: “Have the model propose one more idea” and “Write an idea of your own” (a new seed). The new idea stands where you clicked, and while the model is still thinking a turning dashed box holds its place. When the canvas has stopped and no other idea waits, an idea asked for this way is looked for at once, without “Resume” first.</p>
+        <p>Asked for one more idea, the model gave I22, “Cell-type-specific choice of polyadenylation sites in plants at single-cell level”, in the leftmost column beside the four seeds. The model knows which ideas turned out to be done and which you cut, and does not offer one of them again in other words:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-09-more.jpg" width="1372" height="870" loading="lazy" alt="At the bottom of the canvas's leftmost column is the new I22, chosen, tied to Liu 2026 and Zhao 2026, which opened I25 (on Read1-preserving methods along the Arabidopsis root's developmental trajectory) and I26 (anchoring the agreement of several tools with direct RNA sequencing sites in Arabidopsis). The column at the right: “I22 Idea”; the title in Chinese; a paragraph on the study (re-placing poly(A) sites in published 10x 3′ data of Arabidopsis root and leaf, comparing 3′UTR length along developmental trajectories); “A seed: proposed by the model before anything was read.”; what the model made of it after reading: a single-cell APA atlas of the root has been made by P59, pollen and pig have theirs too, so describing cell-type-specific APA in the Arabidopsis root is no longer new, and what is left lies in the direction along the trajectory, validation in mutants and a consensus of tools; a line with a tick saying 5 papers and 9 of 9 sentences found; the group “done already 1”: P59 Bi 2024 · Dynamics of alternative polyadenylation i….">
+          <figcaption><b>Figure 9.</b> I22, the one more idea asked for: looked up, it had been done already, and the model says what is left of it.</figcaption>
+        </figure>
+
+        <p>I22 turned out “done already”: Bi 2024 has made a single-cell APA atlas of the root. The model does not drop it for that, but says what is left; the I26 it opened moves the weight to testing the agreement of several tools against sites from direct RNA sequencing. Pruning is yours exactly here.</p>
       </section>
 
       <section id="s8">
-        <h2><i>8</i>Keep the papers, make a library</h2>
-        <p>The papers on the canvas belong to no library yet, and those of the branches you cut should not come along. The bookshelf icon in the canvas's head takes the papers tied to ideas that were not cut into the conversation at once (those tied only to cut branches stay out); the top of the page says 47 papers were taken in, the papers on the lines get a tick, and the conversation's head shows “Papers 47”. To keep only some, take them in one by one from their cards.</p>
+        <h2><i>8</i>Have the assistant summarize</h2>
+        <p>Once everything is looked for, “Have the assistant summarize” at the bottom left hands the whole canvas to the conversation at the left as a quotation, and asks:</p>
+        <blockquote><cite>Question</cite><p>Summarize this exploration: the ideas most worth doing (for each, how far the papers read went, what they left undone, the first step, and where it is most likely to fail), the ideas set aside and why, and what could not be checked.</p></blockquote>
+        <p>The canvas's record runs to some 90,000 characters, so it is kept as a text file, as a long paste is, and the assistant reads it as it needs (3 searches and 3 reads here). In a little over a minute the answer is there, in three parts:</p>
+        <ol>
+          <li>The five ideas most worth doing: the circadian rhythm of cell-wall genes (I1, with I10 as its corrected design and I16 as an extension), the hand-written rhythm of the root epidermis under drought (I21 with I23 and I24), matching host and pathogen cell by cell in an infection (I3), the subgenome bias of the wheat root's quiescent centre (I6), and testing single-cell APA with a consensus of tools (I26). Each says how far the papers went, what they left undone, the first step and where it would most likely fail.</li>
+          <li>The ideas set aside and why: the cut I4, I17 and I18, saying that the record gives no reason and the reasons in its table are its guesses; then a few overlaps, such as I9 mixing time and genotype completely, with I10 as its corrected version.</li>
+          <li>What has not been found or checked: every “nobody has done this” rests on the first 8 hits of each query, mostly abstracts; which points need a full text read; one premise not checked.</li>
+        </ol>
+        <p>The summary can be wrong too. This part says only 5 full texts were read and the rest only as abstracts; in fact the canvas read 15 full texts, and the sentences from them carry page numbers on the cards. Where you are unsure, go back to the canvas and open that paper.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-10-summary.jpg" width="1372" height="870" loading="lazy" alt="The conversation at the left: the second half of the answer in Chinese, a few notes on overlaps, then part three, what has not been found or checked: every “nobody has done this” rests on the first 8 hits of each query (of 243 to 8346 hits) and on abstracts only; the few read in full: Berglund 2026, Yasmeen 2026, Shen 2026, Liu 2026a, Bi 2024; six points that need a full text; a quotation not found; I23's premise not checked; what was not assessed. Its last paragraph suggests a round of full-text checks for I1/I10 and I26 first, the two closest to being done. Under the answer: copy, answer again and “Save as new manuscript”. The canvas at the right, “23 ideas · 67 papers”, with “All looked for.”, “Have the assistant summarize” and “4 more” at its bottom left.">
+          <figcaption><b>Figure 10.</b> The last part of the summary: what has not been checked, and what to do first.</figcaption>
+        </figure>
+
+        <p>The answer calls the papers by author and year, not by the canvas's numbers, so they do not get mixed up with the conversation's own <code>[P3]</code>. One idea alone can be handed over too (the quotation marks in its column's head or its right-click menu) to follow that branch; the quotation marks in the canvas's head put the whole canvas above the box, and the copy icon copies it as an outline.</p>
+      </section>
+
+      <section id="s9">
+        <h2><i>9</i>Keep the papers, make a library</h2>
+        <p>The papers on the canvas belong to no library yet, and those of the branches you cut should not come along. The bookshelf icon in the canvas's head takes the papers tied to ideas that were not cut into the conversation at once (those tied only to cut branches stay out); the top of the page says 67 papers were taken in, the papers on the lines get a tick, and the conversation's head shows “Papers 67”. To keep only some, take them in one by one from their cards.</p>
         <p>Then “Make it a library” in the conversation's head. The name is the conversation's; add a topic if you like, and “Make it a library”:</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-09-promote.jpg" width="1372" height="870" loading="lazy" alt="The dialog “Make it a library”: the name 植物单细胞转录组 with a sparkle at its top right; an empty “Topic”; “Accent color” with seven swatches; a paragraph saying the conversation, the papers kept and the manuscripts handed in stay where they are and become the library's, and that a library is a folder of its own; the buttons “Cancel” and “Make it a library”. Behind it the conversation's head with “Papers 47” and the canvas.">
-          <figcaption><b>Figure 9.</b> Making it a library: the conversation, the papers kept and the canvas stay where they are.</figcaption>
+          <img src="../../img/t/explore-11-promote.jpg" width="1372" height="870" loading="lazy" alt="The dialog “Make it a library”: the name 植物单细胞转录组 with a sparkle icon at its top right; an empty “Topic” box; seven swatches for the accent colour; a paragraph saying that the conversation, the papers taken in and the manuscripts handed in stay where they are and become the library's, and that a library is a folder of its own, with its own database, PDFs and custom fields, which can be backed up or carried away alone; the buttons “Cancel” and “Make it a library”. Behind it the conversation's head with “Papers 67”, and the canvas with ticks on the papers.">
+          <figcaption><b>Figure 11.</b> Making it a library: the conversation, the papers kept and the canvas stay where they are.</figcaption>
         </figure>
 
-        <p>The new library holds 47 papers, all waiting in “Screening”; what to do next is in <a href="start.html#s6">section 6 of Tutorial 01</a>. The conversation is in the library's “Assistant”, with the canvas still beside it, to cut, write on and take further.</p>
+        <p>The new library holds 67 papers, all waiting in “Screening”; what to do next is in <a href="start.html#s6">section 6 of Tutorial 01</a>. The conversation is in the library's “Assistant”, with the canvas still beside it, to cut, write on and take further.</p>
 
         <figure class="shot">
-          <img src="../../img/t/explore-10-library.jpg" width="1372" height="870" loading="lazy" alt="The library 植物单细胞转录组: the sidebar shows All papers 47 and Screening 47; in the middle the Assistant holds this conversation, at its top the question to summarize the exploration with a folded “Pasted text · 65956 chars · 295 lines” above it, then the start of the answer: “Read text file ×4”, a bold sentence proposing four directions (drought memory and the ABA response, ERF13 and immune history, GATA4 and closed chromatin, AtCAN1 and DNA turnover in mature trichomes), then “1. Main line: … merging I1, I11 and I20”; at the right the canvas, “19 ideas · 47 papers”, the papers on its lines ticked.">
-          <figcaption><b>Figure 10.</b> After: the summary and the canvas, both in the library's assistant.</figcaption>
+          <img src="../../img/t/explore-12-library.jpg" width="1372" height="870" loading="lazy" alt="The library 植物单细胞转录组: the sidebar counts 67 under All papers, Recently added, Unread, Missing PDF and Screening, and “Assistant” is chosen; in the middle the conversation, its head with Save / Export, History and New chat, showing part two of the summary, the ideas set aside: only the three branches you cut, the record gives no reason, so what follows is its guess, with a table of three columns (idea, state, likely reason) for I4, I17 and I18, and under it the notes on overlaps; the canvas at the right, “23 ideas · 67 papers”, every paper on its lines ticked.">
+          <figcaption><b>Figure 12.</b> After: the summary and the canvas, both in the library's assistant.</figcaption>
         </figure>
       </section>
 
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
-          <li>“Explore a direction” on the home page: from a keyword the model proposes ideas, each is looked for and read, and a sentence of a paper opens the next idea.</li>
+          <li>“Explore a direction” on the home page: choose how many first ideas and how many at once; from a keyword the model proposes ideas, each is looked for and read, and a sentence of a paper opens the next idea.</li>
           <li>Prune the canvas as it grows: starred ideas go first, cut ones are looked for no further, and an idea of your own goes under any idea.</li>
-          <li>Every idea says which sentence of which paper it came from, and whether and on which page that sentence was found; the model's view is a view.</li>
-          <li>The canvas is kept with the conversation and comes back as it was; “Have the assistant summarize” hands the whole of it over.</li>
+          <li>Click an idea and the column at the right is its card: the path from the seed, the sentence of the paper it came from, and whether and on which page that sentence was found; the model's view is a view.</li>
+          <li>Right-click an idea for “Another round from it”, empty canvas for “Have the model propose one more idea”.</li>
+          <li>The canvas is kept with the conversation and comes back as it was; “Have the assistant summarize” hands the whole of it over, and the summary says what is only a guess and what was not checked.</li>
           <li>Keep the papers worth keeping and make the conversation a library; the canvas goes with it.</li>
         </ul>
       </section>
@@ -224,7 +260,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, on November 30, 2026 on macOS with a development build after v0.25.0; the labels quoted here are those of the English interface, and the ideas and the summary, which the model wrote in Chinese, are given here in English. The model was codex/gpt-6.1-sol (thinking Low) through a model gateway on this machine; the papers came from the real Europe PMC. By the end of section 3 the model had been asked 32 times and 10 of the 44 papers had been read in full; the cost of exploring is mostly the full texts. The model proposes other ideas every time and Europe PMC changes every day, so your canvas will grow into something else; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, on December 2, 2026 on macOS with v0.26.0; the labels quoted here are those of the English interface, and the ideas and the summary, which the model wrote in Chinese, are given here in English. The model was claude/claude-sonnet-5-5 (thinking Default) through a model gateway on this machine; the papers came from the real Europe PMC. By the end the canvas held 26 ideas (3 of them cut), the exploration had asked the model 51 times, and 15 of the 72 papers had been read in full; the summary took a few requests of the conversation besides. The model proposes other ideas every time and Europe PMC changes every day, so your canvas will grow into something else; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its ideas, views and summaries are for you to judge; check the sentences that opened ideas against the original.</p>
     </div>
   </div>

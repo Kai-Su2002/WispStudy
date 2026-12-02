@@ -48,6 +48,13 @@ pub struct LibraryInfo {
     /// title. Not written while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub writing: bool,
+    /// How the sidebar lists the tags: their order, the ones kept at the top, their colours. Not written while plain.
+    #[serde(skip_serializing_if = "crate::taglook::TagLook::is_plain")]
+    pub tag_look: crate::taglook::TagLook,
+    /// The papers whose PDF another library holds and the person said is not needed here (`elsewhere`): the list does
+    /// not offer theirs again, 缺 PDF does. Not written while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pdfs_declined: Vec<String>,
     #[serde(skip)]
     pub dir: PathBuf,
     #[serde(skip)]

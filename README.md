@@ -147,7 +147,7 @@ The library itself is the group. Inside it, use tags.
 
 A folder asks a paper to live in exactly one place, and papers rarely divide that cleanly: does a paper that studies root hair development with single-cell sequencing go under “single-cell” or under “root hair”? The ugly duckling theorem (Watanabe, 1969) says just this: without prior assumptions, any two objects are in theory equally similar, and how to classify them depends entirely on which features you choose to weigh.
 
-Tags do not ask for a single home. A paper can carry several; in the sidebar, hold `⌘` / `Ctrl` to select more than one tag and keep only the papers that carry all of them, or hold `⌥` / `Alt` and click a tag to exclude it. On import from Zotero, collection paths become tags as well.
+Tags do not ask for a single home. A paper can carry several; in the sidebar, tick more than one tag (or hold `⌘` / `Ctrl` and click) to keep only the papers that carry all of them, or hold `⌥` / `Alt` and click a tag to exclude it. On import from Zotero, collection paths become tags as well.
 
 ### Can two libraries be linked?
 
@@ -208,7 +208,7 @@ Apart from the tutorials, the documents below are in Chinese.
 
 | | |
 |---|---|
-| [Tutorials](https://xuzhougeng.github.io/WispStudy/en/tutorials/) | Twenty-three tutorials written around research tasks, with screenshots: building a library, screening too many results with Learn, talking first and building later, exploring a direction on a canvas, migrating, reading just one PDF, close reading, mind maps, reading side by side, listening to a paper, group-meeting slides, asking, picking papers by impact factor and quartile, extracting, writing a review, writing a paper, writing directly vs in Wisp Study, revising, writing with a co-author, translating a Chinese draft into English, keeping up with new papers, several topics at once, sharing a library with a group |
+| [Tutorials](https://xuzhougeng.github.io/WispStudy/en/tutorials/) | Twenty-four tutorials written around research tasks, with screenshots: building a library, screening too many results with Learn, talking first and building later, exploring a direction on a canvas, migrating, reading just one PDF, close reading, mind maps, reading side by side, listening to a paper, group-meeting slides, asking, picking papers by impact factor and quartile, extracting, writing a review, writing a paper, writing directly vs in Wisp Study, revising, writing with a co-author, translating a Chinese draft into English, refereeing a manuscript, keeping up with new papers, several topics at once, sharing a library with a group |
 | [A library, start to finish](docs/TUTORIAL.md) | The original record of building a “plant single-cell transcriptomics” library from nothing (v0.2.0) |
 | [Features in detail](docs/FEATURES.md) | What each page can do |
 | [Data and privacy](docs/DATA.md) | Where the files are, and what leaves your computer |
