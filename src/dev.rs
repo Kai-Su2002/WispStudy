@@ -1476,7 +1476,7 @@ impl Workspace {
                     return;
                 }
                 // `pdftool:box` / `pdftool:note` / `pdftool:text` draw boxes / place a note / write a text box on the PDF on show; again, or `pdftool:off`, selects text.
-                "pdftool" => Some(Cmd::PdfTool(match arg { "box" => crate::pdf::Tool::Box, "note" => crate::pdf::Tool::Note, "text" => crate::pdf::Tool::Text, _ => crate::pdf::Tool::Select })),
+                "pdftool" => Some(Cmd::PdfTool(match arg { "hand" => crate::pdf::Tool::Hand, "box" => crate::pdf::Tool::Box, "note" => crate::pdf::Tool::Note, "text" => crate::pdf::Tool::Text, _ => crate::pdf::Tool::Select })),
                 // `pdfwrite:<words>` writes in the text box being written on the PDF on show, as if typed (`\n` breaks the line).
                 "pdfwrite" => {
                     if let Some(pdf) = self.lib.as_ref().and_then(|lib| lib.pdf.clone()) { pdf.update(cx, |pdf, cx| pdf.dev_write(arg, cx)) }
@@ -1633,7 +1633,8 @@ impl Workspace {
                     }
                     Err(_) => Some(Cmd::AskPdfPage),
                 },
-                // `zoom:150`, `zoom:page`, `zoom:width`, `zoom:in`, `zoom:out`
+                // `zoom:150`, `zoom:page`, `zoom:width`, `zoom:in`, `zoom:out`; `zoom:custom` the dialog of 自定义缩放.
+                "zoom" if arg == "custom" => Some(Cmd::AskPdfZoom),
                 "zoom" => Some(Cmd::PdfZoom(match arg {
                     "in" => ZoomTo::In,
                     "out" => ZoomTo::Out,

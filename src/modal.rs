@@ -109,6 +109,8 @@ pub enum Modal {
     Range { key: FilterKey, low: Entity<TextInput>, high: Entity<TextInput> },
     /// 跳到第几页: the page of the PDF on show to go to, of `count`.
     PdfPage { page: Entity<TextInput>, count: usize },
+    /// 自定义缩放: the percentage the PDF on show is drawn at.
+    PdfZoom(Entity<TextInput>),
     /// 每 N 页拆成一个文件… of PDF 模式: the number (`pdf_mode.rs`).
     PdfEvery(Entity<TextInput>),
     /// 管理标签: the tags of one paper, of the ones marked in the list, or of all that a search and the filters left (`tag_form.rs`).
@@ -670,6 +672,13 @@ impl Workspace {
                     Err(why) => self.modal_error = why,
                 }
             }
+            Modal::PdfZoom(percent) => match crate::pdf::zoom_typed(&text(percent, cx)) {
+                Ok(percent) => {
+                    self.run(Cmd::CloseModal, window, cx);
+                    self.run(Cmd::PdfZoom(crate::pdf::ZoomTo::Set(crate::pdf::Zoom::Percent(percent))), window, cx);
+                }
+                Err(why) => self.modal_error = why,
+            },
             Modal::PdfEvery(every) => {
                 let typed = text(every, cx);
                 match self.pdf_every_words(&typed) {

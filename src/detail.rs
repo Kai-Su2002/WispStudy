@@ -1002,6 +1002,9 @@ impl Workspace {
             // Cut a piece out of a page (a figure, a table): to keep in the figure library, or as a picture for the next question.
             let (cut, width) = button("pdf-cut", None, "scissors", if bar.cutting { t("取消截图") } else { t("截图") }, bar.cutting, None, named);
             put((cut.on_click(self.on(Cmd::PdfCut, cx)), width));
+            // The pages moved by hand, zoomed in on a figure (#521); the middle button does it under any tool.
+            let (hand, width) = button("pdf-hand", Some("hand"), "hand", t("移动"), bar.pen == Tool::Hand, Some(t("拖动页面来移动，放大后看图更方便；随时也可以按住鼠标中键拖动").to_string()), named);
+            put((hand.on_click(self.on(Cmd::PdfTool(Tool::Hand), cx)), width));
             // Marks placed on the page rather than its text: a box round a figure or a passage, a sticky note anywhere.
             let (boxed, width) = button("pdf-box", Some("square"), "square", t("方框"), bar.pen == Tool::Box, Some(t("在页面上拖出方框，框住图表或文字").to_string()), named);
             put((boxed.on_click(self.on(Cmd::PdfTool(Tool::Box), cx)), width));
@@ -1158,6 +1161,7 @@ impl Workspace {
                 tool("pdf-float-split-free", "lock", false, "固定：两边一样宽，缩放一起变。点此改为自由：分隔线可以拖动，两边各自缩放").on_click(self.on(Cmd::PdfSplitFree(true), cx))
             }))
             .child(tool("pdf-float-cut", "scissors", cutting, if cutting { "取消截图" } else { "截图" }).on_click(self.on(Cmd::PdfCut, cx)))
+            .child(tool("pdf-float-hand", "hand", pen == Tool::Hand, "拖动页面来移动，放大后看图更方便；随时也可以按住鼠标中键拖动").on_click(self.on(Cmd::PdfTool(Tool::Hand), cx)))
             .child(tool("pdf-float-box", "square", pen == Tool::Box, "在页面上拖出方框，框住图表或文字").on_click(self.on(Cmd::PdfTool(Tool::Box), cx)))
             .child(tool("pdf-float-note", "sticky-note", pen == Tool::Note, "点击页面任意位置添加便签").on_click(self.on(Cmd::PdfTool(Tool::Note), cx)))
             .child(tool("pdf-float-text", "type", pen == Tool::Text, "在页面上拖出文本框，直接在框里写字").on_click(self.on(Cmd::PdfTool(Tool::Text), cx)))
