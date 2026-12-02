@@ -27,7 +27,8 @@
 //! their library is left (`works.rs`), and can be stopped: what was compared is kept beside the record
 //! (`wisp_core::audit::pictures::Kept`), and the next comparing goes on from it, as does one after a panel was changed.
 //! What comes of it is a list of leads (`picture_leads`), one open at a time: what was found in plain words, the panels
-//! cut out of their figures with the places that agree outlined, and the numbers under a fold.
+//! cut out of their figures with the places that agree outlined, made larger together (`audit_compare.rs`), and the
+//! numbers under a fold.
 //!
 //! The pictures shown here are all cut out of the figures' own (`panel_picture`): a figure is one picture on the screen
 //! however many panels of it are shown.
@@ -37,6 +38,7 @@
 
 use crate::app::{Cmd, Talk, Workspace};
 use crate::audit::{current_mark, stepped, Do};
+use crate::audit_compare::Shown;
 use crate::audit_desk::{file_name, fold_line, tick, Foot};
 use crate::context::Nav;
 use crate::i18n::t;
@@ -256,6 +258,8 @@ pub(crate) struct Looking {
     /// file comes or goes. And the leads struck out, to be taken up again.
     undone: (Vec<Step>, Vec<Step>),
     cuts: Vec<usize>,
+    /// The pictures of the open lead, and how much larger they were made (`audit_compare.rs`).
+    pub(crate) compared: crate::audit_compare::Compared,
     /// How much larger than it fits the figure on show is, and where its corner stands in the room it has; how it was
     /// last drawn (the room, and the scale it fits at); and where a hand holds it to move it.
     zoom: f32,
@@ -287,7 +291,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -433,6 +437,11 @@ impl Looking {
         self.drop_kept_choice();
         self.stay();
         true
+    }
+
+    /// The lead whose pictures are on show.
+    pub(crate) fn open_lead(&self) -> Option<&Lead> {
+        self.current.filter(|_| self.run.stage == Stage::Done).and_then(|id| self.run.lead(id)).filter(|lead| !lead.cut)
     }
 
     /// Whether there is a figure on show that can be made larger.
@@ -643,7 +652,13 @@ fn progress_words(progress: Progress) -> String {
 fn panel_picture(folder: &Path, figure: &Figure, rect: [usize; 4], room: (f32, f32), most: f32, outlines: Vec<Vec<[f32; 2]>>) -> Div {
     let [x0, y0, x1, y1] = boxed(rect);
     let (w, h) = ((x1 - x0).max(1.), (y1 - y0).max(1.));
-    let scale = (room.0 / w).min(room.1 / h).min(most);
+    panel_at(folder, figure, rect, (room.0 / w).min(room.1 / h).min(most), outlines)
+}
+
+/// The same at a scale.
+pub(crate) fn panel_at(folder: &Path, figure: &Figure, rect: [usize; 4], scale: f32, outlines: Vec<Vec<[f32; 2]>>) -> Div {
+    let [x0, y0, x1, y1] = boxed(rect);
+    let (w, h) = ((x1 - x0).max(1.), (y1 - y0).max(1.));
     let drawn = !outlines.is_empty();
     div().relative().flex_none().w(px(w * scale)).h(px(h * scale)).overflow_hidden()
         .child(img(folder.join(&figure.picture)).absolute().left(px(-x0 * scale)).top(px(-y0 * scale)).w(px(figure.w as f32 * scale)).h(px(figure.h as f32 * scale)))
@@ -657,6 +672,22 @@ fn panel_picture(folder: &Path, figure: &Figure, rect: [usize; 4], room: (f32, f
                 if let Ok(path) = path.build() { window.paint_path(path, Theme::danger()) }
             }
         }).absolute().top_0().left_0().size_full()))
+}
+
+/// What a button does when it is clicked.
+pub(crate) type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The buttons that make a picture larger and smaller, with how much larger than it fits it is, which is the way back.
+/// `more` is said of what else does it.
+pub(crate) fn zoom_tools(id: &'static str, zoom: f32, more: String, keys: &std::collections::BTreeMap<String, String>, mut on: impl FnMut(Zoom) -> Click) -> Div {
+    let key = |id: &str| crate::shortcuts::pretty(&crate::shortcuts::key_of(id, keys));
+    let larger = zoom > 1.01;
+    let words = if larger { format!("{:.0}%", zoom * 100.) } else { t("适应").to_string() };
+    let wheel = if cfg!(target_os = "macos") { "⌘ " } else { "Ctrl+" };
+    div().flex().flex_none().items_center().gap(px(2.))
+        .child(ui::icon_action(SharedString::from(format!("{id}-zoom-out")), "zoom-out", if larger { Theme::text_secondary() } else { Theme::line_strong() }, format!("{} {}", t("缩小"), key("zoom-out"))).on_click(on(Zoom::Out)))
+        .child(div().id(SharedString::from(format!("{id}-zoom-fit"))).flex().flex_none().items_center().justify_center().w(text_px(44.)).h(text_px(24.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).text_size(text_px(12.)).text_color(if larger { Theme::accent() } else { Theme::text_tertiary() }).tooltip(ui::tip(format!("{} {}", t("整张图放进来"), key("zoom-fit")))).child(words).on_click(on(Zoom::Fit)))
+        .child(ui::icon_action(SharedString::from(format!("{id}-zoom-in")), "zoom-in", Theme::text_secondary(), tf!("放大 {}\n也可以双指捏合、{}滚轮；{}", "Larger {}\nA pinch or {}wheel does it too. {}", key("zoom-in"), wheel, more)).on_click(on(Zoom::In)))
 }
 
 impl Workspace {
@@ -913,6 +944,10 @@ impl Workspace {
                 lk.picked = if lk.picked == Some(id) { None } else { Some(id) };
                 // In a figure made larger, what is picked in the tray is brought into view.
                 if lk.zoom > 1. && let Some(id) = lk.picked { lk.look_at(id, false) }
+                return cx.notify();
+            }
+            Act::Zoom(to) if lk.run.stage == Stage::Done => {
+                if let Some(lead) = lk.open_lead().cloned() { lk.compared.step(&lead, to) }
                 return cx.notify();
             }
             Act::Zoom(to) => {
@@ -1189,9 +1224,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The keys that size a PDF size the figure while one is on show to be settled. Whether they did.
+    /// The keys that size a PDF size the figure while one is on show to be settled, and the pictures of an open lead.
+    /// Whether they did.
     pub(crate) fn picture_zoom_key(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let on = self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.zooms()));
+        let on = self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.zooms() || lk.open_lead().is_some()));
         if on { self.run_picture(Act::Zoom(match id { "zoom-in" => Zoom::In, "zoom-out" => Zoom::Out, _ => Zoom::Fit }), window, cx) }
         on
     }
@@ -1380,17 +1416,12 @@ impl Workspace {
 
     /// At the figure's head: a step back, and the figure made larger and smaller.
     fn picture_tools(&self, lk: &Looking, cx: &mut Context<Self>) -> Div {
-        let act = |act: Act| Cmd::Audit(Do::Picture(act));
-        let key = |id: &str| crate::shortcuts::pretty(&crate::shortcuts::key_of(id, &self.settings.shortcuts));
         let some = !lk.undone.0.is_empty() && !lk.fixed();
-        let larger = lk.zoom > 1.01;
-        let words = if larger { format!("{:.0}%", lk.zoom * 100.) } else { t("适应").to_string() };
-        div().flex().flex_none().items_center().gap(px(2.))
-            .child(ui::icon_action("picture-undo", "undo-2", if some { Theme::text_secondary() } else { Theme::line_strong() }, tf!("撤销上一步 {}，重做 {}", "Undo the last change {}, redo {}", crate::shortcuts::pretty("secondary-z"), crate::shortcuts::pretty("secondary-shift-z"))).when(some, |d| d.on_click(self.on(act(Act::Undo), cx))))
+        let undo = ui::icon_action("picture-undo", "undo-2", if some { Theme::text_secondary() } else { Theme::line_strong() }, tf!("撤销上一步 {}，重做 {}", "Undo the last change {}, redo {}", crate::shortcuts::pretty("secondary-z"), crate::shortcuts::pretty("secondary-shift-z"))).when(some, |d| d.on_click(self.on(Cmd::Audit(Do::Picture(Act::Undo)), cx)));
+        let more = tf!("双击一个子图，放大到它", "Double-click a panel to fill the view with it");
+        div().flex().flex_none().items_center().gap(px(2.)).child(undo)
             .child(div().flex_none().w(px(1.)).h(text_px(14.)).mx(px(4.)).bg(Theme::line()))
-            .child(ui::icon_action("picture-zoom-out", "zoom-out", if larger { Theme::text_secondary() } else { Theme::line_strong() }, format!("{} {}", t("缩小"), key("zoom-out"))).on_click(self.on(act(Act::Zoom(Zoom::Out)), cx)))
-            .child(div().id("picture-zoom-fit").flex().flex_none().items_center().justify_center().w(text_px(44.)).h(text_px(24.)).rounded(px(6.)).cursor_pointer().hover(|s| s.bg(Theme::hover())).text_size(text_px(12.)).text_color(if larger { Theme::accent() } else { Theme::text_tertiary() }).tooltip(ui::tip(format!("{} {}", t("整张图放进来"), key("zoom-fit")))).child(words).on_click(self.on(act(Act::Zoom(Zoom::Fit)), cx)))
-            .child(ui::icon_action("picture-zoom-in", "zoom-in", Theme::text_secondary(), tf!("放大 {}\n也可以双指捏合、{}滚轮；双击一个子图，放大到它", "Larger {}\nA pinch or {}wheel does it too; double-click a panel to fill the view with it", key("zoom-in"), if cfg!(target_os = "macos") { "⌘ " } else { "Ctrl+" })).on_click(self.on(act(Act::Zoom(Zoom::In)), cx)))
+            .child(zoom_tools("picture", lk.zoom, more, &self.settings.shortcuts, |zoom| Box::new(self.on(Cmd::Audit(Do::Picture(Act::Zoom(zoom))), cx))))
     }
 
     /// The figures as small pictures, those with panels to compare first, and those without any panel folded to a line.
@@ -1633,7 +1664,7 @@ impl Workspace {
             .child(div().flex_none().text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if lead.cut { Theme::text_tertiary() } else { Theme::text() }).when(lead.cut, |d| d.line_through()).child(found))
             .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.5)).text_color(Theme::text_tertiary()).child(more.join(" · ")))
             .when(!open, |d| d.child(div().flex_none().max_w(relative(0.45)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&names)))))
-            .when(open, |d| d.child(ui::icon_action(("picture-lead-hand", id), "quote", Theme::text_tertiary(), t("把这条线索交给对话")).on_click(self.on_alone(act(Act::Hand(Some(id))), cx))))
+            .when(open, |d| d.child(self.lead_tools(&lk.compared, lead, cx)).child(ui::icon_action(("picture-lead-hand", id), "quote", Theme::text_tertiary(), t("把这条线索交给对话")).on_click(self.on_alone(act(Act::Hand(Some(id))), cx))))
             .child(ui::icon_action(("picture-lead-cut", id), if lead.cut { "undo-2" } else { "x" }, Theme::text_tertiary(), if lead.cut { t("恢复这条线索").to_string() } else { t("划掉（X）：核对过了，或者不必看；交给对话或复制时不带它").to_string() }).on_click(self.on_alone(act(Act::Cut(id, !lead.cut)), cx)));
         // The line in the margin marks the one gone to: nothing in the card moves when it comes or goes.
         let card = div().relative().flex().flex_col().gap(px(8.)).py(px(7.)).border_b_1().border_color(Theme::line()).when(open, |d| d.child(current_mark())).child(head);
@@ -1647,14 +1678,16 @@ impl Workspace {
             Some(found) => vec![if nth == 0 { found.outline_1.clone() } else { found.outline_2.clone() }],
             None => vec![lead.outline.clone()],
         };
-        let shown = |nth: usize, id: usize, cx: &mut Context<Self>| {
+        let ids = if alone { vec![lead.first] } else { vec![lead.first, lead.second] };
+        let parts: Vec<(usize, Shown)> = ids.into_iter().enumerate().filter_map(|(nth, id)| {
             let panel = run.panel(id)?;
-            let figure = run.figure(panel.figure)?;
-            Some(div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).p(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line())
-                .child(div().flex().flex_1().items_center().justify_center().child(panel_picture(folder, figure, panel.rect, (each, tall), 4., outlines(nth))))
-                .child(self.selectable(format!("picture-lead-panel-{}-{nth}", lead.id), panel_words(run, id), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary())))
-        };
-        let pictures: Vec<Div> = if alone { vec![shown(0, lead.first, cx)] } else { vec![shown(0, lead.first, cx), shown(1, lead.second, cx)] }.into_iter().flatten().collect();
+            Some((id, Shown { figure: run.figure(panel.figure)?, rect: panel.rect, outlines: outlines(nth) }))
+        }).collect();
+        let (ids, parts): (Vec<usize>, Vec<Shown>) = parts.into_iter().unzip();
+        let pictures: Vec<Div> = self.lead_pictures(&lk.compared, folder, lead, parts, each, tall, cx).into_iter().zip(ids).enumerate().map(|(nth, (picture, id))| {
+            div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).p(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line()).child(picture)
+                .child(self.selectable(format!("picture-lead-panel-{}-{nth}", lead.id), panel_words(run, id), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()))
+        }).collect();
         // The other panels of a group, small.
         let others = (!lead.also.is_empty()).then(|| div().flex().flex_wrap().gap(px(THUMB_GAP)).children(lead.also.iter().take(24).filter_map(|id| {
             let panel = run.panel(*id)?;
