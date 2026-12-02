@@ -82,6 +82,8 @@ pub mod docx;
 pub mod elsewhere;
 pub mod endnote;
 pub mod explore;
+pub mod explore_check;
+pub mod explore_shelf;
 pub mod export;
 pub mod excerpt;
 pub mod extension;

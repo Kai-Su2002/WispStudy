@@ -48,17 +48,25 @@ pub fn pdfs(shelf: &[LibraryInfo], here: &str, wanted: &[Paper]) -> Vec<Elsewher
 }
 
 impl Store {
-    /// The PDF this library holds of `paper`, a paper of another library: the first of its full texts whose file is
-    /// there. The paper is known as an import knows one held already (DOI, PMID, then title), except that a title
-    /// alone does not join two papers years apart: an editorial or a yearly report is called the same every time,
-    /// and another paper's PDF would be worse than none. One in the trash here is not offered.
-    fn pdf_of(&self, paper: &Paper) -> Result<Option<String>> {
-        let Some(held) = existing_paper(&self.db, paper)? else { return Ok(None) };
+    /// The paper here that `paper`, a record of another library or of a database, is. It is known as an import knows
+    /// one held already (DOI, PMID, then title), except that a title alone does not join two papers years apart: an
+    /// editorial or a yearly report is called the same every time, and another paper's text would be worse than none.
+    /// One in the trash here is not held.
+    pub(crate) fn holds(&self, paper: &Paper) -> Result<Option<String>> {
+        let mut paper = paper.clone();
+        // A database writes a DOI as it likes; here it is written one way.
+        paper.normalize();
+        let Some(held) = existing_paper(&self.db, &paper)? else { return Ok(None) };
         if self.in_trash(&held)? { return Ok(None) }
         let theirs = self.get_paper(&held)?;
         let numbered = (!paper.doi.is_empty() && paper.doi == theirs.doi) || (!paper.pmid.is_empty() && paper.pmid == theirs.pmid);
         // A year apart is an article online first and in its issue.
-        if !numbered && matches!((paper.year, theirs.year), (Some(a), Some(b)) if a.abs_diff(b) > 1) { return Ok(None) }
+        Ok((numbered || !matches!((paper.year, theirs.year), (Some(a), Some(b)) if a.abs_diff(b) > 1)).then_some(held))
+    }
+
+    /// The PDF this library holds of `paper`, a paper of another library: the first of its full texts whose file is there.
+    fn pdf_of(&self, paper: &Paper) -> Result<Option<String>> {
+        let Some(held) = self.holds(paper)? else { return Ok(None) };
         Ok(self.paper_files(&held)?.into_iter().find(|file| file.kind == "fulltext" && file.format == "pdf" && self.file_path(file).is_file()).map(|file| file.id))
     }
 

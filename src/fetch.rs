@@ -131,6 +131,8 @@ impl Workspace {
                 if lib.selected.as_deref() == Some(paper_id.as_str()) { lib.close_pdf() }
                 // No viewer is made for a library that is not on show: it opens the file when it is come back to.
                 if !this.away { this.ensure_pdf(cx) }
+                // A canvas of 探索 may have judged it from its abstract alone.
+                this.explore_shelf_read(cx);
             }
             this.fetch_next(id, cx);
         });
