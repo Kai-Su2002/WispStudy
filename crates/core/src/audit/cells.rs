@@ -118,9 +118,9 @@ impl Finding {
     }
 }
 
-/// The kinds of finding, strongest evidence first, with what each is called. The three last describe how a
+/// The kinds of finding, strongest evidence first, with what each is called. The four last describe a label or how a
 /// column's digits are spread, not one impossible number: their score is capped (`WEAK_CAP`).
-pub const KINDS: [(&str, &str); 10] = [
+pub const KINDS: [(&str, &str); 11] = [
     ("copied_values", "数值重复"),
     ("copied_across_sheets", "跨表重复"),
     ("stats_recompute", "统计量复算不符"),
@@ -128,11 +128,12 @@ pub const KINDS: [(&str, &str); 10] = [
     ("fixed_relation", "固定关系"),
     ("grim", "均值不可能（GRIM）"),
     ("stats_internal", "统计表自相矛盾"),
+    ("stats_labels", "统计标签"),
     ("last_digit", "末位数字分布"),
     ("benford", "首位数字分布"),
     ("decimal_consistency", "小数位"),
 ];
-pub const WEAK: [&str; 3] = ["last_digit", "benford", "decimal_consistency"];
+pub const WEAK: [&str; 4] = ["stats_labels", "last_digit", "benford", "decimal_consistency"];
 pub const WEAK_CAP: f64 = 40.0;
 
 pub fn kind_label(kind: &str) -> &'static str {
@@ -219,12 +220,17 @@ pub fn nearest_fraction(value: f64, most: i64) -> (i64, i64) {
     if (pk as f64 / qk as f64 - x).abs() < (p1 as f64 / q1 as f64 - x).abs() { (sign * pk, qk) } else { (sign * p1, q1) }
 }
 
-/// Half a unit in the last digit a value is written with at its shortest: the most its rounding can hide.
+/// Half a unit in the last digit a value is written with at its shortest: the most its rounding can hide. A whole
+/// number is written to its ones (1200 hides 0.5 at most), as the first tool reads it off a float's `repr`.
 pub fn half_unit(value: f64) -> f64 {
+    if !value.is_finite() { return 0.5 }
     let written = format!("{value:e}");
     let (mantissa, exponent) = written.split_once('e').unwrap_or((&written, "0"));
-    let decimals = mantissa.split_once('.').map_or(0, |(_, after)| after.trim_end_matches('0').len()) as i32;
-    0.5 * 10f64.powi(exponent.parse::<i32>().unwrap_or(0) - decimals)
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let decimals = mantissa.split_once('.').map_or(0, |(_, after)| after.len()) as i32;
+    // Written plainly (from 0.0001 up to sixteen digits) the digits before the point all count.
+    let last = if (-4..16).contains(&exponent) { (exponent - decimals).min(0) } else { exponent - decimals };
+    0.5 * 10f64.powf(last as f64)
 }
 
 /// A name as it is compared: without its spaces, lowercase.
@@ -301,7 +307,8 @@ impl Dec {
         self.digits as f64 / 10f64.powi(self.scale as i32)
     }
 
-    pub fn cmp(self, other: Dec) -> std::cmp::Ordering {
+    /// Which of two is the greater, by value: 1.0 and 1.00 are equal here, which `==` (the digits as written) does not say.
+    pub fn compare(self, other: Dec) -> std::cmp::Ordering {
         match self.aligned(other) {
             Some((a, b, _)) => a.cmp(&b),
             None => self.value().total_cmp(&other.value()),
@@ -603,14 +610,14 @@ mod tests {
         assert!(informative("3.0531") && !informative("3.05") && !informative("0.123456789"));
         // 4/131 × 100, and a reading that is no small fraction.
         assert!(small_ratio("3.053435") && !small_ratio("7.389056") && !small_ratio("12.34") && !informative("3.053435") && informative("7.389056"));
-        assert_eq!((half_unit(1.25), half_unit(1200.0), half_unit(0.001)), (0.005, 50.0, 0.0005));
+        assert_eq!((half_unit(1.25), half_unit(1200.0), half_unit(0.001)), (0.005, 0.5, 0.0005));
         assert_eq!(key(" WT  Mock "), "wtmock");
     }
 
     #[test]
     fn a_fraction_is_found_as_python_finds_it() {
         assert_eq!(nearest_fraction(0.03053435, 1000), (4, 131));
-        assert_eq!(nearest_fraction(3.141592653589793, 1000), (355, 113));
+        assert_eq!(nearest_fraction(std::f64::consts::PI, 1000), (355, 113));
         assert_eq!(nearest_fraction(-0.5, 1000), (-1, 2));
         assert_eq!(nearest_fraction(0.3333, 10), (1, 3));
     }
@@ -624,7 +631,7 @@ mod tests {
         assert_eq!(Dec::read("1.5e-2").unwrap(), Dec { digits: 15, scale: 3 });
         assert_eq!(Dec::read("7.25").unwrap().minus(Dec::read("7.2").unwrap()).map(Dec::value), Some(0.05));
         assert!(Dec::read("abc").is_none() && Dec::read("").is_none() && Dec::read("1e30").is_none());
-        assert_eq!(Dec::read("2.0").unwrap().cmp(Dec::read("2").unwrap()), std::cmp::Ordering::Equal);
+        assert_eq!(Dec::read("2.0").unwrap().compare(Dec::read("2").unwrap()), std::cmp::Ordering::Equal);
     }
 
     #[test]
@@ -670,7 +677,7 @@ mod tests {
         assert!(near(chi2_sf(16.918977604620448, 9.0), 0.05), "{}", chi2_sf(16.918977604620448, 9.0));
         assert!(near(chi2_sf(3.841458820694124, 1.0), 0.05));
         assert!(near(poisson_at_least(3, 0.5), 0.014387677966970687), "{}", poisson_at_least(3, 0.5));
-        assert!(near(binom_at_least(3, 10, 0.1), 0.07019082640000001), "{}", binom_at_least(3, 10, 0.1));
+        assert!(near(binom_at_least(3, 10, 0.1), 0.0701908264), "{}", binom_at_least(3, 10, 0.1));
         assert!(near(t_sf(2.0, 10.0), 0.036694017385370196), "{}", t_sf(2.0, 10.0));
         assert!((t_ppf(0.975, 10.0) - 2.2281388519649385).abs() < 1e-6);
         assert!(near(ln_gamma(10.0), 12.801827480081469));

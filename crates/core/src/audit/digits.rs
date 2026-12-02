@@ -6,7 +6,7 @@
 //! number is rounded and written out here as Python does it (`rounded`, `repr`, `general`), and a column is added
 //! up in numpy's order (`total`), so a column read by both comes to the same words.
 
-use super::cells::{Column, Dec, Finding, binom_at_least, chi2_sf, discrete, lattice_step, number, places, t_sf};
+use super::cells::{Column, Dec, Finding, binom_at_least, chi2_sf, discrete, half_unit, lattice_step, number, places, t_sf};
 use super::stats::{SD_NAMES, SEM_NAMES};
 use regex::Regex;
 use std::collections::HashMap;
@@ -412,20 +412,6 @@ pub fn decimal_consistency_test(values: &[String]) -> Option<Tested> {
 }
 
 // ---- two columns
-
-/// Half a unit in the last digit a value was written with, as the first tool reads it off a float: a whole
-/// number is written to its ones (1200 hides 0.5 at most), where `cells::half_unit` takes the zeros at its end
-/// for rounding (50). The `units` of `fixed_relation_test` are these.
-pub fn half_unit(value: f64) -> f64 {
-    if !value.is_finite() { return 0.5 }
-    let written = format!("{value:e}");
-    let (mantissa, exponent) = written.split_once('e').unwrap_or((&written, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let decimals = mantissa.split_once('.').map_or(0, |(_, after)| after.len()) as i32;
-    // Written plainly (from 0.0001 up to sixteen digits) the digits before the point all count.
-    let last = if (-4..16).contains(&exponent) { (exponent - decimals).min(0) } else { exponent - decimals };
-    0.5 * 10f64.powf(last as f64)
-}
 
 /// Whether these per-row ratios (or differences) share one number, each allowed its own rounding slack.
 fn within_rounding(values: &[f64], slack: &[f64]) -> bool {
