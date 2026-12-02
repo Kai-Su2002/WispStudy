@@ -2,6 +2,7 @@
 //! and rows of one table that are another's times one factor.
 
 use super::cells::{Column, Finding, Place, Side, distinct, grain, ladder, lattice_step, measured, number, piled, places, poisson_at_least, precise, row_labels, row_name, significant, small_ratio};
+use super::copies::{BY_CHANCE, PILE, general, granularity, same_ratio, tail_key};
 use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -16,10 +17,6 @@ pub struct Sheet<'a> {
 
 /// What a finding between two tables is called; within one table the same thing is `copied_values`.
 const ACROSS: &str = "copied_across_sheets";
-/// Cells one value may take across tables before it is a grid or plateau value, not a copy.
-const PILE: usize = 20; // shared with copies.rs
-/// A count of coincidences is a lead once chance gives it this rarely, over everything tried.
-const BY_CHANCE: f64 = 1e-4; // shared with copies.rs
 /// Printed steps either side of a value within which another table's values are counted.
 const NEAR: f64 = 500.0;
 /// A run shared between tables must be this many digits unlikely: 1e-10 for each pair of places.
@@ -168,35 +165,13 @@ fn near_values(left: &HashMap<usize, Vec<f64>>, right: &HashMap<usize, Vec<f64>>
     }).sum()
 }
 
-// shared with copies.rs
-/// What a copy with its front edited keeps: the decimal places and the last digits of the number. Zeros at the
-/// end are padding (100.00, 2500.0, 12.345000), not noise: the tail is read before them, and a value with fewer
-/// digits than that has no tail to share.
-fn tail_key(text: &str, digits: usize) -> Option<(usize, usize, String)> {
-    if text.is_empty() { return None }
-    let whole: Vec<char> = text.trim_start_matches('-').chars().filter(|c| *c != '.').collect();
-    let core = whole.len() - whole.iter().rev().take_while(|c| **c == '0').count();
-    if core < digits { return None }
-    Some((places(text), whole.len() - core, whole[core - digits..core].iter().collect()))
-}
-
 // ---- a rounding one table has and another has not
-
-// shared with copies.rs
-/// For each column with ten or more large whole readings, by its place in the table: the share of them that are
-/// multiples of 5.
-fn granularity(columns: &[Column]) -> Vec<(usize, f64)> {
-    columns.iter().enumerate().filter_map(|(at, column)| {
-        let counts: Vec<i128> = column.cells.iter().filter_map(|cell| number(cell)).filter(|v| v.abs() >= 1000.0 && (v - v.round()).abs() < 1e-6).map(|v| v.round() as i128).collect();
-        (counts.len() >= 10).then(|| (at, counts.iter().filter(|n| **n % 5 == 0).count() as f64 / counts.len() as f64))
-    }).collect()
-}
 
 /// Columns of large counts under one name: all multiples of 5 in one table, mostly not in another.
 fn rounding_across(sheets: &[Sheet]) -> Vec<Finding> {
     // A name as it is written, its spaces made one; names are one when that agrees whatever the case.
     let written = |name: &str| name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let shares: Vec<HashMap<String, f64>> = sheets.iter().map(|sheet| granularity(sheet.columns).into_iter().map(|(at, share)| (written(&sheet.columns[at].name).to_lowercase(), share)).collect()).collect();
+    let shares: Vec<HashMap<String, f64>> = sheets.iter().map(|sheet| granularity(sheet.columns).into_iter().enumerate().filter_map(|(at, held)| Some((written(&sheet.columns[at].name).to_lowercase(), held?.0))).collect()).collect();
     let names: HashMap<String, String> = sheets.iter().flat_map(|sheet| sheet.columns.iter()).map(|column| (written(&column.name).to_lowercase(), written(&column.name))).collect();
     let mut findings = vec![];
     for left in 0..sheets.len() {
@@ -427,7 +402,7 @@ fn scaled_across(sheets: &[Sheet]) -> Vec<Finding> {
         let matched = |right: bool| matches.iter().map(|(x, y, _, _)| if right { *y } else { *x }).collect::<HashSet<_>>().len() as f64;
         if matched(false) >= 0.8 * eligible[*left] as f64 && matched(true) >= 0.8 * eligible[*right] as f64 { continue }
         let (left_label, right_label) = (sheets[*left].label, sheets[*right].label);
-        let examples = matches.iter().take(3).map(|(x, y, ratio, same)| format!("{left_label} {} × {} = {right_label} {}（{} 格）", rows[*x].name, general(*ratio), rows[*y].name, same.len())).collect::<Vec<_>>().join("；");
+        let examples = matches.iter().take(3).map(|(x, y, ratio, same)| format!("{left_label} {} × {} = {right_label} {}（{} 格）", rows[*x].name, general(*ratio, 6), rows[*y].name, same.len())).collect::<Vec<_>>().join("；");
         let sides = vec![
             Side { table: *left, cells: matches.iter().flat_map(|(x, _, _, same)| same.iter().map(|k| rows[*x].cells[*k])).collect(), whole: vec![] },
             Side { table: *right, cells: matches.iter().flat_map(|(_, y, _, same)| same.iter().map(|k| rows[*y].cells[*k])).collect(), whole: vec![] },
@@ -436,12 +411,6 @@ fn scaled_across(sheets: &[Sheet]) -> Vec<Finding> {
             "{} 对行在两张表之间逐格成同一倍数：{examples}。不同处理的数据不会逐格按同一比例对应，像是把一张表的数据乘系数当成另一组。", matches.len()), sides));
     }
     findings
-}
-
-// shared with copies.rs
-/// Whether two ratios are one, as near as printed values tell.
-fn same_ratio(a: f64, b: f64) -> bool {
-    (a - b).abs() <= 1e-6 * a.abs().max(b.abs())
 }
 
 /// The mean, added up as numpy adds (eight sums side by side, halves of a long list apart), so that the last
@@ -462,17 +431,6 @@ fn mean(values: &[f64]) -> f64 {
         values[whole..].iter().fold(((sums[0] + sums[1]) + (sums[2] + sums[3])) + ((sums[4] + sums[5]) + (sums[6] + sums[7])), |sum, value| sum + value)
     }
     sum(values) / values.len() as f64
-}
-
-// shared with copies.rs
-/// A number in six significant digits at most, as C's `%.6g` writes it: 1.05, 123457, 1.23457e+06.
-fn general(value: f64) -> String {
-    let written = format!("{value:.5e}");
-    let Some((mantissa, exponent)) = written.split_once('e').and_then(|(mantissa, exponent)| Some((mantissa, exponent.parse::<i32>().ok()?))) else { return written };
-    let bare = |digits: &str| if digits.contains('.') { digits.trim_end_matches('0').trim_end_matches('.').to_string() } else { digits.to_string() };
-    let after = (5 - exponent).max(0) as usize;
-    if (-4..6).contains(&exponent) { return bare(&format!("{value:.after$}")) }
-    format!("{}e{}{:02}", bare(mantissa), if exponent < 0 { '-' } else { '+' }, exponent.abs())
 }
 
 #[cfg(test)]
@@ -580,7 +538,7 @@ mod tests {
         // Raw 16-bit instrument output (Nature 10.1038/s41586-026-10361-6, 5000 rows × 100 columns a sheet): values
         // on k × 3.0517578 meet by chance, and pairing every two cells never ended.
         let mut dice = Dice(7);
-        let mut step = |n: usize| (0..n).map(|_| general((dice.below(45) as f64 - 5.0) * 100.0 / 32768.0)).collect::<Vec<_>>();
+        let mut step = |n: usize| (0..n).map(|_| general((dice.below(45) as f64 - 5.0) * 100.0 / 32768.0, 6)).collect::<Vec<_>>();
         let columns: Vec<Column> = (0..20).map(|c| held(&format!("well {c}"), step(3000))).collect();
         let other = vec![held("well 0", step(3000))];
         assert!(columns[0].cells.iter().any(|cell| cell == "0.00915527") && piled(&columns[0].cells));
@@ -679,12 +637,12 @@ mod tests {
         assert_eq!(found.iter().map(|f| (f.kind.as_str(), f.target.as_str(), &f.sides)).collect::<Vec<_>>(), vec![("rounding", "9k ↔ 9j", &vec![Side { table: 1, cells: vec![], whole: vec![0, 1] }, Side { table: 0, cells: vec![], whole: vec![0, 1] }])]);
         assert!(found[0].detail.starts_with("9k 的 mut Mock、WT Mock 列全是 5 的倍数"), "{}", found[0].detail);
         let counts: Vec<String> = [1000, 1005, 1010, 1015, 1020, 1025, 1030, 1035, 1040, 1041].iter().map(|n| n.to_string()).chain(["x", "12", "999.5"].map(String::from)).collect();
-        assert_eq!(granularity(&[held("a", counts), held("b", vec!["1000".to_string(); 9])]), vec![(0, 0.9)]);
+        assert_eq!(granularity(&[held("a", counts), held("b", vec!["1000".to_string(); 9])]), vec![Some((0.9, 10)), None]);
     }
 
     #[test]
     fn numbers_are_worked_out_and_written_as_the_reference_does() {
-        let written: Vec<String> = [1.05, 1.0499999, 123456.7, 1234567.0, 0.000123456789, 0.0000123456789, -2.5, 1e-5, 100000.0, 999999.5, 9.9999995, 0.5, 1.0 / 3.0, 1e22, 12345678.9, 0.0].iter().map(|value| general(*value)).collect();
+        let written: Vec<String> = [1.05, 1.0499999, 123456.7, 1234567.0, 0.000123456789, 0.0000123456789, -2.5, 1e-5, 100000.0, 999999.5, 9.9999995, 0.5, 1.0 / 3.0, 1e22, 12345678.9, 0.0].iter().map(|value| general(*value, 6)).collect();
         assert_eq!(written, ["1.05", "1.05", "123457", "1.23457e+06", "0.000123457", "1.23457e-05", "-2.5", "1e-05", "100000", "1e+06", "10", "0.5", "0.333333", "1e+22", "1.23457e+07", "0"]);
         // A half goes to the even digit, in a share written as a percentage and in a value kept to nine decimals.
         assert_eq!(format!("{:.0}% {:.0}% {:.0}% {:.0}%", 0.125 * 100.0, 0.375 * 100.0, 0.625 * 100.0, 2.0 / 3.0 * 100.0), "12% 38% 62% 67%");

@@ -72,11 +72,6 @@ pub struct Excerpt {
     pub more_rows: usize,
 }
 
-/// The names of some columns as a note says them.
-fn names(columns: &[&str]) -> String {
-    format!("{}{}", columns.iter().take(4).copied().collect::<Vec<_>>().join("、"), if columns.len() > 4 { format!(" 等 {} 列", columns.len()) } else { String::new() })
-}
-
 /// A finding of a test of digits or of a relation, about whole columns.
 fn tested(kind: &str, target: String, result: &Tested, whole: Vec<usize>) -> Finding {
     Finding::of(kind, if WEAK.contains(&kind) { result.score.min(WEAK_CAP) } else { result.score }, target, result.words.clone(), vec![], whole)
@@ -216,7 +211,7 @@ fn grim_blocks(table: &Table, checks: &mut Vec<String>) -> Vec<Finding> {
 /// statistics tables that belong to it. `skip` names checks turned off (`periodic`).
 pub fn screen(table: &Table, skip: &[&str]) -> Screened {
     let (mut findings, notes, mut score, explained, numeric) = screen_columns(&table.columns, &table.name, &table.place, skip);
-    let mut checks: Vec<String> = explained.iter().map(|(reason, columns)| format!("{}：{} {}", table.name, names(&columns.iter().map(|at| table.columns[*at].name.as_str()).collect::<Vec<_>>()), digits::artifact_note(reason))).collect();
+    let mut checks: Vec<String> = explained.iter().map(|(reason, columns)| format!("{}：{} {}", table.name, digits::names(&columns.iter().map(|at| table.columns[*at].name.as_str()).collect::<Vec<_>>()), digits::artifact_note(reason))).collect();
     checks.extend(notes.iter().map(|note| format!("{}：{}", table.name, table.place.in_file(note))));
     // Said, not passed over in silence.
     let most = table.columns.iter().map(|column| column.cells.iter().filter(|cell| number(cell).is_some()).count()).max().unwrap_or(0);

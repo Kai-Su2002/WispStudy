@@ -1114,7 +1114,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs runs.rs"]
     fn a_shifted_run_of_fractions_keeps_both_start_positions() {
         let shared = ["0.826086956522", "0.844660194175", "0.844827586207", "0.846846846847", "0.848214285714", "0.856", "0.869918699187", "0.870689655172", "0.875", "0.878787878788", "0.880341880342"];
         let years = vec![
