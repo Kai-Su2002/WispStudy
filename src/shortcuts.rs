@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkLeft, MarkRight, MarkAll, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, UntickShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkLeft, MarkRight, MarkAll, RowMore, RowFewer, ColumnMore, ColumnFewer, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, UntickShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -171,6 +171,8 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
     // What is picked in the column beside the conversation (`audit_desk.rs`); anywhere else the key goes on.
     bindings.extend([KeyBinding::new("backspace", UntickShown, Some("Workspace && !TextInput && !PdfView && !MindMap")), KeyBinding::new("delete", RemoveShown, Some("Workspace && !TextInput && !PdfView && !MindMap"))]);
     bindings.extend([KeyBinding::new("shift-left", MarkLeft, Some("Workspace && !TextInput && !PdfView && !MindMap")), KeyBinding::new("shift-right", MarkRight, Some("Workspace && !TextInput && !PdfView && !MindMap"))]);
+    let column = Some("Workspace && !TextInput && !PdfView && !MindMap");
+    bindings.extend([KeyBinding::new("alt-down", RowMore, column), KeyBinding::new("alt-up", RowFewer, column), KeyBinding::new("alt-right", ColumnMore, column), KeyBinding::new("alt-left", ColumnFewer, column)]);
     // A list gone through without the arrows, where one is (`audit_desk.rs`); anywhere else the key goes on.
     bindings.extend([KeyBinding::new("j", StepDown, screening), KeyBinding::new("k", StepUp, screening)]);
     bindings.extend([KeyBinding::new("a", TakeSuggestion, screening), KeyBinding::new("s", StarScreened, screening), KeyBinding::new("t", TranslateScreened, screening), KeyBinding::new("z", UndoDecision, screening), KeyBinding::new("g", AskAssistant, screening)]);

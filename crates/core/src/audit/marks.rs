@@ -19,14 +19,16 @@ use std::collections::BTreeMap;
 #[serde(default)]
 pub struct Operation {
     pub at: String,
-    /// `draw`, `move`, `resize`, `tick`, `untick` and `remove` of a panel; `propose`, panels looked for in a figure that
-    /// had none; `add_figure` and `remove_figure`, with all panels of it; `restore`, a panel back by an undo or redo.
+    /// `draw`, `move`, `resize`, `tick`, `untick` and `remove` of a panel; `cut`, a unit of a panel the person cut into rows and
+    /// columns, each by itself; `propose`, panels looked for in a figure that had none; `add_figure` and `remove_figure`, with all panels of it; `restore`, a panel back by an undo or redo.
     pub what: String,
     /// `undo` or `redo`, when that did it.
     pub by: String,
     pub figure: usize,
     /// 0 when it was done to a figure.
     pub panel: usize,
+    /// The panel it is a unit of; 0 for a whole.
+    pub of: usize,
     /// The page the figure is on and the file it is of (`Source::sum`): the figure may be gone.
     pub page: usize,
     pub file: String,
@@ -41,7 +43,8 @@ impl Picturing {
         let of = |run: &Picturing, figure: usize| run.figure(figure).map(|one| (one.page, run.sources.get(one.source).map(|source| source.sum.clone()).unwrap_or_default())).unwrap_or_default();
         let one = |run: &Picturing, what: &str, figure: usize, panel: usize, from: Option<Box4>, to: Option<Box4>| {
             let (page, file) = of(run, figure);
-            Operation { at: at.clone(), what: what.into(), by: by.into(), figure, panel, page, file, from, to }
+            let whole = run.panel(panel).map_or(0, |panel| panel.of);
+            Operation { at: at.clone(), what: what.into(), by: by.into(), figure, panel, of: whole, page, file, from, to }
         };
         let mut done = vec![];
         for figure in before.figures.iter().filter(|figure| self.figure(figure.id).is_none()) { done.push(one(before, "remove_figure", figure.id, 0, None, None)) }
@@ -51,7 +54,7 @@ impl Picturing {
         for panel in before.panels.iter().filter(|panel| both(panel.figure) && self.panel(panel.id).is_none()) { done.push(one(before, "remove", panel.figure, panel.id, Some(panel.rect), None)) }
         for panel in self.panels.iter().filter(|panel| both(panel.figure)) {
             let Some(was) = before.panel(panel.id) else {
-                done.push(one(self, if !by.is_empty() { "restore" } else if panel.by_hand { "draw" } else { "propose" }, panel.figure, panel.id, None, Some(panel.rect)));
+                done.push(one(self, if !by.is_empty() { "restore" } else if panel.by_hand && panel.of > 0 { "cut" } else if panel.by_hand { "draw" } else { "propose" }, panel.figure, panel.id, None, Some(panel.rect)));
                 continue;
             };
             let size = |[x0, y0, x1, y1]: Box4| (x1 - x0, y1 - y0);
@@ -61,16 +64,21 @@ impl Picturing {
         self.operations.extend(done);
     }
 
-    /// The move last logged went on: the presses of an arrow that follow one another are one move.
+    /// The move last logged went on: the presses of an arrow that follow one another are one move, of the panel and of the units
+    /// that go with it.
     pub fn moved_on(&mut self, panel: usize) {
-        let Some(rect) = self.panel(panel).map(|panel| panel.rect) else { return };
-        if let Some(last) = self.operations.last_mut().filter(|last| last.panel == panel && last.what == "move") { (last.to, last.at) = (Some(rect), crate::time::now_iso()) }
+        let now: BTreeMap<usize, Box4> = self.panels.iter().filter(|one| one.id == panel || panel > 0 && one.of == panel).map(|one| (one.id, one.rect)).collect();
+        let at = crate::time::now_iso();
+        for last in self.operations.iter_mut().rev().take(now.len()).take_while(|last| last.what == "move") {
+            let Some(rect) = now.get(&last.panel) else { break };
+            (last.to, last.at) = (Some(*rect), at.clone());
+        }
     }
 
     /// The box a panel was proposed with; none for one a person drew, or of which that is not known any more.
     pub fn proposed(&self, id: usize) -> Option<Box4> {
         let mut done = self.operations.iter().filter(|one| one.panel == id);
-        if done.clone().any(|one| one.what == "draw") { return None }
+        if done.clone().any(|one| matches!(one.what.as_str(), "draw" | "cut")) { return None }
         let first = done.find_map(|one| one.from.or(one.to));
         first.or_else(|| self.panel(id).filter(|panel| !panel.by_hand).map(|panel| panel.rect))
     }
@@ -102,12 +110,12 @@ impl Picturing {
         }
         for panel in then.panels.iter().filter(|panel| own.contains(&panel.figure)) {
             let mut panel = panel.clone();
-            (panel.id, panel.figure) = (number(panel.id), number(panel.figure));
+            (panel.id, panel.figure, panel.of) = (number(panel.id), number(panel.figure), if panel.of == 0 { 0 } else { number(panel.of) });
             self.panels.push(panel);
         }
         for done in then.operations.iter().filter(|done| own.contains(&done.figure) || !sum.is_empty() && done.file == sum) {
             let mut done = done.clone();
-            (done.figure, done.panel, done.file) = (number(done.figure), if done.panel == 0 { 0 } else { number(done.panel) }, sum.clone());
+            (done.figure, done.panel, done.of, done.file) = (number(done.figure), if done.panel == 0 { 0 } else { number(done.panel) }, if done.of == 0 { 0 } else { number(done.of) }, sum.clone());
             self.operations.push(done);
         }
         self.next = next;
@@ -158,7 +166,7 @@ mod tests {
     fn marked() -> Picturing {
         let mut run = Picturing::new("paper", vec![]);
         let figure = |page: usize| Figure { page, picture: format!("p{page}.png"), w: 600, h: 400, ..Default::default() };
-        let panel = |x: usize| Proposed { rect: [x, 0, x + 100, 90], left: false, why: "" };
+        let panel = |x: usize| Proposed { rect: [x, 0, x + 100, 90], left: false, why: "", units: vec![] };
         run.found(vec![file("paper.pdf", "aa")], vec![(figure(1), vec![panel(0), panel(200), panel(400)]), (figure(2), vec![panel(0)])]);
         run
     }
@@ -195,6 +203,30 @@ mod tests {
         assert!(run.operations.iter().all(|one| one.file == "aa") && run.operations.last().unwrap().page == 2);
         // As they were proposed, whatever came of them.
         assert_eq!([ids[0], ids[1], ids[2], drawn].map(|id| run.proposed(id)), [Some([0, 0, 100, 90]), Some([200, 0, 300, 90]), Some([400, 0, 500, 90]), None]);
+    }
+
+    #[test]
+    fn a_cut_by_hand_is_in_the_log_and_goes_on_with_its_file() {
+        let mut run = marked();
+        let whole = run.panels[0].id;
+        done(&mut run, "", |run| { run.part(whole, 3, 1); });
+        let units: Vec<usize> = run.units(whole).map(|unit| unit.id).collect();
+        assert_eq!(run.operations.iter().map(|one| (one.what.as_str(), one.panel, one.of, one.to)).collect::<Vec<_>>(), vec![("cut", units[0], whole, Some([0, 0, 100, 30])), ("cut", units[1], whole, Some([0, 30, 100, 60])), ("cut", units[2], whole, Some([0, 60, 100, 90]))]);
+        assert!(run.worked_on(0) && run.proposed(units[1]).is_none() && run.proposed(whole).is_some());
+        // The panel moved on takes them along, in one move of each.
+        done(&mut run, "", |run| run.reshape(whole, [5, 0, 105, 90]));
+        run.reshape(whole, [9, 0, 109, 90]);
+        run.moved_on(whole);
+        assert_eq!(run.operations[3..].iter().map(|one| (one.what.as_str(), one.panel, one.from.unwrap()[0], one.to.unwrap()[0])).collect::<Vec<_>>(), vec![("move", whole, 0, 9), ("move", units[0], 0, 9), ("move", units[1], 0, 9), ("move", units[2], 0, 9)]);
+        // Read back, and in another record: units of the same panel, under its number there.
+        let then: Picturing = serde_json::from_str(&serde_json::to_string(&run).unwrap()).unwrap();
+        assert_eq!(then, run);
+        let mut more = marked();
+        let first = more.reading(vec![file("other.pdf", "aa")]);
+        more.read(first, vec![file("other.pdf", "aa")], vec![]);
+        let numbers = more.carry(first, &then, 0);
+        assert_eq!(more.units(numbers[&whole]).map(|unit| unit.id).collect::<Vec<_>>(), units.iter().map(|id| numbers[id]).collect::<Vec<_>>());
+        assert_eq!(more.operations[0].of, numbers[&whole]);
     }
 
     #[test]

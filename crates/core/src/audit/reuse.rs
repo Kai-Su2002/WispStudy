@@ -20,7 +20,7 @@
 //! copies did. What differs: the points are this crate's own SIFT and not OpenCV's, and the views are described
 //! by reordering one description (`sift::viewed`) instead of being found four times.
 
-use super::gray::{quantile, Gray};
+use super::gray::{median, quantile, Gray};
 use super::sift::{self, Features, DIMS, VIEWS};
 use super::strips::{self, Strip};
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,9 @@ pub const MIN_INLIERS: usize = 10;
 pub const MIN_PIXEL: f32 = 0.8;
 /// A shared frame line or a patch of empty ground is not a picture used twice.
 const MIN_COVER: f32 = 0.02;
+/// Two units are asked to be one picture, so the points that agree lie over so much of one of them. A small place in a unit is
+/// found in its panel as well; enlarged as a unit is, every scale bar and every letter in a corner agrees.
+const UNIT_COVER: f32 = 0.25;
 /// Grain that still lines up: the same exposure, not a second photograph of the same thing.
 pub const SAME_CAPTURE: f32 = 0.5;
 /// A panel is compared at a size between these: thumbnails and thin strips are enlarged so points are found.
@@ -169,6 +172,8 @@ pub struct Seen {
     pub found: Features,
     /// The same as a strip, when it is one.
     pub strip: Option<Strip>,
+    /// It is a unit of a panel (`panels::units`).
+    pub unit: bool,
 }
 
 /// Make a panel ready. `gray` is the panel in its own pixels, the strongest of its three colours.
@@ -192,7 +197,7 @@ fn seen_finer(gray: &Gray, finer: Option<&Gray>) -> Seen {
         let more = sift::features(&sized(finer), MOST_FINER);
         if more.len() > found.len() { found = more }
     }
-    Seen { strip: strips::strip(gray, finer), gray: own, factor, found }
+    Seen { strip: strips::strip(gray, finer), gray: own, factor, found, unit: false }
 }
 
 /// How much larger than its own pixels a panel of this size is compared.
@@ -479,7 +484,13 @@ fn verify(a: &Gray, b: &Gray, map: &Map, outline: &[[f32; 2]]) -> (f32, f32) {
 /// ink, and print is ink that all but vanishes when two pixels of the panel's own size are taken off its rim
 /// (the stems of bold lane names are three pixels wide where a figure is cut at two and a half to the point).
 fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
+    printed_in(gray, outline, factor, false)
+}
+
+/// The same; `line`, light on dark is taken for words whatever its panel has of it, where it is as low as a line of them.
+fn printed_in(gray: &Gray, outline: &[[f32; 2]], factor: f32, line: bool) -> bool {
     const LABEL: f32 = 0.08;
+    const LINE: f32 = 70.0;
     const INK: f32 = 30.0;
     const LEFT: f32 = 0.15;
     if outline.len() < 3 { return false }
@@ -495,11 +506,18 @@ fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
     if tones.len() < 200 { return false }
     tones.sort_by(f32::total_cmp);
     let usual = quantile(&tones, 0.5);
-    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return lettered(&part, &within, factor, area(outline) < LABEL * (gray.w * gray.h) as f32) }
+    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return lettered(&part, &within, factor, area(outline) < LABEL * (gray.w * gray.h) as f32 || line && (h as f32) < LINE * factor) }
     let ink: Vec<bool> = (0..w * h).map(|at| within[at] && (part.px[at] - usual).abs() > INK).collect();
     let inked = ink.iter().filter(|ink| **ink).count();
     if inked < 50 { return false }
     (inner(&ink, w, h, ((2.0 * factor).round() as usize).max(1)) as f32) < LEFT * inked as f32 && !speckled(&ink, &within, w, h, factor)
+}
+
+/// Whether a picture by itself is print and nothing else: on a light ground, since specks of fluorescence on black are as thin.
+pub fn is_print(gray: &Gray) -> bool {
+    const LIGHT: f32 = 160.0;
+    let (w, h) = (gray.w as f32, gray.h as f32);
+    median(&mut gray.px.clone()) >= LIGHT && printed(gray, &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], 1.0)
 }
 
 /// Ink that is all over a region alike, as cells on a slide are: in nearly every place of sixteen pixels. Words and drawn
@@ -623,9 +641,10 @@ fn few(from: &[[f32; 2]], to: &[[f32; 2]]) -> usize {
 /// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere; and whether or not it does,
 /// how like the two are, by which panels are put in order of how like another they are (`pictures::Like`): the most pairs of
 /// points that agree on one placing of the one on the other, and for strips found to be one, what is as sure. Two that have
-/// nothing to do with each other agree on 4 to 12 by chance.
+/// nothing to do with each other agree on 4 to 12 by chance. A unit and a panel without units are two strips, and only laid on each
+/// other: by its points the unit's own panel is held against the other.
 pub fn held(a: &Seen, b: &Seen) -> (Option<Match>, usize) {
-    let (found, points) = by_points(a, b);
+    let (found, points) = if a.unit == b.unit { by_points(a, b) } else { (None, 0) };
     let found = found.or_else(|| whole_strips(a, b));
     let sure = found.as_ref().map_or(0, Match::sure);
     (found, points.max(sure))
@@ -663,6 +682,7 @@ fn by_points(a: &Seen, b: &Seen) -> (Option<Match>, usize) {
         let mut view = if inverted { b.gray.inverted() } else { b.gray.clone() };
         if mirrored { view = view.mirrored() }
         let around = hull(&in_a.iter().zip(&keep).filter(|(_, kept)| **kept).map(|(point, _)| *point).collect::<Vec<_>>());
+        if (a.unit || b.unit) && area(&around) < UNIT_COVER * ((a.gray.w * a.gray.h) as f32).min((b.gray.w * b.gray.h) as f32 * det(&map).abs()) { continue }
         let (pixel, noise) = verify(&a.gray, &view, &map, &around);
         if pixel < MIN_PIXEL { continue }
         // A crop agrees over all of what the two frames share; lanes pasted into another blot agree only around
@@ -676,7 +696,7 @@ fn by_points(a: &Seen, b: &Seen) -> (Option<Match>, usize) {
         let mut region_b: Vec<[f32; 2]> = region_a.iter().map(|point| apply(&back, *point)).collect();
         let (cover_1, cover_2) = (area(&region_a) / (a.gray.w * a.gray.h) as f32, area(&region_b) / (b.gray.w * b.gray.h) as f32);
         if cover_1.max(cover_2) < MIN_COVER { continue }
-        if printed(&a.gray, &region_a, a.factor) { continue }
+        if printed_in(&a.gray, &region_a, a.factor, a.unit && b.unit) { continue }
         if mirrored { for point in region_b.iter_mut() { point[0] = view.w as f32 - 1.0 - point[0] } }
         best = Some(Match {
             inliers,

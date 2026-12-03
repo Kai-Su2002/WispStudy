@@ -137,7 +137,7 @@ impl Workspace {
         let head = || div().flex().flex_none().items_center().gap(px(8.)).w(px(width)).h(px(HEAD)).text_size(text_px(12.)).text_color(Theme::text_secondary());
         let quiet = |words: String| room_with(head(), words);
         let Some(panel) = lk.like_of() else { return room.child(quiet(t("点一个子图，这里列出和它最像的").into())) };
-        let nth = crate::audit_pictures::nth_words(panel_name(run, panel).1);
+        let nth = crate::audit_pictures::nth_words(&panel_name(run, panel).1);
         let again = |this: &Self, cx: &mut Context<Self>| {
             let (panels, pairs) = run.pairs();
             ui::secondary_button("like-again", t("重比一遍")).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(tf!("{}。线索不会变，比的时候可以接着看，也可以停下", "It takes {}. The leads stay as they are; go on looking at them meanwhile, or stop it", how_long(panels, pairs)))).on_click(this.on(act(Act::Relike), cx))
@@ -201,7 +201,7 @@ mod tests {
     /// A figure with four panels, of which the first two agree, and what is kept of how like they are.
     fn looking() -> (Looking, Vec<usize>, Likest) {
         let mut run = Picturing::new("paper", vec![]);
-        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "" };
+        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "", units: vec![] };
         run.found(vec![Source { name: "paper.pdf".into(), ..Default::default() }], vec![(Figure { page: 1, w: 1000, h: 800, ..Default::default() }, vec![panel(0), panel(200), panel(400), panel(600)])]);
         let ids: Vec<usize> = run.panels.iter().map(|panel| panel.id).collect();
         let how = Match { inliers: 40, outline_1: vec![[0., 0.], [9., 0.], [0., 9.]], outline_2: vec![[1., 1.], [9., 1.], [1., 9.]], ..Default::default() };

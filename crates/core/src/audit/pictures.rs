@@ -36,7 +36,7 @@ use super::gray::{Gray, Tones};
 use super::panels::{self, Box4};
 use super::reuse::{self, Match};
 use super::sift::{viewed, DIMS, VIEWS};
-use super::traces;
+use super::{strips, traces};
 use super::DISCLAIMER;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,6 +127,8 @@ pub struct Figure {
 pub struct Panel {
     pub id: usize,
     pub figure: usize,
+    /// The panel it is a unit of (`panels::units`); 0 for one that is a whole, as every one of an earlier build is.
+    pub of: usize,
     pub rect: Box4,
     pub by_hand: bool,
     /// Not compared: set by `propose` at first, then the person's.
@@ -231,12 +233,13 @@ pub struct Picturing {
     pub next: usize,
 }
 
-/// A panel proposed for a figure.
-#[derive(Clone, Debug, PartialEq)]
+/// A panel proposed for a figure, with its units.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Proposed {
     pub rect: Box4,
     pub left: bool,
     pub why: &'static str,
+    pub units: Vec<Proposed>,
 }
 
 /// A plot set as a picture (a scatter of cells, a heat map, a Manhattan plot) stands on a ground that is flat
@@ -284,17 +287,55 @@ pub fn judged(tones: &Tones) -> &'static str {
     ""
 }
 
+/// Whether a picture is drawn in colours: nearly all of it coloured, and a good part of it, black and white aside, of one tone
+/// to the pixel. Of 180 panels that lines part, in 55 papers (December 2026), some 25 are so: heat maps, stacked bars and tables
+/// on a coloured ground. The nearest photographs, scans of stained sections, have an eighth of one tone. A heat map with
+/// cells smaller than a block is not told by this.
+fn painted(tones: &Tones) -> bool {
+    const BLOCK: usize = 4;
+    const ONE_TONE: f32 = 0.15;
+    const COLOURED: f32 = 0.6;
+    let (luma, chroma) = (&tones.luma, &tones.chroma);
+    let (mut blocks, mut flat, mut coloured) = (0, 0, 0);
+    for top in (0..(luma.h + 1).saturating_sub(BLOCK)).step_by(BLOCK) {
+        for left in (0..(luma.w + 1).saturating_sub(BLOCK)).step_by(BLOCK) {
+            let (mut low, mut high, mut colour) = (f32::MAX, f32::MIN, 0.0);
+            for y in top..top + BLOCK { for x in left..left + BLOCK { (low, high, colour) = (low.min(luma.at(x, y)), high.max(luma.at(x, y)), colour + chroma.at(x, y)) } }
+            blocks += 1;
+            flat += usize::from(high - low <= 1.0 && low > 30.0 && high < 235.0);
+            coloured += usize::from(colour > 30.0 * (BLOCK * BLOCK) as f32);
+        }
+    }
+    flat as f32 >= ONE_TONE * blocks as f32 && coloured as f32 >= COLOURED * blocks as f32
+}
+
+/// A panel to propose, judged by its own pixels; one that is to be compared with its units, when two of them and more are to
+/// be. A unit with nothing on it (a row where nothing grew) is there and left out: empty is like empty; one that is words (what
+/// stands under a blot) is none. The cells of a heat map are no pictures.
+pub fn proposal(tones: &Tones, rect: Box4) -> Proposed {
+    let one = |rect: Box4| {
+        let why = judged(&tones.cut(rect));
+        Proposed { rect, left: !why.is_empty(), why, units: vec![] }
+    };
+    let whole = one(rect);
+    if whole.left { return whole }
+    let parts = panels::units(&tones.luma, rect);
+    if parts.is_empty() || painted(&tones.cut(rect)) { return whole }
+    let units: Vec<Proposed> = parts.into_iter().filter(|part| !reuse::is_print(&tones.luma.cut(*part))).map(one).collect();
+    if units.iter().filter(|unit| !unit.left).count() < 2 { whole } else { Proposed { units, ..whole } }
+}
+
 /// The panels a picture proposes, in reading order: cut along its gutters, each judged by its own pixels. Slivers
 /// are not proposed at all. `within` is the part of the picture that is cut, the whole of it when none is given.
 pub fn propose(tones: &Tones, within: Option<Box4>) -> Vec<Proposed> {
     let luma = &tones.luma;
     let [x0, y0, _, _] = within.unwrap_or([0, 0, luma.w, luma.h]);
     let part = within.map(|within| luma.cut(within));
-    panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| {
-        let rect = [left + x0, top + y0, right + x0, bottom + y0];
-        let why = judged(&tones.cut(rect));
-        Proposed { rect, left: !why.is_empty(), why }
-    }).collect()
+    let mut found: Vec<Proposed> = panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| proposal(tones, [left + x0, top + y0, right + x0, bottom + y0])).collect();
+    // What stands by itself in a panel and is a unit of it is there once.
+    let units: Vec<Box4> = found.iter().flat_map(|one| one.units.iter().map(|unit| unit.rect)).collect();
+    found.retain(|one| !one.units.is_empty() || !units.iter().any(|unit| panels::same(*unit, one.rect)));
+    found
 }
 
 /// What the pictures a page embeds say of a figure's panels.
@@ -410,6 +451,59 @@ impl Steps {
     }
 }
 
+/// Which panels are held against each other: every two that are wholes, and a unit with its siblings and with the units of other
+/// panels. A unit is not held against a whole, which its own panel is held against already, but for one that has no units
+/// where both are strips: those are told by being laid on each other whole (`strips`), which takes the unit. So a unit is
+/// never held against its own panel. A unit whose panel is gone or left out of comparing is a whole. Only what is not a whole
+/// without units and no strip is written down here.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kin(BTreeMap<usize, One>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct One {
+    /// The panel it is a unit of, 0 for a whole; and whether it has units.
+    of: usize,
+    parted: bool,
+    strip: bool,
+}
+
+impl Kin {
+    fn of(run: &Picturing) -> Kin {
+        let compared: BTreeMap<usize, &Panel> = run.panels.iter().filter(|panel| !panel.left).map(|panel| (panel.id, panel)).collect();
+        let whole = |panel: &Panel| if compared.contains_key(&panel.of) { panel.of } else { 0 };
+        let parted: BTreeSet<usize> = compared.values().map(|panel| whole(panel)).collect();
+        Kin(compared.iter().map(|(id, panel)| (*id, One { of: whole(panel), parted: parted.contains(id), strip: strips::is_shaped(panel.rect[2] - panel.rect[0], panel.rect[3] - panel.rect[1]) })).filter(|(_, one)| *one != One::default()).collect())
+    }
+
+    fn one(&self, id: usize) -> One {
+        self.0.get(&id).copied().unwrap_or_default()
+    }
+
+    /// The panel a unit belongs to.
+    fn whole(&self, id: usize) -> Option<usize> {
+        Some(self.one(id).of).filter(|of| *of > 0)
+    }
+
+    /// Whether two are held against each other.
+    fn meet(&self, a: usize, b: usize) -> bool {
+        let (one, other) = (self.one(a), self.one(b));
+        match (one.of, other.of) {
+            (0, 0) => true,
+            (0, _) | (_, 0) => !one.parted && !other.parted && one.strip && other.strip,
+            _ => true,
+        }
+    }
+
+    /// How many pairs so many panels make.
+    fn pairs(&self, ids: impl Iterator<Item = usize>) -> usize {
+        let (mut wholes, mut units, mut whole_strips, mut unit_strips) = (0, 0, 0, 0);
+        for one in ids.map(|id| self.one(id)) {
+            if one.of == 0 { (wholes, whole_strips) = (wholes + 1, whole_strips + usize::from(one.strip && !one.parted)) } else { (units, unit_strips) = (units + 1, unit_strips + usize::from(one.strip)) }
+        }
+        pairs(wholes) + pairs(units) + whole_strips * unit_strips
+    }
+}
+
 /// What was compared so far, kept beside the record: a comparing that was stopped goes on from it, and one begun
 /// anew after a panel was changed compares only what that changed. Panels are named by their ids, which are never
 /// given twice; whatever is known of a panel goes once its box is another (`fit`).
@@ -433,6 +527,9 @@ pub struct Kept {
     /// The panels that lie on each other in one figure, a part of one drawn as a panel of its own (`fit`).
     #[serde(skip)]
     pub meeting: BTreeSet<(usize, usize)>,
+    /// Which of them are units, and of what (`fit`).
+    #[serde(skip)]
+    pub kin: Kin,
     /// Compare those again for it, which the person asked for: nothing is found anew by it.
     #[serde(skip)]
     pub again: bool,
@@ -580,6 +677,7 @@ impl Kept {
         self.like.retain(|id, _| same(id));
         for like in self.like.values_mut() { like.retain(|one| same(&one.panel)) }
         self.boxes = now;
+        self.kin = Kin::of(run);
         let meet = |a: &Box4, b: &Box4| a[0].max(b[0]) < a[2].min(b[2]) && a[1].max(b[1]) < a[3].min(b[3]);
         self.meeting = run.figures.iter().flat_map(|figure| {
             let panels: Vec<&Panel> = run.panels_of(figure.id).filter(|panel| !panel.left).collect();
@@ -589,13 +687,45 @@ impl Kept {
         self.found = found.into_iter().filter(|(a, b, how)| !self.itself(*a, *b, how)).collect();
     }
 
-    /// Whether what agrees is one place of a figure that is in both panels: nothing was used twice there.
+    /// Whether what agrees in units was found in the panels they are of: each place of it is in one of that, the two in either
+    /// order.
+    fn told(&self, (a, b, how): &(usize, usize, Match), order: &BTreeMap<usize, usize>) -> bool {
+        const MOSTLY: f32 = 0.6;
+        let (one, other) = (self.kin.whole(*a), self.kin.whole(*b));
+        if one.is_none() && other.is_none() { return false }
+        let wholes = (one.unwrap_or(*a), other.unwrap_or(*b));
+        let place = |id: usize, outline: &[[f32; 2]]| {
+            let rect = self.boxes.get(&id)?;
+            let edge = |n: usize, most: bool| outline.iter().map(|point| point[n] + rect[n] as f32).reduce(if most { f32::max } else { f32::min });
+            Some([edge(0, false)?, edge(1, false)?, edge(0, true)?, edge(1, true)?])
+        };
+        let inside = |small: Option<[f32; 4]>, large: Option<[f32; 4]>| {
+            let (Some(small), Some(large)) = (small, large) else { return false };
+            let over = (small[2].min(large[2]) - small[0].max(large[0])).max(0.0) * (small[3].min(large[3]) - small[1].max(large[1])).max(0.0);
+            over >= MOSTLY * (small[2] - small[0]) * (small[3] - small[1])
+        };
+        let here = [place(*a, &how.outline_1), place(*b, &how.outline_2)];
+        self.found.iter().filter(|(x, y, _)| ((*x, *y) == wholes || (*y, *x) == wholes) && order.contains_key(x) && order.contains_key(y)).any(|(x, y, how)| {
+            let there = [place(*x, &how.outline_1), place(*y, &how.outline_2)];
+            inside(here[0], there[0]) && inside(here[1], there[1]) || inside(here[0], there[1]) && inside(here[1], there[0])
+        })
+    }
+
+    /// Whether what agrees is one place of a figure that is in both panels: nothing was used twice there. Nor is it in two units
+    /// that lie on either side of their panel's diagonal and are each other's mirror image in it: a matrix is.
     fn itself(&self, a: usize, b: usize, how: &Match) -> bool {
         const NEAR: f32 = 6.0;
-        if a == b || !self.meeting.contains(&(a.min(b), a.max(b))) { return false }
+        if a == b { return false }
         let middle = |id: usize, outline: &[[f32; 2]]| self.boxes.get(&id).filter(|_| !outline.is_empty()).map(|rect| [0, 1].map(|n| rect[n] as f32 + outline.iter().map(|point| point[n]).sum::<f32>() / outline.len() as f32));
         let (Some(one), Some(other)) = (middle(a, &how.outline_1), middle(b, &how.outline_2)) else { return false };
-        (one[0] - other[0]).abs() <= NEAR && (one[1] - other[1]).abs() <= NEAR
+        let near = |one: [f32; 2], other: [f32; 2], by: f32| (one[0] - other[0]).abs() <= by && (one[1] - other[1]).abs() <= by;
+        if how.mirrored && (how.rotation % 180).abs_diff(90) <= 3 && let Some(whole) = self.kin.whole(a).filter(|whole| self.kin.whole(b) == Some(*whole)).and_then(|id| self.boxes.get(&id)) {
+            let [x0, y0, x1, y1] = whole.map(|v| v as f32);
+            let (across, down) = ((other[1] - y0) * (x1 - x0) / (y1 - y0), (other[0] - x0) * (y1 - y0) / (x1 - x0));
+            // From the top left to the bottom right, or the other one.
+            if [[x0 + across, y0 + down], [x1 - across, y1 - down]].iter().any(|there| near(one, *there, 0.1 * (x1 - x0).max(y1 - y0))) { return true }
+        }
+        self.meeting.contains(&(a.min(b), a.max(b))) && near(one, other, NEAR)
     }
 
     /// The panels of a record that are held against each other, in the order they are.
@@ -609,7 +739,7 @@ impl Kept {
     }
 
     fn through_of(&self, order: &BTreeMap<usize, usize>) -> (usize, usize) {
-        (self.done.iter().filter(|(a, b)| a != b && order.contains_key(a) && order.contains_key(b)).count(), pairs(order.len()))
+        (self.done.iter().filter(|(a, b)| a != b && order.contains_key(a) && order.contains_key(b) && self.kin.meet(*a, *b)).count(), self.kin.pairs(order.keys().copied()))
     }
 
     /// What a comparing that did not come to its end came to: as at the end, of what was done, and saying so. Nothing when
@@ -632,7 +762,9 @@ impl Kept {
         if groups > 0 { checks.push(format!("{} 处重复里有 {groups} 组是 {FAMILY} 个以上子图彼此相似（同一张底图换了着色或标注时会这样），每组只列一条。", leads_found)) }
         let mut taken: Vec<(usize, usize)> = order.iter().map(|(id, at)| (*at, *id)).collect();
         taken.sort();
-        let traced: Vec<&(bool, Vec<Lead>)> = taken.iter().filter_map(|(_, id)| self.traced.get(id)).collect();
+        let units = order.keys().filter(|id| self.kin.whole(**id).is_some()).count();
+        // A unit is read for traces with its panel: what is known of it from when it was a whole is said of that.
+        let traced: Vec<&(bool, Vec<Lead>)> = taken.iter().filter(|(_, id)| self.kin.whole(*id).is_none()).filter_map(|(_, id)| self.traced.get(id)).collect();
         let untraced = traced.iter().filter(|(readable, _)| !readable).count();
         leads.extend(traced.iter().flat_map(|(_, leads)| leads.iter().cloned()));
         if untraced > 0 { checks.push(format!("{untraced} 个子图太小，或者底色是纯白、纯黑（对比度到顶，或是印出来的图）：没有查拼接缝和抹平区。")) }
@@ -640,15 +772,15 @@ impl Kept {
         leads.sort_by(|a, b| b.score.total_cmp(&a.score));
         for (n, lead) in leads.iter_mut().enumerate() { lead.id = n + 1 }
         let (done, of) = self.through_of(order);
-        let (unsearched, unread) = (order.keys().filter(|id| !self.done.contains(&(**id, **id))).count(), total - traced.len());
+        let (unsearched, unread) = (order.keys().filter(|id| !self.done.contains(&(**id, **id))).count(), total - units - traced.len());
         let partial = (done < of || unsearched > 0 || unread > 0).then_some((done, of));
         let found = format!("找到 {alike} 处重复、{} 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。", leads.len() - alike - groups);
         if partial.is_some() {
             if unread > 0 { checks.insert(0, format!("{unread} 个子图还没有查单图痕迹。")) }
             if unsearched > 0 { checks.insert(0, format!("{unsearched} 个子图还没有查图内重复。")) }
-            checks.insert(0, format!("停在中途，不是完整的结果：{total} 个子图有 {of} 对，比了 {done} 对（先比同一页的，再从最像的往后比），其余 {} 对没有看。到这里{found}", of - done));
+            checks.insert(0, format!("停在中途，不是完整的结果：{total} 个子图{} {of} 对，比了 {done} 对（先比同一页的，再从最像的往后比），其余 {} 对没有看。到这里{found}", if units > 0 { format!("（其中 {units} 个是子图里的小图，只和小图比）有") } else { "有".into() }, of - done));
         } else {
-            checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{of} 对），每个子图查图内重复和单图痕迹：{found}") });
+            checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{of} 对{}），每个子图查图内重复和单图痕迹：{found}", if units > 0 { format!("；其中 {units} 个是子图里的小图，只和小图比") } else { String::new() }) });
         }
         Compared { leads, checks, untraced, partial }
     }
@@ -715,7 +847,7 @@ impl Finds<'_> {
     fn traces(&self) -> Vec<&Lead> {
         let mut read: Vec<(usize, usize)> = self.order.iter().map(|(id, at)| (*at, *id)).collect();
         read.sort();
-        read.iter().filter_map(|(_, id)| self.kept.traced.get(id)).flat_map(|(_, leads)| leads).collect()
+        read.iter().filter(|(_, id)| self.kept.kin.whole(*id).is_none()).filter_map(|(_, id)| self.kept.traced.get(id)).flat_map(|(_, leads)| leads).collect()
     }
 
     /// The leads there would be if nothing more were found, in the order they came, so that a new one moves none of
@@ -736,9 +868,10 @@ impl Finds<'_> {
     }
 }
 
-/// Every two places that agree as a lead, the surest first, whatever order they were found in.
+/// Every two places that agree as a lead, the surest first, whatever order they were found in. Two places in units that the
+/// panels they are in were found to agree in are one lead, the panels'.
 fn agreeing(kept: &Kept, order: &BTreeMap<usize, usize>, name: &dyn Fn(usize) -> String) -> Vec<Lead> {
-    let mut found: Vec<(usize, usize, &(usize, usize, Match))> = kept.found.iter().filter_map(|one| Some((*order.get(&one.0)?, *order.get(&one.1)?, one))).collect();
+    let mut found: Vec<(usize, usize, &(usize, usize, Match))> = kept.found.iter().filter(|one| !kept.told(one, order)).filter_map(|one| Some((*order.get(&one.0)?, *order.get(&one.1)?, one))).collect();
     found.sort_by(|a, b| b.2.2.sure().cmp(&a.2.2.sure()).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     found.into_iter().map(|(_, _, (first, second, how))| Lead { kind: if how.within { "within" } else { "reuse" }.into(), first: *first, second: *second, score: CANDIDATE, detail: how.how(&name(*first), &name(*second)), found: Some(how.clone()), ..Default::default() }).collect()
 }
@@ -789,7 +922,7 @@ fn likeness(one: &[Vec<f32>], other: &[Vec<f32>]) -> f32 {
 }
 
 /// The pairs in the order they are held against each other: those of one page first (a panel within itself among them),
-/// then those of two pages, and the liker two panels are (`gist`), the sooner. Every pair is compared whatever the order;
+/// then those of two pages, the units in each after the wholes, whose finds say theirs (`told`), and the liker two panels are (`gist`), the sooner. Every pair is compared whatever the order;
 /// it only has the finds come early, so that the person has something to look at while the rest goes on, and loses little
 /// by stopping it there.
 ///
@@ -798,8 +931,8 @@ fn likeness(one: &[Vec<f32>], other: &[Vec<f32>]) -> f32 {
 /// first, after 15% with the likeness as well. Parts of panels, turned over and relit, had their own panel as the
 /// likest on average after 4% of the others. How the tones are spread did worse (17% and 8%), the shape of the box
 /// worse still, and neither added anything to this one, which takes 0.04 ms a panel.
-fn sooner(pairs: Vec<(usize, usize)>, pages: &[(usize, usize)], gists: &[Vec<Vec<f32>>]) -> Vec<(usize, usize)> {
-    let mut ranked: Vec<(bool, f32, (usize, usize))> = pairs.into_iter().map(|(a, b)| (pages[a] != pages[b], if a == b { 0.0 } else { 1.0 - likeness(&gists[a], &gists[b]) }, (a, b))).collect();
+fn sooner(pairs: Vec<(usize, usize)>, pages: &[(usize, usize)], units: &[bool], gists: &[Vec<Vec<f32>>]) -> Vec<(usize, usize)> {
+    let mut ranked: Vec<((bool, bool), f32, (usize, usize))> = pairs.into_iter().map(|(a, b)| ((pages[a] != pages[b], units[a] || units[b]), if a == b { 0.0 } else { 1.0 - likeness(&gists[a], &gists[b]) }, (a, b))).collect();
     ranked.sort_by(|one, other| one.0.cmp(&other.0).then(one.1.total_cmp(&other.1)).then(one.2.cmp(&other.2)));
     ranked.into_iter().map(|(_, _, pair)| pair).collect()
 }
@@ -812,7 +945,7 @@ pub struct Read {
     pub finer: Option<Gray>,
 }
 
-/// Hold the panels against each other and read each for traces. `pixels` are the panels to compare, each by its
+/// Hold the panels against each other (`Kin`) and read each for traces, the units with the panel they are of. `pixels` are the panels to compare, each by its
 /// id with its own pixels (the strongest of the three colours); `read` says which are compared otherwise; `name` says what a panel is called, and `page` which
 /// page it is on, by which it is settled what is compared first (`sooner`); `kept` is what was compared before, which
 /// is not done again (`Kept::again` but for how like its panels are), and holds what is done here. `report` is told how far it is, and can ask what was found by then.
@@ -831,9 +964,11 @@ pub fn compare(pixels: &[(usize, Gray)], read: &BTreeMap<usize, Read>, name: &dy
     let near = |(a, b): (usize, usize)| several && pages[a] == pages[b];
     let two = |of: &[(usize, usize)]| of.iter().filter(|(a, b)| a != b).count();
     // Only what is not known yet is done, and only the panels that takes are made ready for it.
-    let every = reuse::every_pair(total);
+    let every: Vec<(usize, usize)> = reuse::every_pair(total).into_iter().filter(|(a, b)| kept.kin.meet(id(*a), id(*b))).collect();
+    let units: Vec<bool> = (0..total).map(|at| kept.kin.whole(id(at)).is_some()).collect();
     let of_page = every.iter().filter(|pair| pair.0 != pair.1 && near(**pair)).count();
-    let steps = Steps { panels: total, near: of_page, far: pairs(total) - of_page };
+    let steps = Steps { panels: total, near: of_page, far: every.iter().filter(|(a, b)| a != b).count() - of_page };
+    let all = steps.near + steps.far;
     let left: Vec<(usize, usize)> = every.into_iter().filter(|(a, b)| !kept.done.contains(&(id(*a), id(*b))) || kept.again && kept.blind.contains(&(id(*a), id(*b)))).collect();
     let mut wanted = vec![false; total];
     for (a, b) in &left { (wanted[*a], wanted[*b]) = (true, true) }
@@ -842,12 +977,13 @@ pub fn compare(pixels: &[(usize, Gray)], read: &BTreeMap<usize, Read>, name: &dy
         let read = read.get(&id(*at));
         (read.and_then(|read| read.own.as_ref()).unwrap_or(&taken[*at].1), read.and_then(|read| read.finer.as_ref()))
     }).collect();
-    let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, steps, worked: 0.0, name }));
+    let mut seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, steps, worked: 0.0, name }));
+    for (one, at) in seen.iter_mut().zip(&needed) { one.unit = units[*at] }
     if stop() { return None }
     let mut place = vec![0; total];
     for (n, at) in needed.iter().enumerate() { place[*at] = n }
     let gists: Vec<Vec<Vec<f32>>> = seen.iter().map(|one| gist(&one.found.descs)).collect();
-    let asked = sooner(left.iter().map(|(a, b)| (place[*a], place[*b])).collect(), &needed.iter().map(|at| pages[*at]).collect::<Vec<_>>(), &gists);
+    let asked = sooner(left.iter().map(|(a, b)| (place[*a], place[*b])).collect(), &needed.iter().map(|at| pages[*at]).collect::<Vec<_>>(), &needed.iter().map(|at| units[*at]).collect::<Vec<_>>(), &gists);
     let (first, then): (Vec<(usize, usize)>, Vec<(usize, usize)>) = asked.into_iter().partition(|(a, b)| near((needed[*a], needed[*b])));
     // Each point of one is held against each of the other: that is nearly all a pair takes.
     let takes = |(a, b): (usize, usize)| (1 + seen[a].found.len() * seen[b].found.len()) as f64;
@@ -860,19 +996,21 @@ pub fn compare(pixels: &[(usize, Gray)], read: &BTreeMap<usize, Read>, name: &dy
         let anew = kept.done.insert(pair);
         kept.blind.remove(&pair);
         let itself = how.as_ref().is_some_and(|how| kept.itself(pair.0, pair.1, how));
-        if a != b && !itself { kept.liken(pair.0, pair.1, points, likeness(&gists[a], &gists[b])) }
+        // Of two that were only laid on each other, nothing is known but whether they are one.
+        if a != b && !itself && (points > 0 || units[needed[a]] == units[needed[b]]) { kept.liken(pair.0, pair.1, points, likeness(&gists[a], &gists[b])) }
         if let Some(how) = how.filter(|_| anew && !itself) { kept.found.push((pair.0, pair.1, how)) }
         report(said(done), &Finds { kept, order: &order, steps, worked: worked / work, name });
     });
     hold(&first, steps.near - two(&first), &|done| Progress::Paged(done, steps.near), kept, report);
     if stop() { return None }
     let through = first.iter().map(|pair| takes(*pair)).sum::<f64>() / work;
-    for (n, (id, gray)) in taken.iter().enumerate() {
-        report(Progress::Traced(n, total), &Finds { kept, order: &order, steps, worked: through, name });
+    let wholes: Vec<&&(usize, Gray)> = taken.iter().zip(&units).filter(|(_, unit)| !**unit).map(|(one, _)| one).collect();
+    for (n, (id, gray)) in wholes.iter().enumerate() {
+        report(Progress::Traced(n, wholes.len()), &Finds { kept, order: &order, steps, worked: through, name });
         if stop() { return None }
         kept.traced.entry(*id).or_insert_with(|| (traces::readable(gray), traces::inspect(gray).into_iter().map(|trace| Lead { kind: trace.what.into(), first: *id, second: *id, score: CANDIDATE, detail: trace.detail, outline: trace.outline, ..Default::default() }).collect()));
     }
-    hold(&then, pairs(total) - two(&then), &|done| Progress::Compared(done, pairs(total)), kept, report);
+    hold(&then, all - two(&then), &|done| Progress::Compared(done, all), kept, report);
     if stop() && !then.iter().all(|(a, b)| kept.done.contains(&(id(needed[*a]), id(needed[*b])))) { return None }
     Some(kept.concluded(&order, name))
 }
@@ -991,8 +1129,19 @@ impl Picturing {
     /// What a panel is called: its figure, and its place among the figure's panels.
     pub fn panel_name(&self, id: usize) -> String {
         let Some(panel) = self.panel(id) else { return String::new() };
-        let nth = self.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1;
-        format!("{} 子图 {nth}", self.figure_name(panel.figure))
+        format!("{} 子图 {}", self.figure_name(panel.figure), self.nth(id))
+    }
+
+    /// A panel's place among the panels of its figure that are no units, and a unit's in its panel after that: 3, and 3-2.
+    pub fn nth(&self, id: usize) -> String {
+        let Some(panel) = self.panel(id) else { return String::new() };
+        let place = |of: usize, id: usize| self.panels_of(panel.figure).filter(|other| other.of == of).position(|other| other.id == id).unwrap_or(0) + 1;
+        if panel.of == 0 { place(0, id).to_string() } else { format!("{}-{}", place(0, panel.of), place(panel.of, id)) }
+    }
+
+    /// The units of a panel.
+    pub fn units(&self, of: usize) -> impl Iterator<Item = &Panel> {
+        self.panels.iter().filter(move |panel| of > 0 && panel.of == of)
     }
 
     /// The figures and their proposed panels are in: they wait for the person.
@@ -1021,10 +1170,7 @@ impl Picturing {
         for (mut figure, proposed) in figures {
             (figure.id, figure.source) = (self.next.max(1), figure.source + first);
             self.next = figure.id + 1;
-            for one in proposed {
-                self.panels.push(Panel { id: self.next, figure: figure.id, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
-                self.next += 1;
-            }
+            self.put(figure.id, proposed);
             self.figures.push(figure);
         }
         self.settle();
@@ -1088,26 +1234,67 @@ impl Picturing {
         let id = self.next.max(1);
         self.next = id + 1;
         // Among its figure's panels in reading order, as the proposed ones are.
-        self.panels.push(Panel { id, figure, rect, by_hand: true, left: false, why: why.to_string() });
+        self.panels.push(Panel { id, figure, of: 0, rect, by_hand: true, left: false, why: why.to_string() });
         self.touched();
         Some(id)
     }
 
-    /// A panel moved or resized by hand.
+    /// A panel moved or resized by hand. The units it was cut into by hand go with it; those the picture showed the seams of stay
+    /// where the seams are.
     pub fn reshape(&mut self, id: usize, rect: Box4) {
         self.touched();
-        self.struck.retain(|(_, first, second)| *first != id && *second != id);
-        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.rect, panel.by_hand) = (rect, true) }
+        let Some(was) = self.panel(id).map(|panel| panel.rect) else { return };
+        let units: Vec<usize> = self.units(id).filter(|unit| unit.by_hand).map(|unit| unit.id).collect();
+        self.struck.retain(|(_, first, second)| ![*first, *second].iter().any(|one| *one == id || units.contains(one)));
+        let along = |v: usize, low: usize| {
+            let (from, to) = (was[low + 2].saturating_sub(was[low]).max(1), rect[low + 2].saturating_sub(rect[low]));
+            (rect[low] as f32 + (v as f32 - was[low] as f32) * to as f32 / from as f32).round().clamp(rect[low] as f32, rect[low + 2] as f32) as usize
+        };
+        for panel in self.panels.iter_mut() {
+            if units.contains(&panel.id) { panel.rect = [along(panel.rect[0], 0), along(panel.rect[1], 1), along(panel.rect[2], 0), along(panel.rect[3], 1)] }
+            if panel.id == id { (panel.rect, panel.by_hand) = (rect, true) }
+        }
     }
 
+    /// A panel goes, and its units with it.
     pub fn remove(&mut self, id: usize) {
-        self.panels.retain(|panel| panel.id != id);
+        self.panels.retain(|panel| panel.id != id && (panel.of != id || id == 0));
         self.touched();
     }
 
-    /// Leave a panel out of comparing, or take it in: the person's from then on.
+    /// The person cuts a panel into so many rows and columns, in place of the units it had; into one of each it has none. They are
+    /// compared when it is. Whether it could be: no unit is a sliver, and a unit is not cut again.
+    pub fn part(&mut self, id: usize, rows: usize, columns: usize) -> bool {
+        let Some(at) = self.panels.iter().position(|panel| panel.id == id && panel.of == 0) else { return false };
+        let whole = self.panels[at].clone();
+        let cells = if rows * columns == 1 { vec![] } else { panels::divided(whole.rect, rows, columns) };
+        if cells.is_empty() && rows * columns != 1 { return false }
+        self.panels.retain(|panel| panel.of != id);
+        // The panel's own place: its units before this stood after it.
+        let first = self.next.max(1);
+        self.next = first + cells.len();
+        self.panels.splice(at + 1..at + 1, cells.into_iter().enumerate().map(|(nth, rect)| Panel { id: first + nth, figure: whole.figure, of: id, rect, by_hand: true, left: whole.left, why: String::new() }));
+        self.touched();
+        true
+    }
+
+    /// How many rows and columns the units of a panel stand in; one of each without any.
+    pub fn parted(&self, id: usize) -> (usize, usize) {
+        let count = |low: usize| {
+            let mut spans: Vec<(usize, usize)> = self.units(id).map(|unit| (unit.rect[low + 2], unit.rect[low])).collect();
+            spans.sort();
+            // So many of them one after another, none before the last one is nearly through.
+            let (mut found, mut through) = (0, 0);
+            for (to, from) in spans { if found == 0 || from + (to - from) / 4 >= through { (found, through) = (found + 1, to) } }
+            found.max(1)
+        };
+        (count(1), count(0))
+    }
+
+    /// Leave a panel out of comparing, or take it in: the person's from then on. Its units go with it, but for those that were
+    /// left out for themselves.
     pub fn leave(&mut self, id: usize, left: bool) {
-        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.left, panel.why) = (left, String::new()) }
+        for panel in self.panels.iter_mut().filter(|panel| panel.id == id || id > 0 && panel.of == id && panel.why.is_empty()) { (panel.left, panel.why) = (left, String::new()) }
         self.touched();
     }
 
@@ -1120,11 +1307,19 @@ impl Picturing {
     /// A figure's panels as they were proposed anew, in place of what it had.
     pub fn repropose(&mut self, figure: usize, proposed: Vec<Proposed>) {
         self.panels.retain(|panel| panel.figure != figure);
-        for one in proposed {
-            self.panels.push(Panel { id: self.next, figure, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
-            self.next += 1;
-        }
+        self.put(figure, proposed);
         self.touched();
+    }
+
+    /// Proposed panels put after those there, each with its units after it.
+    fn put(&mut self, figure: usize, proposed: Vec<Proposed>) {
+        for one in proposed {
+            let whole = self.next;
+            for (nth, one) in std::iter::once(&one).chain(&one.units).enumerate() {
+                self.panels.push(Panel { id: self.next, figure, of: if nth == 0 { 0 } else { whole }, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
+                self.next += 1;
+            }
+        }
     }
 
     /// Take in the leads a person took down of panels that are here.
@@ -1208,8 +1403,7 @@ impl Picturing {
 
     /// How many panels are held against each other, and the pairs that makes.
     pub fn pairs(&self) -> (usize, usize) {
-        let panels = self.counts().1;
-        (panels, pairs(panels))
+        (self.counts().1, Kin::of(self).pairs(self.panels.iter().filter(|panel| !panel.left).map(|panel| panel.id)))
     }
 
     /// What comparing brought, all of it or a part (`stopped`). What was struck out before a panel was changed or the rest
@@ -1285,7 +1479,7 @@ mod tests {
     fn record() -> Picturing {
         let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
         let figure = |page: usize, label: &str| Figure { page, label: label.into(), picture: format!("f{page}.png"), w: 600, h: 400, ..Default::default() };
-        let boxed = |rect: Box4, why: &'static str| Proposed { rect, left: !why.is_empty(), why };
+        let boxed = |rect: Box4, why: &'static str| Proposed { rect, left: !why.is_empty(), why, units: vec![] };
         run.found(run.sources.clone(), vec![
             (figure(3, "Fig. 1"), vec![boxed([0, 0, 290, 400], ""), boxed([310, 0, 600, 400], EMPTY)]),
             (figure(5, ""), vec![boxed([0, 0, 600, 400], "")]),
@@ -1311,11 +1505,11 @@ mod tests {
         run.reshape(5, [0, 0, 300, 400]);
         assert!(run.panel(5).unwrap().by_hand && run.panel(5).unwrap().rect == [0, 0, 300, 400]);
         run.remove(6);
-        run.repropose(4, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]);
+        run.repropose(4, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "", units: vec![] }]);
         assert_eq!(run.panels_of(4).map(|panel| (panel.id, panel.by_hand)).collect::<Vec<_>>(), vec![(7, false)]);
         // A page taken for a figure by hand, and given back.
         run.sources[0].error = "没有找到图。".into();
-        let id = run.take(0, Figure { page: 7, whole: true, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]).unwrap();
+        let id = run.take(0, Figure { page: 7, whole: true, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "", units: vec![] }]).unwrap();
         assert_eq!((id, run.figure(id).map(|figure| (figure.whole, figure.source)), run.panels_of(id).count(), run.sources[0].error.as_str(), run.figure_name(id)), (8, Some((true, 0)), 1, "", "第 7 页".to_string()));
         run.sources[0].pages = 1;
         assert_eq!(run.figure_name(id), "paper.pdf");
@@ -1340,7 +1534,7 @@ mod tests {
         let mut run = record();
         // Figure 1 has panels 2, 3 and 6, figure 4 panel 5, a third one panels 8 and 9.
         let more = run.draw(1, [0, 0, 90, 90], "").unwrap();
-        let third = run.take(0, Figure { page: 8, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 50, 50], left: false, why: "" }, Proposed { rect: [50, 0, 99, 50], left: false, why: "" }]).unwrap();
+        let third = run.take(0, Figure { page: 8, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 50, 50], left: false, why: "", units: vec![] }, Proposed { rect: [50, 0, 99, 50], left: false, why: "", units: vec![] }]).unwrap();
         assert_eq!((more, third), (6, 7));
         let outline = |x: f32| vec![[x, 0.0], [x + 9.0, 0.0], [x, 9.0]];
         let found = Some(Match { outline_1: outline(1.0), outline_2: outline(2.0), ..Default::default() });
@@ -1410,10 +1604,172 @@ mod tests {
         assert!(!Picturing::new("x", vec![]).resumed().error.is_empty());
     }
 
+    /// A panel of strips stacked with a thin line between them, not as white as the ground of a figure.
+    fn stacked(strips: &[Gray]) -> Gray {
+        let w = strips[0].w;
+        let mut px = strips[0].px.clone();
+        for strip in &strips[1..] {
+            px.extend(vec![228.0; 2 * w]);
+            px.extend(&strip.px);
+        }
+        Gray { w, h: px.len() / w, px }
+    }
+
+    #[test]
+    fn a_panel_is_proposed_with_its_units() {
+        let panel = stacked(&[textured(300, 60, 3), Gray { w: 300, h: 60, px: vec![90.0; 18000] }, textured(300, 60, 5)]);
+        let mut figure = Gray { w: 340, h: 420, px: vec![255.0; 340 * 420] };
+        for (from, gray) in [(20, &panel), (230, &textured(300, 180, 8))] { for y in 0..gray.h { figure.px[(from + y) * 340 + 20..(from + y) * 340 + 320].copy_from_slice(gray.row(y)) } }
+        let found = propose(&Tones::gray(&figure), None);
+        // The one that nothing is on is there and is not compared; the second panel is a whole.
+        assert_eq!(found.iter().map(|one| (one.rect, one.left, one.units.iter().map(|unit| (unit.rect, unit.why)).collect::<Vec<_>>())).collect::<Vec<_>>(), vec![
+            ([20, 20, 320, 204], false, vec![([20, 20, 320, 79], ""), ([20, 83, 320, 141], EMPTY), ([20, 145, 320, 204], "")]),
+            ([20, 230, 320, 410], false, vec![]),
+        ]);
+        let mut run = Picturing::new("paper", vec![Source::default()]);
+        run.found(run.sources.clone(), vec![(Figure { page: 1, label: "Fig. 1".into(), w: 340, h: 420, ..Default::default() }, found)]);
+        assert_eq!(run.panels.iter().map(|panel| (panel.id, panel.of, run.nth(panel.id))).collect::<Vec<_>>(), [(2, 0, "1"), (3, 2, "1-1"), (4, 2, "1-2"), (5, 2, "1-3"), (6, 0, "2")].map(|(id, of, nth)| (id, of, nth.to_string())));
+        assert_eq!((run.panel_name(4), run.units(2).count(), run.units(6).count()), ("Fig. 1 子图 1-2".to_string(), 3, 0));
+        // A record of a build that knew of no units: each panel is a whole.
+        let before = serde_json::from_str::<Panel>(r#"{"id":4,"figure":1,"rect":[0,0,9,9],"byHand":true,"left":false,"why":""}"#).unwrap();
+        assert_eq!((before.id, before.of, before.by_hand), (4, 0, true));
+    }
+
+    #[test]
+    fn a_panel_is_cut_into_rows_and_columns_and_its_units_go_with_it() {
+        let mut run = record();
+        run.leave(3, false);
+        assert!(run.part(2, 2, 3) && !run.part(2, 40, 1) && !run.part(99, 2, 2));
+        let units: Vec<(usize, Box4)> = run.units(2).map(|unit| (unit.id, unit.rect)).collect();
+        assert_eq!((units.len(), units[0].1, units[5].1, run.parted(2), run.parted(3)), (6, [0, 0, 97, 200], [193, 200, 290, 400], (2, 3), (1, 1)));
+        assert_eq!((run.panels[..8].iter().map(|panel| panel.of).collect::<Vec<_>>(), run.nth(units[4].0), run.nth(3)), (vec![0, 2, 2, 2, 2, 2, 2, 0], "1-5".to_string(), "2".to_string()));
+        assert!(!run.part(units[0].0, 2, 2));
+        // Moved and made larger, the cut goes with it; one that was drawn in to its row by hand keeps its share.
+        run.reshape(2, [10, 20, 300, 420]);
+        assert_eq!(run.units(2).map(|unit| unit.rect).nth(5), Some([203, 220, 300, 420]));
+        run.reshape(2, [10, 20, 300, 220]);
+        assert_eq!((run.units(2).map(|unit| unit.rect).nth(5), run.parted(2)), (Some([203, 120, 300, 220]), (2, 3)));
+        // Cut anew, the units before are gone; not compared, nor are they, but for one ticked by itself, which is a whole then.
+        assert!(run.part(2, 3, 1) && run.panels.iter().all(|panel| units.iter().all(|(id, _)| *id != panel.id)));
+        let ids: Vec<usize> = run.units(2).map(|unit| unit.id).collect();
+        run.leave(2, true);
+        assert!(run.units(2).all(|unit| unit.left));
+        run.leave(ids[1], false);
+        assert_eq!((run.counts(), run.pairs()), ((6, 3), (3, 3)));
+        run.leave(2, false);
+        // Four wholes and units: the panel with the two others, and its three units with one another.
+        assert_eq!(run.pairs(), (6, 6));
+        // Into one of each it has none; and gone, they are gone with it.
+        assert!(run.part(2, 1, 1) && run.units(2).count() == 0 && run.panel(2).is_some() && run.part(2, 2, 1));
+        run.remove(2);
+        assert_eq!(run.panels.iter().map(|panel| panel.id).collect::<Vec<_>>(), vec![3, 5]);
+        // Those the picture showed stay at their seams when their panel is put right.
+        run.repropose(1, vec![Proposed { rect: [0, 0, 100, 100], units: vec![Proposed { rect: [0, 0, 100, 48], ..Default::default() }, Proposed { rect: [0, 52, 100, 100], ..Default::default() }], ..Default::default() }]);
+        let (whole, first) = (run.panels[1].id, run.panels[2].id);
+        run.reshape(whole, [0, 5, 100, 105]);
+        assert_eq!((run.panel(first).unwrap().rect, run.parted(whole)), ([0, 0, 100, 48], (2, 1)));
+    }
+
+    /// A row of a plate: round spots, the same size and as far apart as in every other, each with its own colonies, and with
+    /// nothing on it, only the plate's grain.
+    fn spotted(seed: u64, spots: usize) -> Gray {
+        let mut state = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+        let mut next = move || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; (state >> 40) as f32 / (1u64 << 24) as f32 };
+        let (w, h) = (200, 56);
+        let mut gray = Gray { w, h, px: vec![105.0; w * h] };
+        for spot in 0..spots {
+            let (cx, cy, r) = (36.0 + spot as f32 * 62.0 + next() * 3.0, 28.0 + next() * 2.0, 19.0);
+            for y in 0..h { for x in 0..w { if (x as f32 - cx).hypot(y as f32 - cy) < r { gray.px[y * w + x] = 198.0 } } }
+            // The thinner the drop, the more its colonies stand apart.
+            for _ in 0..24 {
+                let (turn, far, size, tone) = (next() * std::f32::consts::TAU, next().sqrt() * r, 1.5 + next() * 2.0, 18.0 + 22.0 * spot as f32);
+                let (px, py) = (cx + far * turn.cos(), cy + far * turn.sin());
+                for y in 0..h { for x in 0..w { gray.px[y * w + x] -= tone * (-((x as f32 - px).powi(2) + (y as f32 - py).powi(2)) / (2.0 * size * size)).exp() * if (x as f32 - cx).hypot(y as f32 - cy) < r { 1.0 } else { 0.0 } } }
+            }
+        }
+        for v in gray.px.iter_mut() { *v += (next() - 0.5) * 6.0 }
+        gray
+    }
+
+    /// Compare one figure with these panels, each with the boxes its units have in it.
+    fn compared(panels: &[(Gray, Vec<Box4>)]) -> (Picturing, Kept, Compared) {
+        let (mut top, mut proposed) = (0, vec![]);
+        for (gray, units) in panels {
+            let at = |[x0, y0, x1, y1]: Box4| Proposed { rect: [x0, y0 + top, x1, y1 + top], ..Default::default() };
+            proposed.push(Proposed { units: units.iter().map(|unit| at(*unit)).collect(), ..at([0, 0, gray.w, gray.h]) });
+            top += gray.h + 20;
+        }
+        let mut run = Picturing::new("paper", vec![Source::default()]);
+        run.found(run.sources.clone(), vec![(Figure { page: 1, w: 400, h: top, ..Default::default() }, proposed)]);
+        let mut wholes = panels.iter();
+        let mut whole: Option<(&Gray, Box4)> = None;
+        let pixels: Vec<(usize, Gray)> = run.panels.iter().map(|panel| {
+            if panel.of == 0 { whole = wholes.next().map(|(gray, _)| (gray, panel.rect)) }
+            let (gray, [_, from, ..]) = whole.unwrap();
+            (panel.id, gray.cut([panel.rect[0], panel.rect[1] - from, panel.rect[2], panel.rect[3] - from]))
+        }).collect();
+        let mut kept = Kept::default();
+        kept.fit(&run);
+        let came = compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |_, _| {}).unwrap();
+        (run, kept, came)
+    }
+
+    fn rows(gray: &Gray) -> Vec<Box4> {
+        panels::units(gray, [0, 0, gray.w, gray.h])
+    }
+
+    #[test]
+    fn a_row_copied_in_a_plate_is_found_and_two_rows_alike_are_not() {
+        let row: Vec<Gray> = (1..=5).map(|seed| spotted(seed * 7, 3)).collect();
+        let plain = stacked(&row);
+        assert_eq!(rows(&plain).len(), 5);
+        let (_, kept, came) = compared(&[(plain.clone(), rows(&plain))]);
+        // Each row was held against each other, and the outlines agree as they do in any plate.
+        assert_eq!((kept.done.iter().filter(|(a, b)| a != b).count(), kept.found.len(), came.leads.iter().filter(|lead| lead.found.is_some()).count()), (10, 0, 0));
+        // The second once more as the fourth: a little larger, relit, with grain of its own.
+        let larger = row[1].resized(210, 59).cut([5, 1, 205, 57]);
+        let grain = spotted(99, 0);
+        let again = Gray { px: larger.px.iter().zip(&grain.px).map(|(v, grain)| v * 0.9 + 14.0 + (grain - 105.0) * 0.6).collect(), ..larger };
+        let copied = stacked(&[row[0].clone(), row[1].clone(), row[2].clone(), again, row[4].clone()]);
+        let (run, kept, came) = compared(&[(copied.clone(), rows(&copied))]);
+        let ids: Vec<usize> = run.units(run.panels[0].id).map(|unit| unit.id).collect();
+        assert_eq!(kept.found.iter().filter(|(a, b, _)| ids.contains(a) && ids.contains(b)).map(|(a, b, _)| (*a, *b)).collect::<Vec<_>>(), vec![(ids[1], ids[3])]);
+        // One lead, whether it was the rows or the plate they are in.
+        assert_eq!(came.leads.iter().filter(|lead| lead.found.is_some()).count(), 1, "{:?}", came.leads);
+    }
+
+    #[test]
+    fn a_unit_is_held_against_its_siblings_and_the_units_of_others() {
+        // Two panels of strips, one of their strips with nothing on it, a strip by itself and a photograph.
+        let one = stacked(&[textured(260, 60, 3), Gray { w: 260, h: 60, px: vec![90.0; 15600] }, textured(260, 60, 5)]);
+        let other = stacked(&[textured(260, 60, 6), textured(260, 60, 7)]);
+        let (mut run, kept, came) = compared(&[(one.clone(), rows(&one)), (other.clone(), rows(&other)), (textured(260, 60, 8), vec![]), (textured(260, 220, 9), vec![])]);
+        let whole: Vec<usize> = run.panels.iter().filter(|panel| panel.of == 0).map(|panel| panel.id).collect();
+        let units: Vec<Vec<usize>> = whole.iter().map(|of| run.units(*of).map(|unit| unit.id).collect()).collect();
+        assert_eq!(units.iter().map(|units| units.len()).collect::<Vec<_>>(), vec![3, 2, 0, 0]);
+        let held = |a: usize, b: usize| kept.done.contains(&(a.min(b), a.max(b)));
+        assert!(held(units[0][0], units[0][2]) && held(units[0][0], units[1][1]) && held(units[1][0], whole[2]));
+        // Not against its own panel, nor another that has units, nor one that is no strip: its panel is.
+        assert!(!held(units[0][0], whole[0]) && !held(units[0][0], whole[1]) && !held(units[0][0], whole[3]) && held(whole[0], whole[3]));
+        // Empty is like empty.
+        assert!(kept.small.contains(&units[0][1]) && !kept.done.iter().any(|(a, b)| [a, b].contains(&&units[0][1])));
+        // Six of the wholes, six of the four units, and each of those with the strip by itself: that many are said, before and after.
+        assert_eq!((kept.through(&run), came.partial, came.checks.iter().any(|check| check.contains("（16 对；其中 4 个是子图里的小图"))), ((16, 16), None, true), "{:?}", came.checks);
+        assert_eq!(run.pairs().1, 6 + 10 + 5);
+        // A unit is read for traces with its panel.
+        assert_eq!(kept.traced.keys().copied().collect::<Vec<_>>(), whole);
+        // Where its panel is not compared, a unit is a whole.
+        run.leave(whole[1], true);
+        for unit in &units[1] { run.leave(*unit, false) }
+        let mut kept = kept.clone();
+        kept.fit(&run);
+        assert!(kept.kin.meet(units[1][0], whole[3]) && !kept.kin.meet(units[0][0], whole[3]) && kept.through(&run).0 < kept.through(&run).1);
+    }
+
     #[test]
     fn a_panel_and_the_one_that_holds_it_are_no_picture_used_twice() {
         let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
-        let boxed = |rect: Box4| Proposed { rect, left: false, why: "" };
+        let boxed = |rect: Box4| Proposed { rect, left: false, why: "", units: vec![] };
         run.found(run.sources.clone(), vec![(Figure { page: 1, picture: "f1.png".into(), w: 600, h: 400, ..Default::default() }, vec![boxed([10, 10, 270, 210]), boxed([30, 30, 250, 190]), boxed([300, 10, 520, 170])])]);
         let ids: Vec<usize> = run.panels.iter().map(|panel| panel.id).collect();
         // The second is a part of the first where it stands; the third is the same part put elsewhere.
@@ -1469,7 +1825,7 @@ mod tests {
     /// A record of one figure with so many panels, by their ids.
     fn row(panels: usize) -> (Picturing, Vec<usize>) {
         let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
-        run.found(run.sources.clone(), vec![(Figure { page: 1, w: 90 * panels, h: 90, ..Default::default() }, (0..panels).map(|n| Proposed { rect: [n * 90, 0, n * 90 + 80, 80], left: false, why: "" }).collect())]);
+        run.found(run.sources.clone(), vec![(Figure { page: 1, w: 90 * panels, h: 90, ..Default::default() }, (0..panels).map(|n| Proposed { rect: [n * 90, 0, n * 90 + 80, 80], left: false, why: "", units: vec![] }).collect())]);
         let ids = run.panels.iter().map(|panel| panel.id).collect();
         (run, ids)
     }
@@ -1611,13 +1967,13 @@ mod tests {
         // Four panels, the first two of one page; 0 and 3 are like one another, the others not.
         let towards = |at: usize| { let mut one = vec![0.0f32; DIMS]; one[at] = 1.0; vec![one; VIEWS.len()] };
         let (pages, gists) = ([(0, 1), (0, 1), (0, 2), (0, 3)], [towards(0), towards(1), towards(2), towards(0)]);
-        assert_eq!(sooner(reuse::every_pair(4), &pages, &gists), vec![(0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 3), (0, 2), (1, 2), (1, 3), (2, 3)]);
+        assert_eq!(sooner(reuse::every_pair(4), &pages, &[false; 4], &gists), vec![(0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 3), (0, 2), (1, 2), (1, 3), (2, 3)]);
         // A panel's points are like those of its own part, also mirrored and inverted, more than those of another kind of
         // picture (drawn out to one side).
         let points = |gray: &Gray| gist(&reuse::seen(gray).found.descs);
         let (whole, other) = (textured(260, 200, 41), textured(60, 200, 42).resized(260, 200));
         let part = whole.cut([40, 20, 240, 180]).mirrored().inverted();
-        assert_eq!(sooner(vec![(0, 1), (0, 2)], &[(0, 1), (0, 2), (0, 3)], &[points(&whole), points(&other), points(&part)]), vec![(0, 2), (0, 1)]);
+        assert_eq!(sooner(vec![(0, 1), (0, 2)], &[(0, 1), (0, 2), (0, 3)], &[false; 3], &[points(&whole), points(&other), points(&part)]), vec![(0, 2), (0, 1)]);
         assert!(gist(&[]).iter().all(|view| view.iter().all(|value| *value == 0.0)));
     }
 
@@ -1761,7 +2117,7 @@ mod tests {
         let figure = |of: usize| Figure { source: of, picture: format!("b{of}.png"), w: 300, h: 300, ..Default::default() };
         let first = run.reading(vec![source("a.png", ""), source("b.png", "")]);
         assert_eq!((first, run.stage, run.sources.len()), (1, Stage::Finding, 3));
-        run.read(first, vec![source("a.png", "图片读不出来"), source("b.png", "")], vec![(figure(1), vec![Proposed { rect: [0, 0, 300, 300], left: false, why: "" }])]);
+        run.read(first, vec![source("a.png", "图片读不出来"), source("b.png", "")], vec![(figure(1), vec![Proposed { rect: [0, 0, 300, 300], left: false, why: "", units: vec![] }])]);
         assert_eq!((run.stage, run.figures.len(), run.figures[2].source, run.panel_name(run.panels[3].id), run.panel(2).unwrap().left), (Stage::Choosing, 3, 2, "b.png 子图 1".to_string(), true));
         // One taken away that gave nothing moves the others up; the paper taken away leaves the picture.
         run.drop_source(1);

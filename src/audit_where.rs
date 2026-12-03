@@ -160,12 +160,22 @@ impl Lit {
 impl Looking {
     /// The panel the list is of, when there are leads about it.
     pub(crate) fn asked(&self) -> Option<usize> {
-        self.lit.of.filter(|panel| self.leads().iter().any(|lead| !lead.cut && lead.is_about(*panel)))
+        self.lit.of.filter(|panel| self.leads().iter().any(|lead| !lead.cut && self.concerns(lead, *panel)))
+    }
+
+    /// Whether a lead is about a panel or one of its units.
+    pub(crate) fn concerns(&self, lead: &Lead, panel: usize) -> bool {
+        lead.is_about(panel) || lead.panels().any(|id| self.run.panel(id).is_some_and(|unit| unit.of == panel))
     }
 
     /// How many leads are about a panel.
     fn about(&self, panel: usize) -> usize {
-        self.leads().iter().filter(|lead| !lead.cut && lead.is_about(panel)).count()
+        self.leads().iter().filter(|lead| !lead.cut && self.concerns(lead, panel)).count()
+    }
+
+    /// The panel whose units are pointed at by themselves: the one asked about, or the one of the unit asked about.
+    fn lit_opened(&self) -> Option<usize> {
+        self.lit.of.and_then(|id| self.run.panel(id)).map(|panel| if panel.of > 0 { panel.of } else { panel.id })
     }
 
     /// A lead is gone to, or the same one again: of one on several figures, the look with the panel asked about.
@@ -264,7 +274,7 @@ impl Workspace {
     fn lit_under(&mut self, nth: usize, at: Point<Pixels>) -> Option<usize> {
         let lk = self.looking()?;
         let one = lk.lit.figures.get(nth)?;
-        panel_under(&lk.run, one.figure, one.ground.under(one.size, one.ground.about(at)))
+        panel_under(&lk.run, one.figure, one.ground.under(one.size, one.ground.about(at)), lk.lit_opened())
     }
 
     /// The pointer went down on a figure: it goes with the hand when it is larger than its room, and a click is told when it
@@ -391,7 +401,7 @@ impl Workspace {
         let of_group: Vec<(usize, [f32; 4])> = own.iter().filter(|panel| one.panels.contains(&panel.id)).map(|panel| (panel.id, on_screen(panel.rect))).collect();
         let places: Vec<[f32; 4]> = of_group.iter().map(|(_, rect)| *rect).collect();
         let bare = |id: usize| of_group.iter().position(|(one, _)| *one == id).is_some_and(|nth| covers(&places, nth));
-        let frames = own.iter().enumerate().filter_map(|(n, panel)| {
+        let frames = own.iter().filter_map(|panel| {
             let (of_lead, asked, over) = (one.panels.contains(&panel.id), lk.lit.of == Some(panel.id), lk.lit.over == Some(panel.id));
             if !of_lead && !asked && !over && !with.contains(&panel.id) { return None }
             let [x0, y0, x1, y1] = on_screen(panel.rect);
@@ -401,8 +411,8 @@ impl Workspace {
             let ((x, w), (y, h)) = (grow(x0, x1), grow(y0, y1));
             let words = if asked || over {
                 let about = lk.about(panel.id);
-                Some(format!("{} · {}", n + 1, if about == 0 { t("没有线索").to_string() } else { tn!("{n} 条线索", "{n}", about, "lead") }))
-            } else { (of_lead && !bare(panel.id)).then(|| (n + 1).to_string()) };
+                Some(format!("{} · {}", run.nth(panel.id), if about == 0 { t("没有线索").to_string() } else { tn!("{n} 条线索", "{n}", about, "lead") }))
+            } else { (of_lead && !bare(panel.id)).then(|| run.nth(panel.id)) };
             Some(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).border_color(colour).map(|d| if wide > 1. { d.border_2() } else { d.border_1() }).when(asked && !of_lead, |d| d.border_dashed())
                 .children(words.map(|words| div().absolute().left(px(-wide)).top(px(-15. - wide)).h(px(15.)).px(px(4.)).rounded_t(px(4.)).bg(colour).whitespace_nowrap().text_size(px(10.)).line_height(px(15.)).text_color(Theme::on_accent()).child(words))))
         }).collect::<Vec<_>>();
@@ -434,7 +444,7 @@ impl Workspace {
             let head = div().flex().flex_none().items_center().gap(px(8.)).w(px(wide)).h(px(HEAD)).text_size(text_px(12.))
                 // The number is what is looked for: the names give way to it.
                 .child(div().id(("lead-pair-name", nth)).flex().flex_1().min_w_0().text_color(Theme::text_secondary()).tooltip(ui::tip(panel_words(run, id)))
-                    .child(div().min_w_0().truncate().child(SharedString::from(named(figure, wide)))).child(div().flex_none().whitespace_nowrap().child(format!("\u{a0}· {}", nth_words(number))))
+                    .child(div().min_w_0().truncate().child(SharedString::from(named(figure, wide)))).child(div().flex_none().whitespace_nowrap().child(format!("\u{a0}· {}", nth_words(&number))))
                     .when(!file.is_empty() && wide >= FILE_FROM, |d| d.child(div().flex_1().min_w_0().truncate().ml(px(8.)).text_color(Theme::text_tertiary()).child(SharedString::from(file)))))
                 .children(if nth == if aside { 0 } else { last } { tools.take() } else { None });
             div().flex().flex_col().flex_none().w(px(wide)).child(head).child(div().flex_none().w(px(wide)).h(px(tall)).rounded(px(8.)).border_1().border_color(Theme::line()).overflow_hidden().child(picture))
@@ -453,7 +463,7 @@ mod tests {
     /// Three figures with two panels each, and what was found of them.
     fn looking(leads: Vec<(&str, [usize; 2], Vec<usize>)>) -> Looking {
         let mut run = Picturing::new("paper", vec![]);
-        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "" };
+        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "", units: vec![] };
         let figure = |page: usize| (Figure { page, label: format!("Figure {page}"), w: 1000, h: 800, ..Default::default() }, vec![panel(50), panel(850)]);
         run.found(vec![Source { name: "paper.pdf".into(), ..Default::default() }], vec![figure(1), figure(2), figure(3)]);
         let id = |nth: usize| run.panels[nth].id;

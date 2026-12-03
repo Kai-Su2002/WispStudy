@@ -3350,5 +3350,7 @@
   "去掉了这张图。": "The figure was removed.",
   "图都去掉了。撤销可以找回来；PDF 还可以点上面的文件，从它的页里重新勾。": "Every figure was removed. Undo has them back; of a PDF, click the file above and tick its pages again.",
   "适应": "Fit",
-  "整张图放进来": "Fit the whole figure"
+  "整张图放进来": "Fit the whole figure",
+  "把这个框均匀切成几行": "Cut this frame evenly into rows",
+  "把这个框均匀切成几列": "Cut this frame evenly into columns"
 }
