@@ -9,8 +9,8 @@ use crate::pages;
 use image::{Rgb, RgbImage};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use wisp_core::audit::gray::{Gray, Tones};
-use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
+use wisp_core::audit::gray::{median, Gray, Tones};
+use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Picturing, Progress, Proposed, Read, Source, MOST_FIGURES};
 use wisp_core::audit::reuse;
 use wisp_core::figfind::{self, Sheet};
 use wisp_core::figref;
@@ -342,11 +342,26 @@ const FINER: f32 = 3.;
 const LONGEST_FINER: f32 = 7000.;
 const FINER_FROM: f32 = 1.25;
 
-/// The panels that are compared enlarged, with the pixels the PDF holds of them: a figure's picture has two and a half to the
-/// point, and what a page embeds often eight. Their pages are drawn again for it, out of the file as it was handed in. A
-/// file that is gone, or a page that cannot be drawn, leaves its panels to be enlarged from what there is.
-pub fn finer_pixels(run: &Picturing, pixels: &[(usize, Gray)], stop: &dyn Fn() -> bool) -> std::collections::BTreeMap<usize, Gray> {
-    let mut finer = std::collections::BTreeMap::new();
+/// How light a panel looks, when it is on a light ground and compared by that (`Read`).
+fn by_light(tones: &Tones) -> Option<Gray> {
+    const LIGHT: f32 = 128.;
+    (median(&mut tones.luma.px.clone()) >= LIGHT).then(|| tones.luma.clone())
+}
+
+/// How the panels are compared: those on a light ground by how light they look, and those that are compared enlarged with the
+/// pixels the PDF holds of them. A figure's picture has two and a half to the point, and what a page embeds often eight.
+/// Their pages are drawn again for it, out of the file as it was handed in. A file that is gone, or a page that cannot be
+/// drawn, leaves its panels to be enlarged from what there is.
+pub fn read_pixels(run: &Picturing, folder: &Path, pixels: &[(usize, Gray)], stop: &dyn Fn() -> bool) -> std::collections::BTreeMap<usize, Read> {
+    let mut read: std::collections::BTreeMap<usize, Read> = Default::default();
+    for figure in run.figures.iter().filter(|figure| run.panels_of(figure.id).any(|panel| !panel.left)) {
+        if stop() { return read }
+        let Ok(picture) = open(&folder.join(&figure.picture)) else { continue };
+        let tones = tones(&picture);
+        for panel in run.panels_of(figure.id).filter(|panel| !panel.left) {
+            if let Some(own) = by_light(&tones.cut(panel.rect)) { read.entry(panel.id).or_default().own = Some(own) }
+        }
+    }
     let wanted: Vec<(&Figure, [usize; 4], usize, f32)> = pixels.iter().filter_map(|(id, gray)| {
         let (by, panel) = (reuse::enlarged(gray.w, gray.h), run.panel(*id)?);
         let figure = run.figure(panel.figure)?;
@@ -370,13 +385,14 @@ pub fn finer_pixels(run: &Picturing, pixels: &[(usize, Gray)], stop: &dyn Fn() -
                 let (right, bottom) = (place(*x1, figure.rect[0]).min(page.width()), place(*y1, figure.rect[1]).min(page.height()));
                 if right <= left || bottom <= top { continue }
                 let part = image::DynamicImage::ImageRgba8(image::imageops::crop_imm(&page, left, top, right - left, bottom - top).to_image()).to_rgb8();
-                finer.insert(*id, tones(&part).strongest);
+                let (tones, read) = (tones(&part), read.entry(*id).or_default());
+                read.finer = Some(if read.own.is_some() { tones.luma } else { tones.strongest });
             }
             Ok(())
         });
         if stop() { break }
     }
-    finer
+    read
 }
 
 /// A panel cut out of its figure, made no larger than it is shown, and by how much it was made smaller.
@@ -486,8 +502,8 @@ pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bo
     let mut last = Instant::now();
     // Only for what is still to be compared.
     let (through, of) = kept.through(run);
-    let finer = if through < of { finer_pixels(run, &pixels, stop) } else { Default::default() };
-    let came = pictures::compare(&pixels, &finer, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, &mut |progress, finds| {
+    let read = if through < of { read_pixels(run, folder, &pixels, stop) } else { Default::default() };
+    let came = pictures::compare(&pixels, &read, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, &mut |progress, finds| {
         if last.elapsed() >= KEEP_EVERY {
             let _ = put(finds.kept(), folder);
             last = Instant::now();

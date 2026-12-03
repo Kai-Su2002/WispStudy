@@ -50,6 +50,7 @@ pub mod screen;
 pub mod sheet;
 pub mod sift;
 pub mod stats;
+pub mod strips;
 pub mod traces;
 
 use crate::ai;

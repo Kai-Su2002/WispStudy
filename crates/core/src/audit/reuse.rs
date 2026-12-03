@@ -10,6 +10,7 @@
 //!
 //! A panel too small to have points of its own is read again out of its file, finer (`seen_finer`); one that is words and
 //! not a picture is no find (`printed`, `lettered`).
+//! Two strips, which have hardly a point between them, are laid on each other whole (`strips`).
 //!
 //! Inside one panel repeats are ordinary (lanes, wells, leaves), so a copy there (`within`) is asked more of:
 //! the two places apart, and the grain agreeing as well as the picture.
@@ -21,6 +22,7 @@
 
 use super::gray::{quantile, Gray};
 use super::sift::{self, Features, DIMS, VIEWS};
+use super::strips::{self, Strip};
 use serde::{Deserialize, Serialize};
 
 /// A pair of points counts when its nearest is this much nearer than its second nearest (Lowe's test).
@@ -165,6 +167,8 @@ pub struct Seen {
     /// How much larger than the panel's own pixels.
     pub factor: f32,
     pub found: Features,
+    /// The same as a strip, when it is one.
+    pub strip: Option<Strip>,
 }
 
 /// Make a panel ready. `gray` is the panel in its own pixels, the strongest of its three colours.
@@ -188,7 +192,7 @@ fn seen_finer(gray: &Gray, finer: Option<&Gray>) -> Seen {
         let more = sift::features(&sized(finer), MOST_FINER);
         if more.len() > found.len() { found = more }
     }
-    Seen { gray: own, factor, found }
+    Seen { strip: strips::strip(gray, finer), gray: own, factor, found }
 }
 
 /// How much larger than its own pixels a panel of this size is compared.
@@ -224,9 +228,18 @@ pub struct Match {
     pub outline_2: Vec<[f32; 2]>,
     /// Both regions are in one panel.
     pub within: bool,
+    /// Two strips laid on each other whole (`strips`): told by that, by no points and
+    /// no grain.
+    pub strip: bool,
 }
 
 impl Match {
+    /// What finds are put in order by: the points that agree, and for strips, which are told by none, as many as make one sure.
+    pub fn sure(&self) -> usize {
+        const STRIPS: usize = 100;
+        if self.strip { STRIPS } else { self.inliers }
+    }
+
     /// What was found, in a sentence: where the two agree, what was done to one of them, and whether the grain agrees.
     pub fn how(&self, first: &str, second: &str) -> String {
         let percent = |share: f32| format!("{:.0}%", share * 100.0);
@@ -250,7 +263,8 @@ impl Match {
         if self.inverted { changes.push("反相".to_string()) }
         let mut words = place;
         if !changes.is_empty() { words.push_str(&format!("；{}", changes.join("、"))) }
-        if self.noise >= SAME_CAPTURE { words.push_str("；噪点也一致（同一次拍摄）") }
+        if self.strip { words.push_str("；整条对齐后条带的边缘也吻合") }
+        else if self.noise >= SAME_CAPTURE { words.push_str("；噪点也一致（同一次拍摄）") }
         words
     }
 }
@@ -485,11 +499,34 @@ fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
     let ink: Vec<bool> = (0..w * h).map(|at| within[at] && (part.px[at] - usual).abs() > INK).collect();
     let inked = ink.iter().filter(|ink| **ink).count();
     if inked < 50 { return false }
-    (inner(&ink, w, h, ((2.0 * factor).round() as usize).max(1)) as f32) < LEFT * inked as f32
+    (inner(&ink, w, h, ((2.0 * factor).round() as usize).max(1)) as f32) < LEFT * inked as f32 && !speckled(&ink, &within, w, h, factor)
+}
+
+/// Ink that is all over a region alike, as cells on a slide are: in nearly every place of sixteen pixels. Words and drawn
+/// charts leave gaps: lines of them, and the room between axes and what is drawn.
+fn speckled(ink: &[bool], within: &[bool], w: usize, h: usize, factor: f32) -> bool {
+    const PLACE: f32 = 16.0;
+    const PLACES: usize = 20;
+    const ALL: f32 = 0.85;
+    let side = ((PLACE * factor).round() as usize).max(4);
+    let (mut places, mut held) = (0, 0);
+    for top in (0..(h + 1).saturating_sub(side)).step_by(side) {
+        for left in (0..(w + 1).saturating_sub(side)).step_by(side) {
+            let all = || (top..top + side).flat_map(|y| y * w + left..y * w + left + side);
+            if all().filter(|at| within[*at]).count() * 10 < side * side * 9 { continue }
+            places += 1;
+            held += usize::from(all().any(|at| ink[at]));
+        }
+    }
+    // No line is left clear between two of words, either way.
+    let clear = |line: &dyn Fn(usize) -> (bool, bool), of: usize| (0..of).map(line).filter(|(in_, inked)| *in_ && !*inked).count();
+    let empty_rows = clear(&|y| (within[y * w..(y + 1) * w].iter().filter(|on| **on).count() * 2 > w, ink[y * w..(y + 1) * w].contains(&true)), h);
+    let empty_columns = clear(&|x| ((0..h).filter(|y| within[y * w + x]).count() * 2 > h, (0..h).any(|y| ink[y * w + x])), w);
+    places >= PLACES && held as f32 >= ALL * places as f32 && (empty_rows + empty_columns) * 50 < w + h
 }
 
 /// How many pixels of `ink` have ink all around them, `reach` pixels each way: along the rows, then down the columns.
-fn inner(ink: &[bool], w: usize, h: usize, reach: usize) -> usize {
+pub(super) fn inner(ink: &[bool], w: usize, h: usize, reach: usize) -> usize {
     let mut along = vec![false; w * h];
     for y in 0..h {
         let mut run = 0;
@@ -544,7 +581,7 @@ fn lettered(part: &Gray, within: &[bool], factor: f32, label: bool) -> bool {
     let inked = ink.iter().filter(|ink| **ink).count();
     if inked < 50 || inner(&ink, w, h, reach) as f32 > LEFT * inked as f32 { return false }
     let long: usize = ink.chunks(w).flat_map(|row| row.chunk_by(|a, b| a == b)).filter(|run| run[0] && run.len() as f32 >= LONG * factor).map(|run| run.len()).sum();
-    (long as f32) < LONG_SHARE * inked as f32
+    (long as f32) < LONG_SHARE * inked as f32 && !speckled(&ink, &near, w, h, factor)
 }
 
 fn rounded(value: f32, places: i32) -> f32 {
@@ -558,6 +595,10 @@ fn outlined(outline: &[[f32; 2]], factor: f32) -> Vec<[f32; 2]> {
 
 /// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere.
 pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
+    by_points(a, b).or_else(|| whole_strips(a, b))
+}
+
+fn by_points(a: &Seen, b: &Seen) -> Option<Match> {
     if a.found.len() < 2 || b.found.len() < 2 { return None }
     let mut best: Option<Match> = None;
     for (mirrored, inverted) in VIEWS {
@@ -615,9 +656,36 @@ pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
             outline_1: outlined(&region_a, a.factor),
             outline_2: outlined(&region_b, b.factor),
             within: false,
+            strip: false,
         });
     }
     best
+}
+
+/// The same for two strips, which have too few points: one laid on the other whole.
+fn whole_strips(a: &Seen, b: &Seen) -> Option<Match> {
+    let (one, other) = (a.strip.as_ref()?, b.strip.as_ref()?);
+    let laid = strips::one(one, other)?;
+    let (on, of, [across, down]) = laid.places(one, other);
+    let outline = |[x0, y0, x1, y1]: [f32; 4], factor: f32| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|[x, y]| [(x * factor).round(), (y * factor).round()]).to_vec();
+    // A row of words is as long and as low.
+    if printed(&a.gray, &outline(on, a.factor), a.factor) { return None }
+    let cover = |outline: &[[f32; 2]], seen: &Seen| rounded((area(outline) * seen.factor * seen.factor / (seen.gray.w * seen.gray.h) as f32).min(1.0), 3);
+    let (outline_1, outline_2) = (outline(on, 1.0), outline(of, 1.0));
+    Some(Match {
+        scale: rounded((across * down).sqrt(), 3),
+        // Turned over top to bottom is mirrored and turned half round.
+        rotation: if laid.down { 180 } else { 0 },
+        stretch: rounded(across.max(down) / across.min(down), 2),
+        mirrored: laid.across != laid.down,
+        cover_1: cover(&outline_1, a),
+        cover_2: cover(&outline_2, b),
+        pixel: rounded(laid.whole, 3),
+        outline_1,
+        outline_2,
+        strip: true,
+        ..Default::default()
+    })
 }
 
 /// Two places inside one panel that hold the same pixels: a lane pasted twice, or one field shown twice in a grid
@@ -937,6 +1005,40 @@ mod tests {
         let mut large = Gray { w: 400, h: 300, px: vec![4.0; 400 * 300] };
         for (at, v) in black(&words).px.iter().enumerate() { large.px[at / 160 * 400 + at % 160] = *v }
         assert!(printed(&large, &region, 1.0));
+    }
+
+    #[test]
+    fn cells_all_over_a_light_ground_are_no_words() {
+        // Rings as thin as strokes, on every spot of the picture and on no lines.
+        let mut cells = Gray { w: 240, h: 200, px: vec![250.0; 240 * 200] };
+        for n in 0..500usize {
+            let (x, y) = (4 + (n * 137) % 232, 4 + (n * 89 + n / 7) % 192);
+            for dy in -4..=4isize { for dx in -4..=4isize { if (9..=17).contains(&(dx * dx + dy * dy)) { cells.px[(y as isize + dy) as usize * 240 + (x as isize + dx) as usize] = 60.0 } } }
+        }
+        let whole = [[0.0, 0.0], [240.0, 0.0], [240.0, 200.0], [0.0, 200.0]];
+        assert!(!printed(&cells, &whole, 1.0));
+        // Lines of the same with room between them are.
+        for line in 0..6 { for y in 12 + line * 33..30 + line * 33 { for x in 0..240 { if y < 200 { cells.px[y * 240 + x] = 250.0 } } } }
+        assert!(printed(&cells, &whole, 1.0));
+    }
+
+    #[test]
+    fn strips_without_points_are_told_by_laying_them_on_each_other() {
+        // Four smooth bands, each of its own shape, and the same turned over and with other contrast.
+        let blot = |shapes: [(f32, f32, f32); 4]| {
+            let mut gray = Gray { w: 270, h: 60, px: vec![205.0; 270 * 60] };
+            for (at, v) in gray.px.iter_mut().enumerate() {
+                let (x, y) = ((at % 270) as f32, (at / 270) as f32);
+                let ink = shapes.iter().map(|(middle, wide, lean)| { let (u, v) = ((x - middle) / wide, (y - 30.0 - lean * (x - middle)) / 9.0); (-(u.powi(4) + v * v)).exp() }).fold(0.0, f32::max);
+                *v -= 170.0 * ink;
+            }
+            gray
+        };
+        let one = blot([(40.0, 22.0, 0.1), (105.0, 17.0, -0.2), (160.0, 24.0, 0.15), (228.0, 20.0, 0.0)]);
+        let turned = Gray { px: one.px.iter().rev().map(|v| 30.0 + v * 0.8).collect(), ..one.clone() };
+        let found = whole_strips(&seen(&one), &seen(&turned)).expect("the same strip");
+        assert!(found.strip && found.rotation == 180 && !found.mirrored && found.cover_1 > 0.8 && found.sure() >= MIN_INLIERS && found.how("甲", "乙").ends_with("条带的边缘也吻合"), "{found:?}");
+        assert_eq!(whole_strips(&seen(&one), &seen(&blot([(44.0, 18.0, -0.1), (103.0, 24.0, 0.2), (170.0, 19.0, 0.0), (226.0, 25.0, -0.15)]))), None);
     }
 
     #[test]

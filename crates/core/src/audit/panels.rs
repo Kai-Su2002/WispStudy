@@ -11,8 +11,13 @@
 //! that reach over the gaps (the strips of a spot assay, each with its genotypes; a plate of micrographs a few pixels
 //! apart). They are seen by their own shape (`tiles`): solid rectangles that something is photographed in. Left
 //! together they are one panel, in which the words repeat before a strip does.
+//!
+//! And cutting leaves pictures out: a strip lower than a panel between two gutters, whatever is not the largest piece of its
+//! cell. So what stands on the ground by itself and is a picture gets its frame whatever the cutting made of it
+//! (`with_standing`). Of the 50 pairs that notices of PLOS ONE name in 16 papers, that let six more be found.
 
 use super::gray::{groups, median, Gray};
+use super::reuse::inner;
 
 /// The least a panel is across, and the least a gutter, in pixels.
 const MIN_PANEL: usize = 64;
@@ -41,10 +46,15 @@ pub fn content(gray: &Gray) -> f32 {
     gray.px.iter().filter(|v| (**v - middle).abs() > TOLERANCE).count() as f32 / gray.px.len() as f32
 }
 
-/// The tone of a picture's ground: the middle one of its rim.
+/// The tone of a picture's ground: the middle one of its rim; white, where much of the picture is and the rim is not: a
+/// figure with a line drawn around it.
 fn ground(gray: &Gray, [x0, y0, x1, y1]: Box4) -> f32 {
+    const WHITE: f32 = 250.0;
+    const MUCH: usize = 4;
     let mut rim: Vec<f32> = (x0..x1).flat_map(|x| [gray.at(x, y0), gray.at(x, y1 - 1)]).chain((y0..y1).flat_map(|y| [gray.at(x0, y), gray.at(x1 - 1, y)])).collect();
-    median(&mut rim)
+    let tone = median(&mut rim);
+    let white = || (y0..y1).map(|y| gray.row(y)[x0..x1].iter().filter(|v| **v >= WHITE).count()).sum::<usize>();
+    if tone < WHITE - TOLERANCE && white() * MUCH > (x1 - x0) * (y1 - y0) { 255.0 } else { tone }
 }
 
 /// For each row of a box (or each column, `down`), whether it is all but ground: nearly every pixel near the
@@ -114,12 +124,44 @@ fn photographed(gray: &Gray, [x0, y0, x1, y1]: Box4) -> bool {
             if high - low > 2.0 { spread += 1 }
         }
     }
-    even * 10 < blocks * 3 && spread * 5 > blocks
+    even * 20 < blocks * 9 && spread * 5 > blocks
 }
 
-/// The pictures of a piece that is a set of them, each a solid rectangle on the ground, without its rim, which is half
-/// ground; with them whatever else of it is large enough to be a panel. None when it is no set.
-fn tiles(gray: &Gray, area: Box4, ground: f32) -> Vec<Box4> {
+/// What stands on the ground of a part of a figure by itself, in pieces that touch: the pictures, each a solid rectangle,
+/// without its rim, which is half ground; and whatever else is large enough to be a panel.
+struct Standing {
+    pictures: Vec<Box4>,
+    rest: Vec<Box4>,
+}
+
+/// Whether a piece fills its box as a picture does: nearly all of it; or most of it and up to its sides, for one as large as
+/// a panel or a strip as long as one. A pale stain is near the ground in places, and a label set into a picture takes a piece
+/// out of its edge. A strip with a line around it is a blot however little of it is dark, when there are blots in it and not
+/// letters.
+fn solid(mask: &[bool], w: usize, [x0, y0, x1, y1]: Box4) -> bool {
+    const MOSTLY: f32 = 0.7;
+    const LINED: f32 = 0.12;
+    const BLOTS: f32 = 0.03;
+    const REACH: usize = 4;
+    let (across, high) = (x1 - x0, y1 - y0);
+    let held = (y0..y1).map(|y| mask[y * w + x0..y * w + x1].iter().filter(|on| **on).count()).sum::<usize>() as f32 / (across * high) as f32;
+    if held >= SOLID { return true }
+    let strip = across >= MIN_PANEL && across >= 3 * high;
+    if held < if strip { LINED } else { MOSTLY } || across < MIN_PANEL || high < MIN_PANEL && !strip { return false }
+    let row = |y: usize, from: usize, to: usize| mask[y * w + from..y * w + to].contains(&true);
+    let column = |x: usize, from: usize, to: usize| (from..to).any(|y| mask[y * w + x]);
+    let share = |reached: usize, of: usize| reached as f32 / of as f32;
+    let mut sides = [
+        share((y0..y1).filter(|y| row(*y, x0, x0 + REACH)).count(), high), share((y0..y1).filter(|y| row(*y, x1 - REACH, x1)).count(), high),
+        share((x0..x1).filter(|x| column(*x, y0, y0 + REACH)).count(), across), share((x0..x1).filter(|x| column(*x, y1 - REACH, y1)).count(), across),
+    ];
+    sides.sort_by(f32::total_cmp);
+    if held >= MOSTLY { return sides[1] >= 0.85 && sides[0] >= 0.3 }
+    let within: Vec<bool> = (y0 + REACH..y1 - REACH).flat_map(|y| mask[y * w + x0 + REACH..y * w + x1 - REACH].iter().copied()).collect();
+    sides[0] >= 0.95 && inner(&within, across - 2 * REACH, high - 2 * REACH, 2) as f32 >= BLOTS * within.len() as f32
+}
+
+fn standing(gray: &Gray, area: Box4, ground: f32) -> Standing {
     let [x0, y0, x1, y1] = area;
     let (w, h) = (x1 - x0, y1 - y0);
     let mask: Vec<bool> = (0..w * h).map(|at| (gray.at(x0 + at % w, y0 + at / w) - ground).abs() > TOLERANCE).collect();
@@ -129,15 +171,52 @@ fn tiles(gray: &Gray, area: Box4, ground: f32) -> Vec<Box4> {
         let (x, y, box_) = (at % w, at / w, &mut held[labels[at] as usize - 1]);
         *box_ = (box_.0.min(x), box_.1.min(y), box_.2.max(x + 1), box_.3.max(y + 1));
     }
-    let (mut found, mut rest) = (vec![], vec![]);
+    let mut found = Standing { pictures: vec![], rest: vec![] };
     for ((left, top, right, bottom), size) in held.into_iter().zip(sizes) {
         let (across, high) = (right - left, bottom - top);
         let place = [x0 + left, y0 + top, x0 + right, y0 + bottom];
-        if across >= MIN_TILE && high >= MIN_TILE && across * high >= MIN_TILE_AREA && size as f32 >= SOLID * (across * high) as f32 && photographed(gray, place) { found.push([place[0] + 1, place[1] + 1, place[2] - 1, place[3] - 1]) }
-        else if across >= MIN_PANEL && high >= MIN_PANEL && size >= MIN_PANEL * MIN_PANEL / 4 { rest.push(place) }
+        if across >= MIN_TILE && high >= MIN_TILE && across * high >= MIN_TILE_AREA && solid(&mask, w, [left, top, right, bottom]) && photographed(gray, place) { found.pictures.push([place[0] + 1, place[1] + 1, place[2] - 1, place[3] - 1]) }
+        else if across >= MIN_PANEL && high >= MIN_PANEL && size >= MIN_PANEL * MIN_PANEL / 4 { found.rest.push(place) }
     }
-    if found.len() < A_SET { return vec![] }
-    found.extend(rest);
+    found
+}
+
+/// The pictures of a piece that is a set of them, with whatever else of it is large enough to be a panel. None when it is no
+/// set.
+fn tiles(gray: &Gray, area: Box4, ground: f32) -> Vec<Box4> {
+    let Standing { mut pictures, rest } = standing(gray, area, ground);
+    if pictures.len() < A_SET { return vec![] }
+    pictures.extend(rest);
+    pictures
+}
+
+/// How much two boxes share.
+fn shared(a: Box4, b: Box4) -> usize {
+    a[2].min(b[2]).saturating_sub(a[0].max(b[0])) * a[3].min(b[3]).saturating_sub(a[1].max(b[1]))
+}
+
+fn size([x0, y0, x1, y1]: Box4) -> usize {
+    (x1 - x0) * (y1 - y0)
+}
+
+/// Panels cut along the gutters, with every picture that stands by itself. Cutting leaves some out: a strip lower than a
+/// panel between two gutters, and what is not the largest piece of its cell. One that a cut panel is already stays that
+/// panel; a cut panel that holds pictures is let go for them, and for what else of it is large enough.
+fn with_standing(gray: &Gray, cut: Vec<Box4>, ground: f32) -> Vec<Box4> {
+    let Standing { pictures, rest } = standing(gray, [0, 0, gray.w, gray.h], ground);
+    let same = |a: Box4, b: Box4| shared(a, b) * 10 > (size(a) + size(b) - shared(a, b)) * 7;
+    let inside = |small: Box4, large: Box4| shared(small, large) * 10 > size(small) * 8;
+    let mut found: Vec<Box4> = vec![];
+    let mut opened = vec![];
+    for panel in &cut {
+        if pictures.iter().any(|picture| same(*picture, *panel)) { found.push(*panel) }
+        else if pictures.iter().any(|picture| inside(*picture, *panel)) { opened.push(*panel) }
+        // A part of a picture is that picture.
+        else if !pictures.iter().any(|picture| inside(*panel, *picture)) { found.push(*panel) }
+    }
+    found.extend(rest.into_iter().filter(|piece| opened.iter().any(|panel| inside(*piece, *panel)) && !pictures.iter().any(|picture| shared(*picture, *piece) > 0)));
+    let more: Vec<Box4> = pictures.into_iter().filter(|picture| !found.iter().any(|panel| same(*picture, *panel))).collect();
+    found.extend(more);
     found
 }
 
@@ -189,7 +268,9 @@ pub fn boxes(gray: &Gray) -> Vec<Box4> {
     let whole = [0, 0, gray.w, gray.h];
     let mut found = vec![];
     // The ground is the whole figure's: a cell's own rim is often its panel.
-    cut(gray, whole, ground(gray, whole), 0, &mut found);
+    let tone = ground(gray, whole);
+    cut(gray, whole, tone, 0, &mut found);
+    found = with_standing(gray, found, tone);
     if found.is_empty() { return vec![whole] }
     // Rows first: panels whose tops are within a third of a panel's least height of each other are one row.
     found.sort_by_key(|b| (b[1] / MIN_PANEL, b[0]));
@@ -253,6 +334,20 @@ mod tests {
         assert!(boxes(&gray).iter().all(|found| found[3] - found[1] > 60));
         // Two are no set: the piece stays as it was.
         assert!(tiles(&figure(300, 90, &strips[..2]), [0, 0, 300, 90], 255.0).is_empty());
+    }
+
+    #[test]
+    fn a_strip_that_stands_by_itself_has_its_frame() {
+        // Lower than a panel, between two gutters: cutting leaves it out.
+        let (panel, strip) = ([20, 20, 380, 200], [60, 230, 260, 262]);
+        assert_eq!(boxes(&figure(400, 300, &[panel, strip])), vec![panel, [61, 231, 259, 261]]);
+        // A line around the figure is not its ground.
+        let mut gray = figure(400, 300, &[panel, strip]);
+        for x in 0..400 { for y in [0, 1, 298, 299] { gray.px[y * 400 + x] = 0.0 } }
+        for y in 0..300 { for x in [0, 1, 398, 399] { gray.px[y * 400 + x] = 0.0 } }
+        assert_eq!(ground(&gray, [0, 0, 400, 300]), 255.0);
+        let found = boxes(&gray);
+        assert!(found.iter().any(|found| shared(*found, strip) * 10 > size(strip) * 8 && size(*found) < 2 * size(strip)), "{found:?}");
     }
 
     #[test]

@@ -551,7 +551,7 @@ impl Finds<'_> {
 /// Every two places that agree as a lead, the surest first, whatever order they were found in.
 fn agreeing(kept: &Kept, order: &BTreeMap<usize, usize>, name: &dyn Fn(usize) -> String) -> Vec<Lead> {
     let mut found: Vec<(usize, usize, &(usize, usize, Match))> = kept.found.iter().filter_map(|one| Some((*order.get(&one.0)?, *order.get(&one.1)?, one))).collect();
-    found.sort_by(|a, b| b.2.2.inliers.cmp(&a.2.2.inliers).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+    found.sort_by(|a, b| b.2.2.sure().cmp(&a.2.2.sure()).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
     found.into_iter().map(|(_, _, (first, second, how))| Lead { kind: if how.within { "within" } else { "reuse" }.into(), first: *first, second: *second, score: CANDIDATE, detail: how.how(&name(*first), &name(*second)), found: Some(how.clone()), ..Default::default() }).collect()
 }
 
@@ -599,14 +599,21 @@ fn sooner(pairs: Vec<(usize, usize)>, pages: &[(usize, usize)], gists: &[Vec<Vec
     ranked.into_iter().map(|(_, _, pair)| pair).collect()
 }
 
+/// How a panel is compared, where that is not by its own pixels as they are: a panel on a light ground by how light it looks,
+/// since what is stained there takes light away in some colours only; a small one with the pixels its file has of it.
+#[derive(Clone, Debug, Default)]
+pub struct Read {
+    pub own: Option<Gray>,
+    pub finer: Option<Gray>,
+}
+
 /// Hold the panels against each other and read each for traces. `pixels` are the panels to compare, each by its
-/// id with its own pixels (the strongest of the three colours); `finer` has the same of small ones as their file holds them,
-/// with more pixels, as far as that could be read; `name` says what a panel is called, and `page` which
+/// id with its own pixels (the strongest of the three colours); `read` says which are compared otherwise; `name` says what a panel is called, and `page` which
 /// page it is on, by which it is settled what is compared first (`sooner`); `kept` is what was compared before, which
 /// is not done again, and holds what is done here. `report` is told how far it is, and can ask what was found by then.
 /// What comes are the leads, numbered, without their pictures, and what is to be said of the comparing; nothing when
 /// `stop` ended it, with what was compared by then in `kept` (`Kept::result`).
-pub fn compare(pixels: &[(usize, Gray)], finer: &BTreeMap<usize, Gray>, name: &dyn Fn(usize) -> String, page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Option<Compared> {
+pub fn compare(pixels: &[(usize, Gray)], read: &BTreeMap<usize, Read>, name: &dyn Fn(usize) -> String, page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Option<Compared> {
     let (small, taken): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
     kept.small = small.iter().map(|(id, _)| *id).collect();
     let total = taken.len();
@@ -625,7 +632,10 @@ pub fn compare(pixels: &[(usize, Gray)], finer: &BTreeMap<usize, Gray>, name: &d
     let mut wanted = vec![false; total];
     for (a, b) in &left { (wanted[*a], wanted[*b]) = (true, true) }
     let needed: Vec<usize> = (0..total).filter(|at| wanted[*at]).collect();
-    let grays: Vec<(&Gray, Option<&Gray>)> = needed.iter().map(|at| (&taken[*at].1, finer.get(&id(*at)))).collect();
+    let grays: Vec<(&Gray, Option<&Gray>)> = needed.iter().map(|at| {
+        let read = read.get(&id(*at));
+        (read.and_then(|read| read.own.as_ref()).unwrap_or(&taken[*at].1), read.and_then(|read| read.finer.as_ref()))
+    }).collect();
     let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, steps, worked: 0.0, name }));
     if stop() { return None }
     let mut place = vec![0; total];
@@ -991,7 +1001,7 @@ impl Picturing {
     /// One lead as a line of the record.
     pub fn lead_in_words(&self, lead: &Lead) -> String {
         let place = if lead.first == lead.second { self.panel_name(lead.first) } else if lead.kind == "alike" { format!("{} 等 {} 个子图", self.panel_name(lead.first), lead.also.len() + 2) } else { format!("{} 与 {}", self.panel_name(lead.first), self.panel_name(lead.second)) };
-        let agree = lead.found.as_ref().map_or(String::new(), |found| format!("（{} 对特征点一致，像素相关 {:.2}，噪点相关 {:.2}）", found.inliers, found.pixel, found.noise));
+        let agree = lead.found.as_ref().map_or(String::new(), |found| if found.strip { format!("（整条对齐后相关 {:.3}）", found.pixel) } else { format!("（{} 对特征点一致，像素相关 {:.2}，噪点相关 {:.2}）", found.inliers, found.pixel, found.noise) });
         format!("- I{} 〔{}〕{place}：{}{agree}", lead.id, kind_label(&lead.kind), lead.detail)
     }
 

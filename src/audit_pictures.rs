@@ -2096,7 +2096,7 @@ impl Workspace {
         // What a trace or a group is says more than its numbers; of two places that agree the numbers are all there is to add:
         // the rest of the record's sentence is in the head already.
         let says = lead.found.is_none() || lead.kind == "alike";
-        let numbers = lead.found.as_ref().map(|found| tf!("{} 对特征点一致 · 像素相关 {:.2} · 噪点相关 {:.2}", "{} pairs of points agree · pixels {:.2} · grain {:.2}", found.inliers, found.pixel, found.noise));
+        let numbers = lead.found.as_ref().map(|found| if found.strip { tf!("整条对齐后相关 {:.3}", "Laid on each other whole, they agree to {:.3}", found.pixel) } else { tf!("{} 对特征点一致 · 像素相关 {:.2} · 噪点相关 {:.2}", "{} pairs of points agree · pixels {:.2} · grain {:.2}", found.inliers, found.pixel, found.noise) });
         let detail = says.then(|| self.selectable(format!("picture-lead-detail-{id}"), lead.detail.clone(), cx).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()));
         let basis = numbers.map(|numbers| div().flex().flex_col().gap(px(3.)).child(div().flex().child(fold_line(("picture-lead-basis", id), t("依据").into(), lk.basis).on_click(self.on(act(Act::Basis), cx)))).when(lk.basis, |d| d.child(quiet(numbers).pl(px(15.)))));
         card.child(div().flex().gap(px(12.)).children(pictures)).children(others).children(detail).children(basis).pb(px(12.)).into_any_element()
