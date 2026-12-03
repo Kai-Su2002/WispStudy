@@ -105,7 +105,7 @@ mod tests {
     fn the_frames_are_coco_with_what_the_person_did_to_them() {
         let mut run = Picturing::new("paper", vec![]);
         let figure = |page: usize| Figure { page, label: format!("Fig. {page}"), rect: [10., 20., 300., 200.], picture: format!("p{page}.png"), w: 600, h: 400, ..Default::default() };
-        let panel = |rect, why: &'static str| Proposed { rect, left: !why.is_empty(), why };
+        let panel = |rect, why: &'static str| Proposed { rect, left: !why.is_empty(), why, units: vec![] };
         run.found(vec![Source { name: "paper.pdf".into(), sum: "aa".into(), ..Default::default() }], vec![(figure(1), vec![panel([10, 20, 110, 70], ""), panel([200, 0, 300, 90], PLOT), panel([400, 0, 500, 90], "")]), (figure(2), vec![])]);
         let ids: Vec<usize> = run.panels.iter().map(|panel| panel.id).collect();
         let first = run.figures[0].id;

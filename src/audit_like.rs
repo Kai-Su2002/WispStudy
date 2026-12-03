@@ -201,7 +201,7 @@ mod tests {
     /// A figure with four panels, of which the first two agree, and what is kept of how like they are.
     fn looking() -> (Looking, Vec<usize>, Likest) {
         let mut run = Picturing::new("paper", vec![]);
-        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "" };
+        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "", units: vec![] };
         run.found(vec![Source { name: "paper.pdf".into(), ..Default::default() }], vec![(Figure { page: 1, w: 1000, h: 800, ..Default::default() }, vec![panel(0), panel(200), panel(400), panel(600)])]);
         let ids: Vec<usize> = run.panels.iter().map(|panel| panel.id).collect();
         let how = Match { inliers: 40, outline_1: vec![[0., 0.], [9., 0.], [0., 9.]], outline_2: vec![[1., 1.], [9., 1.], [1., 9.]], ..Default::default() };

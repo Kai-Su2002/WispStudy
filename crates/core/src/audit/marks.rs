@@ -102,7 +102,7 @@ impl Picturing {
         }
         for panel in then.panels.iter().filter(|panel| own.contains(&panel.figure)) {
             let mut panel = panel.clone();
-            (panel.id, panel.figure) = (number(panel.id), number(panel.figure));
+            (panel.id, panel.figure, panel.of) = (number(panel.id), number(panel.figure), if panel.of == 0 { 0 } else { number(panel.of) });
             self.panels.push(panel);
         }
         for done in then.operations.iter().filter(|done| own.contains(&done.figure) || !sum.is_empty() && done.file == sum) {
@@ -158,7 +158,7 @@ mod tests {
     fn marked() -> Picturing {
         let mut run = Picturing::new("paper", vec![]);
         let figure = |page: usize| Figure { page, picture: format!("p{page}.png"), w: 600, h: 400, ..Default::default() };
-        let panel = |x: usize| Proposed { rect: [x, 0, x + 100, 90], left: false, why: "" };
+        let panel = |x: usize| Proposed { rect: [x, 0, x + 100, 90], left: false, why: "", units: vec![] };
         run.found(vec![file("paper.pdf", "aa")], vec![(figure(1), vec![panel(0), panel(200), panel(400)]), (figure(2), vec![panel(0)])]);
         run
     }

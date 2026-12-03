@@ -2308,7 +2308,7 @@ mod tests {
 
     fn looking() -> Looking {
         let mut run = Picturing::new("paper", vec![]);
-        let panel = |left: bool| Proposed { rect: [0, 0, 90, 90], left, why: "" };
+        let panel = |left: bool| Proposed { rect: [0, 0, 90, 90], left, why: "", units: vec![] };
         let figure = |page: usize| Figure { page, label: format!("Figure {page}"), ..Default::default() };
         run.found(vec![Source { name: "paper.pdf".into(), ..Default::default() }], vec![(figure(1), vec![]), (figure(2), vec![panel(true)]), (figure(3), vec![panel(false), panel(false)])]);
         Looking::new(run)
@@ -2340,7 +2340,7 @@ mod tests {
         // Its figures as they are listed, then the pages no figure is of.
         assert_eq!(lk.rows(), vec![Row::Figure(full), Row::Figure(mixed), Row::Figure(bare), Row::Page(4), Row::Page(5)]);
         lk.show(Row::Page(5));
-        let panel = || vec![Proposed { rect: [0, 0, 9, 9], left: false, why: "" }];
+        let panel = || vec![Proposed { rect: [0, 0, 9, 9], left: false, why: "", units: vec![] }];
         // Taken, it is listed last of the figures and shown where its page was.
         lk.took(0, 5, false, Figure { page: 5, whole: true, ..Default::default() }, panel());
         let taken = lk.figure;

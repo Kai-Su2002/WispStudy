@@ -15,8 +15,19 @@
 //! And cutting leaves pictures out: a strip lower than a panel between two gutters, whatever is not the largest piece of its
 //! cell. So what stands on the ground by itself and is a picture gets its frame whatever the cutting made of it
 //! (`with_standing`). Of the 50 pairs that notices of PLOS ONE name in 16 papers, that let six more be found.
+//!
+//! How finely a figure is cut. A panel is one exposure: one photograph, one plate, one strip of a blot. It is cut where there
+//! is a gap or a line, never around single things in it: a spot or a band by itself has no texture that could tell it from
+//! another, and cells multiply the pairs and the false finds. Inside a panel there may be units (`units`), which repeat as it
+//! was made: strips of a blot stacked with a thin gap, the cells of a grid of micrographs, the rows of a plate of spots. They are
+//! frames of their own that belong to the panel, which stays. They are cut only along a seam the picture itself shows, a thin
+//! line across all of it; where there is none, the person cuts (`pictures::Picturing::part`).
+//!
+//! A jump of the ground is a seam too, and is the person's to cut: looked for in 55 papers (December 2026: two rows or columns
+//! that differ everywhere by a step of one pixel), it cut 104 and 171 more panels, nearly all of them heat maps, charts
+//! and blots along the edge of a band; the two montages of spots among them came apart in part only.
 
-use super::gray::{groups, median, Gray};
+use super::gray::{groups, median, quantile, Gray};
 use super::reuse::inner;
 
 /// The least a panel is across, and the least a gutter, in pixels.
@@ -35,6 +46,15 @@ const MIN_TILE: usize = 16;
 pub const MIN_TILE_AREA: usize = 1600;
 const SOLID: f32 = 0.92;
 const A_SET: usize = 3;
+
+/// A line between two units is lighter than what is on both sides of it by so much, over so much of its length, and even: its
+/// tones but for a tenth at either end are within so many of each other. It is no wider than this.
+const STEP: f32 = 10.0;
+const ALONG: f32 = 0.95;
+const EVEN: f32 = 16.0;
+const WIDEST: usize = 24;
+/// How often a unit is cut again.
+const AGAIN: usize = 3;
 
 /// A box in a picture's pixels: left, top, right, bottom, the last two outside it.
 pub type Box4 = [usize; 4];
@@ -204,7 +224,6 @@ fn size([x0, y0, x1, y1]: Box4) -> usize {
 /// panel; a cut panel that holds pictures is let go for them, and for what else of it is large enough.
 fn with_standing(gray: &Gray, cut: Vec<Box4>, ground: f32) -> Vec<Box4> {
     let Standing { pictures, rest } = standing(gray, [0, 0, gray.w, gray.h], ground);
-    let same = |a: Box4, b: Box4| shared(a, b) * 10 > (size(a) + size(b) - shared(a, b)) * 7;
     let inside = |small: Box4, large: Box4| shared(small, large) * 10 > size(small) * 8;
     let mut found: Vec<Box4> = vec![];
     let mut opened = vec![];
@@ -218,6 +237,98 @@ fn with_standing(gray: &Gray, cut: Vec<Box4>, ground: f32) -> Vec<Box4> {
     let more: Vec<Box4> = pictures.into_iter().filter(|picture| !found.iter().any(|panel| same(*picture, *panel))).collect();
     found.extend(more);
     found
+}
+
+/// The lines across a picture that part its rows: from which row to which. Light ones; and dark ones, where what they part is
+/// as low as a strip, since blots are stacked with a line between them, and a line drawn across a photograph (the edges of a
+/// wound) parts nothing.
+fn seams(gray: &Gray, dark: bool) -> Vec<(usize, usize)> {
+    const NEAR: usize = 3;
+    const STRIP: usize = 2;
+    const LOW: usize = 100;
+    let (w, h) = (gray.w, gray.h);
+    if w == 0 || h < 2 * MIN_TILE { return vec![] }
+    let over = |line: usize, side: usize, sign: f32| {
+        let mut misses = ((1.0 - ALONG) * w as f32) as usize;
+        gray.row(line).iter().zip(gray.row(side)).all(|(on, off)| {
+            if (on - off) * sign >= STEP { return true }
+            misses = misses.wrapping_sub(1);
+            misses != usize::MAX
+        })
+    };
+    let mut found: Vec<(usize, usize, f32)> = vec![];
+    for y in NEAR..h - NEAR {
+        for sign in [1.0, -1.0] {
+            if sign < 0.0 && !dark || !(1..=NEAR).any(|up| over(y, y - up, sign)) { continue }
+            let mut tones = gray.row(y).to_vec();
+            tones.sort_by(f32::total_cmp);
+            if quantile(&tones, 0.9) - quantile(&tones, 0.1) > EVEN { continue }
+            let middle = quantile(&tones, 0.5);
+            let on = |row: usize| gray.row(row).iter().filter(|v| (**v - middle).abs() <= TOLERANCE).count() * 10 >= w * 9;
+            let mut below = None;
+            for down in 1..WIDEST.min(h - y) {
+                if over(y, y + down, sign) { below = Some(y + down); break }
+                if down > NEAR && !on(y + down) { break }
+            }
+            let Some(below) = below else { continue };
+            match found.last_mut().filter(|(_, to, of)| y <= to + 1 && *of == sign) {
+                Some(last) => last.1 = last.1.max(below),
+                None => found.push((y, below, sign)),
+            }
+        }
+    }
+    let parted: Vec<(usize, usize)> = found.iter().map(|(from, to, _)| (*from, *to)).collect();
+    let high = |at: usize| {
+        let (top, bottom) = (if at == 0 { 0 } else { parted[at - 1].1 }, parted.get(at).map_or(h, |next| next.0));
+        bottom.saturating_sub(top)
+    };
+    found.iter().enumerate().filter(|(at, (_, _, sign))| *sign > 0.0 || [high(*at), high(at + 1)].iter().all(|high| *high <= LOW && high * STRIP <= w)).map(|(_, (from, to, _))| (*from, *to)).collect()
+}
+
+/// What is left between lines, without the pixel beside each, which is half line; slivers are a rim and no unit.
+fn between(lines: &[(usize, usize)], length: usize) -> Vec<(usize, usize)> {
+    let mut found = vec![];
+    let mut from = 0;
+    for (start, end) in lines.iter().copied().chain([(length, length)]) {
+        let to = if start == length { length } else { start - 1 };
+        if to >= from + MIN_TILE { found.push((from, to)) }
+        from = end + 1;
+    }
+    found
+}
+
+fn part(gray: &Gray, area: Box4, depth: usize, out: &mut Vec<Box4>) {
+    let [x0, y0, x1, y1] = area;
+    let own = gray.cut(area);
+    let lines = |of: &Gray, dark: bool| between(&seams(of, dark), of.h);
+    let (rows, columns) = (lines(&own, true), lines(&own.turned(), false));
+    let all = |rows: &[(usize, usize)], columns: &[(usize, usize)]| -> Vec<Box4> { rows.iter().flat_map(|(top, bottom)| columns.iter().map(move |(left, right)| [x0 + left, y0 + top, x0 + right, y0 + bottom])).collect() };
+    // As a grid; where its cells would be too small, by its rows or its columns alone.
+    let cells = [all(&rows, &columns), all(&rows, &[(0, x1 - x0)]), all(&[(0, y1 - y0)], &columns)].into_iter().find(|cells| cells.len() > 1 && cells.iter().all(|[x0, y0, x1, y1]| super::reuse::big_enough(x1 - x0, y1 - y0)));
+    match cells.filter(|_| depth < AGAIN) {
+        Some(cells) => for cell in cells { part(gray, cell, depth + 1, out) },
+        None => out.push(area),
+    }
+}
+
+/// The units of a panel, where lines across it part it, in reading order; none for one that is a whole.
+pub fn units(gray: &Gray, panel: Box4) -> Vec<Box4> {
+    let mut found = vec![];
+    if panel[0] >= panel[2] || panel[1] >= panel[3] { return found }
+    part(gray, panel, 0, &mut found);
+    if found.len() > 1 { found } else { vec![] }
+}
+
+/// A panel cut into so many rows and columns of the same size, in reading order; none where that makes slivers.
+pub fn divided([x0, y0, x1, y1]: Box4, rows: usize, columns: usize) -> Vec<Box4> {
+    if rows == 0 || columns == 0 || (x1 - x0) / columns < MIN_TILE || (y1 - y0) / rows < MIN_TILE { return vec![] }
+    let at = |from: usize, to: usize, of: usize, nth: usize| from + ((to - from) * nth + of / 2) / of;
+    (0..rows).flat_map(|row| (0..columns).map(move |column| [at(x0, x1, columns, column), at(y0, y1, rows, row), at(x0, x1, columns, column + 1), at(y0, y1, rows, row + 1)])).collect()
+}
+
+/// Whether two boxes are of one place.
+pub fn same(a: Box4, b: Box4) -> bool {
+    shared(a, b) * 10 > (size(a) + size(b) - shared(a, b)) * 7
 }
 
 fn blank(gray: &Gray, [x0, y0, x1, y1]: Box4, ground: f32) -> bool {
@@ -348,6 +459,63 @@ mod tests {
         assert_eq!(ground(&gray, [0, 0, 400, 300]), 255.0);
         let found = boxes(&gray);
         assert!(found.iter().any(|found| shared(*found, strip) * 10 > size(strip) * 8 && size(*found) < 2 * size(strip)), "{found:?}");
+    }
+
+    /// A photograph of so many pixels: a ground with grain, a slow shade, and spots as a plate has them.
+    fn plate(w: usize, h: usize, spots: &[(f32, f32, f32)]) -> Gray {
+        let mut state = 0x9E3779B97F4A7C15u64;
+        let mut next = move || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; (state >> 40) as f32 / (1u64 << 24) as f32 - 0.5 };
+        let mut gray = Gray::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let on = spots.iter().any(|(cx, cy, r)| (x as f32 - cx).hypot(y as f32 - cy) < *r);
+                gray.px[y * w + x] = if on { 205.0 } else { 120.0 + x as f32 * 0.05 } + next() * 8.0;
+            }
+        }
+        gray
+    }
+
+    fn lined(gray: &mut Gray, rows: &[usize], columns: &[usize], tone: f32) {
+        for y in rows { for x in 0..gray.w { for y in *y..y + 2 { gray.px[y * gray.w + x] = tone } } }
+        for x in columns { for y in 0..gray.h { for x in *x..x + 2 { gray.px[y * gray.w + x] = tone } } }
+    }
+
+    #[test]
+    fn a_panel_is_parted_where_a_line_across_it_shows_the_seam() {
+        // Four rows of three spots, a line between the first two and the last two: the picture does not show the other seams.
+        let spots: Vec<(f32, f32, f32)> = (0..12).map(|n| (30.0 + (n % 3) as f32 * 60.0, 25.0 + (n / 3) as f32 * 50.0, 16.0)).collect();
+        let whole = plate(180, 200, &spots);
+        assert_eq!(units(&whole, [0, 0, 180, 200]), Vec::<Box4>::new());
+        let mut gray = whole.clone();
+        lined(&mut gray, &[49, 149], &[], 250.0);
+        assert_eq!(units(&gray, [0, 0, 180, 200]), vec![[0, 0, 180, 48], [0, 52, 180, 148], [0, 152, 180, 200]]);
+        // A line that ends on the way, and one that is no line but the edge of a lighter ground, part nothing.
+        let mut gray = whole.clone();
+        for x in 0..150 { for y in 49..51 { gray.px[y * 180 + x] = 250.0 } }
+        for y in 120..200 { for x in 0..180 { gray.px[y * 180 + x] += 20.0 } }
+        assert_eq!(units(&gray, [0, 0, 180, 200]), Vec::<Box4>::new());
+        // A grid, in the place it has in its figure; a cell that is parted again.
+        let mut gray = plate(400, 300, &[]);
+        lined(&mut gray, &[149], &[199], 250.0);
+        for y in 70..72 { for x in 0..199 { gray.px[y * 400 + x] = 250.0 } }
+        assert_eq!(units(&gray, [0, 0, 400, 300]), vec![[0, 0, 198, 69], [0, 73, 198, 148], [202, 0, 400, 148], [0, 152, 198, 300], [202, 152, 400, 300]]);
+        assert_eq!(units(&gray, [100, 100, 400, 300]), vec![[100, 100, 198, 148], [202, 100, 400, 148], [100, 152, 198, 300], [202, 152, 400, 300]]);
+    }
+
+    #[test]
+    fn a_dark_line_parts_strips_and_not_a_photograph_it_is_drawn_on() {
+        let mut blots = plate(300, 120, &[]);
+        lined(&mut blots, &[59], &[], 10.0);
+        assert_eq!(units(&blots, [0, 0, 300, 120]), vec![[0, 0, 300, 58], [0, 62, 300, 120]]);
+        let mut wound = plate(300, 260, &[]);
+        lined(&mut wound, &[129], &[99, 199], 10.0);
+        assert_eq!(units(&wound, [0, 0, 300, 260]), Vec::<Box4>::new());
+    }
+
+    #[test]
+    fn a_panel_is_divided_into_rows_and_columns() {
+        assert_eq!(divided([10, 20, 110, 80], 2, 3), vec![[10, 20, 43, 50], [43, 20, 77, 50], [77, 20, 110, 50], [10, 50, 43, 80], [43, 50, 77, 80], [77, 50, 110, 80]]);
+        assert!(divided([0, 0, 100, 100], 7, 1).is_empty() && divided([0, 0, 100, 100], 0, 1).is_empty());
     }
 
     #[test]

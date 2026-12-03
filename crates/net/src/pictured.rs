@@ -63,10 +63,7 @@ fn proposed_in(picture: &RgbImage, figure: [f32; 4], embedded: &[[f32; 4]], scal
         Embedded::Whole(whole) => pictures::propose(&tones, Some(whole)),
         Embedded::Photographs(found) => found.into_iter().flat_map(|rect| {
             let cut = pictures::propose(&tones, Some(rect));
-            if cut.len() > 1 { cut } else {
-                let why = pictures::judged(&tones.cut(rect));
-                vec![Proposed { rect, left: !why.is_empty(), why }]
-            }
+            if cut.len() > 1 { cut } else { vec![pictures::proposal(&tones, rect)] }
         }).collect(),
     }
 }
@@ -290,7 +287,7 @@ pub fn wanted(picture: &Path, panels: Vec<Proposed>) -> Result<Vec<Proposed>, St
     if parted.iter().all(|panel| panel.left) {
         for panel in parted.iter_mut().filter(|panel| panel.why == pictures::PLOT) { (panel.left, panel.why) = (false, "") }
     }
-    if parted.iter().all(|panel| panel.left) { parted = vec![Proposed { rect: [0, 0, picture.width() as usize, picture.height() as usize], left: false, why: "" }] }
+    if parted.iter().all(|panel| panel.left) { parted = vec![Proposed { rect: [0, 0, picture.width() as usize, picture.height() as usize], left: false, ..Default::default() }] }
     Ok(parted)
 }
 
@@ -612,11 +609,11 @@ mod tests {
         figure.save(&file).unwrap();
         // What its gutters part; those proposed stay when one of them is compared.
         assert_eq!(wanted(&file, vec![]).unwrap().iter().map(|one| (one.rect, one.left)).collect::<Vec<_>>(), vec![([10, 10, 250, 250], false), ([270, 10, 510, 250], false)]);
-        let one = vec![Proposed { rect: [0, 0, 80, 80], left: false, why: "" }];
+        let one = vec![Proposed { rect: [0, 0, 80, 80], left: false, why: "", units: vec![] }];
         assert_eq!(wanted(&file, one.clone()).unwrap(), one);
         // All left out as plots: compared, since the person said so. Nothing there to compare: all of it.
-        assert!(wanted(&file, vec![Proposed { rect: [0, 0, 80, 80], left: true, why: pictures::PLOT }]).unwrap().iter().all(|one| !one.left));
-        assert_eq!(wanted(&file, vec![Proposed { rect: [0, 0, 9, 9], left: true, why: pictures::SMALL }]).unwrap().iter().map(|one| one.rect).collect::<Vec<_>>(), vec![[0, 0, 520, 260]]);
+        assert!(wanted(&file, vec![Proposed { rect: [0, 0, 80, 80], left: true, why: pictures::PLOT, units: vec![] }]).unwrap().iter().all(|one| !one.left));
+        assert_eq!(wanted(&file, vec![Proposed { rect: [0, 0, 9, 9], left: true, why: pictures::SMALL, units: vec![] }]).unwrap().iter().map(|one| one.rect).collect::<Vec<_>>(), vec![[0, 0, 520, 260]]);
         // A page without its margins.
         let mut page = image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 255, 255, 255]));
         page.put_pixel(60, 40, image::Rgba([0, 0, 0, 255]));

@@ -453,7 +453,7 @@ mod tests {
     /// Three figures with two panels each, and what was found of them.
     fn looking(leads: Vec<(&str, [usize; 2], Vec<usize>)>) -> Looking {
         let mut run = Picturing::new("paper", vec![]);
-        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "" };
+        let panel = |x: usize| Proposed { rect: [x, 100, x + 100, 200], left: false, why: "", units: vec![] };
         let figure = |page: usize| (Figure { page, label: format!("Figure {page}"), w: 1000, h: 800, ..Default::default() }, vec![panel(50), panel(850)]);
         run.found(vec![Source { name: "paper.pdf".into(), ..Default::default() }], vec![figure(1), figure(2), figure(3)]);
         let id = |nth: usize| run.panels[nth].id;

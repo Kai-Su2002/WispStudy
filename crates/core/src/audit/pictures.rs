@@ -127,6 +127,8 @@ pub struct Figure {
 pub struct Panel {
     pub id: usize,
     pub figure: usize,
+    /// The panel it is a unit of (`panels::units`); 0 for one that is a whole, as every one of an earlier build is.
+    pub of: usize,
     pub rect: Box4,
     pub by_hand: bool,
     /// Not compared: set by `propose` at first, then the person's.
@@ -231,12 +233,13 @@ pub struct Picturing {
     pub next: usize,
 }
 
-/// A panel proposed for a figure.
-#[derive(Clone, Debug, PartialEq)]
+/// A panel proposed for a figure, with its units.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Proposed {
     pub rect: Box4,
     pub left: bool,
     pub why: &'static str,
+    pub units: Vec<Proposed>,
 }
 
 /// A plot set as a picture (a scatter of cells, a heat map, a Manhattan plot) stands on a ground that is flat
@@ -284,17 +287,30 @@ pub fn judged(tones: &Tones) -> &'static str {
     ""
 }
 
+/// A panel to propose, judged by its own pixels; one that is to be compared with its units, when two of them and more are to
+/// be. A unit with nothing on it (a row where nothing grew) is there and left out: empty is like empty.
+pub fn proposal(tones: &Tones, rect: Box4) -> Proposed {
+    let one = |rect: Box4| {
+        let why = judged(&tones.cut(rect));
+        Proposed { rect, left: !why.is_empty(), why, units: vec![] }
+    };
+    let whole = one(rect);
+    if whole.left { return whole }
+    let units: Vec<Proposed> = panels::units(&tones.luma, rect).into_iter().map(one).collect();
+    if units.iter().filter(|unit| !unit.left).count() < 2 { whole } else { Proposed { units, ..whole } }
+}
+
 /// The panels a picture proposes, in reading order: cut along its gutters, each judged by its own pixels. Slivers
 /// are not proposed at all. `within` is the part of the picture that is cut, the whole of it when none is given.
 pub fn propose(tones: &Tones, within: Option<Box4>) -> Vec<Proposed> {
     let luma = &tones.luma;
     let [x0, y0, _, _] = within.unwrap_or([0, 0, luma.w, luma.h]);
     let part = within.map(|within| luma.cut(within));
-    panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| {
-        let rect = [left + x0, top + y0, right + x0, bottom + y0];
-        let why = judged(&tones.cut(rect));
-        Proposed { rect, left: !why.is_empty(), why }
-    }).collect()
+    let mut found: Vec<Proposed> = panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| proposal(tones, [left + x0, top + y0, right + x0, bottom + y0])).collect();
+    // What stands by itself in a panel and is a unit of it is there once.
+    let units: Vec<Box4> = found.iter().flat_map(|one| one.units.iter().map(|unit| unit.rect)).collect();
+    found.retain(|one| !one.units.is_empty() || !units.iter().any(|unit| panels::same(*unit, one.rect)));
+    found
 }
 
 /// What the pictures a page embeds say of a figure's panels.
@@ -991,8 +1007,19 @@ impl Picturing {
     /// What a panel is called: its figure, and its place among the figure's panels.
     pub fn panel_name(&self, id: usize) -> String {
         let Some(panel) = self.panel(id) else { return String::new() };
-        let nth = self.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1;
-        format!("{} 子图 {nth}", self.figure_name(panel.figure))
+        format!("{} 子图 {}", self.figure_name(panel.figure), self.nth(id))
+    }
+
+    /// A panel's place among the panels of its figure that are no units, and a unit's in its panel after that: 3, and 3-2.
+    pub fn nth(&self, id: usize) -> String {
+        let Some(panel) = self.panel(id) else { return String::new() };
+        let place = |of: usize, id: usize| self.panels_of(panel.figure).filter(|other| other.of == of).position(|other| other.id == id).unwrap_or(0) + 1;
+        if panel.of == 0 { place(0, id).to_string() } else { format!("{}-{}", place(0, panel.of), place(panel.of, id)) }
+    }
+
+    /// The units of a panel.
+    pub fn units(&self, of: usize) -> impl Iterator<Item = &Panel> {
+        self.panels.iter().filter(move |panel| of > 0 && panel.of == of)
     }
 
     /// The figures and their proposed panels are in: they wait for the person.
@@ -1021,10 +1048,7 @@ impl Picturing {
         for (mut figure, proposed) in figures {
             (figure.id, figure.source) = (self.next.max(1), figure.source + first);
             self.next = figure.id + 1;
-            for one in proposed {
-                self.panels.push(Panel { id: self.next, figure: figure.id, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
-                self.next += 1;
-            }
+            self.put(figure.id, proposed);
             self.figures.push(figure);
         }
         self.settle();
@@ -1088,7 +1112,7 @@ impl Picturing {
         let id = self.next.max(1);
         self.next = id + 1;
         // Among its figure's panels in reading order, as the proposed ones are.
-        self.panels.push(Panel { id, figure, rect, by_hand: true, left: false, why: why.to_string() });
+        self.panels.push(Panel { id, figure, of: 0, rect, by_hand: true, left: false, why: why.to_string() });
         self.touched();
         Some(id)
     }
@@ -1120,11 +1144,19 @@ impl Picturing {
     /// A figure's panels as they were proposed anew, in place of what it had.
     pub fn repropose(&mut self, figure: usize, proposed: Vec<Proposed>) {
         self.panels.retain(|panel| panel.figure != figure);
-        for one in proposed {
-            self.panels.push(Panel { id: self.next, figure, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
-            self.next += 1;
-        }
+        self.put(figure, proposed);
         self.touched();
+    }
+
+    /// Proposed panels put after those there, each with its units after it.
+    fn put(&mut self, figure: usize, proposed: Vec<Proposed>) {
+        for one in proposed {
+            let whole = self.next;
+            for (nth, one) in std::iter::once(&one).chain(&one.units).enumerate() {
+                self.panels.push(Panel { id: self.next, figure, of: if nth == 0 { 0 } else { whole }, rect: one.rect, by_hand: false, left: one.left, why: one.why.into() });
+                self.next += 1;
+            }
+        }
     }
 
     /// Take in the leads a person took down of panels that are here.
@@ -1285,7 +1317,7 @@ mod tests {
     fn record() -> Picturing {
         let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
         let figure = |page: usize, label: &str| Figure { page, label: label.into(), picture: format!("f{page}.png"), w: 600, h: 400, ..Default::default() };
-        let boxed = |rect: Box4, why: &'static str| Proposed { rect, left: !why.is_empty(), why };
+        let boxed = |rect: Box4, why: &'static str| Proposed { rect, left: !why.is_empty(), why, units: vec![] };
         run.found(run.sources.clone(), vec![
             (figure(3, "Fig. 1"), vec![boxed([0, 0, 290, 400], ""), boxed([310, 0, 600, 400], EMPTY)]),
             (figure(5, ""), vec![boxed([0, 0, 600, 400], "")]),
@@ -1311,11 +1343,11 @@ mod tests {
         run.reshape(5, [0, 0, 300, 400]);
         assert!(run.panel(5).unwrap().by_hand && run.panel(5).unwrap().rect == [0, 0, 300, 400]);
         run.remove(6);
-        run.repropose(4, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]);
+        run.repropose(4, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "", units: vec![] }]);
         assert_eq!(run.panels_of(4).map(|panel| (panel.id, panel.by_hand)).collect::<Vec<_>>(), vec![(7, false)]);
         // A page taken for a figure by hand, and given back.
         run.sources[0].error = "没有找到图。".into();
-        let id = run.take(0, Figure { page: 7, whole: true, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "" }]).unwrap();
+        let id = run.take(0, Figure { page: 7, whole: true, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 100, 100], left: false, why: "", units: vec![] }]).unwrap();
         assert_eq!((id, run.figure(id).map(|figure| (figure.whole, figure.source)), run.panels_of(id).count(), run.sources[0].error.as_str(), run.figure_name(id)), (8, Some((true, 0)), 1, "", "第 7 页".to_string()));
         run.sources[0].pages = 1;
         assert_eq!(run.figure_name(id), "paper.pdf");
@@ -1340,7 +1372,7 @@ mod tests {
         let mut run = record();
         // Figure 1 has panels 2, 3 and 6, figure 4 panel 5, a third one panels 8 and 9.
         let more = run.draw(1, [0, 0, 90, 90], "").unwrap();
-        let third = run.take(0, Figure { page: 8, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 50, 50], left: false, why: "" }, Proposed { rect: [50, 0, 99, 50], left: false, why: "" }]).unwrap();
+        let third = run.take(0, Figure { page: 8, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 50, 50], left: false, why: "", units: vec![] }, Proposed { rect: [50, 0, 99, 50], left: false, why: "", units: vec![] }]).unwrap();
         assert_eq!((more, third), (6, 7));
         let outline = |x: f32| vec![[x, 0.0], [x + 9.0, 0.0], [x, 9.0]];
         let found = Some(Match { outline_1: outline(1.0), outline_2: outline(2.0), ..Default::default() });
@@ -1410,10 +1442,41 @@ mod tests {
         assert!(!Picturing::new("x", vec![]).resumed().error.is_empty());
     }
 
+    /// A panel of strips stacked with a thin line between them, not as white as the ground of a figure.
+    fn stacked(strips: &[Gray]) -> Gray {
+        let w = strips[0].w;
+        let mut px = strips[0].px.clone();
+        for strip in &strips[1..] {
+            px.extend(vec![228.0; 2 * w]);
+            px.extend(&strip.px);
+        }
+        Gray { w, h: px.len() / w, px }
+    }
+
+    #[test]
+    fn a_panel_is_proposed_with_its_units() {
+        let panel = stacked(&[textured(300, 60, 3), Gray { w: 300, h: 60, px: vec![90.0; 18000] }, textured(300, 60, 5)]);
+        let mut figure = Gray { w: 340, h: 420, px: vec![255.0; 340 * 420] };
+        for (from, gray) in [(20, &panel), (230, &textured(300, 180, 8))] { for y in 0..gray.h { figure.px[(from + y) * 340 + 20..(from + y) * 340 + 320].copy_from_slice(gray.row(y)) } }
+        let found = propose(&Tones::gray(&figure), None);
+        // The one that nothing is on is there and is not compared; the second panel is a whole.
+        assert_eq!(found.iter().map(|one| (one.rect, one.left, one.units.iter().map(|unit| (unit.rect, unit.why)).collect::<Vec<_>>())).collect::<Vec<_>>(), vec![
+            ([20, 20, 320, 204], false, vec![([20, 20, 320, 79], ""), ([20, 83, 320, 141], EMPTY), ([20, 145, 320, 204], "")]),
+            ([20, 230, 320, 410], false, vec![]),
+        ]);
+        let mut run = Picturing::new("paper", vec![Source::default()]);
+        run.found(run.sources.clone(), vec![(Figure { page: 1, label: "Fig. 1".into(), w: 340, h: 420, ..Default::default() }, found)]);
+        assert_eq!(run.panels.iter().map(|panel| (panel.id, panel.of, run.nth(panel.id))).collect::<Vec<_>>(), [(2, 0, "1"), (3, 2, "1-1"), (4, 2, "1-2"), (5, 2, "1-3"), (6, 0, "2")].map(|(id, of, nth)| (id, of, nth.to_string())));
+        assert_eq!((run.panel_name(4), run.units(2).count(), run.units(6).count()), ("Fig. 1 子图 1-2".to_string(), 3, 0));
+        // A record of a build that knew of no units: each panel is a whole.
+        let before = serde_json::from_str::<Panel>(r#"{"id":4,"figure":1,"rect":[0,0,9,9],"byHand":true,"left":false,"why":""}"#).unwrap();
+        assert_eq!((before.id, before.of, before.by_hand), (4, 0, true));
+    }
+
     #[test]
     fn a_panel_and_the_one_that_holds_it_are_no_picture_used_twice() {
         let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
-        let boxed = |rect: Box4| Proposed { rect, left: false, why: "" };
+        let boxed = |rect: Box4| Proposed { rect, left: false, why: "", units: vec![] };
         run.found(run.sources.clone(), vec![(Figure { page: 1, picture: "f1.png".into(), w: 600, h: 400, ..Default::default() }, vec![boxed([10, 10, 270, 210]), boxed([30, 30, 250, 190]), boxed([300, 10, 520, 170])])]);
         let ids: Vec<usize> = run.panels.iter().map(|panel| panel.id).collect();
         // The second is a part of the first where it stands; the third is the same part put elsewhere.
@@ -1469,7 +1532,7 @@ mod tests {
     /// A record of one figure with so many panels, by their ids.
     fn row(panels: usize) -> (Picturing, Vec<usize>) {
         let mut run = Picturing::new("paper", vec![Source { name: "paper.pdf".into(), pages: 9, ..Default::default() }]);
-        run.found(run.sources.clone(), vec![(Figure { page: 1, w: 90 * panels, h: 90, ..Default::default() }, (0..panels).map(|n| Proposed { rect: [n * 90, 0, n * 90 + 80, 80], left: false, why: "" }).collect())]);
+        run.found(run.sources.clone(), vec![(Figure { page: 1, w: 90 * panels, h: 90, ..Default::default() }, (0..panels).map(|n| Proposed { rect: [n * 90, 0, n * 90 + 80, 80], left: false, why: "", units: vec![] }).collect())]);
         let ids = run.panels.iter().map(|panel| panel.id).collect();
         (run, ids)
     }
@@ -1761,7 +1824,7 @@ mod tests {
         let figure = |of: usize| Figure { source: of, picture: format!("b{of}.png"), w: 300, h: 300, ..Default::default() };
         let first = run.reading(vec![source("a.png", ""), source("b.png", "")]);
         assert_eq!((first, run.stage, run.sources.len()), (1, Stage::Finding, 3));
-        run.read(first, vec![source("a.png", "图片读不出来"), source("b.png", "")], vec![(figure(1), vec![Proposed { rect: [0, 0, 300, 300], left: false, why: "" }])]);
+        run.read(first, vec![source("a.png", "图片读不出来"), source("b.png", "")], vec![(figure(1), vec![Proposed { rect: [0, 0, 300, 300], left: false, why: "", units: vec![] }])]);
         assert_eq!((run.stage, run.figures.len(), run.figures[2].source, run.panel_name(run.panels[3].id), run.panel(2).unwrap().left), (Stage::Choosing, 3, 2, "b.png 子图 1".to_string(), true));
         // One taken away that gave nothing moves the others up; the paper taken away leaves the picture.
         run.drop_source(1);

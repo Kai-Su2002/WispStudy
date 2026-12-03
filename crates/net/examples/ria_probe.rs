@@ -3,7 +3,7 @@
 //! proposes its panels, and the panels are compared as the window does it (`--find` stops before comparing).
 //! It prints every figure with its panels (the box, whether it is compared, and the numbers that was decided
 //! by), every lead, and what it cost in time; into DIR go each figure's picture, `sheet-N.png` with the panels
-//! framed on it (green: compared, blue: left out as a plot, grey: too small or empty), a picture for each lead,
+//! framed on it (green: compared, orange: a unit of the one around it, blue: left out as a plot, grey: too small or empty), a picture for each lead,
 //! `ria.json`, the record a library would keep, and with `--panels` every compared panel as `panel-<id>.png`.
 
 use image::{Rgb, RgbImage};
@@ -53,8 +53,8 @@ fn main() {
         let tones = pictured::tones(&picture);
         for panel in run.panels_of(figure.id) {
             let (flat, coloured) = pictures::plot_numbers(&tones.cut(panel.rect));
-            println!("    {:>3} {:?} {}  平整浅底 {flat:.2}  彩色 {coloured:.2}  {}", panel.id, panel.rect, if panel.left { "☐" } else { "☑" }, panel.why);
-            frame(&mut picture, panel.rect, if !panel.left { Rgb([20, 170, 60]) } else if panel.why == pictures::PLOT { Rgb([40, 90, 230]) } else { Rgb([150, 150, 150]) });
+            println!("    {}{:>3} {:?} {}  平整浅底 {flat:.2}  彩色 {coloured:.2}  {}", if panel.of > 0 { "  └ " } else { "" }, panel.id, panel.rect, if panel.left { "☐" } else { "☑" }, panel.why);
+            frame(&mut picture, panel.rect, if !panel.left { if panel.of > 0 { Rgb([240, 120, 0]) } else { Rgb([20, 170, 60]) } } else if panel.why == pictures::PLOT { Rgb([40, 90, 230]) } else { Rgb([150, 150, 150]) });
         }
         let by = (1400.0 / picture.width().max(picture.height()) as f32).min(1.0);
         let small = image::imageops::resize(&picture, (picture.width() as f32 * by) as u32, (picture.height() as f32 * by) as u32, image::imageops::FilterType::Triangle);
