@@ -12,6 +12,13 @@
 //! Shift ten times that (`Looking::nudge`); presses that follow one another are one step of Undo. With none picked they
 //! go from figure to figure, as J and K always do. Esc picks none.
 //!
+//! A panel that the picture shows to be several (strips stacked with a line between them, a grid of micrographs) comes with a
+//! frame for each, its units, and the person cuts one into rows and columns where the picture shows nothing (`Act::Part`): at
+//! the tray's head while it is picked, or with Alt and the arrows, down and right for one more, up and left for one fewer. It is
+//! cut evenly, and each line can be put right as any frame is. Steps that follow one another are one of Undo and one in the log.
+//! A panel and its units are gone into as a group is: a click picks the panel, the next one in it the unit under it, and
+//! until then the units are only lines that nothing catches on. What is done to the panel is done to its units.
+//!
 //! What the reading did not find is the person's to take. A file's chip shows that file alone (`Act::File`): its
 //! figures, and after them the pages nothing was taken of, drawn for this in the background (`leaves`). A page is ticked
 //! as a figure is, and is one then, whole, with panels to compare (`Act::Take`); so is a figure without a photograph, and
@@ -170,6 +177,8 @@ pub enum Act {
     LeaveAll(bool),
     LeaveFigure(usize, bool),
     Remove(usize),
+    /// The panel picked cut into so many more rows and columns than it is, or fewer.
+    Part(isize, isize),
     /// Compare the panels that are to be compared, or go on with it; stop it.
     Compare,
     Stop,
@@ -386,6 +395,8 @@ pub(crate) struct Looking {
     cuts: Vec<usize>,
     /// The panel the last change moved with an arrow, and when: the next press goes on with that step.
     nudged: Option<(usize, Instant)>,
+    /// And the one that was cut, the same way.
+    parted: Option<(usize, Instant)>,
     /// The files last handed in that went on from where they were left before.
     carried: Vec<String>,
     /// What stands beside the leads: the figures the open one is on (`audit_where.rs`).
@@ -421,7 +432,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, recalling: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], lit: Default::default(), alike: Default::default(), again: false, compared: Default::default(), ground: Default::default(), figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new(), rows: Rows::default() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, recalling: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, parted: None, carried: vec![], lit: Default::default(), alike: Default::default(), again: false, compared: Default::default(), ground: Default::default(), figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new(), rows: Rows::default() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -643,7 +654,7 @@ impl Looking {
     /// Something is done to the figures or their panels: a step of Undo, when it changed any.
     fn step<T>(&mut self, change: impl FnOnce(&mut Looking) -> T) -> T {
         let before = self.now();
-        self.nudged = None;
+        (self.nudged, self.parted) = (None, None);
         let came = change(self);
         if before.run.figures != self.run.figures || before.run.panels != self.run.panels {
             self.run.log(&before.run, "");
@@ -658,7 +669,7 @@ impl Looking {
     fn walk(&mut self, back: bool) -> bool {
         let Some(to) = (if back { self.undone.0.pop() } else { self.undone.1.pop() }) else { return false };
         let now = self.now();
-        self.nudged = None;
+        (self.nudged, self.parted) = (None, None);
         self.run.back_to(to.run);
         self.run.log(&now.run, if back { "undo" } else { "redo" });
         if back { self.undone.1.push(now) } else { self.undone.0.push(now) }
@@ -732,10 +743,33 @@ impl Looking {
         true
     }
 
+    /// The panel picked, or the one the unit picked is of, cut into so many more rows and columns than it is. Steps that follow one
+    /// another are one, in Undo and in the log. Whether it was.
+    fn part(&mut self, more: (isize, isize), when: Instant) -> bool {
+        let Some(panel) = self.movable().and_then(|id| self.run.panel(id)) else { return false };
+        let id = if panel.of > 0 { panel.of } else { panel.id };
+        let now = self.run.parted(id);
+        let to = (now.0.saturating_add_signed(more.0).max(1), now.1.saturating_add_signed(more.1).max(1));
+        if to == now { return false }
+        if self.parted.is_some_and(|(last, then)| last == id && when.duration_since(then) < ONE_MOVE) && let Some(before) = self.undone.0.last().map(|step| step.run.clone()) {
+            if !self.run.part(id, to.0, to.1) { return false }
+            self.run.operations.truncate(before.operations.len());
+            self.run.log(&before, "");
+        } else if !self.step(|lk| lk.run.part(id, to.0, to.1)) { return false }
+        (self.parted, self.picked, self.hover) = (Some((id, when)), Some(id), None);
+        true
+    }
+
+    /// The panel whose units are seen and held by themselves: the one picked, or the one of the unit picked.
+    fn opened(&self) -> Option<usize> {
+        self.picked.and_then(|id| self.run.panel(id)).map(|panel| if panel.of > 0 { panel.of } else { panel.id })
+    }
+
     /// A panel goes, and the next one of its figure is picked when it was: the key goes on from panel to panel.
     fn remove_panel(&mut self, id: usize) {
         let Some(panel) = self.run.panel(id).cloned() else { return };
-        let own: Vec<usize> = self.run.panels_of(panel.figure).map(|panel| panel.id).collect();
+        // After a whole the next whole, after a unit the next of its panel: the units go with it.
+        let own: Vec<usize> = self.run.panels_of(panel.figure).filter(|one| one.of == panel.of).map(|panel| panel.id).collect();
         let nth = own.iter().position(|one| *one == id).unwrap_or(0);
         let next = own.get(nth + 1).or(nth.checked_sub(1).and_then(|before| own.get(before))).copied();
         self.run.remove(id);
@@ -767,7 +801,7 @@ impl Looking {
 
     /// Whether a lead is listed: one not struck out, of the kind chosen and about the panel asked about (`asked`).
     fn lists(&self, lead: &Lead, asked: Option<usize>) -> bool {
-        !lead.cut && self.group.is_none_or(|group| group == Group::of(&lead.kind)) && asked.is_none_or(|panel| lead.is_about(panel))
+        !lead.cut && self.group.is_none_or(|group| group == Group::of(&lead.kind)) && asked.is_none_or(|panel| self.concerns(lead, panel))
     }
 
     /// The leads listed, by their ids.
@@ -847,9 +881,9 @@ pub(crate) fn several(run: &Picturing) -> bool {
 /// name cut short.
 fn pair_words(run: &Picturing, first: usize, second: usize) -> String {
     const LONG: usize = 24;
-    let of = |id: usize| run.panel(id).map(|panel| (panel.figure, run.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1));
+    let of = |id: usize| run.panel(id).map(|panel| (panel.figure, run.nth(id)));
     let (Some(one), Some(other)) = (of(first), of(second)) else { return String::new() };
-    let named = |(figure, nth): (usize, usize)| {
+    let named = |(figure, nth): (usize, String)| {
         let name = figure_words(run, figure);
         let name = if name.chars().count() > LONG { format!("{}…", name.chars().take(LONG - 1).collect::<String>().trim_end()) } else { name };
         format!("{name} · {nth}")
@@ -858,9 +892,9 @@ fn pair_words(run: &Picturing, first: usize, second: usize) -> String {
 }
 
 /// What a panel is named by: its figure, its place in it, and its file where there are several.
-pub(crate) fn panel_name(run: &Picturing, id: usize) -> (String, usize, String) {
+pub(crate) fn panel_name(run: &Picturing, id: usize) -> (String, String, String) {
     let Some(panel) = run.panel(id) else { return Default::default() };
-    let nth = run.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1;
+    let nth = run.nth(id);
     let file = run.figure(panel.figure).filter(|figure| !run.is_file(figure) && several(run)).and_then(|figure| run.sources.get(figure.source)).map_or(String::new(), |source| source.name.clone());
     (ui::one_line(&figure_words(run, panel.figure)), nth, ui::one_line(&file))
 }
@@ -873,14 +907,14 @@ pub(crate) fn short(name: String, most: usize) -> String {
     ends.map_or_else(|| name.clone(), |end| format!("…{end}"))
 }
 
-pub(crate) fn nth_words(nth: usize) -> String {
+pub(crate) fn nth_words(nth: &str) -> String {
     tf!("子图 {nth}", "panel {nth}")
 }
 
 /// A panel as it is named under its picture, the file first.
 pub(crate) fn panel_words(run: &Picturing, id: usize) -> String {
     let (figure, nth, file) = panel_name(run, id);
-    format!("{}{figure} · {}", if file.is_empty() { file } else { format!("{file} · ") }, nth_words(nth))
+    format!("{}{figure} · {}", if file.is_empty() { file } else { format!("{file} · ") }, nth_words(&nth))
 }
 
 /// The panels of a lead as `pair_words` names them, on a line that may be too short for it: the figures' names are cut, not
@@ -893,15 +927,21 @@ fn pair_line(run: &Picturing, first: usize, second: usize, wide: f32) -> Div {
     const LETTER: f32 = 7.;
     let (one, other) = (panel_name(run, first), panel_name(run, second));
     let letters = one.0.chars().count() + 5 + if of(first) == of(second) { 5 } else { other.0.chars().count() + 8 };
-    let cut = |(figure, nth, _): (String, usize, String)| (if letters as f32 * LETTER > wide { short(figure, SHORT) } else { figure }, nth);
+    let cut = |(figure, nth, _): (String, String, String)| (if letters as f32 * LETTER > wide { short(figure, SHORT) } else { figure }, nth);
     let (one, other) = (cut(one), cut(other));
     let line = div().flex().min_w_0().child(figure(one.0)).child(number(format!("\u{a0}· {}", one.1)));
     if first == second { line } else if of(first) == of(second) { line.child(number(format!("\u{a0}↔ {}", other.1))) } else { line.child(number("\u{a0}↔\u{a0}".into())).child(figure(other.0)).child(number(format!("\u{a0}· {}", other.1))) }
 }
 
-/// The smallest panel of a figure that holds a place of it.
-pub(crate) fn panel_under(run: &Picturing, figure: usize, at: (f32, f32)) -> Option<usize> {
-    run.panels_of(figure).filter(|panel| within(boxed(panel.rect), at)).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| panel.id)
+/// Where a part of a frame is once the frame is another: at the same shares of it.
+fn carried(part: [f32; 4], was: [f32; 4], now: [f32; 4]) -> [f32; 4] {
+    let along = |v: f32, low: usize| now[low] + (v - was[low]) * (now[low + 2] - now[low]) / (was[low + 2] - was[low]).max(1.);
+    [along(part[0], 0), along(part[1], 1), along(part[2], 0), along(part[3], 1)]
+}
+
+/// The smallest panel of a figure that holds a place of it. The units of the one `opened` are among them, and no others.
+pub(crate) fn panel_under(run: &Picturing, figure: usize, at: (f32, f32), opened: Option<usize>) -> Option<usize> {
+    run.panels_of(figure).filter(|panel| panel.of == 0 || Some(panel.of) == opened).filter(|panel| within(boxed(panel.rect), at)).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| panel.id)
 }
 
 /// The panels of a lead that are looked at together, each with what is outlined in it.
@@ -1452,6 +1492,10 @@ impl Workspace {
                 removed = Some(t("去掉了这张图。"));
             }
             Act::Remove(id) => lk.step(|lk| lk.remove_panel(id)),
+            Act::Part(rows, columns) => {
+                if !lk.part((rows, columns), Instant::now()) { return }
+                cx.notify();
+            }
             Act::Untick => {
                 if lk.run.stage != Stage::Choosing || lk.on_leads() || lk.drag.is_some() || lk.page.is_some() { return }
                 lk.step(|lk| match lk.picked {
@@ -1529,6 +1573,13 @@ impl Workspace {
     /// Whether the arrows move a panel: one is picked on the figure on show.
     pub(crate) fn picture_moves(&self) -> bool {
         self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.movable().is_some()))
+    }
+
+    /// Alt and an arrow: the panel picked has a row or a column more, or one fewer. Whether there was one.
+    pub(crate) fn picture_part_key(&mut self, rows: isize, columns: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let on = self.modal.is_none() && self.menu.is_none() && self.picture_moves();
+        if on { self.run_picture(Act::Part(rows, columns), window, cx) }
+        on
     }
 
     /// No panel is picked any more, and the arrows go from figure to figure again. Whether one was.
@@ -1628,14 +1679,15 @@ impl Workspace {
         let lk = self.lib.as_ref()?.picturing.as_ref()?;
         let (reach, grip) = (REACH / scale, GRIP / scale);
         let held = lk.picked.and_then(|id| lk.run.panel(id)).filter(|panel| panel.figure == lk.figure).and_then(|panel| handles::grab_at(boxed(panel.rect), at, grip, reach).map(|grab| (panel.id, grab, boxed(panel.rect))));
-        held.or_else(|| lk.run.panels_of(lk.figure).filter(|panel| handles::on_edge(boxed(panel.rect), at, reach)).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| (panel.id, Grab::Body, boxed(panel.rect))))
+        let opened = lk.opened();
+        held.or_else(|| lk.run.panels_of(lk.figure).filter(|panel| panel.of == 0 || Some(panel.of) == opened).filter(|panel| handles::on_edge(boxed(panel.rect), at, reach)).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| (panel.id, Grab::Body, boxed(panel.rect))))
             .or_else(|| lk.movable().and_then(|id| lk.run.panel(id)).map(|panel| (panel.id, Grab::Body, boxed(panel.rect))).filter(|(_, _, rect)| within(*rect, at)))
     }
 
     /// The smallest panel of the figure on show that holds a place of it.
     fn picture_under(&self, at: (f32, f32)) -> Option<usize> {
         let lk = self.lib.as_ref()?.picturing.as_ref()?;
-        panel_under(&lk.run, lk.figure, at)
+        panel_under(&lk.run, lk.figure, at, lk.opened())
     }
 
     /// The pointer went down on the figure: on a handle or the edge of the picked panel it holds that; on another
@@ -2042,13 +2094,22 @@ impl Workspace {
     /// would cover another panel.
     fn picture_view(&self, folder: &Path, figure: &Figure, own: &[&pictures::Panel], scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div().id("picture-view") };
-        let comparing = lk.fixed();
+        let (run, comparing) = (&lk.run, lk.fixed());
         let (w, h) = (figure.w as f32 * scale, figure.h as f32 * scale);
         let places: Vec<[f32; 4]> = own.iter().map(|panel| boxed(panel.rect).map(|v| v * scale)).collect();
-        let frames = own.iter().enumerate().map(|(nth, panel)| {
+        let opened = lk.opened();
+        // The one picked over the others: its units stand along its edge.
+        let mut order: Vec<usize> = (0..own.len()).collect();
+        order.sort_by_key(|nth| lk.picked == Some(own[*nth].id));
+        let frames = order.into_iter().map(|nth| {
+            let panel = own[nth];
             let (picked, lit) = (lk.picked == Some(panel.id), lk.hover == Some(panel.id) && lk.drag.is_none());
-            // A panel being held is drawn where it is held.
-            let rect = match lk.drag { Some(Drag::Hold(id, _, _, _, now)) if id == panel.id => now, _ => boxed(panel.rect) };
+            // A panel being held is drawn where it is held, and the units cut by hand go with it.
+            let rect = match lk.drag {
+                Some(Drag::Hold(id, _, _, _, now)) if id == panel.id => now,
+                Some(Drag::Hold(id, _, _, was, now)) if id == panel.of && panel.by_hand => carried(boxed(panel.rect), was, now),
+                _ => boxed(panel.rect),
+            };
             let colour = if picked { Theme::accent() } else if panel.left { if lit { Theme::text_secondary() } else { Theme::text_tertiary() } } else { Theme::success() };
             let grips = (picked && !comparing).then(|| handles::handles(rect, GRIP / scale).map(|handle| {
                 let (hx, hy) = handles::handle_point(rect, handle);
@@ -2056,9 +2117,12 @@ impl Workspace {
             }).collect::<Vec<_>>());
             // Of a strip some pixels high two lines of two would leave nothing to see.
             let thin = (rect[2] - rect[0]).min(rect[3] - rect[1]) * scale < THIN;
-            let line = if (panel.left || thin) && !picked && !lit { 1. } else { 2. };
+            // A unit is a line in its panel, until that is picked.
+            let quiet = panel.of > 0 && opened != Some(panel.of);
+            let line = if (panel.left || thin || panel.of > 0) && !picked && !lit { 1. } else { 2. };
             div().absolute().left(px(rect[0] * scale)).top(px(rect[1] * scale)).w(px((rect[2] - rect[0]) * scale)).h(px((rect[3] - rect[1]) * scale)).border_color(colour).map(|d| if line > 1. { d.border_2() } else { d.border_1() }).when(panel.left, |d| d.border_dashed()).when(lit, |d| d.bg(colour.opacity(0.16)))
-                .when(picked || lit || !panel.left && !covers(&places, nth), |d| d.child(div().absolute().left(px(-line)).top(px(-15. - line)).h(px(15.)).px(px(4.)).rounded_t(px(4.)).bg(colour).whitespace_nowrap().text_size(px(10.)).line_height(px(15.)).text_color(Theme::on_accent()).child((nth + 1).to_string())))
+                .when(quiet, |d| d.opacity(0.6))
+                .when(picked || lit || panel.of == 0 && !panel.left && !covers(&places, nth), |d| d.child(div().absolute().left(px(-line)).top(px(-15. - line)).h(px(15.)).px(px(4.)).rounded_t(px(4.)).bg(colour).whitespace_nowrap().text_size(px(10.)).line_height(px(15.)).text_color(Theme::on_accent()).child(run.nth(panel.id))))
                 .children(grips.into_iter().flatten())
         });
         let drawing = match lk.drag {
@@ -2082,7 +2146,7 @@ impl Workspace {
                 cx.stop_propagation();
                 let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
                 let (origin, scale) = (lk.bounds.get().origin, lk.scale.get().max(1e-6));
-                lk.picked = panel_under(&lk.run, lk.figure, (f32::from(event.position.x - origin.x) / scale, f32::from(event.position.y - origin.y) / scale));
+                lk.picked = panel_under(&lk.run, lk.figure, (f32::from(event.position.x - origin.x) / scale, f32::from(event.position.y - origin.y) / scale), lk.opened());
                 cx.notify();
             })))
             .when(!comparing, |d| d
@@ -2099,6 +2163,19 @@ impl Workspace {
                 })))
     }
 
+    /// How many rows and columns the panel picked is cut into, with one fewer and one more of each.
+    fn picture_part(&self, lk: &Looking, panel: &pictures::Panel, cx: &mut Context<Self>) -> Div {
+        let (rows, columns) = lk.run.parted(if panel.of > 0 { panel.of } else { panel.id });
+        let step = |id: &'static str, now: usize, words: String, tip: &'static str, keys: [&str; 2], (down, across): (isize, isize), cx: &mut Context<Self>| {
+            let tip = format!("{}{}", t(tip), tf!("（{} / {}）", " ({} / {})", crate::shortcuts::pretty(keys[0]), crate::shortcuts::pretty(keys[1])));
+            let mut button = |way: &str, icon: &str, on: bool, by: isize| ui::icon_action(SharedString::from(format!("{id}-{way}")), icon, if on { Theme::text_secondary() } else { Theme::line_strong() }, tip.clone()).when(on, |d| d.on_click(self.on(Cmd::Audit(Do::Picture(Act::Part(down * by, across * by))), cx)));
+            div().flex().flex_none().items_center().child(button("fewer", "minus", now > 1, -1)).child(div().min_w(text_px(34.)).flex().justify_center().whitespace_nowrap().text_color(Theme::text_secondary()).child(words)).child(button("more", "plus", true, 1))
+        };
+        div().flex().flex_none().items_center().gap(px(6.))
+            .child(step("picture-rows", rows, tf!("{rows} 行", "{rows} rows"), "把这个框均匀切成几行", ["alt-up", "alt-down"], (1, 0), cx))
+            .child(step("picture-columns", columns, tf!("{columns} 列", "{columns} cols"), "把这个框均匀切成几列", ["alt-left", "alt-right"], (0, 1), cx))
+    }
+
     /// The tray under the figure: every panel of it as a small picture with its tick, and why one was left out at first
     /// under it; with the ticks of all of them at its head, and what is done with the one picked.
     fn picture_tray(&self, folder: &Path, figure: &Figure, own: &[&pictures::Panel], picked: Option<usize>, tall: f32, cx: &mut Context<Self>) -> Div {
@@ -2111,26 +2188,28 @@ impl Workspace {
             .child(div().flex_none().child(t("这张图的子图")))
             .when(!own.is_empty(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(tf!("{} / {} 参与", "{} of {} compared", on, own.len()))))
             .children(picked.filter(|_| !comparing).map(|nth| div().flex().flex_none().items_center().gap(px(2.)).ml(px(8.)).pl(px(10.)).border_l_1().border_color(Theme::line()).text_color(Theme::accent())
-                .child(div().id("picture-picked").child(tf!("选中了 {}", "{} picked", nth + 1)).tooltip(ui::tip(tf!("拖动或用方向键微调位置，按住 Shift 一次挪得多些\n框得对但用不上：{} 取消勾选", "Drag it, or move it a little with the arrow keys; hold Shift to go further\nFramed well but not needed: {} unticks it", crate::shortcuts::pretty("backspace")))))
-                .child(ui::icon_action("picture-remove", "bin", Theme::text_secondary(), tf!("框错了：删掉这个框（{}）", "Framed wrongly: remove this frame ({})", remove_keys())).on_click(self.on(act(Act::Remove(own[nth].id)), cx)))))
+                .child(div().id("picture-picked").child(tf!("选中了 {}", "{} picked", lk.run.nth(own[nth].id))).tooltip(ui::tip(tf!("拖动或用方向键微调位置，按住 Shift 一次挪得多些\n框得对但用不上：{} 取消勾选", "Drag it, or move it a little with the arrow keys; hold Shift to go further\nFramed well but not needed: {} unticks it", crate::shortcuts::pretty("backspace")))))
+                .child(ui::icon_action("picture-remove", "bin", Theme::text_secondary(), tf!("框错了：删掉这个框（{}）", "Framed wrongly: remove this frame ({})", remove_keys())).on_click(self.on(act(Act::Remove(own[nth].id)), cx)))
+                .child(div().flex_none().w(px(1.)).h(text_px(14.)).mx(px(6.)).bg(Theme::line()))
+                .child(self.picture_part(lk, own[nth], cx))))
             .child(div().flex_1())
             .when(!comparing && !own.is_empty(), |d| d.child(quiet("picture-all", "都参与", Act::LeaveAll(false), self, cx)).child(quiet("picture-none", "都不参与", Act::LeaveAll(true), self, cx)));
         if own.is_empty() { return div().flex().flex_col().flex_none().child(head).child(div().h(px(tall)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("这张图没有找到照片：在图上拖一下，框出要比对的子图。"))) }
-        let thumbs = own.iter().enumerate().map(|(nth, panel)| {
-            let (id, left) = (panel.id, panel.left);
+        let thumbs = own.iter().map(|panel| {
+            let (id, left, number) = (panel.id, panel.left, lk.run.nth(panel.id));
             let (picked, lit) = (lk.picked == Some(id), lk.hover == Some(id));
             let colour = if picked || lit { Theme::accent() } else if left { Theme::line_strong() } else { Theme::success() };
             let why = if left { if panel.why.is_empty() { t("不参与") } else { why_words(&panel.why, true) } } else { "" };
             let tip = match (left, panel.why.is_empty()) {
-                (true, false) => tf!("子图 {}：{}", "Panel {}: {}", nth + 1, why_words(&panel.why, false)),
-                _ => tf!("子图 {}", "Panel {}", nth + 1),
+                (true, false) => tf!("子图 {}：{}", "Panel {}: {}", number, why_words(&panel.why, false)),
+                _ => tf!("子图 {}", "Panel {}", number),
             };
             let picture = panel_picture(folder, figure, panel.rect, (THUMB.0 - 4., THUMB.1 - 4.), 4., vec![]);
             div().id(("picture-thumb", id)).flex().flex_col().flex_none().gap(px(4.)).w(px(THUMB.0)).cursor_pointer().tooltip(ui::tip(tip))
                 .child(div().relative().flex().items_center().justify_center().w(px(THUMB.0)).h(px(THUMB.1)).rounded(px(6.)).overflow_hidden().border_2().border_color(colour).when(left, |d| d.border_dashed()).when(lit || picked, |d| d.bg(Theme::accent_soft()))
                     .child(div().when(left, |d| d.opacity(0.4)).child(picture))
                     .child(div().id(("picture-thumb-tick", id)).absolute().top(px(3.)).left(px(3.)).child(tick(Some(!left))).when(!comparing, |d| d.on_click(self.on_alone(act(Act::Leave(id, !left)), cx)))))
-                .child(div().h(px(THUMB_WORDS)).truncate().text_size(px(11.)).line_height(px(THUMB_WORDS)).text_color(if left { Theme::text_tertiary() } else { Theme::text_secondary() }).child(if left { SharedString::from(why) } else { SharedString::from((nth + 1).to_string()) }))
+                .child(div().h(px(THUMB_WORDS)).truncate().text_size(px(11.)).line_height(px(THUMB_WORDS)).text_color(if left { Theme::text_tertiary() } else { Theme::text_secondary() }).child(if left { SharedString::from(why) } else { SharedString::from(number) }))
                 .on_hover(cx.listener(move |this, on: &bool, window, cx| this.run_picture(Act::Hover(id, *on), window, cx)))
                 // While they are compared a panel is picked for those most like it.
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.run(Cmd::Audit(Do::Picture(if event.click_count() == 2 && !comparing { Act::Zoom(Zoom::Panel(id)) } else { Act::Pick(id) })), window, cx)))
@@ -2177,7 +2256,7 @@ impl Workspace {
         rows.push(if leads.is_empty() { div().py(px(14.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(if run.stopped.is_some() { t("比过的部分里没有找到重复或修改痕迹，其余的还没有看。") } else { t("没有找到重复或修改痕迹。没有找到不等于图片没有问题。") }).into_any_element() } else { div().flex().flex_wrap().items_center().gap(px(6.)).py(px(4.)).children(kinds).into_any_element() });
         // The panel whose leads these are, and the way back to all of them.
         if let Some(panel) = lk.asked() {
-            let words = tn!("{} 的 {n} 条线索", "{n} about {}", lk.shown().len(), "lead", { let (figure, nth, _) = panel_name(run, panel); format!("{figure} · {}", nth_words(nth)) });
+            let words = tn!("{} 的 {n} 条线索", "{n} about {}", lk.shown().len(), "lead", { let (figure, nth, _) = panel_name(run, panel); format!("{figure} · {}", nth_words(&nth)) });
             rows.push(div().flex().pb(px(4.)).child(div().id("picture-asked").flex().items_center().gap(px(6.)).max_w(px(read)).h(text_px(26.)).pl(px(10.)).pr(px(7.)).rounded(px(7.)).bg(Theme::accent_soft()).cursor_pointer().hover(|s| s.bg(Theme::hover())).text_size(text_px(12.)).text_color(Theme::accent()).tooltip(ui::tip(tf!("看全部线索 {}", "All leads again {}", crate::shortcuts::pretty("escape"))))
                 .child(div().min_w_0().truncate().child(SharedString::from(ui::one_line(&words)))).child(ui::icon("x", 12., Theme::accent())).on_click(self.on(act(Act::Of(None)), cx))).into_any_element());
         }
@@ -2300,7 +2379,7 @@ fn since_epoch() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{about, conclusion, how_long, pair_words, panel_words, progress_words, Busy, Far, Group, Leaf, Looking, Pace, Row};
+    use super::{about, carried, conclusion, how_long, pair_words, panel_under, panel_words, progress_words, Busy, Far, Group, Leaf, Looking, Pace, Row};
     use crate::context::Nav;
     use std::time::{Duration, Instant};
     use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source, Stage, Steps};
@@ -2389,6 +2468,60 @@ mod tests {
         lk.run.choose_again();
         lk.step(|lk| lk.run.leave(own[0], false));
         assert!(lk.run.leads.is_empty() && lk.walk(true) && lk.run.leads.len() == 1 && lk.run.settled());
+    }
+
+    #[test]
+    fn a_panel_is_cut_step_by_step_in_one_step_of_undo() {
+        let mut lk = looking();
+        for figure in lk.run.figures.iter_mut() { (figure.w, figure.h) = (800, 400) }
+        let (id, start) = (lk.run.panels_of(lk.figure).next().unwrap().id, Instant::now());
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        lk.run.reshape(id, [100, 100, 400, 310]);
+        let (all, before) = (lk.run.panels.len(), lk.run.operations.len());
+        // Nothing is picked: there is nothing to cut.
+        assert!(!lk.part((1, 0), start));
+        lk.picked = Some(id);
+        for n in 0..6 { assert!(lk.part((1, 0), after(n * 200))) }
+        assert!(lk.part((0, 1), after(1300)) && lk.part((0, 1), after(1500)));
+        assert_eq!((lk.run.parted(id), lk.run.units(id).count(), lk.picked), ((7, 3), 21, Some(id)));
+        // One entry for each unit there came to be, and none of those on the way.
+        let said: Vec<(&str, usize)> = lk.run.operations[before..].iter().map(|one| (one.what.as_str(), one.of)).collect();
+        assert_eq!(said, vec![("cut", id); 21]);
+        // A unit picked: the cut is of its panel, which is picked again. No fewer than one, and no slivers.
+        let unit = lk.run.units(id).nth(4).unwrap().id;
+        lk.picked = Some(unit);
+        assert!(lk.part((0, -1), after(9000)) && lk.picked == Some(id) && lk.run.parted(id) == (7, 2));
+        assert!(!lk.part((20, 0), after(9100)) && lk.run.parted(id) == (7, 2));
+        assert!(lk.walk(true) && lk.run.parted(id) == (7, 3) && lk.walk(true) && lk.run.panels.len() == all && lk.run.panel(unit).is_none());
+        assert!(lk.walk(false) && lk.run.parted(id) == (7, 3));
+        // Into one of each again, it is as it was.
+        for n in 0..8 { lk.part((-1, if n < 2 { -1 } else { 0 }), after(20_000 + n)); }
+        assert_eq!((lk.run.parted(id), lk.run.panels.len()), ((1, 1), all));
+    }
+
+    #[test]
+    fn a_panel_with_units_is_gone_into_as_a_group_is() {
+        let mut lk = looking();
+        for figure in lk.run.figures.iter_mut() { (figure.w, figure.h) = (800, 400) }
+        let (figure, id) = (lk.figure, lk.run.panels_of(lk.figure).next().unwrap().id);
+        lk.run.reshape(id, [100, 100, 400, 300]);
+        for panel in lk.run.panels.iter_mut().filter(|panel| panel.figure == figure && panel.id != id) { panel.rect = [600, 0, 700, 50] }
+        assert!(lk.run.part(id, 2, 1));
+        let units: Vec<usize> = lk.run.units(id).map(|unit| unit.id).collect();
+        let under = |lk: &Looking, y: f32| panel_under(&lk.run, figure, (200., y), lk.opened());
+        assert_eq!(under(&lk, 150.), Some(id));
+        lk.picked = Some(id);
+        assert_eq!((under(&lk, 150.), under(&lk, 250.)), (Some(units[0]), Some(units[1])));
+        lk.picked = Some(units[0]);
+        assert_eq!((under(&lk, 150.), under(&lk, 250.)), (Some(units[0]), Some(units[1])));
+        // A unit removed, the next of them is picked; the panel removed, the next panel, and no unit is left.
+        lk.remove_panel(units[0]);
+        assert_eq!(lk.picked, Some(units[1]));
+        lk.picked = Some(id);
+        lk.remove_panel(id);
+        assert!(lk.run.panel(units[1]).is_none() && lk.picked.is_none_or(|next| lk.run.panel(next).is_some_and(|panel| panel.of == 0)));
+        // Held, the cut is drawn where the frame is.
+        assert_eq!(carried([100., 200., 400., 300.], [100., 100., 400., 300.], [110., 100., 410., 200.]), [110., 150., 410., 200.]);
     }
 
     #[test]

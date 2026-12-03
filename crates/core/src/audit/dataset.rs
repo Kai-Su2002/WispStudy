@@ -7,6 +7,9 @@
 //! should be and not wanted (`left_out`); one removed was no panel (`removed`, with the box it was proposed with). A part
 //! of a picture without a frame says nothing: what was not found and is not needed is not drawn.
 //!
+//! A panel may have units (`panels::units`), each an annotation of its own that names the one it is in (`parent_id`): who wants
+//! one frame to an exposure takes those without, and who learns where an exposure parts takes both.
+//!
 //! Beside COCO's own fields, which a reader passes over: where the figure came from, whether a person drew or moved the
 //! box and what had been proposed, and the whole log (`operations`, as `marks::Operation` has it). The pictures are named
 //! by the check too, so that the exports of many papers go into one folder.
@@ -31,14 +34,17 @@ const README: &str = "Panels framed in the figures of papers, as training data.\
     Fields beside COCO's own\n\
     \x20 images: source (the file), sha256 (of that file), page (from 1; 0 for a picture file), page_box\n\
     \x20   ([x0, y0, x1, y1] in the page's points from its top left), label (what the legend calls it)\n\
-    \x20 annotations: by_hand (a person drew, moved or resized this box), proposed_bbox (the box it was proposed with;\n\
-    \x20   null for one a person drew), because (why it was left out when it was proposed: chart, empty, small; empty\n\
+    \x20 annotations: parent_id (null for a panel: one exposure, such as a photograph, a plate or a strip of a blot; for a\n\
+    \x20   unit of one, such as a row of the plate or a cell of a grid, the annotation it lies in), by_hand (a person drew,\n\
+    \x20   cut, moved or resized this box), proposed_bbox (the box it was proposed with; null for one a person drew or cut),\n\
+    \x20   because (why it was left out when it was proposed: chart, empty, small; empty\n\
     \x20   once a person decided)\n\n\
     operations, in the order they were done\n\
-    \x20 what: draw, move, resize, tick, untick, remove (a panel); propose (panels looked for in a figure on request);\n\
+    \x20 what: draw, move, resize, tick, untick, remove (a panel); cut (a unit that came of a person cutting a panel into\n\
+    \x20   rows and columns, one entry for each, all with one time; parent_id is the panel); propose (panels looked for in a figure on request);\n\
     \x20   add_figure, remove_figure (a figure with all its panels); restore (a panel back by undo or redo)\n\
     \x20 by: undo or redo, when that did it. An operation taken back stays in the list, followed by its undo.\n\
-    \x20 image_id, annotation_id (null for a figure), page, sha256, from and to (boxes)\n\
+    \x20 image_id, annotation_id (null for a figure), page, sha256, parent_id, from and to (boxes)\n\
     \x20 Presses of an arrow key that follow one another are one move.\n";
 
 /// What a figure's picture is called in the zip.
@@ -66,14 +72,14 @@ pub fn coco(run: &Picturing, app: &str) -> Value {
         json!({
             "id": panel.id, "image_id": panel.figure, "category_id": CATEGORIES[usize::from(panel.left)].0,
             "bbox": bbox(panel.rect), "area": x1.saturating_sub(x0) * y1.saturating_sub(y0), "iscrowd": 0, "segmentation": [[x0, y0, x1, y0, x1, y1, x0, y1]],
-            "by_hand": panel.by_hand, "proposed_bbox": run.proposed(panel.id).map(bbox), "because": because,
+            "parent_id": (panel.of > 0).then_some(panel.of), "by_hand": panel.by_hand, "proposed_bbox": run.proposed(panel.id).map(bbox), "because": because,
         })
     }).collect();
     // Those proposed and gone, of the figures that are still there.
     let gone: BTreeSet<(usize, usize)> = run.operations.iter().filter(|done| done.what == "remove" && run.panel(done.panel).is_none() && run.figure(done.figure).is_some()).map(|done| (done.figure, done.panel)).collect();
     let removed: Vec<Value> = gone.into_iter().filter_map(|(figure, panel)| Some(json!({ "id": panel, "image_id": figure, "bbox": bbox(run.proposed(panel)?) }))).collect();
     let operations: Vec<Value> = run.operations.iter().map(|done| json!({
-        "at": done.at, "what": done.what, "by": done.by, "image_id": done.figure, "annotation_id": (done.panel > 0).then_some(done.panel),
+        "at": done.at, "what": done.what, "by": done.by, "image_id": done.figure, "annotation_id": (done.panel > 0).then_some(done.panel), "parent_id": (done.of > 0).then_some(done.of),
         "page": done.page, "sha256": done.file, "from": done.from.map(bbox), "to": done.to.map(bbox),
     })).collect();
     json!({
@@ -125,6 +131,14 @@ mod tests {
         // Removed is the one proposed, not the slip drawn and removed again; the log has both.
         assert_eq!(value["removed"], json!([{ "id": ids[2], "image_id": first, "bbox": [400, 0, 100, 90] }]));
         assert_eq!(value["operations"].as_array().unwrap().iter().map(|done| done["what"].as_str().unwrap()).collect::<Vec<_>>(), vec!["move", "remove", "draw", "remove"]);
+        // Cut by hand: the units name the panel they are in, and so does the log.
+        let mut cut = run.clone();
+        assert!(cut.part(ids[0], 2, 1));
+        cut.log(&run, "");
+        let parted = coco(&cut, "9.9.9");
+        let (frames, done) = (parted["annotations"].as_array().unwrap(), parted["operations"].as_array().unwrap());
+        assert_eq!(frames.iter().map(|one| (one["bbox"].clone(), one["parent_id"].as_u64(), one["by_hand"].as_bool().unwrap())).collect::<Vec<_>>()[..3], [(json!([12, 20, 100, 50]), None, true), (json!([12, 20, 100, 25]), Some(ids[0] as u64), true), (json!([12, 45, 100, 25]), Some(ids[0] as u64), true)]);
+        assert_eq!(done[4..].iter().map(|one| (one["what"].as_str().unwrap(), one["parent_id"].as_u64(), one["to"].clone())).collect::<Vec<_>>(), vec![("cut", Some(ids[0] as u64), json!([12, 20, 100, 25])), ("cut", Some(ids[0] as u64), json!([12, 45, 100, 25]))]);
         // The zip holds each picture under the name the data calls it by; one that cannot be read is said.
         let zipped = zip(&run, "9.9.9", |name| Ok(format!("bytes of {name}").into_bytes())).unwrap();
         for part in [format!("images/{}", images[1]["file_name"].as_str().unwrap()), "bytes of p2.png".into(), "annotations.json".into()] { assert!(zipped.windows(part.len()).any(|window| window == part.as_bytes()), "{part}") }

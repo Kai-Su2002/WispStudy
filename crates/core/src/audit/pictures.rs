@@ -1239,21 +1239,62 @@ impl Picturing {
         Some(id)
     }
 
-    /// A panel moved or resized by hand.
+    /// A panel moved or resized by hand. The units it was cut into by hand go with it; those the picture showed the seams of stay
+    /// where the seams are.
     pub fn reshape(&mut self, id: usize, rect: Box4) {
         self.touched();
-        self.struck.retain(|(_, first, second)| *first != id && *second != id);
-        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.rect, panel.by_hand) = (rect, true) }
+        let Some(was) = self.panel(id).map(|panel| panel.rect) else { return };
+        let units: Vec<usize> = self.units(id).filter(|unit| unit.by_hand).map(|unit| unit.id).collect();
+        self.struck.retain(|(_, first, second)| ![*first, *second].iter().any(|one| *one == id || units.contains(one)));
+        let along = |v: usize, low: usize| {
+            let (from, to) = (was[low + 2].saturating_sub(was[low]).max(1), rect[low + 2].saturating_sub(rect[low]));
+            (rect[low] as f32 + (v as f32 - was[low] as f32) * to as f32 / from as f32).round().clamp(rect[low] as f32, rect[low + 2] as f32) as usize
+        };
+        for panel in self.panels.iter_mut() {
+            if units.contains(&panel.id) { panel.rect = [along(panel.rect[0], 0), along(panel.rect[1], 1), along(panel.rect[2], 0), along(panel.rect[3], 1)] }
+            if panel.id == id { (panel.rect, panel.by_hand) = (rect, true) }
+        }
     }
 
+    /// A panel goes, and its units with it.
     pub fn remove(&mut self, id: usize) {
-        self.panels.retain(|panel| panel.id != id);
+        self.panels.retain(|panel| panel.id != id && (panel.of != id || id == 0));
         self.touched();
     }
 
-    /// Leave a panel out of comparing, or take it in: the person's from then on.
+    /// The person cuts a panel into so many rows and columns, in place of the units it had; into one of each it has none. They are
+    /// compared when it is. Whether it could be: no unit is a sliver, and a unit is not cut again.
+    pub fn part(&mut self, id: usize, rows: usize, columns: usize) -> bool {
+        let Some(at) = self.panels.iter().position(|panel| panel.id == id && panel.of == 0) else { return false };
+        let whole = self.panels[at].clone();
+        let cells = if rows * columns == 1 { vec![] } else { panels::divided(whole.rect, rows, columns) };
+        if cells.is_empty() && rows * columns != 1 { return false }
+        self.panels.retain(|panel| panel.of != id);
+        // The panel's own place: its units before this stood after it.
+        let first = self.next.max(1);
+        self.next = first + cells.len();
+        self.panels.splice(at + 1..at + 1, cells.into_iter().enumerate().map(|(nth, rect)| Panel { id: first + nth, figure: whole.figure, of: id, rect, by_hand: true, left: whole.left, why: String::new() }));
+        self.touched();
+        true
+    }
+
+    /// How many rows and columns the units of a panel stand in; one of each without any.
+    pub fn parted(&self, id: usize) -> (usize, usize) {
+        let count = |low: usize| {
+            let mut spans: Vec<(usize, usize)> = self.units(id).map(|unit| (unit.rect[low + 2], unit.rect[low])).collect();
+            spans.sort();
+            // So many of them one after another, none before the last one is nearly through.
+            let (mut found, mut through) = (0, 0);
+            for (to, from) in spans { if found == 0 || from + (to - from) / 4 >= through { (found, through) = (found + 1, to) } }
+            found.max(1)
+        };
+        (count(1), count(0))
+    }
+
+    /// Leave a panel out of comparing, or take it in: the person's from then on. Its units go with it, but for those that were
+    /// left out for themselves.
     pub fn leave(&mut self, id: usize, left: bool) {
-        if let Some(panel) = self.panels.iter_mut().find(|panel| panel.id == id) { (panel.left, panel.why) = (left, String::new()) }
+        for panel in self.panels.iter_mut().filter(|panel| panel.id == id || id > 0 && panel.of == id && panel.why.is_empty()) { (panel.left, panel.why) = (left, String::new()) }
         self.touched();
     }
 
@@ -1592,6 +1633,41 @@ mod tests {
         // A record of a build that knew of no units: each panel is a whole.
         let before = serde_json::from_str::<Panel>(r#"{"id":4,"figure":1,"rect":[0,0,9,9],"byHand":true,"left":false,"why":""}"#).unwrap();
         assert_eq!((before.id, before.of, before.by_hand), (4, 0, true));
+    }
+
+    #[test]
+    fn a_panel_is_cut_into_rows_and_columns_and_its_units_go_with_it() {
+        let mut run = record();
+        run.leave(3, false);
+        assert!(run.part(2, 2, 3) && !run.part(2, 40, 1) && !run.part(99, 2, 2));
+        let units: Vec<(usize, Box4)> = run.units(2).map(|unit| (unit.id, unit.rect)).collect();
+        assert_eq!((units.len(), units[0].1, units[5].1, run.parted(2), run.parted(3)), (6, [0, 0, 97, 200], [193, 200, 290, 400], (2, 3), (1, 1)));
+        assert_eq!((run.panels[..8].iter().map(|panel| panel.of).collect::<Vec<_>>(), run.nth(units[4].0), run.nth(3)), (vec![0, 2, 2, 2, 2, 2, 2, 0], "1-5".to_string(), "2".to_string()));
+        assert!(!run.part(units[0].0, 2, 2));
+        // Moved and made larger, the cut goes with it; one that was drawn in to its row by hand keeps its share.
+        run.reshape(2, [10, 20, 300, 420]);
+        assert_eq!(run.units(2).map(|unit| unit.rect).nth(5), Some([203, 220, 300, 420]));
+        run.reshape(2, [10, 20, 300, 220]);
+        assert_eq!((run.units(2).map(|unit| unit.rect).nth(5), run.parted(2)), (Some([203, 120, 300, 220]), (2, 3)));
+        // Cut anew, the units before are gone; not compared, nor are they, but for one ticked by itself, which is a whole then.
+        assert!(run.part(2, 3, 1) && run.panels.iter().all(|panel| units.iter().all(|(id, _)| *id != panel.id)));
+        let ids: Vec<usize> = run.units(2).map(|unit| unit.id).collect();
+        run.leave(2, true);
+        assert!(run.units(2).all(|unit| unit.left));
+        run.leave(ids[1], false);
+        assert_eq!((run.counts(), run.pairs()), ((6, 3), (3, 3)));
+        run.leave(2, false);
+        // Four wholes and units: the panel with the two others, and its three units with one another.
+        assert_eq!(run.pairs(), (6, 6));
+        // Into one of each it has none; and gone, they are gone with it.
+        assert!(run.part(2, 1, 1) && run.units(2).count() == 0 && run.panel(2).is_some() && run.part(2, 2, 1));
+        run.remove(2);
+        assert_eq!(run.panels.iter().map(|panel| panel.id).collect::<Vec<_>>(), vec![3, 5]);
+        // Those the picture showed stay at their seams when their panel is put right.
+        run.repropose(1, vec![Proposed { rect: [0, 0, 100, 100], units: vec![Proposed { rect: [0, 0, 100, 48], ..Default::default() }, Proposed { rect: [0, 52, 100, 100], ..Default::default() }], ..Default::default() }]);
+        let (whole, first) = (run.panels[1].id, run.panels[2].id);
+        run.reshape(whole, [0, 5, 100, 105]);
+        assert_eq!((run.panel(first).unwrap().rect, run.parted(whole)), ([0, 0, 100, 48], (2, 1)));
     }
 
     /// A row of a plate: round spots, the same size and as far apart as in every other, each with its own colonies, and with

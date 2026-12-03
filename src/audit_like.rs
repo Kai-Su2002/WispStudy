@@ -137,7 +137,7 @@ impl Workspace {
         let head = || div().flex().flex_none().items_center().gap(px(8.)).w(px(width)).h(px(HEAD)).text_size(text_px(12.)).text_color(Theme::text_secondary());
         let quiet = |words: String| room_with(head(), words);
         let Some(panel) = lk.like_of() else { return room.child(quiet(t("点一个子图，这里列出和它最像的").into())) };
-        let nth = crate::audit_pictures::nth_words(panel_name(run, panel).1);
+        let nth = crate::audit_pictures::nth_words(&panel_name(run, panel).1);
         let again = |this: &Self, cx: &mut Context<Self>| {
             let (panels, pairs) = run.pairs();
             ui::secondary_button("like-again", t("重比一遍")).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(tf!("{}。线索不会变，比的时候可以接着看，也可以停下", "It takes {}. The leads stay as they are; go on looking at them meanwhile, or stop it", how_long(panels, pairs)))).on_click(this.on(act(Act::Relike), cx))
