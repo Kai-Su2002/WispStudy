@@ -68,16 +68,6 @@ fn spans<'a>(outlines: impl Iterator<Item = &'a Vec<[f32; 2]>>) -> Option<[f32; 
     outlines.flatten().fold(None, |all: Option<[f32; 4]>, [x, y]| Some(all.map_or([*x, *y, *x, *y], |[x0, y0, x1, y1]| [x0.min(*x), y0.min(*y), x1.max(*x), y1.max(*y)])))
 }
 
-/// What is outlined in the first picture of a lead: the place that agrees, both of them where they are in one panel, or
-/// the trace.
-fn outlined(lead: &Lead) -> Vec<Vec<[f32; 2]>> {
-    match &lead.found {
-        Some(found) if lead.first == lead.second => vec![found.outline_1.clone(), found.outline_2.clone()],
-        Some(found) => vec![found.outline_1.clone()],
-        None => vec![lead.outline.clone()],
-    }
-}
-
 /// The places of one outline taken to those of another, corner by corner, as nearly as one placing can. None for outlines
 /// that do not go together.
 fn fitted(from: &[[f32; 2]], to: &[[f32; 2]]) -> Option<Map> {
@@ -215,7 +205,7 @@ impl Compared {
             let scale = scales(&sides, map.as_ref(), look.zoom).first().copied().unwrap_or(1.);
             let middle = middles(&sides, map.as_ref(), &look).first().copied().unwrap_or_default();
             let room = sides.first().map_or((0., 0.), |side| side.room);
-            spans(outlined(lead).iter()).map(|[x0, y0, x1, y1]| (((x0 + x1) / 2. - middle.0) * scale, ((y0 + y1) / 2. - middle.1) * scale)).filter(|(x, y)| x.abs() < room.0 / 2. && y.abs() < room.1 / 2.).unwrap_or_default()
+            spans(lead.outlines(lead.first).into_iter()).map(|[x0, y0, x1, y1]| (((x0 + x1) / 2. - middle.0) * scale, ((y0 + y1) / 2. - middle.1) * scale)).filter(|(x, y)| x.abs() < room.0 / 2. && y.abs() < room.1 / 2.).unwrap_or_default()
         };
         self.zoom_to(lead, zoom, 0, about);
     }
@@ -240,7 +230,7 @@ impl Compared {
         let (look, about) = (self.look(lead.id), self.about(nth, at));
         if look.zoom > 1.01 { return self.zoom_to(lead, 1., nth, about) }
         let sides = self.sides.get_mut();
-        let to = spans(outlined(lead).iter()).and_then(|of| filled(sides, between(lead, sides).as_ref(), &look, of));
+        let to = spans(lead.outlines(lead.first).into_iter()).and_then(|of| filled(sides, between(lead, sides).as_ref(), &look, of));
         match to {
             Some(to) => self.look = Some(to),
             None => self.zoom_to(lead, SPOT, nth, about),
@@ -277,11 +267,12 @@ impl Workspace {
         Some(act(&mut lk.compared, &lead))
     }
 
-    /// The pictures of the open lead, each in a room `wide` across, in the middle of which they stand while they fit.
-    pub(crate) fn lead_pictures(&self, compared: &Compared, folder: &Path, lead: &Lead, shown: Vec<Shown>, wide: f32, tall: f32, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    /// The pictures of the open lead, each in a room `wide` across, in the middle of which they stand while they fit. The room
+    /// is as high as they need, at most `tall`, or that high whatever they are (`whole`).
+    pub(crate) fn lead_pictures(&self, compared: &Compared, folder: &Path, lead: &Lead, shown: Vec<Shown>, (wide, tall): (f32, f32), whole: bool, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let size = |one: &Shown| ((one.rect[2] - one.rect[0]).max(1) as f32, (one.rect[3] - one.rect[1]).max(1) as f32);
         let fit = |one: &Shown| (wide / size(one).0).min(tall / size(one).1).min(MOST_FIT);
-        let high = shown.iter().map(|one| size(one).1 * fit(one)).fold(LEAST_TALL.min(tall), f32::max);
+        let high = if whole { tall } else { shown.iter().map(|one| size(one).1 * fit(one)).fold(LEAST_TALL.min(tall), f32::max) };
         // Where the rooms were in the window is kept: the pointer is told by it between two drawings.
         let before: Vec<Rc<Cell<Bounds<Pixels>>>> = compared.sides.borrow().iter().map(|side| side.bounds.clone()).collect();
         let sides: Vec<Side> = shown.iter().enumerate().map(|(nth, one)| Side { size: size(one), room: (wide, high), fit: fit(one), bounds: before.get(nth).cloned().unwrap_or_default() }).collect();
@@ -301,6 +292,7 @@ impl Workspace {
                 .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, _, cx| this.lead_wheel(nth, event, cx)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus);
+                    if let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) { lk.lit.led_away() }
                     this.compared(|compared, lead| if event.click_count == 2 {
                         compared.hand = None;
                         compared.twice(lead, nth, event.position);
@@ -348,7 +340,7 @@ impl Workspace {
     /// The zoom's buttons for the head of the open lead.
     pub(crate) fn lead_tools(&self, compared: &Compared, lead: &Lead, cx: &mut Context<Self>) -> Div {
         let more = if lead.first == lead.second { tf!("双击，放大到框出的地方", "Double-click to go to what is outlined") } else { tf!("两张一起放大，始终对着同一处；双击，放大到相同的地方", "Both go together and stay at the same place; double-click to go to what they share") };
-        zoom_tools("lead", compared.zoom(lead.id), more, &self.settings.shortcuts, |zoom| Box::new(self.on_alone(Cmd::Audit(Do::Picture(Act::Zoom(zoom))), cx)))
+        zoom_tools("lead", compared.zoom(lead.id), more, &self.settings.shortcuts, |zoom| Box::new(self.on_alone(Cmd::Audit(Do::Picture(Act::ZoomPair(zoom))), cx)))
     }
 }
 

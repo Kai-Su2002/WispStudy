@@ -75,7 +75,7 @@ fn main() {
     let mut last = Instant::now();
     // What an earlier run compared is measured again.
     let _ = std::fs::remove_file(out.join("compared.json"));
-    let came = pictured::compare(&run, &out, "probe", &|| false, &mut |progress, finds| {
+    let came = pictured::compare(&run, &out, "probe", false, &|| false, &mut |progress, finds| {
         if last.elapsed().as_secs() >= 5 {
             last = Instant::now();
             match progress {

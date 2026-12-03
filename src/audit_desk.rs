@@ -69,7 +69,7 @@ const STACK_UNDER: f32 = 600.;
 pub(crate) const RAIL_W: f32 = 44.;
 /// The row of files and steps, and the foot, at the type's size.
 const ROW_H: f32 = 44.;
-const FOOT_H: f32 = 52.;
+pub(crate) const FOOT_H: f32 = 52.;
 /// A column narrower than this says the step it is at alone.
 const STEPS_FROM: f32 = 640.;
 

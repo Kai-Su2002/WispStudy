@@ -426,6 +426,16 @@ impl Workspace {
                 "rialeave" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Leave(id, !arg.starts_with('-'))))),
                 "riapick" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Pick(id)))),
                 "riaopen" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Open(id)))),
+                // `riaof:<panel id>` is the click on that panel in the figure beside the leads, `riaof` ends it; `riaturn` / `riaturn:-` the
+                // other figures of a group, `rialit:in` / `out` / `fit` the buttons over the first figure.
+                "riaof" => Some(Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Of(arg.parse().ok())))),
+                // `riapair:<panel id>` is the click on that one of the row of those most like the panel picked.
+                "riapair" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Pair(id)))),
+                "riaturn" => Some(Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Turn(arg != "-")))),
+                "rialit" => {
+                    use crate::audit_pictures::Zoom;
+                    Some(Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::ZoomLit(0, match arg { "in" => Zoom::In, "out" => Zoom::Out, _ => Zoom::Fit }))))
+                }
                 "auditfile" => arg.trim_start_matches('-').parse().ok().map(|at| Cmd::Audit(crate::audit::Do::PickFile(at, !arg.starts_with('-')))),
                 "auditfold" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::FoldFile(at))),
                 "auditdrop" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::Drop(at, false))),
@@ -466,6 +476,9 @@ impl Workspace {
                         "in" => Some(Act::Zoom(crate::audit_pictures::Zoom::In)),
                         "out" => Some(Act::Zoom(crate::audit_pictures::Zoom::Out)),
                         "fit" => Some(Act::Zoom(crate::audit_pictures::Zoom::Fit)),
+                        "unpair" => Some(Act::Unpair),
+                        "note" => Some(Act::Note),
+                        "relike" => Some(Act::Relike),
                         "hand" => Some(Act::Hand(None)),
                         "copy" => Some(Act::Copy),
                         _ => None,

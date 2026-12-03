@@ -10,7 +10,7 @@
 //! was compared of them, under numbers of the record they come into.
 
 use super::panels::Box4;
-use super::pictures::{Kept, Lead, Picturing};
+use super::pictures::{Kept, Lead, Like, Picturing};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -85,7 +85,7 @@ impl Picturing {
 
     /// A file of this record is one an earlier record holds too, as its `at`th: what is there of it comes into this one,
     /// in place of reading it. `then` names its pictures as they are called here. The leads come along where both are of
-    /// that one file. What comes back is the number each panel got here.
+    /// that one file, and of several those a person took down in it. What comes back is the number each panel got here.
     pub fn carry(&mut self, source: usize, then: &Picturing, at: usize) -> BTreeMap<usize, usize> {
         let Some(file) = then.sources.get(at) else { return BTreeMap::new() };
         let alone = self.sources.len() == 1 && then.sources.len() == 1 && self.figures.is_empty();
@@ -113,6 +113,8 @@ impl Picturing {
         self.next = next;
         self.touched();
         self.settle();
+        let leads: Vec<Lead> = then.leads.iter().filter(|lead| !alone && !lead.cut).filter_map(|lead| renumbered(lead, &numbers)).collect();
+        self.take_own(&leads);
         if alone {
             self.leads = then.leads.iter().filter_map(|lead| renumbered(lead, &numbers)).collect();
             (self.checks, self.untraced, self.stopped) = (then.checks.clone(), then.untraced, then.stopped);
@@ -132,6 +134,10 @@ impl Kept {
     /// What was compared in an earlier record, of the panels that came into another one under `numbers`.
     pub fn carry(&mut self, then: &Kept, numbers: &BTreeMap<usize, usize>) {
         let of = |id: &usize| numbers.get(id).copied();
+        self.age();
+        let then = &{ let mut then = then.clone(); then.age(); then };
+        self.blind.extend(then.blind.iter().filter_map(|(a, b)| Some((of(a)?, of(b)?))));
+        self.like.extend(then.like.iter().filter_map(|(id, like)| Some((of(id)?, like.iter().filter_map(|one| Some(Like { panel: of(&one.panel)?, ..*one })).collect::<Vec<_>>()))));
         self.boxes.extend(then.boxes.iter().filter_map(|(id, rect)| Some((of(id)?, *rect))));
         self.done.extend(then.done.iter().filter_map(|(a, b)| Some((of(a)?, of(b)?))));
         self.found.extend(then.found.iter().filter_map(|(a, b, how)| Some((of(a)?, of(b)?, how.clone()))));
@@ -228,5 +234,18 @@ mod tests {
         carried.carry(&kept, &numbers);
         carried.fit(&more);
         assert!(carried.done.contains(&(numbers[&ids[0]], numbers[&ids[2]])) && carried.traced.contains_key(&numbers[&ids[0]]));
+        // How like they are comes along, or that it is not known; and, of several files, what a person took down.
+        kept.like.insert(ids[0], vec![Like { panel: ids[2], points: 8, gist: 900 }, Like { panel: 99, points: 5, gist: 1 }]);
+        carried.carry(&kept, &numbers);
+        assert_eq!((carried.like[&numbers[&ids[0]]].clone(), carried.blind.len()), (vec![Like { panel: numbers[&ids[2]], points: 8, gist: 900 }], 0));
+        kept.likened = false;
+        carried.carry(&kept, &numbers);
+        assert_eq!(carried.blind.iter().copied().collect::<Vec<_>>(), vec![(numbers[&ids[0]], numbers[&ids[2]])]);
+        then.note(ids[2], then.panels.last().unwrap().id, None);
+        let mut more = marked();
+        let first = more.reading(vec![file("other.pdf", "aa")]);
+        more.read(first, vec![file("other.pdf", "aa")], vec![]);
+        let numbers = more.carry(first, &then, 0);
+        assert_eq!(more.leads.iter().map(|lead| (lead.first, lead.is_own())).collect::<Vec<_>>(), vec![(numbers[&ids[2]], true)]);
     }
 }
