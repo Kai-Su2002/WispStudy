@@ -812,8 +812,83 @@ pub(crate) fn line_of(marks: &[Mark]) -> Option<Line> {
     Some(Line { text: trimmed.to_string(), x0: marks.iter().map(|m| m.x0).fold(f32::MAX, f32::min), x1: marks.iter().map(|m| m.x1).fold(f32::MIN, f32::max), y, size, bold: bold_bytes > plain_bytes * 3, bold_opening })
 }
 
-/// The marks of a page, in the order they are drawn, as its lines.
+/// The fewest numbers a page's column of line numbers has.
+const LINE_NUMBERS: usize = 5;
+
+/// A manuscript's line numbers: a column of whole numbers in a margin (or
+/// between two columns), aligned at one edge, counting down the page by
+/// one step (1, or 5 for every fifth line), where no other glyph of the
+/// page stands. For each mark, whether it is one of them or a space set
+/// beside one. They are no part of the text: drawn after each line, they
+/// made every line a line of its own and stood every line apart.
+pub(crate) fn line_numbers(marks: &[Mark]) -> Vec<bool> {
+    let blank = |at: usize| marks[at].text.trim().is_empty();
+    // Words of digits alone: (first mark, end, value).
+    let mut words: Vec<(usize, usize, u32)> = vec![];
+    let mut at = 0;
+    while at < marks.len() {
+        if blank(at) { at += 1; continue }
+        let start = at;
+        at += 1;
+        while at < marks.len() && !blank(at) && !starts_line(&marks[at - 1], &marks[at]) && !spaced(&marks[at - 1], &marks[at]) { at += 1 }
+        let text: String = marks[start..at].iter().map(|m| m.text.trim()).collect();
+        if text.len() <= 5 && text.bytes().all(|b| b.is_ascii_digit()) && let Ok(value) = text.parse() { words.push((start, at, value)) }
+    }
+    let mut out = vec![false; marks.len()];
+    if words.len() < LINE_NUMBERS { return out }
+    // The baselines the page sets anything on, top to bottom.
+    let mut baselines: Vec<f32> = (0..marks.len()).filter(|at| !blank(*at)).map(|at| marks[at].y).collect();
+    baselines.sort_by(f32::total_cmp);
+    baselines.dedup_by(|a, b| *a - *b < 0.3);
+    // How many lines stand between two baselines, a raised or lowered glyph of either not counted.
+    let between = |above: f32, below: f32, size: f32| baselines.partition_point(|y| *y < below - size * 0.5).saturating_sub(baselines.partition_point(|y| *y <= above + size * 0.5));
+    // Set right-aligned (`9` above `10`) or left-aligned.
+    for right in [true, false] {
+        let edge = |&(start, end, _): &(usize, usize, u32)| if right { marks[end - 1].x1 } else { marks[start].x0 };
+        let mut tried: Vec<f32> = vec![];
+        for word in &words {
+            let x = edge(word);
+            if out[word.0] || tried.iter().any(|t| (t - x).abs() < 1.) { continue }
+            tried.push(x);
+            let mut column: Vec<&(usize, usize, u32)> = words.iter().filter(|w| (edge(w) - x).abs() < 1. && !out[w.0]).collect();
+            if column.len() < LINE_NUMBERS { continue }
+            column.sort_by(|a, b| marks[a.0].y.total_cmp(&marks[b.0].y));
+            // Counting by the step most pairs count by, and beside every line: with a step of 5, four lines stand between two numbers, with
+            // one of 1 none (the wrapped lines of a numbered reference list stand between its numbers).
+            let steps: Vec<i64> = column.windows(2).map(|pair| pair[1].2 as i64 - pair[0].2 as i64).collect();
+            let step = (1..=10).max_by_key(|step| steps.iter().filter(|s| *s == step).count()).unwrap_or(1);
+            let counted = column.windows(2).zip(&steps).filter(|(pair, s)| **s == step && between(marks[pair[0].0].y, marks[pair[1].0].y, marks[pair[0].0].size) < step as usize).count();
+            let apart = column.windows(2).all(|pair| marks[pair[1].0].y - marks[pair[0].0].y > marks[pair[0].0].size * 0.9);
+            if counted + 1 < LINE_NUMBERS || counted * 5 < steps.len() * 4 || !apart { continue }
+            // In a margin: nothing else the page shows stands across the column (a table's numbered rows have the text above them).
+            let (low, high) = column.iter().fold((f32::MAX, f32::MIN), |(low, high), &&(start, end, _)| (marks[start..end].iter().map(|m| m.x0).fold(low, f32::min), marks[start..end].iter().map(|m| m.x1).fold(high, f32::max)));
+            let ours = |at: usize| column.iter().any(|w| (w.0..w.1).contains(&at));
+            if (0..marks.len()).any(|at| !blank(at) && !ours(at) && marks[at].x0 < high && marks[at].x1 > low) { continue }
+            for &&(start, end, _) in &column {
+                out[start..end].iter_mut().for_each(|o| *o = true);
+                // The spaces set beside a number, which would stretch the line it joins into the margin.
+                let mut after = end;
+                while after < marks.len() && blank(after) && (marks[after].y - marks[start].y).abs() < 0.5 { out[after] = true; after += 1 }
+                let mut before = start;
+                while before > 0 && blank(before - 1) && (marks[before - 1].y - marks[start].y).abs() < 0.5 { before -= 1; out[before] = true }
+            }
+        }
+    }
+    out
+}
+
+/// The marks of a page, in the order they are drawn, as its lines; a
+/// manuscript's line numbers left out.
 pub(crate) fn lines(marks: &[Mark]) -> Vec<Line> {
+    let numbers = line_numbers(marks);
+    if numbers.contains(&true) {
+        let kept: Vec<Mark> = marks.iter().zip(&numbers).filter(|(_, number)| !**number).map(|(mark, _)| mark.clone()).collect();
+        return lines_of(&kept);
+    }
+    lines_of(marks)
+}
+
+fn lines_of(marks: &[Mark]) -> Vec<Line> {
     let mut out = vec![];
     let mut start = 0;
     for at in 1..=marks.len() {
@@ -1231,6 +1306,93 @@ mod tests {
         // The next column starts higher up.
         marks.extend(set("The other column.", 320., 100., 10., false));
         assert_eq!(page_text(&marks), "Results\n\nRoots adapt to compacted soil in many ways. They grow.\nand they thicken as the soil gets harder\n\nA second paragraph starts here.\n\nThe other column.");
+    }
+
+    /// A manuscript's page as bioRxiv prints one: 12 point lines `leading` apart, each line's number
+    /// right-aligned in the left margin, drawn after its line or before it. An empty row is a numbered blank line.
+    fn numbered(rows: &[&str], first: u32, leading: f32, after: bool) -> Vec<Mark> {
+        let mut marks = vec![];
+        for (row, text) in rows.iter().enumerate() {
+            let y = 100. + row as f32 * leading;
+            let number = (first + row as u32).to_string();
+            let numeral = set(&format!("{number} "), 56.64 - number.len() as f32 * 5.28, y, 10.56, false);
+            let line = set(if text.is_empty() { " " } else { text }, 72., y, 12., false);
+            if after { marks.extend(line.into_iter().chain(numeral)) } else { marks.extend(numeral.into_iter().chain(line)) }
+        }
+        marks
+    }
+
+    const MANUSCRIPT: [&str; 11] = [
+        "Roots grow down into the soil and branch as they meet water there,",
+        "which is how a plant finds what it needs in a dry season, and how",
+        "it holds itself up in the wind; the branching goes on all its life.",
+        "Salt in the soil changes where the branches come out and how many",
+        "of them grow, and the plant answers it with the genes it switches.",
+        "",
+        "A second paragraph opens after a numbered blank line and it goes",
+        "on to the end of the page without a further break in the text, as",
+        "the paragraphs of a manuscript set with double spacing do, which",
+        "every journal asks of the manuscripts it is sent for its review.",
+        "So the lines stand far apart and every one of them has its number.",
+    ];
+
+    #[test]
+    fn a_manuscript_with_numbered_lines_set_wide() {
+        let paragraphs = format!("{}\n\n{}", MANUSCRIPT[..5].join("\n"), MANUSCRIPT[6..].join("\n"));
+        // Double spacing (24 points at 12) and bioRxiv's 20.64, the numbers drawn after each line or before it, from 1 or further on.
+        for (leading, after, first) in [(24., true, 1), (20.64, true, 38), (24., false, 98), (20.64, false, 9)] {
+            let marks = numbered(&MANUSCRIPT, first, leading, after);
+            assert_eq!(page_text(&marks), paragraphs, "{leading} {after} {first}");
+            let shown = page_paragraphs(&marks);
+            assert_eq!(shown.iter().map(|p| (p.lines, p.rect[0])).collect::<Vec<_>>(), [(5, 72.), (5, 72.)]);
+        }
+        // Without its numbers the page reads the same: the gap is judged against the page's own spacing.
+        let bare: Vec<Mark> = MANUSCRIPT.iter().enumerate().flat_map(|(row, text)| set(if text.is_empty() { " " } else { text }, 72., 100. + row as f32 * 24., 12., false)).collect();
+        assert_eq!(page_text(&bare), paragraphs);
+        // Numbered every fifth line, in the right margin and set left-aligned.
+        let mut fifth = vec![];
+        for row in 0..30 {
+            let y = 100. + row as f32 * 24.;
+            fifth.extend(set("Lines set wide apart in a manuscript sent for review.", 72., y, 12., false));
+            if (row + 1) % 5 == 0 { fifth.extend(set(&(row + 1).to_string(), 540., y, 10., false)) }
+        }
+        // `5` and `10` to `30`: eleven glyphs.
+        assert_eq!(line_numbers(&fifth).iter().filter(|n| **n).count(), 11);
+        let text = page_text(&fifth);
+        assert!(text.lines().count() == 30 && !text.chars().any(|c| c.is_ascii_digit()), "{text}");
+    }
+
+    #[test]
+    fn numbers_that_are_no_line_numbers_stay() {
+        // An ordinary page, set single.
+        let mut page = vec![];
+        for row in 0..8 { page.extend(set("Roots adapt to compacted soil in many ways, and they thicken.", 50., 100. + row as f32 * 12., 10., false)) }
+        let text = page_text(&page);
+        assert!(line_numbers(&page).iter().all(|n| !n) && !text.contains("\n\n"));
+        // A table's numbered rows under the text: the text stands across the column of numbers.
+        let mut table = page.clone();
+        for row in 0..8 {
+            let y = 220. + row as f32 * 12.;
+            table.extend(set(&(row + 1).to_string(), 50., y, 10., false));
+            table.extend(set("Col-0", 90., y, 10., false));
+            table.extend(set(&format!("{}", 10 + row), 200., y, 10., false));
+        }
+        assert!(line_numbers(&table).iter().all(|n| !n));
+        assert!(page_text(&table).contains("\n1 Col-0 10\n2 Col-0 11"));
+        // A numbered reference list alone on its page: the wrapped lines of each entry stand between its numbers.
+        let mut references = vec![];
+        for entry in 0..8 {
+            let y = 100. + entry as f32 * 26.;
+            references.extend(set(&(entry + 1).to_string(), 40., y, 9., false));
+            references.extend(set("Zhang Y, Testerink C. Root branching in salt. Plant Cell", 56., y, 9., false));
+            references.extend(set("35, 1234-1250 (2023).", 56., y + 11., 9., false));
+        }
+        assert!(line_numbers(&references).iter().all(|n| !n));
+        assert!(page_text(&references).starts_with("1 Zhang Y"));
+        // Fewer than a column's worth, or not counting on: a page number, a few figures in the margin.
+        let mut few = page.clone();
+        for (row, number) in [3, 9, 4, 17, 2, 30].iter().enumerate() { few.extend(set(&number.to_string(), 20., 100. + row as f32 * 12., 10., false)) }
+        assert!(line_numbers(&few).iter().all(|n| !n));
     }
 
     #[test]
