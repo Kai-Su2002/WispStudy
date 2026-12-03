@@ -1,5 +1,6 @@
 //! 图片分析's hands: what `wisp_core::audit::pictures` decides is done to files here. The figures of a PDF are
-//! cut out of its pages as pictures (the pages drawn with hayro, as the window draws them, where `figref` says
+//! cut out of its pages as pictures (the pages drawn with hayro, as the window draws them but for what a reader marked on
+//! them: a highlight over a figure tints it, and is no part of it; where `figref` says
 //! the figures are; a PDF that is a figure itself, exported to a page of its own, is taken whole, and so is any page
 //! the person takes, `take`), a picture file is read as a figure by itself, the panels of a record are read out of their
 //! figures' pictures to be compared, and what was found is drawn as a picture a person can look at: the two
@@ -241,7 +242,7 @@ fn pdf_figures(path: &Path, source: usize, folder: &Path, tag: &str, line: &mut 
     if pages.is_empty() { return Ok(()) }
     let embedded = embedded_on(data.clone(), &pages);
     let mut failed = None;
-    pages::draw(data, |index| pages.contains(&index), pages.len(), scale_of, &mut |index, drawn| {
+    pages::draw_unmarked(data, |index| pages.contains(&index), pages.len(), scale_of, &mut |index, drawn| {
         let scale = drawn.width as f32 / drawn.size.0.max(1.);
         let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };
         let boxes: Vec<([f32; 4], String)> = if alone.contains(&index) { vec![(held(&page, scale), String::new())] } else { kept.iter().filter(|keep| keep.page - 1 == index).map(|keep| (keep.bbox, keep.label.clone())).collect() };
@@ -267,7 +268,7 @@ pub fn take(path: &Path, number: usize, folder: &Path, tag: &str) -> Result<(Fig
     std::fs::create_dir_all(folder).map_err(|err| format!("无法建立存放图片的文件夹：{err}"))?;
     let embedded = embedded_on(data.clone(), &[number.saturating_sub(1)]);
     let mut taken = None;
-    pages::draw(data, |index| index + 1 == number, 1, scale_of, &mut |_, drawn| {
+    pages::draw_unmarked(data, |index| index + 1 == number, 1, scale_of, &mut |_, drawn| {
         let scale = drawn.width as f32 / drawn.size.0.max(1.);
         let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };
         taken = cut(&page, number, scale, held(&page, scale), &embedded, folder, format!("{tag}-p{number}.png"))?;
@@ -369,7 +370,7 @@ pub fn read_pixels(run: &Picturing, folder: &Path, pixels: &[(usize, Gray)], sto
         if !is_pdf(Path::new(&source.from)) || wanted.iter().all(|(figure, ..)| figure.source != at) { continue }
         let Ok(data) = std::fs::read(&source.from) else { continue };
         let most = wanted.iter().filter(|(figure, ..)| figure.source == at).map(|(.., by)| *by).fold(1., f32::max).min(FINER);
-        let _ = pages::draw(data, |index| of(index).next().is_some(), PAGES, |w, h| (scale_of(w, h) * most).min(LONGEST_FINER / w.max(h).max(1.)), &mut |index, drawn| {
+        let _ = pages::draw_unmarked(data, |index| of(index).next().is_some(), PAGES, |w, h| (scale_of(w, h) * most).min(LONGEST_FINER / w.max(h).max(1.)), &mut |index, drawn| {
             if stop() { return Err(String::new()) }
             let fine = drawn.width as f32 / drawn.size.0.max(1.);
             let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };

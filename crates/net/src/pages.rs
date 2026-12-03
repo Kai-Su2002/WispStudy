@@ -3,7 +3,7 @@
 //! hayro, the renderer the window shows pages with, so `wisp` draws what the
 //! window draws.
 
-use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
+use hayro::hayro_interpret::{InterpreterSettings, RenderContent, TransformExt};
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::Affine;
@@ -24,8 +24,17 @@ pub struct Drawn {
 /// pixels to the point, and hand each to `each` with its number; how many pages the file has. A page is let
 /// go of before the next is drawn. What `each` refuses stops the file.
 pub fn draw(data: Vec<u8>, wanted: impl Fn(usize) -> bool, limit: usize, scale: impl Fn(f32, f32) -> f32, each: &mut dyn FnMut(usize, Drawn) -> Result<(), String>) -> Result<usize, String> {
+    drawn(data, RenderContent::all(), wanted, limit, scale, each)
+}
+
+/// The same without what was laid on the pages after they were printed: the highlights, notes and strokes of a reader.
+pub fn draw_unmarked(data: Vec<u8>, wanted: impl Fn(usize) -> bool, limit: usize, scale: impl Fn(f32, f32) -> f32, each: &mut dyn FnMut(usize, Drawn) -> Result<(), String>) -> Result<usize, String> {
+    drawn(data, RenderContent::PAGE, wanted, limit, scale, each)
+}
+
+fn drawn(data: Vec<u8>, render_content: RenderContent, wanted: impl Fn(usize) -> bool, limit: usize, scale: impl Fn(f32, f32) -> f32, each: &mut dyn FnMut(usize, Drawn) -> Result<(), String>) -> Result<usize, String> {
     let pdf = Pdf::new(data).map_err(|err| format!("无法解析这个 PDF（{err:?}）。"))?;
-    let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings::default(), RenderSettings::default());
+    let (cache, interpreter, settings) = (RenderCache::new(), InterpreterSettings { render_content, ..Default::default() }, RenderSettings::default());
     let count = pdf.pages().len();
     for (index, page) in pdf.pages().iter().enumerate().filter(|(index, _)| wanted(*index)).take(limit) {
         let (w, h) = page.render_dimensions();
@@ -195,6 +204,34 @@ pub(crate) mod tests {
         assert_eq!(pictures_at(&path, &[2]).unwrap().len(), 1);
         assert!(pictures_at(&path, &[7]).is_err() && pictures(&path, 9, 40).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_page_is_drawn_with_a_readers_marks_and_without() {
+        // A highlight over the upper half of a page with one black square in the lower.
+        let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Annots [5 0 R] >>",
+            "<< /Length 21 >>\nstream\n0 g 10 10 20 20 re f\n\nendstream",
+            "<< /Type /Annot /Subtype /Highlight /Rect [0 50 100 100] /C [1 1 0] /F 4 /AP << /N 6 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 50 100 100] /Length 25 >>\nstream\n1 1 0 rg 0 50 100 50 re f\n\nendstream"];
+        let (mut pdf, mut offsets) = (String::from("%PDF-1.4\n"), vec![]);
+        for (n, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf += &format!("{} 0 obj\n{object}\nendobj\n", n + 1);
+        }
+        let start = pdf.len();
+        pdf += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+        for offset in offsets { pdf += &format!("{offset:010} 00000 n \n") }
+        pdf += &format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1);
+        let mut seen: Vec<[[u8; 3]; 2]> = vec![];
+        let mut see = |_: usize, drawn: Drawn| {
+            let at = |x: usize, y: usize| { let pixel = &drawn.rgba[(y * drawn.width as usize + x) * 4..]; [pixel[0], pixel[1], pixel[2]] };
+            seen.push([at(50, 25), at(20, 80)]);
+            Ok(())
+        };
+        draw(pdf.clone().into_bytes(), |_| true, 1, |_, _| 1., &mut see).unwrap();
+        draw_unmarked(pdf.into_bytes(), |_| true, 1, |_, _| 1., &mut see).unwrap();
+        assert_eq!(seen, vec![[[255, 255, 0], [0, 0, 0]], [[255, 255, 255], [0, 0, 0]]]);
     }
 
     #[test]
