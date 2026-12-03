@@ -609,6 +609,12 @@ mod tests {
         for _ in 0..n { for store in stores.iter_mut() { store.sync_share().unwrap(); } }
     }
 
+    /// These papers came into this copy long ago, a day apart in this order, whatever the clock said: two added in one
+    /// millisecond go by their ids, which are random, and so do their keys (`cite::Index`).
+    fn came_in_order(store: &Store, papers: &[&Paper]) {
+        for (n, paper) in papers.iter().enumerate() { store.db.execute("UPDATE papers SET first_seen_at = ?2 WHERE id = ?1", params![paper.id, format!("2020-01-0{}T00:00:00.000Z", n + 1)]).unwrap(); }
+    }
+
     /// Ann's library with a manuscript of three paragraphs, shared; Ben's empty one joining it.
     fn shared() -> (Store, Store, PathBuf, String, String) {
         let mut ann = person(&folder("ann"), "U-ann", "Ann");
@@ -945,9 +951,12 @@ mod tests {
     #[test]
     fn a_section_taken_out_is_measured_by_what_it_cites() {
         let (mut ann, mut ben, _, manuscript, _) = shared();
-        ben.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        let leaves = ben.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        came_in_order(&ben, &[&leaves]);
         let roots = ann.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
         let stems = ann.add_paper(zhang("Stems and sugar", "10.1000/stems")).unwrap();
+        // Roots is Zhang2021 with Ann, as leaves is with Ben.
+        came_in_order(&ann, &[&roots, &stems]);
         let methods = ann.add_section(&manuscript, "Methods", "methods").unwrap().id;
         ann.save_section_body(&methods, &format!("{}\n\n{}", citing(&ann, "One", &roots), citing(&ann, "Two", &stems))).unwrap();
         let results = ann.add_section(&manuscript, "Results", "results").unwrap().id;
@@ -1003,6 +1012,7 @@ mod tests {
         let roots = ann.add_paper(zhang("Roots and water", "10.1000/roots")).unwrap();
         ann.db.execute("UPDATE papers SET first_seen_at = '2019-01-01T00:00:00.000Z' WHERE id = ?1", [&roots.id]).unwrap();
         let leaves = ben.add_paper(zhang("Leaves and light", "10.1000/leaves")).unwrap();
+        came_in_order(&ben, &[&leaves]);
         assert_eq!(key_of(&ben, &leaves.id), "Zhang2021");
         rounds(&mut [&mut ann, &mut ben], 2);
         assert_eq!((key_of(&ben, &leaves.id), key_of(&ben, &roots.id)), ("Zhang2021".to_string(), "Zhang2021b".to_string()));
