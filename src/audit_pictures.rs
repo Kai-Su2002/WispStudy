@@ -86,6 +86,8 @@ const STACK_UNDER: f32 = 560.;
 const THUMB: (f32, f32) = (96., 62.);
 const THUMB_WORDS: f32 = 16.;
 const THUMB_GAP: f32 = 10.;
+/// Of the other panels of a group, as many are shown.
+const MOST_ALSO: usize = 24;
 const TRAY_HEAD: f32 = 34.;
 const TRAY_ROWS: usize = 2;
 /// The ground around the figure, with room for the numbers that hang outside its frames.
@@ -2015,7 +2017,10 @@ impl Workspace {
         // The panels: one, or two side by side over the whole width, no taller than leaves the card in the view.
         let alone = lead.first == lead.second;
         let each = if alone { read } else { (read - 12.) / 2. } - 18.;
-        let tall = (height - 200.).clamp(180., 520.);
+        // A group's small pictures are under them, in as many rows as they take.
+        let also = lead.also.len().min(MOST_ALSO);
+        let across = ((read + THUMB_GAP) / (THUMB.0 + THUMB_GAP)).floor().max(1.) as usize;
+        let tall = (height - 200. - also.div_ceil(across) as f32 * (THUMB.1 + THUMB_GAP)).clamp(180., 520.);
         let outlines = |nth: usize| match &lead.found {
             Some(found) if alone => vec![found.outline_1.clone(), found.outline_2.clone()],
             Some(found) => vec![if nth == 0 { found.outline_1.clone() } else { found.outline_2.clone() }],
@@ -2031,8 +2036,9 @@ impl Workspace {
             div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).p(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line()).child(picture)
                 .child(self.selectable(format!("picture-lead-panel-{}-{nth}", lead.id), panel_words(run, id), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()))
         }).collect();
-        // The other panels of a group, small.
-        let others = (!lead.also.is_empty()).then(|| div().flex().flex_wrap().gap(px(THUMB_GAP)).children(lead.also.iter().take(24).filter_map(|id| {
+        // The other panels of a group, small. Without its width in pixels the row is measured with each on a line of its
+        // own, and the card is as much too tall.
+        let others = (!lead.also.is_empty()).then(|| div().flex().flex_wrap().w(px(read)).gap(px(THUMB_GAP)).children(lead.also.iter().take(MOST_ALSO).filter_map(|id| {
             let panel = run.panel(*id)?;
             Some(div().id(("picture-also", *id)).flex().flex_none().items_center().justify_center().w(px(THUMB.0)).h(px(THUMB.1)).rounded(px(6.)).overflow_hidden().border_1().border_color(Theme::line()).tooltip(ui::tip(panel_words(run, *id))).child(panel_picture(folder, run.figure(panel.figure)?, panel.rect, (THUMB.0 - 2., THUMB.1 - 2.), 4., vec![])))
         })));
