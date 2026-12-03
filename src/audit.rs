@@ -274,7 +274,11 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         // A record every file was taken away from is none.
         if lib.auditing.is_none() && let Some(run) = lib.store.auditings().ok().and_then(|runs| runs.into_iter().next()).filter(|run| !run.materials.is_empty()) { lib.auditing = Some(Checking::new(run, None)) }
-        if lib.picturing.is_none() && let Some(run) = lib.store.picturings().ok().and_then(|runs| runs.into_iter().next()).filter(|run| !run.sources.is_empty()) { lib.picturing = Some(crate::audit_pictures::Looking::new(run)) }
+        if lib.picturing.is_none() && let Some(run) = lib.store.picturings().ok().and_then(|runs| runs.into_iter().next()).filter(|run| !run.sources.is_empty()) {
+            // Stopped while it was compared: what had been found is there to look at.
+            let found = if run.stopped.is_some() { wisp_net::pictured::so_far(&run, &lib.store.check_folder(&run.id)) } else { vec![] };
+            lib.picturing.insert(crate::audit_pictures::Looking::new(run)).bring(found);
+        }
         if lib.auditing.is_none() && lib.picturing.is_none() { return }
         lib.audit_desk.open = lib.info.draft;
         lib.audit_desk.module = if lib.picturing.is_some() { crate::audit_desk::Module::Pictures } else { crate::audit_desk::Module::Tables };

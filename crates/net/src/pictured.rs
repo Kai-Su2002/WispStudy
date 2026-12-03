@@ -9,7 +9,7 @@ use crate::pages;
 use image::{Rgb, RgbImage};
 use std::path::{Path, PathBuf};
 use wisp_core::audit::gray::{Gray, Tones};
-use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
+use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
 use wisp_core::figfind::{self, Sheet};
 use wisp_core::figref;
 use wisp_core::pdftext::{self, Ink};
@@ -396,15 +396,26 @@ pub fn evidence(run: &Picturing, folder: &Path, lead: &Lead) -> Option<RgbImage>
 /// The file beside a record's pictures that holds what was compared so far.
 const KEPT: &str = "compared.json";
 
+/// What was compared before of the panels as they are now.
+fn kept(run: &Picturing, folder: &Path) -> Kept {
+    let mut kept: Kept = std::fs::read(folder.join(KEPT)).ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
+    kept.fit(run);
+    kept
+}
+
+/// What a comparing that was stopped had found, to be looked at without going on with it.
+pub fn so_far(run: &Picturing, folder: &Path) -> Vec<Lead> {
+    kept(run, folder).leads(run)
+}
+
 /// Compare the panels of a record that are to be compared, and write a picture for each lead into `folder`.
 /// `tag` goes into those pictures' names, so that one comparison's are not taken for an earlier one's. What was
 /// compared before (`Kept`, a file in `folder`) is not compared again. Stopped, what comes is how many pairs are
 /// through, of how many; what was compared is kept.
-pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress)) -> Result<Compared, (usize, usize)> {
+pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Result<Compared, (usize, usize)> {
     let pixels = panel_pixels(run, folder);
-    let mut kept: Kept = std::fs::read(folder.join(KEPT)).ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
-    kept.fit(run);
-    let came = pictures::compare(&pixels, &|id| run.panel_name(id), &mut kept, stop, report);
+    let mut kept = kept(run, folder);
+    let came = pictures::compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, report);
     // Not kept, a later comparing begins anew: nothing is lost but its time.
     if let Ok(body) = serde_json::to_vec(&kept) { let _ = std::fs::write(folder.join(KEPT), body); }
     let Some(mut came) = came else { return Err(kept.through(run)) };
@@ -540,8 +551,10 @@ mod tests {
         run.found(sources, figures);
         assert!(check.join(&run.figures[0].picture).is_file());
         assert_eq!(panel_pixels(&run, &check).iter().map(|(id, gray)| (*id, gray.w, gray.h)).collect::<Vec<_>>(), vec![(2, 240, 240), (3, 200, 200), (4, 240, 240)]);
-        assert_eq!(compare(&run, &check, "a", &|| true, &mut |_| {}), Err((0, 3)));
-        let came = compare(&run, &check, "a", &|| false, &mut |_| {}).unwrap();
+        assert_eq!(compare(&run, &check, "a", &|| true, &mut |_, _| {}), Err((0, 3)));
+        assert!(so_far(&run, &check).is_empty());
+        let came = compare(&run, &check, "a", &|| false, &mut |_, _| {}).unwrap();
+        assert_eq!(so_far(&run, &check), came.leads.iter().map(|lead| Lead { evidence: String::new(), ..lead.clone() }).collect::<Vec<_>>());
         let (leads, checks) = (&came.leads, &came.checks);
         assert_eq!(leads.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second, lead.evidence.as_str())).collect::<Vec<_>>(), vec![("reuse", 2, 3, "lead-a-1.png")], "{checks:?}");
         // The lead's picture: both panels, the shared region outlined in each.

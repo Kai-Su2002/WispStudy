@@ -28,6 +28,7 @@
 use super::gray::{Gray, Tones};
 use super::panels::{self, Box4};
 use super::reuse::{self, Match};
+use super::sift::{viewed, DIMS, VIEWS};
 use super::traces;
 use super::DISCLAIMER;
 use serde::{Deserialize, Serialize};
@@ -152,6 +153,18 @@ pub struct Lead {
     pub seen: bool,
 }
 
+impl Lead {
+    /// The panels it is about.
+    fn panels(&self) -> impl Iterator<Item = usize> {
+        [self.first, self.second].into_iter().chain(self.also.iter().copied())
+    }
+
+    /// Whether another lead is the same one, whatever its number and what was done with it.
+    pub fn same(&self, other: &Lead) -> bool {
+        (&self.kind, self.first, self.second, &self.outline) == (&other.kind, other.first, other.second, &other.outline)
+    }
+}
+
 /// A check of a paper's figures.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -175,8 +188,8 @@ pub struct Picturing {
     /// The comparing was stopped: how many pairs were compared by then, of how many. What was compared is beside
     /// the record (`Kept`), and the next comparing goes on from it.
     pub stopped: Option<(usize, usize)>,
-    /// The leads struck out by the last comparing that panels were changed after, by kind and panels: found again,
-    /// they are struck out still.
+    /// The leads struck out by the last comparing that panels were changed after, and those struck out while this one goes
+    /// on, by kind and panels: found again, they are struck out still.
     pub struck: Vec<(String, usize, usize)>,
     /// What the person did to the figures and their panels, the first first (`marks`).
     pub operations: Vec<super::marks::Operation>,
@@ -316,7 +329,9 @@ pub fn embedded(figure: [f32; 4], pictures: &[[f32; 4]], scale: f32, size: (usiz
 pub enum Progress {
     /// Panels made ready (their points found), of how many.
     Ready(usize, usize),
-    /// Pairs of panels compared, of how many (each panel's search within itself goes along uncounted).
+    /// Pairs of panels compared, of how many (each panel's search within itself goes along uncounted): while those of one
+    /// page are not through, which come first, and then the others (`sooner`). All of one page, they are the others.
+    Paged(usize, usize),
     Compared(usize, usize),
     /// Panels read for traces, of how many.
     Traced(usize, usize),
@@ -332,7 +347,7 @@ impl Progress {
         let share = |done: usize, of: usize| if of == 0 { 1.0 } else { (done as f32 / of as f32).min(1.0) };
         match self {
             Progress::Ready(done, of) => [share(done, of), 0.0, 0.0],
-            Progress::Compared(done, of) => [1.0, share(done, of), 0.0],
+            Progress::Paged(done, of) | Progress::Compared(done, of) => [1.0, share(done, of), 0.0],
             Progress::Traced(done, of) => [1.0, 1.0, share(done, of)],
         }
     }
@@ -369,6 +384,12 @@ impl Kept {
         self.boxes = now;
     }
 
+    /// What a comparing that was stopped had found (`Finds::leads`).
+    pub fn leads(&self, run: &Picturing) -> Vec<Lead> {
+        let order: BTreeMap<usize, usize> = run.compared().iter().take(MOST_PANELS).enumerate().map(|(at, panel)| (panel.id, at)).collect();
+        Finds { kept: self, order: &order, traced: if self.through(run).0 < run.pairs().1 { 0 } else { order.len() }, worked: 1.0, name: &|id| run.panel_name(id) }.leads()
+    }
+
     /// How many pairs of the panels a record compares are through, of how many.
     pub fn through(&self, run: &Picturing) -> (usize, usize) {
         let compared: BTreeSet<usize> = run.compared().iter().take(MOST_PANELS).map(|panel| panel.id).collect();
@@ -384,12 +405,108 @@ pub struct Compared {
     pub untraced: usize,
 }
 
+/// What was found by some moment of a comparing, asked for while it goes on: nothing is made before it is asked for,
+/// since the pairs come in thousands.
+pub struct Finds<'a> {
+    kept: &'a Kept,
+    /// The panels compared, each with its place among them.
+    order: &'a BTreeMap<usize, usize>,
+    /// How many of them were read for traces by now.
+    traced: usize,
+    /// How much of the work the pairs asked for are is through, from 0 to 1.
+    worked: f64,
+    name: &'a dyn Fn(usize) -> String,
+}
+
+impl Finds<'_> {
+    /// How much of the comparing of pairs that is to be done now is through, from 0 to 1, by what each takes and not by
+    /// their number: the likest, which come first, have the most points and take the longest.
+    pub fn worked(&self) -> f64 {
+        self.worked
+    }
+
+    /// Another number than before: there is something new.
+    pub fn count(&self) -> usize {
+        self.kept.found.len() + self.traces().len()
+    }
+
+    /// The leads of the traces, as the panels are read for them: the pairs are all done by then, so none comes before these.
+    fn traces(&self) -> Vec<&Lead> {
+        let mut read: Vec<(usize, usize)> = self.order.iter().map(|(id, at)| (*at, *id)).filter(|(at, _)| *at < self.traced).collect();
+        read.sort();
+        read.iter().filter_map(|(_, id)| self.kept.traced.get(id)).flat_map(|(_, leads)| leads).collect()
+    }
+
+    /// The leads there would be if nothing more were found, in the order they came, so that a new one moves none of
+    /// those there. A lead's number is the place its find came at: a pair that turns out to be one of a group leaves its
+    /// place to the group, which has that of its first pair. They are for looking at meanwhile; what is kept are the
+    /// leads of the end (`Compared`).
+    pub fn leads(&self) -> Vec<Lead> {
+        let (pairs, mut came) = (agreeing(self.kept, self.order, self.name), BTreeMap::new());
+        for (at, (a, b, _)) in self.kept.found.iter().enumerate() {
+            came.entry((*a, *b)).or_insert(at + 1);
+            if a != b { for panel in [a, b] { came.entry((*panel, usize::MAX)).or_insert(at + 1); } }
+        }
+        let first = |lead: &Lead| if lead.kind == "alike" { lead.panels().filter_map(|panel| came.get(&(panel, usize::MAX))).min() } else { came.get(&(lead.first, lead.second)) };
+        let mut leads: Vec<Lead> = families(pairs, self.name).into_iter().map(|lead| Lead { id: first(&lead).copied().unwrap_or_default(), ..lead }).collect();
+        leads.sort_by_key(|lead| lead.id);
+        leads.extend(self.traces().into_iter().enumerate().map(|(n, lead)| Lead { id: self.kept.found.len() + n + 1, ..lead.clone() }));
+        leads
+    }
+}
+
+/// Every two places that agree as a lead, the surest first, whatever order they were found in.
+fn agreeing(kept: &Kept, order: &BTreeMap<usize, usize>, name: &dyn Fn(usize) -> String) -> Vec<Lead> {
+    let mut found: Vec<(usize, usize, &(usize, usize, Match))> = kept.found.iter().filter_map(|one| Some((*order.get(&one.0)?, *order.get(&one.1)?, one))).collect();
+    found.sort_by(|a, b| b.2.2.inliers.cmp(&a.2.2.inliers).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, _, (first, second, how))| Lead { kind: if how.within { "within" } else { "reuse" }.into(), first: *first, second: *second, score: CANDIDATE, detail: how.how(&name(*first), &name(*second)), found: Some(how.clone()), ..Default::default() }).collect()
+}
+
+/// The lead that tells what `lead` told, among leads made later: the same, or the group its two panels turned out to
+/// be of. Its place among them.
+pub fn held(leads: &[Lead], lead: &Lead) -> Option<usize> {
+    let of_panels = matches!(lead.kind.as_str(), "reuse" | "alike");
+    leads.iter().position(|one| one.same(lead)).or_else(|| leads.iter().position(|one| of_panels && one.kind == "alike" && [lead.first, lead.second].iter().all(|id| one.panels().any(|panel| panel == *id))))
+}
+
+/// What the points of a panel are like on the whole: the mean of their descriptions, one unit long, in each of the views
+/// a panel is tried in. A panel with no points has nothing to it.
+fn gist(descs: &[u8]) -> Vec<Vec<f32>> {
+    let mut sums = [0u64; DIMS];
+    for desc in descs.as_chunks::<DIMS>().0 { for (sum, value) in sums.iter_mut().zip(desc) { *sum += *value as u64 } }
+    let points = (descs.len() / DIMS).max(1) as f32;
+    let mean = sums.map(|sum| (sum as f32 / points).round() as u8);
+    VIEWS.iter().map(|(mirrored, inverted)| {
+        let view = viewed(&mean, *mirrored, *inverted).map(|value| value as f32);
+        let long = view.iter().map(|value| value * value).sum::<f32>().sqrt().max(1.0);
+        view.iter().map(|value| value / long).collect()
+    }).collect()
+}
+
+/// The pairs in the order they are held against each other: those of one page first (a panel within itself among them),
+/// then those of two pages, and the liker two panels are (`gist`), the sooner. Every pair is compared whatever the order;
+/// it only has the finds come early, so that the person has something to look at while the rest goes on, and loses little
+/// by stopping it there.
+///
+/// Measured on 38 papers in December 2026, with a probe that was not kept (26 with a find, 462 finds): 393 finds were on one page, the panel within itself
+/// counted in. Averaged over the papers, a find came after 59% of the pairs in the order of the panels, after 23% with the page
+/// first, after 15% with the likeness as well. Parts of panels, turned over and relit, had their own panel as the
+/// likest on average after 4% of the others. How the tones are spread did worse (17% and 8%), the shape of the box
+/// worse still, and neither added anything to this one, which takes 0.04 ms a panel.
+fn sooner(pairs: Vec<(usize, usize)>, pages: &[(usize, usize)], gists: &[Vec<Vec<f32>>]) -> Vec<(usize, usize)> {
+    let unlike = |a: usize, b: usize| gists[b].iter().map(|view| 1.0 - gists[a][0].iter().zip(view).map(|(one, other)| one * other).sum::<f32>()).fold(f32::MAX, f32::min);
+    let mut ranked: Vec<(bool, f32, (usize, usize))> = pairs.into_iter().map(|(a, b)| (pages[a] != pages[b], if a == b { 0.0 } else { unlike(a, b) }, (a, b))).collect();
+    ranked.sort_by(|one, other| one.0.cmp(&other.0).then(one.1.total_cmp(&other.1)).then(one.2.cmp(&other.2)));
+    ranked.into_iter().map(|(_, _, pair)| pair).collect()
+}
+
 /// Hold the panels against each other and read each for traces. `pixels` are the panels to compare, each by its
-/// id with its own pixels (the strongest of the three colours); `name` says what a panel is called; `kept` is what
-/// was compared before, which is not done again, and holds what is done here. What comes are the leads, numbered,
-/// without their pictures, and what is to be said of the comparing; nothing when `stop` ended it, with what was
-/// compared by then in `kept`.
-pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress)) -> Option<Compared> {
+/// id with its own pixels (the strongest of the three colours); `name` says what a panel is called, and `page` which
+/// page it is on, by which it is settled what is compared first (`sooner`); `kept` is what was compared before, which
+/// is not done again, and holds what is done here. `report` is told how far it is, and can ask what was found by then.
+/// What comes are the leads, numbered, without their pictures, and what is to be said of the comparing; nothing when
+/// `stop` ended it, with what was compared by then in `kept` and the last of it reported once more.
+pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Option<Compared> {
     let mut checks = vec![];
     let (small, large): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
     if !small.is_empty() { checks.push(format!("{} 个子图太小或几乎空白，没有参与比对。", small.len())) }
@@ -398,39 +515,44 @@ pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, kept: &
     if over > 0 { checks.push(format!("另有 {over} 个子图超出上限 {MOST_PANELS}，没有参与比对。")) }
     let total = taken.len();
     let id = |at: usize| taken[at].0;
+    let order: BTreeMap<usize, usize> = taken.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
     // Only what is not known yet is done, and only the panels that takes are made ready for it.
     let pairs = reuse::every_pair(total);
     let left: Vec<(usize, usize)> = pairs.iter().copied().filter(|(a, b)| !kept.done.contains(&(id(*a), id(*b)))).collect();
     let needed: Vec<usize> = (0..total).filter(|at| left.iter().any(|(a, b)| a == at || b == at)).collect();
     let grays: Vec<&Gray> = needed.iter().map(|at| &taken[*at].1).collect();
-    let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len())));
+    let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, traced: 0, worked: 0.0, name }));
     if stop() { return None }
     let place = |at: usize| needed.binary_search(&at).unwrap_or(0);
-    let asked: Vec<(usize, usize)> = left.iter().map(|(a, b)| (place(*a), place(*b))).collect();
+    let pages: Vec<(usize, usize)> = needed.iter().map(|at| page(id(*at))).collect();
+    let asked: Vec<(usize, usize)> = sooner(left.iter().map(|(a, b)| (place(*a), place(*b))).collect(), &pages, &seen.iter().map(|one| gist(&one.found.descs)).collect::<Vec<_>>());
     let two = |of: &[(usize, usize)]| of.iter().filter(|(a, b)| a != b).count();
     let all = two(&pairs);
     let mut done = all - two(&left);
+    let of_page = |(a, b): (usize, usize)| pages[a] == pages[b];
+    let mut near = if pages.iter().all(|one| *one == pages[0]) { 0 } else { asked.iter().filter(|pair| of_page(**pair)).count() };
+    let far = |done: usize, near: usize| if near > 0 { Progress::Paged(done, all) } else { Progress::Compared(done, all) };
+    // Each point of one is held against each of the other: that is nearly all a pair takes.
+    let takes = |(a, b): (usize, usize)| (1 + seen[a].found.len() * seen[b].found.len()) as f64;
+    let (work, mut worked) = (asked.iter().map(|pair| takes(*pair)).sum::<f64>().max(1.0), 0.0);
     reuse::scan(&seen, &asked, stop, &mut |(a, b), how| {
         let pair = (id(needed[a]), id(needed[b]));
-        done += usize::from(a != b);
+        (done, near) = (done + usize::from(a != b), near.saturating_sub(usize::from(of_page((a, b)))));
+        worked += takes((a, b));
         kept.done.insert(pair);
         if let Some(how) = how { kept.found.push((pair.0, pair.1, how)) }
-        report(Progress::Compared(done, all));
+        report(far(done, near), &Finds { kept, order: &order, traced: 0, worked: worked / work, name });
     });
-    if stop() { return None }
+    if stop() {
+        report(far(done, near), &Finds { kept, order: &order, traced: 0, worked: worked / work, name });
+        return None;
+    }
     for (n, (id, gray)) in taken.iter().enumerate() {
+        report(Progress::Traced(n, total), &Finds { kept, order: &order, traced: n, worked: 1.0, name });
         if stop() { return None }
-        report(Progress::Traced(n, total));
         kept.traced.entry(*id).or_insert_with(|| (traces::readable(gray), traces::inspect(gray).into_iter().map(|trace| Lead { kind: trace.what.into(), first: *id, second: *id, score: CANDIDATE, detail: trace.detail, outline: trace.outline, ..Default::default() }).collect()));
     }
-    // The surest first, whatever order they were done in.
-    let order: BTreeMap<usize, usize> = taken.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
-    let mut found: Vec<(usize, usize, &Match)> = kept.found.iter().filter_map(|(a, b, how)| Some((*order.get(a)?, *order.get(b)?, how))).collect();
-    found.sort_by(|a, b| b.2.inliers.cmp(&a.2.inliers).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
-    let leads: Vec<Lead> = found.into_iter().map(|(a, b, found)| {
-        let (first, second) = (id(a), id(b));
-        Lead { kind: if found.within { "within" } else { "reuse" }.into(), first, second, score: CANDIDATE, detail: found.how(&name(first), &name(second)), found: Some(found.clone()), ..Default::default() }
-    }).collect();
+    let leads = agreeing(kept, &order, name);
     let leads_found = leads.len();
     let mut leads = families(leads, name);
     let (groups, alike) = (leads.iter().filter(|lead| lead.kind == "alike").count(), leads.iter().filter(|lead| lead.kind != "alike").count());
@@ -530,6 +652,11 @@ impl Picturing {
         if figure.whole { return format!("{file}第 {} 页", figure.page) }
         let nth = self.figures.iter().filter(|other| other.source == figure.source && other.page == figure.page).position(|other| other.id == id).unwrap_or(0) + 1;
         format!("{file}第 {} 页图 {nth}", figure.page)
+    }
+
+    /// The page a panel is on: its file's place and the page's number, 0 for the one picture a picture file is.
+    pub fn page_of(&self, panel: usize) -> (usize, usize) {
+        self.panel(panel).and_then(|panel| self.figure(panel.figure)).map_or((0, 0), |figure| (figure.source, figure.page))
     }
 
     /// What a panel is called: its figure, and its place among the figure's panels.
@@ -720,8 +847,20 @@ impl Picturing {
     /// What comparing brought. What was struck out before a panel was changed is struck out still.
     pub fn finish(&mut self, came: Compared) {
         (self.leads, self.checks, self.untraced, self.stage, self.error, self.stopped) = (came.leads, came.checks, came.untraced, Stage::Done, String::new(), None);
-        for lead in self.leads.iter_mut() { lead.cut = self.struck.iter().any(|(kind, first, second)| *kind == lead.kind && (*first, *second) == (lead.first, lead.second)) }
+        let cut: Vec<bool> = self.leads.iter().map(|lead| self.is_struck(lead)).collect();
+        for (lead, cut) in self.leads.iter_mut().zip(cut) { lead.cut = cut }
         self.struck.clear();
+    }
+
+    /// Whether a lead was struck out before the leads of the end are there.
+    pub fn is_struck(&self, lead: &Lead) -> bool {
+        self.struck.iter().any(|(kind, first, second)| *kind == lead.kind && (*first, *second) == (lead.first, lead.second))
+    }
+
+    /// Strike out a lead found while the comparing goes on, or take it up again: so it is at the end (`finish`).
+    pub fn strike(&mut self, lead: &Lead, cut: bool) {
+        self.struck.retain(|(kind, first, second)| (kind, *first, *second) != (&lead.kind, lead.first, lead.second));
+        if cut { self.struck.push((lead.kind.clone(), lead.first, lead.second)) }
     }
 
     pub fn cut(&mut self, id: usize, cut: bool) {
@@ -830,7 +969,7 @@ mod tests {
         let mut said = vec![];
         let mut kept = Kept::default();
         kept.fit(&run);
-        let came = compare(&pixels, &|id| run.panel_name(id), &mut kept, &|| false, &mut |progress| said.push(progress)).unwrap();
+        let came = compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap();
         let Compared { leads, checks, .. } = came.clone();
         assert_eq!(leads.iter().map(|lead| (lead.id, lead.kind.as_str(), lead.first, lead.second)).collect::<Vec<_>>(), vec![(1, "reuse", 2, 5)]);
         assert!(leads[0].detail.starts_with("第 5 页图 1 子图 1是Fig. 1 子图 1的局部"), "{}", leads[0].detail);
@@ -839,7 +978,7 @@ mod tests {
         assert_eq!((Progress::Ready(1, 2).parts(), Progress::Compared(3, 3).parts(), Progress::Traced(0, 0).whole()), ([0.5, 0.0, 0.0], [1.0, 1.0, 0.0], 1.0));
         // Compared again, nothing is done that was done before, and the same comes of it.
         let mut said = vec![];
-        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &mut kept, &|| false, &mut |progress| said.push(progress)).unwrap(), came);
+        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap(), came);
         assert!(!said.iter().any(|progress| matches!(progress, Progress::Ready(..) | Progress::Compared(..))), "{said:?}");
         run.finish(came.clone());
         assert_eq!((run.stage, run.open()), (Stage::Done, 1));
@@ -878,14 +1017,14 @@ mod tests {
         // Stopped once a pair is through.
         let through = std::sync::atomic::AtomicUsize::new(0);
         let stop = || through.load(std::sync::atomic::Ordering::Relaxed) >= 1;
-        assert_eq!(compare(&pixels, &name, &mut kept, &stop, &mut |progress| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) }), None);
+        assert_eq!(compare(&pixels, &name, &|_| (0, 0), &mut kept, &stop, &mut |progress, _| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) }), None);
         assert!(!kept.done.is_empty() && kept.done.len() <= 6);
         // Written and read back, it goes on, and comes to what one that was never stopped comes to.
         let mut kept: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
         let (before, mut first) = (kept.through(&run).0, None);
-        let on = compare(&pixels, &name, &mut kept, &|| false, &mut |progress| if let Progress::Compared(done, of) = progress { first.get_or_insert((done, of)); }).unwrap();
+        let on = compare(&pixels, &name, &|_| (0, 0), &mut kept, &|| false, &mut |progress, _| if let Progress::Compared(done, of) = progress { first.get_or_insert((done, of)); }).unwrap();
         assert!(first.is_none_or(|(done, of)| of == 3 && done >= before), "{first:?} {before}");
-        assert_eq!(Some(on), compare(&pixels, &name, &mut Kept::default(), &|| false, &mut |_| {}));
+        assert_eq!(Some(on), compare(&pixels, &name, &|_| (0, 0), &mut Kept::default(), &|| false, &mut |_, _| {}));
         // What is known of a panel goes with its box.
         run.reshape(5, [0, 0, 300, 400]);
         kept.fit(&run);
@@ -895,6 +1034,75 @@ mod tests {
         assert_eq!((run.stage, run.stopped), (Stage::Choosing, Some((3, 6))));
         run.leave(3, true);
         assert_eq!(run.stopped, None);
+    }
+
+    #[test]
+    fn the_pairs_of_one_page_are_compared_first_and_then_the_likest() {
+        // Four panels, the first two of one page; 0 and 3 are like one another, the others not.
+        let towards = |at: usize| { let mut one = vec![0.0f32; DIMS]; one[at] = 1.0; vec![one; VIEWS.len()] };
+        let (pages, gists) = ([(0, 1), (0, 1), (0, 2), (0, 3)], [towards(0), towards(1), towards(2), towards(0)]);
+        assert_eq!(sooner(reuse::every_pair(4), &pages, &gists), vec![(0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 3), (0, 2), (1, 2), (1, 3), (2, 3)]);
+        // A panel's points are like those of its own part, also mirrored and inverted, more than those of another kind of
+        // picture (drawn out to one side).
+        let points = |gray: &Gray| gist(&reuse::seen(gray).found.descs);
+        let (whole, other) = (textured(260, 200, 41), textured(60, 200, 42).resized(260, 200));
+        let part = whole.cut([40, 20, 240, 180]).mirrored().inverted();
+        assert_eq!(sooner(vec![(0, 1), (0, 2)], &[(0, 1), (0, 2), (0, 3)], &[points(&whole), points(&other), points(&part)]), vec![(0, 2), (0, 1)]);
+        assert!(gist(&[]).iter().all(|view| view.iter().all(|value| *value == 0.0)));
+    }
+
+    #[test]
+    fn what_is_found_meanwhile_leads_to_the_same_end_whatever_the_order() {
+        // Four panels that are one drawing, a fifth used twice, and one by itself.
+        let (map, photo) = (textured(220, 180, 71), textured(220, 180, 72));
+        let pixels = vec![(1, map.clone()), (2, photo.clone()), (3, map.cut([10, 10, 210, 170])), (4, map.mirrored()), (5, textured(220, 180, 73)), (6, map.inverted()), (7, photo.cut([20, 10, 200, 170]))];
+        let name = |id: usize| format!("子图 {id}");
+        let run = |page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, most: usize| {
+            let (pairs, mut seen, mut words) = (std::sync::atomic::AtomicUsize::new(0), Vec::<Vec<Lead>>::new(), vec![]);
+            let came = compare(&pixels, &name, page, kept, &|| pairs.load(std::sync::atomic::Ordering::Relaxed) >= most, &mut |progress, finds| {
+                if matches!(progress, Progress::Paged(..) | Progress::Compared(..)) { pairs.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+                let leads = finds.leads();
+                if seen.last() != Some(&leads) { seen.push(leads) }
+                words.push(progress);
+            });
+            (came, seen, words)
+        };
+        let (came, seen, words) = run(&|_| (0, 1), &mut Kept::default(), usize::MAX);
+        let came = came.unwrap();
+        let told = |leads: &[Lead]| { let mut told: Vec<(String, usize, usize, Vec<usize>)> = leads.iter().map(|lead| (lead.kind.clone(), lead.first, lead.second, lead.also.clone())).collect(); told.sort(); told };
+        assert!(came.leads.iter().any(|lead| lead.kind == "alike" && lead.also.len() == 2) && came.leads.iter().any(|lead| (lead.kind.as_str(), lead.first, lead.second) == ("reuse", 2, 7)), "{:?}", told(&came.leads));
+        assert!(!words.iter().any(|one| matches!(one, Progress::Paged(..))), "all of one page is no batch of its own");
+        // Every lead told of on the way has its place at the end, by itself or in its group; a new one is put after those
+        // there, and each has a number of its own.
+        assert_eq!(told(seen.last().unwrap()), told(&came.leads));
+        for (before, after) in seen.iter().zip(&seen[1..]) {
+            let places: Vec<(usize, bool)> = before.iter().map(|lead| held(after, lead).unwrap()).zip(before).map(|(at, lead)| (at, after[at].kind == lead.kind)).collect();
+            assert!(places.iter().filter(|(_, same)| *same).is_sorted(), "{places:?}");
+            // Those that went into a group went up to the first of them, or stayed.
+            assert!(before.iter().zip(&places).all(|(lead, (at, _))| after[*at].id <= lead.id), "{places:?}");
+            assert!(after.windows(2).all(|two| two[0].id < two[1].id));
+            assert!(before.iter().all(|lead| held(&came.leads, lead).is_some()));
+        }
+        // Other pages are another order: the same comes of it, to the number. The pairs of a page are told as such.
+        for page in [(|id| (0, id)) as fn(usize) -> (usize, usize), |id| (id % 2, 1), |id| (0, id / 3)] {
+            let (other, _, words) = run(&page, &mut Kept::default(), usize::MAX);
+            assert_eq!(other.as_ref(), Some(&came));
+            let near = words.iter().filter(|one| matches!(one, Progress::Paged(..))).count();
+            assert!(near > 0 && words[near + pixels.len()..].iter().all(|one| !matches!(one, Progress::Paged(..))), "{words:?}");
+        }
+        // Stopped again and again, and gone on with from what was kept, likewise; and what had been found is there meanwhile.
+        let (mut kept, mut stops, mut leads) = (Kept::default(), 0, 0);
+        loop {
+            let (other, seen, _) = run(&|id| (0, id / 3), &mut kept, 4);
+            // What was found before is told of at once, and nothing of it goes.
+            assert!(seen.first().is_none_or(|first| first.len() >= leads.min(1)), "{stops}");
+            leads = seen.last().map_or(0, Vec::len);
+            kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+            if let Some(other) = other { break assert_eq!(other, came) }
+            stops += 1;
+            assert!(stops < 60);
+        }
+        assert!(stops > 1);
     }
 
     #[test]

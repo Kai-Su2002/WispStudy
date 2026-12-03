@@ -75,12 +75,12 @@ fn main() {
     let mut last = Instant::now();
     // What an earlier run compared is measured again.
     let _ = std::fs::remove_file(out.join("compared.json"));
-    let came = pictured::compare(&run, &out, "probe", &|| false, &mut |progress| {
+    let came = pictured::compare(&run, &out, "probe", &|| false, &mut |progress, finds| {
         if last.elapsed().as_secs() >= 5 {
             last = Instant::now();
             match progress {
                 Progress::Ready(done, of) => eprintln!("找特征点 {done} / {of}"),
-                Progress::Compared(done, of) => eprintln!("比对 {done} / {of}"),
+                Progress::Paged(done, of) | Progress::Compared(done, of) => eprintln!("比对 {done} / {of}，找到 {}；{:.1} 秒，做了 {:.0}%", finds.leads().len(), started.elapsed().as_secs_f32(), finds.worked() * 100.0),
                 Progress::Traced(done, of) => eprintln!("单图痕迹 {done} / {of}"),
             }
         }

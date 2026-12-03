@@ -188,6 +188,15 @@ impl Compared {
         self.look.filter(|look| look.lead == lead).unwrap_or(Look { lead, zoom: 1., at: self.sides.borrow().first().map_or((0., 0.), |side| (side.size.0 / 2., side.size.1 / 2.)) })
     }
 
+    /// The lead on show is another one now: the same two pictures under another number are looked at as they were.
+    pub(crate) fn follow(&mut self, from: &Lead, to: Option<&Lead>) {
+        let same = to.filter(|to| (to.first, to.second) == (from.first, from.second));
+        match (self.look.as_mut().filter(|look| look.lead == from.id), same) {
+            (Some(look), Some(to)) => look.lead = to.id,
+            _ => (self.look, self.hand) = (None, None),
+        }
+    }
+
     pub(crate) fn zoom(&self, lead: usize) -> f32 {
         self.look(lead).zoom
     }

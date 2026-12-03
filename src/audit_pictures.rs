@@ -32,6 +32,15 @@
 //! Nothing is compared before the person says so (`Act::Compare`). The comparing is one of the runs that go on when
 //! their library is left (`works.rs`), and can be stopped: what was compared is kept beside the record
 //! (`wisp_core::audit::pictures::Kept`), and the next comparing goes on from it, as does one after a panel was changed.
+//! It can take minutes, so what it finds is there to be looked at while it goes on: the likeliest pairs are compared first
+//! (`pictures::sooner`), the foot says how many were found and, where it is minutes, how long it still takes (`Pace`), and
+//! the leads' page shows them in the order they came (`Looking::early`), each a lead to open and to strike out, without a
+//! number yet. The page does not turn by itself: it is one click, and the way back stands where it does in the end. A new
+//! one is put last and moves nothing; four panels that turn out to be alike draw together into one lead, in the place of
+//! the first. At the end the final list takes their place (`Looking::finish`), the same as if nobody had looked: the lead
+//! that was open is open still, or the group it went into, and those looked at and struck out are. Stopped, they stay for
+//! as long as no panel is changed, also after the program was closed, so that a person who has seen enough need not go on.
+//!
 //! What comes of it is a list of leads (`picture_leads`), one open at a time: what was found in plain words, the panels
 //! cut out of their figures with the places that agree outlined, made larger together (`audit_compare.rs`), and the
 //! numbers under a fold.
@@ -188,9 +197,59 @@ enum Busy {
     /// The files are read for their figures: which of them now.
     Finding(String),
     /// The panels are compared: how far, once that is known.
-    Comparing(Option<Progress>),
+    Comparing(Option<Far>),
     /// The first of `Looking::wanted` is made a figure.
     Taking,
+}
+
+/// How far the comparing is, and the minutes it still takes, 0 for less than one; none when it is a matter of seconds or
+/// cannot be said yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Far {
+    progress: Progress,
+    left: Option<usize>,
+}
+
+/// What is heard of the work in the background: where it is, and what it found by now when that is more than before.
+type Heard = (Busy, Option<Vec<Lead>>);
+
+/// How fast the comparing goes: what is said of the time left comes of all that was done since the pairs began, by what
+/// they take (`Finds::worked`), so that it is steady. Their number would not do: the likest come first and take twice as long.
+/// On 177 panels, 40 seconds, the share of the work went with the clock to within a few seconds from the fifth on.
+#[derive(Default)]
+struct Pace {
+    /// When the points and the pairs began.
+    points: Option<Instant>,
+    pairs: Option<Instant>,
+    said: Option<usize>,
+}
+
+impl Pace {
+    /// Nothing is said of the time left before so long, nor of less than so many seconds.
+    const FROM: Duration = Duration::from_secs(5);
+    const SECONDS: f64 = 15.;
+
+    /// The minutes left (`Far::left`), with so much of the pairs' work done.
+    fn left(&mut self, progress: Progress, worked: f64, now: Instant) -> Option<usize> {
+        match progress {
+            Progress::Ready(..) => {
+                self.points.get_or_insert(now);
+                return None;
+            }
+            Progress::Paged(..) | Progress::Compared(..) => {}
+            Progress::Traced(..) => return self.said.filter(|minutes| *minutes == 0),
+        }
+        let began = *self.pairs.get_or_insert(now);
+        let spent = now.duration_since(began);
+        if spent < Self::FROM || worked <= 0. { return None }
+        // The reading for traces comes after it, and takes so much of what the points did.
+        let traces = self.points.map_or(0., |points| began.duration_since(points).as_secs_f64()) * f64::from(Progress::SHARES[2] / Progress::SHARES[0]);
+        let seconds = spent.as_secs_f64() * (1. - worked).max(0.) / worked + traces;
+        let minutes = if seconds < Self::SECONDS { None } else if seconds < 60. { Some(0) } else { Some((seconds / 60.).round() as usize) };
+        // A minute more than was said is the pace wavering: the number only goes down, unless it was far out.
+        if minutes.zip(self.said).is_none_or(|(now, said)| now < said || now > said + 1 + said / 4) { self.said = minutes }
+        self.said
+    }
 }
 
 /// Something the person wants compared that is not yet: a page of a file (from 1), perhaps in the place of the figures
@@ -267,6 +326,10 @@ pub(crate) struct Looking {
     halting: bool,
     /// Something was compared since the window has it: its end is worth saying.
     pub ran: bool,
+    /// What was found while the comparing goes on, or before it was stopped, in the order it came; and whether the leads'
+    /// page is on show with it.
+    early: Vec<Lead>,
+    early_open: bool,
     /// The figures in the order they are listed: those with panels to compare, those with panels, those with none.
     order: Vec<usize>,
     bare: bool,
@@ -318,7 +381,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -370,11 +433,72 @@ impl Looking {
         }
     }
 
+    /// Whether there is something to look at of a comparing that goes on, or was stopped and no panel changed since.
+    fn meanwhile(&self) -> bool {
+        !self.early.is_empty() && (self.run.stage == Stage::Comparing || self.run.stage == Stage::Choosing && self.run.stopped.is_some())
+    }
+
+    /// Whether the leads' page is on show: at the end, or while there are only those found so far.
+    pub(crate) fn on_leads(&self) -> bool {
+        self.run.stage == Stage::Done || self.early_open && self.meanwhile()
+    }
+
+    /// The leads of that page: the final ones, or those found so far.
+    fn leads(&self) -> &[Lead] {
+        if self.run.stage == Stage::Done { &self.run.leads } else if self.on_leads() { &self.early } else { &[] }
+    }
+
+    /// What was found so far, when the window is told of it: what was looked at and struck out is still, and the lead on
+    /// show stays on show, or the group it went into comes in its place.
+    pub(crate) fn bring(&mut self, mut leads: Vec<Lead>) {
+        for lead in leads.iter_mut() { lead.cut = self.run.is_struck(lead) }
+        let before = std::mem::take(&mut self.early);
+        self.follow(&before, &mut leads);
+        self.early = leads;
+    }
+
+    /// The leads `before` give their place to `leads`.
+    fn follow(&mut self, before: &[Lead], leads: &mut [Lead]) {
+        // A pair looked at that went into a group: the group says something else, and was not looked at.
+        for lead in before.iter().filter(|lead| lead.seen) { if let Some(at) = pictures::held(leads, lead).filter(|at| leads[*at].kind == lead.kind) { leads[at].seen = true } }
+        let Some(open) = self.current.and_then(|id| before.iter().find(|lead| lead.id == id)) else { return };
+        let to = pictures::held(leads, open).map(|at| &leads[at]);
+        self.compared.follow(open, to);
+        self.current = to.map(|lead| lead.id);
+    }
+
+    /// What comparing came to. With what was found so far on show, the person goes on where they are.
+    fn finish(&mut self, came: pictures::Compared) {
+        let (before, stays) = (std::mem::take(&mut self.early), self.early_open && self.current.is_some());
+        self.run.finish(came);
+        let mut leads = std::mem::take(&mut self.run.leads);
+        self.follow(&before, &mut leads);
+        self.run.leads = leads;
+        self.cuts.clear();
+        if std::mem::take(&mut self.early_open) {
+            self.about = false;
+            if stays && self.current.is_none() { self.current = self.shown().first().copied() }
+            if let Some(row) = self.current.and_then(|id| self.shown().iter().position(|one| *one == id)) { self.scroll.scroll_to_item(row + LEADS_FROM) }
+        } else {
+            self.drop_kept_choice();
+            self.current = self.shown().first().copied();
+            self.scroll = ScrollHandle::new();
+        }
+    }
+
+    /// Strike a lead out, or take it up again. One found so far is remembered by what it is, until the end.
+    fn strike(&mut self, id: usize, cut: bool) {
+        if self.run.stage == Stage::Done { return self.run.cut(id, cut) }
+        let Some(lead) = self.early.iter_mut().find(|lead| lead.id == id) else { return };
+        lead.cut = cut;
+        self.run.strike(lead, cut);
+    }
+
     /// How far the comparing is, in panels: of as many as are compared. None while none goes on and none did.
     pub(crate) fn compared(&self) -> Option<(usize, usize)> {
         let of = self.run.pairs().0;
         match &self.busy {
-            Some(Busy::Comparing(progress)) => Some(((progress.map_or(0., Progress::whole) * of as f32).floor() as usize, of)),
+            Some(Busy::Comparing(far)) => Some(((far.map_or(0., |far| far.progress.whole()) * of as f32).floor() as usize, of)),
             Some(Busy::Finding(_) | Busy::Taking) => None,
             None if !self.ran => None,
             None => match (self.run.stage, self.run.stopped) {
@@ -472,12 +596,12 @@ impl Looking {
 
     /// The lead whose pictures are on show.
     pub(crate) fn open_lead(&self) -> Option<&Lead> {
-        self.current.filter(|_| self.run.stage == Stage::Done).and_then(|id| self.run.lead(id)).filter(|lead| !lead.cut)
+        self.current.and_then(|id| self.leads().iter().find(|lead| lead.id == id)).filter(|lead| !lead.cut)
     }
 
     /// Whether there is a figure on show that can be made larger.
     fn zooms(&self) -> bool {
-        matches!(self.run.stage, Stage::Choosing | Stage::Comparing) && self.page.is_none() && self.run.figure(self.figure).is_some() && self.fits.get() > 0.
+        matches!(self.run.stage, Stage::Choosing | Stage::Comparing) && !self.on_leads() && self.page.is_none() && self.run.figure(self.figure).is_some() && self.fits.get() > 0.
     }
 
     /// Make the figure so much larger than it fits, the place `about` of its room staying where it is.
@@ -520,7 +644,7 @@ impl Looking {
 
     /// The panel the arrows move: the one picked, while the panels are settled and none is held.
     fn movable(&self) -> Option<usize> {
-        if self.run.stage != Stage::Choosing || self.fixed() || self.page.is_some() || self.drag.is_some() { return None }
+        if self.run.stage != Stage::Choosing || self.on_leads() || self.fixed() || self.page.is_some() || self.drag.is_some() { return None }
         self.picked.filter(|id| self.run.panel(*id).is_some_and(|panel| panel.figure == self.figure))
     }
 
@@ -588,7 +712,7 @@ impl Looking {
 
     /// The leads listed, by their ids: those not struck out, of the kind chosen.
     fn shown(&self) -> Vec<usize> {
-        self.run.leads.iter().filter(|lead| !lead.cut && self.group.is_none_or(|group| group == Group::of(&lead.kind))).map(|lead| lead.id).collect()
+        self.leads().iter().filter(|lead| !lead.cut && self.group.is_none_or(|group| group == Group::of(&lead.kind))).map(|lead| lead.id).collect()
     }
 
     /// The leads not looked at yet; with the module on show the one gone to is being looked at.
@@ -597,9 +721,14 @@ impl Looking {
         self.run.leads.iter().filter(|lead| !lead.cut && !lead.seen && !(on_show && self.current == Some(lead.id))).count()
     }
 
+    /// The person had a lead open.
+    fn see(&mut self, id: usize) {
+        if self.run.stage == Stage::Done { self.run.see(id) } else if let Some(lead) = self.early.iter_mut().find(|lead| lead.id == id) { lead.seen = true }
+    }
+
     /// Go to a lead: it and the one left were looked at.
     fn go(&mut self, to: Option<usize>) {
-        for seen in self.current.into_iter().chain(to) { self.run.see(seen) }
+        for seen in self.current.into_iter().chain(to) { self.see(seen) }
         if self.current != to { self.basis = false }
         self.current = to;
         if let Some(row) = to.and_then(|to| self.shown().iter().position(|id| *id == to)) { self.scroll.scroll_to_item(row + LEADS_FROM) }
@@ -715,13 +844,20 @@ fn how_long(panels: usize, pairs: usize) -> String {
     if seconds < 12. { t("几秒").into() } else if seconds < 60. { t("不到一分钟").into() } else { tf!("大约 {} 分钟", "about {} min", (seconds / 60.).ceil() as usize) }
 }
 
-/// How far the comparing is, in words.
-fn progress_words(progress: Progress) -> String {
-    match progress {
+/// How far the comparing is, in words, with how many it found and how long it still takes.
+fn progress_words(Far { progress, left }: Far, found: usize) -> String {
+    let at = match progress {
         Progress::Ready(done, of) => tf!("找特征点 {} / {}", "Finding points {} of {}", done, of),
+        Progress::Paged(done, of) => tf!("先比同一页的 {} / {}", "Panels of one page first {} of {}", done, of),
         Progress::Compared(done, of) => tf!("两两比对 {} / {}", "Comparing {} of {}", done, of),
         Progress::Traced(done, of) => tf!("查单图痕迹 {} / {}", "Reading for traces {} of {}", done, of),
-    }
+    };
+    let left = left.map(|minutes| if minutes == 0 { t("还要不到一分钟").into() } else { tf!("还要大约 {minutes} 分钟", "about {minutes} min left") });
+    [Some(at), (found > 0).then(|| found_words(found)), left].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+fn found_words(found: usize) -> String {
+    tf!("找到 {found} 处", "{found} found")
 }
 
 /// A part of a figure's picture, as large as fits in `room`, at most so many times its own size, with outlines drawn
@@ -795,11 +931,11 @@ impl Workspace {
         let folder = lib.store.check_folder(&id);
         // Pictures of files added later are named apart from those there.
         let tag = if first == 0 { String::new() } else { format!("{}-", since_epoch()) };
-        let (said, heard) = async_channel::unbounded::<Busy>();
+        let (said, heard) = async_channel::unbounded::<Heard>();
         let names: Vec<Source> = files.iter().map(|(_, source)| source.clone()).collect();
         let (own, place) = (id.clone(), folder.clone());
         let work = cx.background_executor().spawn(async move {
-            pictured::bring(&files, root.as_deref(), &own, &folder, &tag, &mut |at, of, name| { let _ = said.try_send(Busy::Finding(tf!("读 {}（{} / {}）", "Reading {} ({} of {})", name, at + 1, of))); })
+            pictured::bring(&files, root.as_deref(), &own, &folder, &tag, &mut |at, of, name| { let _ = said.try_send((Busy::Finding(tf!("读 {}（{} / {}）", "Reading {} ({} of {})", name, at + 1, of)), None)); })
         });
         self.picture_listen(library.clone(), id.clone(), heard, cx);
         cx.spawn(async move |this, cx| {
@@ -937,13 +1073,14 @@ impl Workspace {
     }
 
     /// What the background work says it is at, for the library on show or one left at work.
-    fn picture_listen(&self, library: String, run: String, heard: async_channel::Receiver<Busy>, cx: &mut Context<Self>) {
+    fn picture_listen(&self, library: String, run: String, heard: async_channel::Receiver<Heard>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            while let Ok(at) = heard.recv().await {
+            while let Ok((at, finds)) = heard.recv().await {
                 let told = this.update(cx, |this, cx| {
                     let lib = this.lib.as_mut().filter(|lib| lib.info.id == library).or_else(|| this.parked.iter_mut().find(|lib| lib.info.id == library));
                     let Some(lk) = lib.and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.id == run && lk.busy.as_ref().is_some_and(|busy| std::mem::discriminant(busy) == std::mem::discriminant(&at))) else { return };
                     lk.busy = Some(at);
+                    if let Some(finds) = finds { lk.bring(finds) }
                     cx.notify();
                 });
                 if told.is_err() { break }
@@ -965,38 +1102,43 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(lk) = lib.picturing.as_mut().filter(|lk| lk.busy.is_none() && lk.run.stage == Stage::Choosing) else { return };
         if lk.run.counts().1 == 0 { return }
+        // Gone on with, what it had found stays in view; else nothing is found yet.
+        if lk.run.stopped.is_none() { (lk.early, lk.early_open, lk.current, lk.compared) = (vec![], false, None, Default::default()) }
         lk.run.stage = Stage::Comparing;
         (lk.busy, lk.drag, lk.picked, lk.hover, lk.ran, lk.halting) = (Some(Busy::Comparing(None)), None, None, None, true, false);
         lk.halt = Arc::new(AtomicBool::new(false));
         let (library, id, folder, run, halt) = (lib.info.id.clone(), lk.run.id.clone(), lib.store.check_folder(&lk.run.id), lk.run.clone(), lk.halt.clone());
         // A lead's picture is named anew each time: a picture drawn before under the same name would be shown again.
         let tag = since_epoch().to_string();
-        let (said, heard) = async_channel::unbounded::<Busy>();
+        let (said, heard) = async_channel::unbounded::<Heard>();
         let work = cx.background_executor().spawn(async move {
-            let mut last = std::time::Instant::now();
-            pictured::compare(&run, &folder, &tag, &|| halt.load(Ordering::Relaxed), &mut |progress| {
-                // Said a few times a second at the most: the comparisons come in thousands.
-                if last.elapsed().as_millis() >= 150 {
-                    last = std::time::Instant::now();
-                    let _ = said.try_send(Busy::Comparing(Some(progress)));
-                }
-            })
+            let (mut last, mut gap, mut pace, mut told, mut finds) = (Instant::now(), Duration::ZERO, Pace::default(), 0, vec![]);
+            let came = pictured::compare(&run, &folder, &tag, &|| halt.load(Ordering::Relaxed), &mut |progress, found| {
+                // Said a few times a second at the most: the comparisons come in thousands, and a list of thousands takes a
+                // while to make. Stopped, the last of it is said whatever the time.
+                let now = Instant::now();
+                let left = pace.left(progress, found.worked(), now);
+                if now.duration_since(last) < gap.max(Duration::from_millis(150)) && !halt.load(Ordering::Relaxed) { return }
+                let more = found.count() != told;
+                if more { (told, finds) = (found.count(), found.leads()) }
+                (last, gap) = (Instant::now(), now.elapsed() * 10);
+                let _ = said.try_send((Busy::Comparing(Some(Far { progress, left })), more.then(|| finds.clone())));
+            });
+            (came, finds)
         });
         self.picture_listen(library.clone(), id.clone(), heard, cx);
         cx.spawn(async move |this, cx| {
-            let came = work.await;
+            let (came, finds) = work.await;
             let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                 let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.id == id && lk.run.stage == Stage::Comparing) else { return };
                 (lk.busy, lk.halting) = (None, false);
                 match came {
-                    Ok(came) => {
-                        lk.run.finish(came);
-                        lk.drop_kept_choice();
-                        lk.cuts.clear();
-                        lk.current = lk.shown().first().copied();
-                        lk.scroll = ScrollHandle::new();
+                    Ok(came) => lk.finish(came),
+                    Err((through, pairs)) => {
+                        // The last of it may not have been heard yet.
+                        if !finds.is_empty() { lk.bring(finds) }
+                        lk.run.stop(through, pairs)
                     }
-                    Err((through, pairs)) => lk.run.stop(through, pairs),
                 }
                 this.picture_keep(cx);
             }));
@@ -1041,7 +1183,7 @@ impl Workspace {
                 if lk.zoom > 1. && let Some(id) = lk.picked { lk.look_at(id, false) }
                 return cx.notify();
             }
-            Act::Zoom(to) if lk.run.stage == Stage::Done => {
+            Act::Zoom(to) if lk.on_leads() => {
                 if let Some(lead) = lk.open_lead().cloned() { lk.compared.step(&lead, to) }
                 return cx.notify();
             }
@@ -1112,7 +1254,16 @@ impl Workspace {
                 self.toast = None;
                 return self.picture_bring(files.into_iter().map(PathBuf::from).collect(), true, cx);
             }
-            _ if lk.fixed() => return,
+            Act::Back if lk.run.stage != Stage::Done => {
+                lk.early_open = false;
+                return cx.notify();
+            }
+            Act::Leads if lk.meanwhile() => {
+                lk.early_open = true;
+                if lk.open_lead().is_none() { lk.go(lk.shown().first().copied()) }
+                return cx.notify();
+            }
+            _ if lk.fixed() && !(lk.on_leads() && matches!(act, Act::Cut(..) | Act::Undo | Act::Redo)) => return,
             Act::Leave(id, left) => lk.step(|lk| lk.run.leave(id, left)),
             Act::LeaveAll(left) => lk.step(|lk| lk.run.leave_figure(lk.figure, left)),
             Act::LeaveFigure(id, left) => lk.step(|lk| lk.run.leave_figure(id, left)),
@@ -1122,7 +1273,7 @@ impl Workspace {
             }
             Act::Remove(id) => lk.step(|lk| lk.remove_panel(id)),
             Act::Untick => {
-                if lk.run.stage != Stage::Choosing || lk.drag.is_some() || lk.page.is_some() { return }
+                if lk.run.stage != Stage::Choosing || lk.on_leads() || lk.drag.is_some() || lk.page.is_some() { return }
                 lk.step(|lk| match lk.picked {
                     Some(id) => lk.run.leave(id, true),
                     None => lk.run.leave_figure(lk.figure, true),
@@ -1130,9 +1281,9 @@ impl Workspace {
             }
             Act::Delete => return self.picture_remove(cx),
             // Among the leads, the one last struck out is taken up again.
-            Act::Undo | Act::Redo if lk.run.stage == Stage::Done => {
+            Act::Undo | Act::Redo if lk.on_leads() => {
                 let Some(id) = (act == Act::Undo).then(|| lk.cuts.pop()).flatten() else { return };
-                lk.run.cut(id, false);
+                lk.strike(id, false);
                 if !lk.shown().contains(&id) { lk.group = None }
                 lk.go(Some(id));
             }
@@ -1147,8 +1298,8 @@ impl Workspace {
             Act::Cut(id, cut) => {
                 lk.cuts.retain(|one| *one != id);
                 if cut { lk.cuts.push(id) }
-                lk.run.cut(id, cut);
-                lk.run.see(id);
+                lk.strike(id, cut);
+                lk.see(id);
             }
         }
         // A panel is seen to go from the tray; a figure is more, and the way back is said.
@@ -1208,7 +1359,7 @@ impl Workspace {
     /// The panel picked goes, else the figure on show: while the panels are settled (among the leads the key strikes
     /// nothing out). A panel is seen to go from the tray; a figure is more, and the way back is said.
     fn picture_remove(&mut self, cx: &mut Context<Self>) {
-        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.stage == Stage::Choosing && !lk.fixed() && lk.drag.is_none() && lk.page.is_none()) else { return };
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.stage == Stage::Choosing && !lk.on_leads() && !lk.fixed() && lk.drag.is_none() && lk.page.is_none()) else { return };
         match lk.picked {
             Some(id) => lk.step(|lk| lk.remove_panel(id)),
             None if lk.run.figure(lk.figure).is_some() => {
@@ -1229,7 +1380,7 @@ impl Workspace {
             return;
         }
         match lk.run.stage {
-            Stage::Done => {
+            _ if lk.on_leads() => {
                 let Some(to) = stepped(&lk.shown(), lk.current, nav) else { return };
                 lk.go(Some(to));
                 self.picture_keep(cx);
@@ -1251,17 +1402,17 @@ impl Workspace {
                 if let Some(row) = listed.iter().position(|id| *id == to) { lk.list.scroll_to_item(row) }
                 cx.notify();
             }
-            Stage::Finding => {}
+            Stage::Finding | Stage::Done => {}
         }
     }
 
     /// X: the lead gone to is struck out, and the next one gone to; at the list's end the one before it.
     pub(crate) fn picture_strike(&mut self, cx: &mut Context<Self>) {
-        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.stage == Stage::Done) else { return };
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.on_leads()) else { return };
         let shown = lk.shown();
         let Some(id) = lk.current.filter(|id| shown.contains(id)) else { return };
         let next = stepped(&shown, Some(id), Nav::Down).or_else(|| stepped(&shown, Some(id), Nav::Up));
-        lk.run.cut(id, true);
+        lk.strike(id, true);
         lk.cuts.push(id);
         lk.go(next);
         self.picture_keep(cx);
@@ -1444,11 +1595,12 @@ impl Workspace {
 
     /// Which of its four steps the figures' check is at, from 0: the figures found, the panels settled, compared, the leads.
     pub(crate) fn picture_step(&self) -> usize {
-        match self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()).map(|lk| lk.run.stage) {
-            None | Some(Stage::Finding) => 0,
-            Some(Stage::Choosing) => 1,
-            Some(Stage::Comparing) => 2,
-            Some(Stage::Done) => 3,
+        let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return 0 };
+        match lk.run.stage {
+            Stage::Finding => 0,
+            Stage::Choosing if !lk.on_leads() => 1,
+            Stage::Choosing | Stage::Comparing => 2,
+            Stage::Done => 3,
         }
     }
 
@@ -1479,7 +1631,8 @@ impl Workspace {
             // With nothing found, the pages of the file on show are what there is to choose from.
             Stage::Finding if lk.file.is_some() && !lk.fixed() => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
             Stage::Finding => self.picture_finding(cx),
-            Stage::Done => (self.picture_leads(width, height + f32::from(text_px(52.)), cx), None),
+            // The pictures are as large while there is a foot as they are in the end.
+            _ if lk.on_leads() => (self.picture_leads(width, height + f32::from(text_px(52.)), cx), (lk.run.stage != Stage::Done).then(|| self.picture_foot(cx))),
             _ => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
         }
     }
@@ -1506,14 +1659,21 @@ impl Workspace {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return Foot::words(String::new(), none()) };
         let run = &lk.run;
         let act = |act: Act| Cmd::Audit(Do::Picture(act));
-        if let Some(Busy::Comparing(progress)) = &lk.busy {
-            // Its three parts side by side, each as wide as the time it takes.
-            let parts = progress.map_or([0.; 3], Progress::parts);
-            let bar = div().flex().flex_1().min_w_0().max_w(px(420.)).gap(px(3.)).children(parts.iter().zip(Progress::SHARES).map(|(part, share)| div().flex_none().w(relative(share * 0.98)).child(ui::progress_bar(1000, &[((part * 1000.) as usize, "", Theme::accent())]))));
-            let words = if lk.halting { t("正在停下…").to_string() } else { progress.map_or_else(|| t("正在比对…").to_string(), progress_words) };
-            let state = div().flex().flex_1().min_w_0().items_center().gap(px(12.)).child(div().flex_none().w(text_px(150.)).truncate().child(words)).child(bar);
-            let stop = if lk.halting { div().into_any_element() } else { ui::secondary_button("picture-stop", t("停下")).tooltip(ui::tip(t("比过的会留着，之后接着比"))).on_click(self.on(act(Act::Stop), cx)).into_any_element() };
-            return Foot { state: state.into_any_element(), act: stop };
+        // What was found so far is looked at on the leads' page, from which the way back is at its head.
+        let found = if lk.meanwhile() { lk.early.iter().filter(|lead| !lead.cut).count() } else { 0 };
+        let look = (found > 0 && !lk.on_leads()).then(|| ui::secondary_button("picture-early", t("看找到的")).when(lk.working(), |d| d.tooltip(ui::tip(t("比对接着进行")))));
+        if let Some(Busy::Comparing(far)) = &lk.busy {
+            // Its three parts side by side, each as wide as the time it takes; the words over them, which may be of any length.
+            let parts = far.map_or([0.; 3], |far| far.progress.parts());
+            let bar = div().flex().w_full().max_w(px(560.)).gap(px(3.)).children(parts.iter().zip(Progress::SHARES).map(|(part, share)| div().flex_none().w(relative(share * 0.98)).child(ui::progress_bar(1000, &[((part * 1000.) as usize, "", Theme::accent())]))));
+            let words = if lk.halting { t("正在停下…").to_string() } else { far.map_or_else(|| t("正在比对…").to_string(), |far| progress_words(far, found)) };
+            let state = div().flex().flex_col().flex_1().min_w_0().gap(px(5.)).child(div().w_full().truncate().child(words)).child(bar);
+            // With the pairs of one page through, what is left is the less likely the further it goes.
+            let stop = if matches!(far, Some(Far { progress: Progress::Compared(..), .. })) { t("最可能的先比过了，越往后越不像。停下后找到的和比过的都留着，之后可以接着比") } else { t("找到的和比过的都会留着，之后可以接着比") };
+            let act = div().flex().flex_none().items_center().gap(px(8.)).when(!lk.halting, |d| d
+                .children(look.map(|button| button.on_click(self.on(act(Act::Leads), cx))))
+                .child(ui::secondary_button("picture-stop", t("停下")).tooltip(ui::tip(stop)).on_click(self.on(act(Act::Stop), cx))));
+            return Foot { state: state.into_any_element(), act: act.into_any_element() };
         }
         if lk.busy == Some(Busy::Taking) {
             let words = match lk.wanted.len() {
@@ -1527,8 +1687,11 @@ impl Workspace {
         if compared == 0 { return Foot::words(String::new(), none()) }
         if run.settled() { return Foot::words(t("子图没有改动，线索都还在").into(), ui::primary_button("picture-leads", t("回到线索")).on_click(self.on(act(Act::Leads), cx)).into_any_element()) }
         if let Some((done, of)) = run.stopped {
-            let words = tf!("已比过 {} / {} 对", "{} of {} pairs compared", done, of);
-            return Foot::words(if lk.ran { words } else { format!("{} · {words}", t("上次停在这里")) }, ui::primary_button("picture-go", t("继续")).on_click(self.on(act(Act::Compare), cx)).into_any_element());
+            let words = [(!lk.ran).then(|| t("上次停在这里").to_string()), Some(tf!("已比过 {} / {} 对", "{} of {} pairs compared", done, of)), (found > 0).then(|| found_words(found))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let buttons = div().flex().flex_none().items_center().gap(px(8.))
+                .children(look.map(|button| button.on_click(self.on(act(Act::Leads), cx))))
+                .child(ui::primary_button("picture-go", t("继续")).on_click(self.on(act(Act::Compare), cx)));
+            return Foot::words(words, buttons.into_any_element());
         }
         let button = ui::primary_button("picture-compare", tn!("比对 {n} 个子图", "Compare {n}", compared, "panel")).on_click(self.on(act(Act::Compare), cx)).into_any_element();
         if compared > MOST_PANELS { return Foot { state: div().flex().flex_1().min_w_0().items_center().gap(px(5.)).text_color(Theme::warning()).child(ui::icon("triangle-alert", 12., Theme::warning())).child(div().min_w_0().truncate().child(tf!("只比前 {} 个 · {} 对 · {}", "Only the first {} · {} pairs · {}", panels, pairs, how_long(panels, pairs)))).into_any_element(), act: button } }
@@ -1788,7 +1951,7 @@ impl Workspace {
     fn picture_leads(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let Some(lib) = self.lib.as_ref() else { return div() };
         let Some(lk) = lib.picturing.as_ref() else { return div() };
-        let run = &lk.run;
+        let (run, leads, early) = (&lk.run, lk.leads(), lk.run.stage != Stage::Done);
         let folder = lib.store.check_folder(&run.id);
         let read = (width - 64.).clamp(120., READ_W);
         let act = |act: Act| Cmd::Audit(Do::Picture(act));
@@ -1799,14 +1962,15 @@ impl Workspace {
         rows.push(div().flex().flex_col().gap(px(4.))
             .child(div().flex().flex_wrap().items_start().gap_x(px(12.)).gap_y(px(2.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary())
                 .child(div().child(t(DISCLAIMER)))
-                .child(fold_line("picture-about", compared, lk.about).on_click(self.on(act(Act::About), cx))))
-            .when(lk.about, |d| d
+                .when(early, |d| d.child(if lk.working() { t("还在比：找到的先列在这里，比完再编号、排序") } else { t("停下之前找到的") }))
+                .when(!early, |d| d.child(fold_line("picture-about", compared, lk.about).on_click(self.on(act(Act::About), cx)))))
+            .when(lk.about && !early, |d| d
                 .child(quiet(t("放大的插图、同一样品有意重复展示、通道与合成图、已声明的拼接都会留下同样的痕迹。").into()))
                 .children(run.checks.iter().enumerate().map(|(n, check)| self.selectable(format!("picture-check-{n}"), check.clone(), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary())))
                 .child(quiet(t(pictures::NOT_DONE).into())))
             .into_any_element());
         // The kinds, with how many of each.
-        let of = |group: Option<Group>| run.leads.iter().filter(|lead| !lead.cut && group.is_none_or(|group| group == Group::of(&lead.kind))).count();
+        let of = |group: Option<Group>| leads.iter().filter(|lead| !lead.cut && group.is_none_or(|group| group == Group::of(&lead.kind))).count();
         let kind = |n: usize, name: &'static str, group: Option<Group>, this: &Self, cx: &mut Context<Self>| {
             let (count, chosen) = (of(group), lk.group == group);
             div().id(("picture-kind", n)).flex().flex_none().items_center().gap(px(5.)).h(text_px(26.)).px(px(10.)).rounded(px(7.)).border_1().border_color(if chosen { Theme::accent() } else { Theme::line() }).when(chosen, |d| d.bg(Theme::accent_soft())).text_size(text_px(12.)).text_color(if chosen { Theme::accent() } else if count == 0 { Theme::text_tertiary() } else { Theme::text_secondary() }).when(count == 0 && !chosen, |d| d.opacity(0.6))
@@ -1814,9 +1978,9 @@ impl Workspace {
                 .when(count > 0 || chosen, |d| d.cursor_pointer().hover(|s| s.bg(Theme::hover())).on_click(this.on(act(Act::Show(group)), cx)))
         };
         let kinds: Vec<Stateful<Div>> = std::iter::once((None, "全部")).chain(Group::ALL.map(|(group, name)| (Some(group), name))).enumerate().map(|(n, (group, name))| kind(n, name, group, self, cx)).collect();
-        rows.push(if run.leads.is_empty() { div().py(px(14.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(t("没有找到重复或修改痕迹。没有找到不等于图片没有问题。")).into_any_element() } else { div().flex().flex_wrap().items_center().gap(px(6.)).py(px(4.)).children(kinds).into_any_element() });
-        for id in lk.shown() { if let Some(lead) = run.lead(id) { rows.push(self.picture_lead(run, &folder, lead, read, height, cx)) } }
-        let struck: Vec<&Lead> = run.leads.iter().filter(|lead| lead.cut).collect();
+        rows.push(if leads.is_empty() { div().py(px(14.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(t("没有找到重复或修改痕迹。没有找到不等于图片没有问题。")).into_any_element() } else { div().flex().flex_wrap().items_center().gap(px(6.)).py(px(4.)).children(kinds).into_any_element() });
+        for lead in leads.iter().filter(|lead| !lead.cut && lk.group.is_none_or(|group| group == Group::of(&lead.kind))) { rows.push(self.picture_lead(run, &folder, lead, read, height, cx)) }
+        let struck: Vec<&Lead> = leads.iter().filter(|lead| lead.cut).collect();
         if !struck.is_empty() {
             rows.push(div().flex().pt(px(8.)).child(fold_line("picture-struck", tf!("已划掉 {}", "Struck out {}", struck.len()), lk.struck).on_click(self.on(act(Act::Struck), cx))).into_any_element());
             if lk.struck { for lead in struck { rows.push(self.picture_lead(run, &folder, lead, read, height, cx)) } }
@@ -1835,12 +1999,15 @@ impl Workspace {
         let (found, more) = conclusion(lead);
         let names = pair_words(run, lead.first, lead.second);
         let fresh = !lead.cut && !lead.seen;
+        // Found so far, it has no number to be spoken of by: neither said here nor handed to the conversation.
+        let early = run.stage != Stage::Done;
         let head = div().id(("picture-lead", id)).flex().items_center().gap(px(8.)).min_h(text_px(28.)).when(!lead.cut, |d| d.cursor_pointer().on_click(self.on(act(Act::Open(id)), cx)))
-            .child(div().flex_none().w(text_px(34.)).h(text_px(22.)).flex().items_center().justify_center().rounded(px(5.)).bg(if fresh { Theme::note() } else { Theme::bg_sunken() }).text_size(text_px(11.5)).font_weight(FontWeight::MEDIUM).text_color(if fresh { Theme::warning() } else if lead.cut { Theme::text_tertiary() } else { Theme::text_secondary() }).child(format!("I{id}")))
+            .child(div().flex_none().w(text_px(34.)).h(text_px(22.)).flex().items_center().justify_center().rounded(px(5.)).bg(if fresh { Theme::note() } else { Theme::bg_sunken() }).text_size(text_px(11.5)).font_weight(FontWeight::MEDIUM).text_color(if fresh { Theme::warning() } else if lead.cut { Theme::text_tertiary() } else { Theme::text_secondary() }).child(if early { "…".to_string() } else { format!("I{id}") }))
             .child(div().flex_none().text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if lead.cut { Theme::text_tertiary() } else { Theme::text() }).when(lead.cut, |d| d.line_through()).child(found))
             .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.5)).text_color(Theme::text_tertiary()).child(more.join(" · ")))
             .when(!open, |d| d.child(div().flex_none().max_w(relative(0.45)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&names)))))
-            .when(open, |d| d.child(self.lead_tools(&lk.compared, lead, cx)).child(ui::icon_action(("picture-lead-hand", id), "quote", Theme::text_tertiary(), t("把这条线索交给对话")).on_click(self.on_alone(act(Act::Hand(Some(id))), cx))))
+            .when(open, |d| d.child(self.lead_tools(&lk.compared, lead, cx)))
+            .when(open && !early, |d| d.child(ui::icon_action(("picture-lead-hand", id), "quote", Theme::text_tertiary(), t("把这条线索交给对话")).on_click(self.on_alone(act(Act::Hand(Some(id))), cx))))
             .child(ui::icon_action(("picture-lead-cut", id), if lead.cut { "undo-2" } else { "x" }, Theme::text_tertiary(), if lead.cut { t("恢复这条线索").to_string() } else { t("划掉（X）：核对过了，或者不必看；交给对话或复制时不带它").to_string() }).on_click(self.on_alone(act(Act::Cut(id, !lead.cut)), cx)));
         // The line in the margin marks the one gone to: nothing in the card moves when it comes or goes.
         let card = div().relative().flex().flex_col().gap(px(8.)).py(px(7.)).border_b_1().border_color(Theme::line()).when(open, |d| d.child(current_mark())).child(head);
@@ -1908,10 +2075,10 @@ fn since_epoch() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{conclusion, how_long, pair_words, panel_words, progress_words, Busy, Group, Leaf, Looking, Row};
+    use super::{conclusion, how_long, pair_words, panel_words, progress_words, Busy, Far, Group, Leaf, Looking, Pace, Row};
     use crate::context::Nav;
     use std::time::{Duration, Instant};
-    use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source};
+    use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source, Stage};
     use wisp_core::audit::reuse::Match;
 
     fn looking() -> Looking {
@@ -2079,6 +2246,64 @@ mod tests {
     }
 
     #[test]
+    fn the_time_left_is_said_once_it_is_steady_and_only_goes_down() {
+        let (mut pace, start) = (Pace::default(), Instant::now());
+        let at = |seconds: f32| start + Duration::from_secs_f32(seconds);
+        let (paged, compared) = (Progress::Paged(1, 79_800), Progress::Compared(9000, 79_800));
+        assert_eq!((pace.left(Progress::Ready(1, 400), 0., start), pace.left(paged, 0., at(10.))), (None, None));
+        // Eight hundred seconds' work, and six for the traces: not said at once, then thirteen minutes.
+        assert_eq!((pace.left(paged, 3. / 800., at(13.)), pace.left(paged, 5. / 800., at(15.))), (None, Some(13)));
+        // A little slower for a while, it stays; the minutes go down one by one, then less than one, then nothing.
+        assert_eq!(pace.left(paged, 13. / 800., at(24.5)), Some(13));
+        let mut steps: Vec<Option<usize>> = (15..798).map(|n| pace.left(compared, n as f64 / 800., at(10. + n as f32 + (n % 7) as f32 / 3.))).collect();
+        steps.dedup();
+        assert_eq!(steps, (0..14).rev().map(Some).chain([None]).collect::<Vec<_>>());
+        assert_eq!(pace.left(Progress::Traced(1, 400), 1., at(810.)), None);
+        // A matter of seconds is not said at all; one that turns out much slower than it looked is said anew.
+        let mut pace = Pace::default();
+        assert!((0..=40).all(|n| pace.left(compared, n as f64 / 72., at(n as f32 / 4.)).is_none()));
+        let mut pace = Pace::default();
+        assert_eq!((pace.left(compared, 0., start), pace.left(compared, 0.05, at(6.)), pace.left(compared, 0.06, at(30.))), (None, Some(2), Some(8)));
+    }
+
+    #[test]
+    fn what_was_found_so_far_is_looked_at_and_gives_its_place_to_the_end() {
+        let mut lk = looking();
+        let lead = |id: usize, kind: &str, first: usize, second: usize, also: Vec<usize>| Lead { id, kind: kind.into(), first, second, also, ..Default::default() };
+        lk.run.stage = Stage::Comparing;
+        // Nothing to look at yet; then there is, and the page is turned to by the person only.
+        (lk.early_open, lk.current) = (false, None);
+        assert!(!lk.meanwhile() && !lk.on_leads());
+        lk.bring(vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "reuse", 8, 9, vec![])]);
+        assert!(lk.meanwhile() && !lk.on_leads() && lk.shown().is_empty() && lk.run.leads.is_empty());
+        lk.early_open = true;
+        lk.go(Some(1));
+        // More of them: the one open stays, what was looked at and struck out does too.
+        lk.go(Some(2));
+        lk.strike(1, true);
+        lk.bring(vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "reuse", 8, 9, vec![]), lead(3, "within", 5, 5, vec![])]);
+        assert_eq!((lk.shown(), lk.current, lk.early.iter().map(|lead| (lead.cut, lead.seen)).collect::<Vec<_>>()), (vec![2, 3], Some(2), vec![(true, true), (false, true), (false, false)]));
+        // What was open turns out to be one of a group, which stands in its place, not looked at before.
+        lk.bring(vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "alike", 7, 8, vec![9, 10]), lead(3, "within", 5, 5, vec![])]);
+        assert_eq!((lk.current, lk.early[1].seen), (Some(2), false));
+        // Stopped, they are there still, until a panel is changed; gone on with, it ends where the person is.
+        lk.run.stop(3, 6);
+        assert!(lk.on_leads());
+        lk.run.stopped = None;
+        assert!(!lk.on_leads());
+        lk.run.stage = Stage::Comparing;
+        lk.finish(Compared { leads: vec![lead(1, "within", 5, 5, vec![]), lead(2, "reuse", 1, 2, vec![]), lead(3, "alike", 7, 8, vec![9, 10])], checks: vec!["one".into()], ..Default::default() });
+        assert_eq!((lk.run.stage, lk.current, lk.early_open, lk.early.len()), (Stage::Done, Some(3), false, 0));
+        assert_eq!(lk.run.leads.iter().map(|lead| (lead.cut, lead.seen)).collect::<Vec<_>>(), vec![(false, false), (true, true), (false, false)]);
+        // Nobody looked: the first lead is open, as ever.
+        let mut lk = looking();
+        lk.run.stage = Stage::Comparing;
+        lk.bring(vec![lead(1, "reuse", 8, 9, vec![])]);
+        lk.finish(Compared { leads: vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "reuse", 8, 9, vec![])], ..Default::default() });
+        assert_eq!((lk.current, lk.shown()), (Some(1), vec![1, 2]));
+    }
+
+    #[test]
     fn a_lead_is_said_in_plain_words_first() {
         let lead = |kind: &str, found: Option<Match>| Lead { kind: kind.into(), found, ..Default::default() };
         let whole = Match { inliers: 377, scale: 1., stretch: 1., cover_1: 0.97, cover_2: 0.95, noise: 0.9, ..Default::default() };
@@ -2095,11 +2320,13 @@ mod tests {
         let last = lk.run.panels.last().unwrap().id;
         let first = lk.run.panels[0].id;
         assert_eq!((panel_words(&lk.run, last), pair_words(&lk.run, last, last), pair_words(&lk.run, last - 1, last), pair_words(&lk.run, first, last)), ("Figure 3 · 子图 2".to_string(), "Figure 3 · 2".to_string(), "Figure 3 · 1 ↔ 2".to_string(), "Figure 2 · 1 ↔ Figure 3 · 2".to_string()));
-        assert_eq!((progress_words(Progress::Ready(2, 9)), progress_words(Progress::Compared(30, 36)), progress_words(Progress::Traced(1, 9))), ("找特征点 2 / 9".to_string(), "两两比对 30 / 36".to_string(), "查单图痕迹 1 / 9".to_string()));
+        let words = |progress: Progress, found: usize, left: Option<usize>| progress_words(Far { progress, left }, found);
+        assert_eq!((words(Progress::Ready(2, 9), 0, None), words(Progress::Compared(30, 36), 0, None), words(Progress::Traced(1, 9), 0, None)), ("找特征点 2 / 9".to_string(), "两两比对 30 / 36".to_string(), "查单图痕迹 1 / 9".to_string()));
+        assert_eq!((words(Progress::Paged(30, 4005), 2, Some(3)), words(Progress::Compared(3000, 4005), 1, Some(0))), ("先比同一页的 30 / 4005 · 找到 2 处 · 还要大约 3 分钟".to_string(), "两两比对 3000 / 4005 · 找到 1 处 · 还要不到一分钟".to_string()));
         assert_eq!((how_long(13, 78), how_long(90, 4005), how_long(400, 79_800)), ("几秒".to_string(), "不到一分钟".to_string(), "大约 8 分钟".to_string()));
         // How far it is, in panels, for what is said of it elsewhere.
         assert_eq!(lk.compared(), None);
-        (lk.busy, lk.ran) = (Some(Busy::Comparing(Some(Progress::Traced(2, 2)))), true);
+        (lk.busy, lk.ran) = (Some(Busy::Comparing(Some(Far { progress: Progress::Traced(2, 2), left: None }))), true);
         assert_eq!(lk.compared(), Some((2, 2)));
         lk.busy = None;
         lk.run.stopped = Some((1, 3));

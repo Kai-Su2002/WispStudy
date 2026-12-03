@@ -618,8 +618,9 @@ impl Workspace {
         let (state, steps, at, back, (body, foot)): (String, [&'static str; 4], usize, Option<(&'static str, &'static str, Cmd)>, (Div, Option<Foot>)) = match module {
             Module::Pictures => {
                 let steps = ["找图", "定子图", "比对", "线索"];
-                let back = || Some(("回到子图", "回去看或改参与比对的子图。没有改动的话，线索都还在", Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Back))));
-                if pictures { (self.picture_state(), steps, self.picture_step(), (self.picture_step() == 3).then(back).flatten(), self.picture_page(width, body_height, cx)) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
+                let (leads, done) = (lib.picturing.as_ref().is_some_and(|lk| lk.on_leads()), self.picture_step() == 3);
+                let back = || Some(("回到子图", if done { "回去看或改参与比对的子图。没有改动的话，线索都还在" } else { "回去看参与比对的子图，已经找到的还在" }, Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Back))));
+                if pictures { (self.picture_state(), steps, self.picture_step(), leads.then(back).flatten(), self.picture_page(width, body_height, cx)) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
             }
             Module::Tables => {
                 let steps = ["读入", "选表", "筛查", "线索"];
