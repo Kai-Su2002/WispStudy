@@ -121,6 +121,24 @@ pub fn reread(path: &Path, known: Option<Result<Vec<String>, String>>) -> Result
     }
 }
 
+/// Whether page text an earlier build kept holds a manuscript's line
+/// numbers, each read as a line of its own (`pdftext::line_numbers` leaves
+/// them out now): a page with `KEPT_NUMBERS` lines or more that are a whole
+/// number alone, nearly all counting on by one step. Such a text is read
+/// again from its file; a table's column of numbers costs no more than that.
+pub fn kept_line_numbers(pages: &[String]) -> bool {
+    pages.iter().any(|page| {
+        let numbers: Vec<i64> = page.lines().map(str::trim).filter(|line| line.len() <= 5 && !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())).filter_map(|line| line.parse().ok()).collect();
+        if numbers.len() < KEPT_NUMBERS { return false }
+        let steps: Vec<i64> = numbers.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let counted = (1..=10).map(|step| steps.iter().filter(|s| **s == step).count()).max().unwrap_or(0);
+        counted + 1 >= KEPT_NUMBERS && counted * 5 >= steps.len() * 4
+    })
+}
+
+/// The fewest numbered lines on a page that tell kept line numbers.
+const KEPT_NUMBERS: usize = 10;
+
 /// Collapse the spacing PDF extraction leaves behind; keep paragraph breaks.
 fn tidy(page: &str) -> String {
     let mut out = String::with_capacity(page.len());
@@ -406,6 +424,20 @@ pub(crate) fn text_pdf(pages: &[&str]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_numbers_kept_by_an_earlier_reader() {
+        // What a build before `pdftext::line_numbers` kept of a bioRxiv manuscript: every number a paragraph of its own.
+        let old: String = (20..40).map(|n| format!("{n}\n\nSalinity stress constrains lateral root growth and severely impacts plant growth.")).collect::<Vec<_>>().join("\n\n");
+        assert!(kept_line_numbers(&["2\n\nAbstract".into(), old]));
+        // Every fifth line, with blank numbered lines among them.
+        let fifth: String = (1..=12).map(|n| (n * 5).to_string()).collect::<Vec<_>>().join("\n\ntext\n\n");
+        assert!(kept_line_numbers(&[fifth]));
+        // A page number, a table's few numbers, numbers that do not count on: read as they are.
+        let table = "Table 1\n1\n2\n3\n4\n5\n6\nCol-0 12.5".to_string();
+        let scattered = [3, 9, 41, 17, 2, 30, 5, 8, 12, 60, 7, 1].map(|n| n.to_string()).join("\n");
+        assert!(!kept_line_numbers(&["2\n\nRoots grow down into the soil.".into(), table, scattered]));
+    }
 
     #[test]
     fn a_pdf_read_before_it_is_a_file() {

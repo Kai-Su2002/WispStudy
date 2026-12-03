@@ -18,8 +18,10 @@ pub const SECTIONS: [(&str, &str); 6] = [("abstract", "摘要"), ("introduction"
 pub const SKIP: &str = "skip";
 
 /// Bumped when `blocks`, `assign` or `sentences` change what they make of
-/// the same pages, so structures made by rule are made again.
-pub const VERSION: i32 = 3;
+/// the same pages, so structures made by rule are made again. 4: a text
+/// whose page text kept a manuscript's line numbers is read again from its
+/// file (`fulltext::kept_line_numbers`).
+pub const VERSION: i32 = 4;
 
 /// A paragraph or a heading of a paper, in reading order.
 #[derive(Clone, Debug, PartialEq)]

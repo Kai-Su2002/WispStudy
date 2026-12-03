@@ -1686,6 +1686,8 @@ fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
 fn extract_missing(store: &mut Store, paper_id: Option<&str>) -> Result<()> {
     // Most calls find everything read and sorted: one look says so, without going through the files.
     if !store.structure_wanted(paper_id.unwrap_or(""))? { return Ok(()) }
+    // First, since it may leave a file to be read again.
+    store.restructure_outdated()?;
     let files = match paper_id {
         Some(id) => store.paper_files(id)?,
         None => store.list_files()?,
@@ -1695,7 +1697,6 @@ fn extract_missing(store: &mut Store, paper_id: Option<&str>) -> Result<()> {
         let pages = crate::fulltext::reread(&store.file_path(file), store.fulltext_pages(&file.id)?);
         store.save_fulltext_pages(&file.id, &pages)?;
     }
-    store.restructure_outdated()?;
     Ok(())
 }
 

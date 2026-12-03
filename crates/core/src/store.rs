@@ -2062,7 +2062,9 @@ impl Store {
     }
 
     /// Sort again, by rule, the texts sorted by an earlier version of the
-    /// rules. What a model sorted stays. Returns how many were redone.
+    /// rules. What a model sorted stays. A text that kept a manuscript's line
+    /// numbers is left to be read again from its file instead. Returns how
+    /// many were redone.
     pub fn restructure_outdated(&mut self) -> Result<usize> {
         let outdated: Vec<String> = {
             let mut stmt = self.db.prepare("SELECT resource_id FROM structures WHERE method = 'rules' AND version < ?1")?;
@@ -2070,7 +2072,14 @@ impl Store {
         };
         for id in &outdated {
             let text_by: String = self.db.query_row("SELECT text_by FROM structures WHERE resource_id = ?1", [id], |r| r.get(0))?;
-            if let Some(pages) = self.fulltext_pages(id)? { self.save_pages(id, &pages, &text_by)? }
+            let pages = self.fulltext_pages(id)?;
+            // A manuscript's line numbers kept as text by an earlier reader: its file is to be read again (`needs_structure`).
+            if text_by.is_empty() && matches!(&pages, Some(Ok(pages)) if crate::fulltext::kept_line_numbers(pages)) {
+                self.db.execute("DELETE FROM sentences WHERE resource_id = ?1", [id])?;
+                self.db.execute("DELETE FROM structures WHERE resource_id = ?1", [id])?;
+                continue;
+            }
+            if let Some(pages) = pages { self.save_pages(id, &pages, &text_by)? }
         }
         Ok(outdated.len())
     }
@@ -2775,6 +2784,36 @@ mod tests {
         store.remove_search(&search.id).unwrap();
         assert!(store.list_searches().unwrap().is_empty() && store.list_batches(10).unwrap().len() == 2);
         assert!(store.remove_search(&search.id).is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_text_that_kept_line_numbers_is_read_again() {
+        let dir = temp_dir("kept-line-numbers");
+        let mut store = Store::init(dir.clone(), Connection::open_in_memory().unwrap()).unwrap();
+        let p = store.add_paper(paper("Root branching in salt", "")).unwrap();
+        let mut file = |name: &str| {
+            let source = dir.join(name);
+            std::fs::write(&source, format!("Roots grow down into the soil and branch as they meet water there ({name}).")).unwrap();
+            store.import_file(&p.id, &source, "fulltext").unwrap()
+        };
+        let (numbered, plain, read) = (file("a.txt"), file("b.txt"), file("c.txt"));
+        // What a reader before `pdftext::line_numbers` kept of a manuscript, of a paper without them, and what a model read off pages.
+        let kept: String = (20..40).map(|n| format!("{n}\n\nSalinity stress constrains lateral root growth and severely impacts plant growth.")).collect::<Vec<_>>().join("\n\n");
+        store.save_fulltext_pages(&numbered.id, &Ok(vec![kept.clone()])).unwrap();
+        store.save_fulltext_pages(&plain.id, &Ok(vec!["Roots grow down into the soil.".into()])).unwrap();
+        store.save_read_pages(&read.id, vec![kept], "模型 · m", 1).unwrap();
+        store.db.execute("UPDATE structures SET version = 3", []).unwrap();
+        assert_eq!(store.restructure_outdated().unwrap(), 3);
+        // Only the first is left to be read again from its file, and nothing of its old sorting stays.
+        assert_eq!([&numbered, &plain, &read].map(|f| store.needs_structure(&f.id).unwrap()), [true, false, false]);
+        assert!(store.db.query_row("SELECT count(*) FROM sentences WHERE resource_id = ?1", [&numbered.id], |r| r.get::<_, i64>(0)).unwrap() == 0);
+        assert!(store.structure_wanted(&p.id).unwrap());
+        let pages = crate::fulltext::reread(&store.file_path(&numbered), store.fulltext_pages(&numbered.id).unwrap());
+        store.save_fulltext_pages(&numbered.id, &pages).unwrap();
+        assert!(!store.needs_structure(&numbered.id).unwrap() && !store.structure_wanted(&p.id).unwrap());
+        assert_eq!(store.fulltext_pages(&numbered.id).unwrap().unwrap().unwrap()[0], "Roots grow down into the soil and branch as they meet water there (a.txt).");
+        assert_eq!(store.restructure_outdated().unwrap(), 0);
         std::fs::remove_dir_all(dir).ok();
     }
 
