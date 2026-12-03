@@ -410,6 +410,9 @@ mod tests {
     fn every_tool_is_named_in_english() {
         let missing: Vec<&str> = wisp_core::tools::catalog().iter().map(|tool| tool.title).filter(|title| translate(Language::En, title) == *title).collect();
         assert!(missing.is_empty(), "tools without an English name in locales/en.json: {missing:?}");
+        // And the groups the window's table brings in, as their call is shown: 「取用工具：幻灯片」.
+        for group in wisp_core::tools::GROUPS { assert_eq!(english_call(&format!("取用工具：{}", group.title)), format!("Bring in tools: {}", translate(Language::En, group.title))) }
+        assert!(wisp_core::tools::GROUPS.iter().all(|group| translate(Language::En, group.title) != group.title));
     }
 
     #[test]
