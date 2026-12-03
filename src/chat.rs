@@ -441,6 +441,9 @@ fn render_spent(side: &str, spent: &crate::app::Spent) -> AnyElement {
 pub(crate) struct Room {
     pub window: usize,
     pub limit: usize,
+    /// Where the window is from: the service's own word, the person's, or neither (by the model's name).
+    pub told: bool,
+    pub set: bool,
 }
 
 /// The parts of what a request holds as the ring's card names them, each with its shade of the accent.
@@ -485,12 +488,12 @@ fn ring(size: f32, share: f32, colour: Hsla) -> impl IntoElement {
     .size(px(size))
 }
 
-/// The ring beside the model under a conversation's box: how much of the model's window the conversation fills, as its
-/// last request held it with the answer it got (`Chat::held`). Its card says it by part, where it is compacted, and what
-/// the conversation's requests have used.
-fn render_held(side: &str, chat: &Chat, room: Room) -> AnyElement {
+/// The ring beside the model under a conversation's box: how near the conversation is to being compacted, as its last
+/// request held it with the answer it got (`Chat::held`): full, it is. Its card says it by part, how much the model takes
+/// in and what the conversation's requests have used; a click opens the choice of the window (`MenuKind::ChatContext`).
+fn render_held(side: &str, chat: &Chat, room: Room, open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
     let total = chat.held.as_ref().map_or(0, |held| held.total());
-    let share = total as f32 / room.window.max(1) as f32;
+    let share = total as f32 / room.limit.max(1) as f32;
     let colour = held_colour(total, room);
     let card = HeldCard { held: chat.held, used: chat.used, requests: chat.requests, room };
     div()
@@ -501,13 +504,15 @@ fn render_held(side: &str, chat: &Chat, room: Room) -> AnyElement {
         .justify_center()
         .size(text_px(18.))
         .rounded(px(4.))
+        .cursor_pointer()
         .hover(|s| s.bg(Theme::hover()))
+        .on_click(open)
         .child(ring(12., share, colour))
         .tooltip(move |_, cx| cx.new(|_| card).into())
         .into_any_element()
 }
 
-/// The card of the ring beside the model: how full the window is, the parts of the last request, and the conversation's use.
+/// The card of the ring beside the model: how near it is to being compacted, the parts of the last request, and the conversation's use.
 #[derive(Clone, Copy)]
 struct HeldCard {
     held: Option<wisp_core::usage::Held>,
@@ -523,28 +528,34 @@ impl HeldCard {
         let (window, limit) = (count(room.window), count(room.limit));
         let card = div().w(px(260.)).flex().flex_col().gap(px(6.)).px(px(10.)).py(px(8.)).rounded(px(6.)).border_1().border_color(Theme::line()).bg(Theme::bg_body()).text_size(text_px(12.)).text_color(Theme::text_secondary());
         let Some(held) = self.held else {
-            return card.child(div().text_color(Theme::text()).child(tf!("上下文窗口 {window}", "Context window {window}"))).child(div().text_color(Theme::text_tertiary()).child(t("发出下一个问题后，这里显示它占用了多少。")));
+            return card.child(div().text_color(Theme::text()).child(tf!("上下文窗口 {window}", "Context window {window}"))).child(div().text_color(Theme::text_tertiary()).child(t("发出下一个问题后，这里显示它占用了多少。"))).child(div().text_color(Theme::text_tertiary()).child(t("点击圆环可以改上下文长度。")));
         };
         let total = held.total();
-        let percent = (total as f32 * 100. / room.window.max(1) as f32).round() as usize;
+        let percent = (total as f32 * 100. / room.limit.max(1) as f32).round() as usize;
         let shown = count(total);
         let parts = held_parts(&held);
-        // The bar: each part its share of the window, and a mark where the conversation is compacted.
+        // The bar: each part its share of what the conversation may hold before it is compacted (past that, of what it holds).
+        let whole = room.limit.max(total).max(1) as f32;
         let bar = div()
-            .relative()
             .flex()
             .w_full()
             .h(px(6.))
             .rounded(px(3.))
             .overflow_hidden()
             .bg(Theme::bg_sunken())
-            .children(parts.iter().filter(|(_, tokens, _)| *tokens > 0).map(|(_, tokens, colour)| div().h_full().w(relative((*tokens as f32 / room.window.max(1) as f32).min(1.))).bg(*colour)))
-            .child(div().absolute().top_0().bottom_0().left(relative(room.limit as f32 / room.window.max(1) as f32)).w(px(1.)).bg(Theme::text_tertiary()));
+            .children(parts.iter().filter(|(_, tokens, _)| *tokens > 0).map(|(_, tokens, colour)| div().h_full().w(relative(*tokens as f32 / whole)).bg(*colour)));
         let mut card = card
-            .child(div().flex().items_center().gap(px(6.)).text_color(Theme::text()).child(div().flex_1().child(t("上下文"))).child(format!("{shown} / {window} · {percent}%")))
+            .child(div().flex().items_center().gap(px(6.)).text_color(Theme::text()).child(div().flex_1().child(t("上下文"))).child(format!("{shown} / {limit} · {percent}%")))
             .child(bar)
             .children(parts.into_iter().map(|(label, tokens, colour)| div().flex().items_center().gap(px(6.)).child(div().flex_none().size(px(7.)).rounded(px(2.)).bg(colour)).child(div().flex_1().min_w_0().child(t(label))).child(div().flex_none().text_color(Theme::text()).child(count(tokens)))))
             .child(div().text_color(Theme::text_tertiary()).child(tf!("到 {limit} 时，较早的对话自动压缩；也可以输入 /compact。", "At {limit}, the earlier conversation is compacted; /compact does it now.")))
+            .child(div().text_color(Theme::text_tertiary()).child(if room.told {
+                tf!("模型上下文 {window}（按模型服务报错里的说明）。点击圆环可以改。", "The model takes in {window} (as its service said when it refused a request). Click the ring to change it.")
+            } else if room.set {
+                tf!("模型上下文 {window}（手动设置）。点击圆环可以改。", "The model takes in {window} (set by hand). Click the ring to change it.")
+            } else {
+                tf!("模型上下文 {window}（自动）。点击圆环可以改。", "The model takes in {window} (automatic). Click the ring to change it.")
+            }))
             .child(div().text_color(Theme::text_tertiary()).child(if held.counted { t("按模型服务返回的计数；各部分按估算的比例分。") } else { t("估算；模型服务返回计数后校正。") }));
         if self.requests > 0 {
             let used = &self.used;
@@ -967,7 +978,7 @@ impl Workspace {
         // The paper's box says how many papers a question is about, as the empty conversation over it does.
         if talk == Talk::Paper { chat.input.update(cx, |input, _| input.set_placeholder(paper_placeholder(lib.talk_papers().len()))) }
         // How much the model takes in, and from how much on the conversation is compacted: the ring beside the model measures by them.
-        let window_room = Room { window: wisp_core::compact::window(&profile), limit: wisp_core::compact::limit(&profile) };
+        let window_room = Room { window: wisp_core::compact::window(&profile), limit: wisp_core::compact::limit(&profile), told: profile.told > 0 && (profile.context == 0 || profile.told < profile.context), set: profile.context > 0 };
         let (model, effort) = (profile.title(), profile.effort);
         // Ids of the two conversations' elements must differ: both can be on screen.
         let side = talk.side();
@@ -2674,7 +2685,7 @@ impl Workspace {
                             .when(!chat.busy || ready, |d| d.child(round(format!("chat-send-{side}"), "send", ready).on_click(self.on(Cmd::Ask(talk), cx)))),
                     ),
             )
-            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if chat.busy { t("Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文") } else if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).child(render_held(side, chat, window_room)).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
+            .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if chat.busy { t("Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文") } else if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).child(render_held(side, chat, window_room, self.on_menu(MenuKind::ChatContext(Place::Chat(talk)), cx))).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
     }
 
     /// The questions that wait their turn (`Chat::queued`), at the head of the box: each on one line with what came with

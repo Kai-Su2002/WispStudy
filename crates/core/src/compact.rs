@@ -24,6 +24,10 @@ use serde_json::Value;
 
 /// The window assumed for a model nothing is known of.
 pub const DEFAULT_WINDOW: usize = 128_000;
+/// The most a request may hold before the conversation is compacted while the settings leave the window to the program,
+/// however much the model takes in. Every question sends the whole of it again, and the GPT models that take in 922,000
+/// tokens cost twice as much a token above 272,000. Who wants the whole window says so in the model's menu.
+pub const AUTO_LIMIT: usize = 256_000;
 /// What a picture counts for, whatever its size.
 const IMAGE_TOKENS: usize = 1_500;
 /// The room Claude is asked to keep for its answer (`max_tokens` of `ai::chat_request`).
@@ -43,10 +47,22 @@ pub const TRIMMED: &str = "（这条较早的工具结果已压缩；需要其�
 /// What is said before the question being answered is worth a summary from this many tokens on, whatever the window.
 const WORTH_SUMMARY: usize = 2_000;
 
-/// How many tokens a model takes in: what the settings say of it, else a
-/// guess by its name that errs on the small side.
+/// How many tokens a model takes in: what the settings say of it, else what is known of its name, and no more than its
+/// service itself said when it refused a request.
 pub fn window(profile: &Profile) -> usize {
-    if profile.context > 0 { return profile.context }
+    match (profile.context, profile.told) {
+        (0, 0) => guess(profile),
+        (0, told) => told,
+        (context, 0) => context,
+        (context, told) => context.min(told),
+    }
+}
+
+/// The window of a model by its name: the table's (`contexts`), else its family's, erring on the small side. A model the
+/// person may be running at home has the window it was started with there, and is taken for one nothing is known of.
+fn guess(profile: &Profile) -> usize {
+    let home = crate::contexts::at_home(&profile.base_url) && !crate::contexts::hosted(&profile.model);
+    if let Some(window) = crate::contexts::known(&profile.model).filter(|_| !home) { return window }
     let model = profile.model.to_lowercase();
     if model.contains("gemini") {
         1_000_000
@@ -59,23 +75,23 @@ pub fn window(profile: &Profile) -> usize {
 
 /// The tokens a request may hold before the conversation is compacted:
 /// four fifths of the window, and for Claude no more than leaves the room
-/// its answer is promised.
+/// its answer is promised. `AUTO_LIMIT` at the most while the settings leave the window to the program.
 pub fn limit(profile: &Profile) -> usize {
     let window = window(profile);
-    let limit = window * 4 / 5;
-    match profile.protocol {
-        Protocol::Anthropic => limit.min(window.saturating_sub(ANSWER_ROOM)).max(window / 2),
-        _ => limit,
-    }
+    let limit = match profile.protocol {
+        Protocol::Anthropic => (window * 4 / 5).min(window.saturating_sub(ANSWER_ROOM)).max(window / 2),
+        _ => window * 4 / 5,
+    };
+    if profile.context == 0 { limit.min(AUTO_LIMIT) } else { limit }
 }
 
 /// The room a model has for a context's documents (`ai::Budget`): half of what its limit leaves once the
 /// instructions and the tools are in, so that the conversation has the other half before it is compacted, and a
 /// tenth of the window at the least. The documents are sent with every request and nothing compacts them: with
 /// more than the limit holds, every question had what was said before it summarised, and a service whose window
-/// is what the settings say refused the first one. A window of a million tokens has room for all of
-/// `ai::Budget::WHOLE` in a library's conversation; one of 200,000 for a fifth to a quarter of it, one of 128,000
-/// for a seventh.
+/// is what the settings say refused the first one. A window the settings say is a million
+/// tokens has room for all of `ai::Budget::WHOLE` in a library's conversation; one left to the program (`AUTO_LIMIT`) for
+/// under half of it, one of 200,000 for a fifth to a quarter, one of 128,000 for a seventh.
 pub fn budget(profile: &Profile) -> ai::Budget {
     ai::Budget::of((limit(profile).saturating_sub(FIXED_ROOM) / 2).max(window(profile) / 10))
 }
@@ -337,7 +353,16 @@ pub fn summary_messages(summary: &str) -> Vec<Value> {
 /// each has its own words for it.
 pub fn context_exceeded(error: &str) -> bool {
     let error = error.to_lowercase();
-    ["context length", "context window", "context_length", "context limit", "maximum context", "prompt is too long", "input is too long", "too many tokens", "too many input tokens", "exceeds the maximum", "reduce the length", "上下文长度", "上下文窗口", "超出了模型", "输入过长"].iter().any(|words| error.contains(words))
+    ["context length", "context window", "context_length", "context limit", "maximum context", "prompt is too long", "input is too long", "too many tokens", "too many input tokens", "exceeds the maximum", "reduce the length", "context size", "maximum prompt length", "model token limit", "range of input length", "prompt token count", "exceeds max length", "上下文长度", "上下文窗口", "超出了模型", "输入过长"].iter().any(|words| error.contains(words))
+}
+
+/// What a refusal says of the model's window, when that is less than it was taken for: the number the service names
+/// (`contexts::told`). One that names none has the model taken for one nothing is known of, where the program had thought
+/// more of it and `sent`, about what the request held, was not little; what the person set is not doubted for that.
+pub fn learned(profile: &Profile, error: &str, sent: usize) -> Option<usize> {
+    if !context_exceeded(error) { return None }
+    let unsaid = || (profile.context == 0 && sent > DEFAULT_WINDOW / 2).then_some(DEFAULT_WINDOW);
+    crate::contexts::told(error).or_else(unsaid).filter(|told| *told < window(profile))
 }
 
 #[cfg(test)]
@@ -399,12 +424,35 @@ mod tests {
     #[test]
     fn window_and_limit() {
         let profile = |protocol, model: &str, context| Profile { protocol, model: model.into(), context, ..Default::default() };
-        assert_eq!(limit(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), 102_400);
+        assert_eq!(limit(&profile(Protocol::OpenAI, "some-model", 0)), 102_400);
+        // Known by its name: the whole window is said, and the program's own choice stops short of it.
+        assert_eq!((window(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), limit(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0))), (1_048_576, AUTO_LIMIT));
+        assert_eq!(limit(&profile(Protocol::Responses, "gpt-5.2", 0)), 217_600);
+        assert_eq!(limit(&profile(Protocol::OpenAI, "gpt-4o", 0)), 102_400);
         // Claude keeps the room its answer is promised.
-        assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), 136_000);
+        assert_eq!(limit(&profile(Protocol::Anthropic, "claude-haiku-4-5", 0)), 136_000);
+        assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), AUTO_LIMIT);
         assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 1_000_000)), 800_000);
         assert_eq!(limit(&profile(Protocol::OpenAI, "local", 8_000)), 6_400);
         assert_eq!(window(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), 1_000_000);
+        // At home a model has the window it was started with; one nobody runs at home is behind a relay.
+        let home = |model: &str| Profile { base_url: "http://127.0.0.1:11434/v1".into(), ..profile(Protocol::OpenAI, model, 0) };
+        assert_eq!((window(&home("glm-5.3")), window(&home("codex/gpt-6.1-sol"))), (DEFAULT_WINDOW, 922_000));
+    }
+
+    #[test]
+    fn a_refusal_corrects_the_window() {
+        let gpt = |context, told| Profile { model: "gpt-6.2-sol".into(), protocol: Protocol::OpenAI, context, told, ..Default::default() };
+        let named = "This model's maximum context length is 131072 tokens. However, you requested 140000 tokens";
+        assert_eq!(learned(&gpt(0, 0), named, 140_000), Some(131_072));
+        assert_eq!((window(&gpt(0, 131_072)), limit(&gpt(0, 131_072))), (131_072, 104_857));
+        // Said once, it is not news; and it goes before a wider window the person set.
+        assert_eq!(learned(&gpt(0, 131_072), named, 140_000), None);
+        assert_eq!((learned(&gpt(1_000_000, 0), named, 140_000), window(&gpt(1_000_000, 131_072)), window(&gpt(64_000, 131_072))), (Some(131_072), 131_072, 64_000));
+        // No number: taken for a model nothing is known of, unless the person said what it is or little was sent.
+        let unnamed = "Your input exceeds the context window of this model.";
+        assert_eq!((learned(&gpt(0, 0), unnamed, 140_000), learned(&gpt(1_000_000, 0), unnamed, 140_000), learned(&gpt(0, 0), unnamed, 9_000), learned(&gpt(0, 128_000), unnamed, 140_000)), (Some(DEFAULT_WINDOW), None, None, None));
+        assert_eq!(learned(&gpt(0, 0), "invalid x-api-key", 140_000), None);
     }
 
     #[test]
@@ -413,10 +461,11 @@ mod tests {
         // A window of a million tokens: a library's conversation is given what it always was, a paper nearly so.
         let wide = budget(&profile(Protocol::Anthropic, "claude-opus-5-5", 1_000_000));
         assert_eq!(wide, ai::Budget { paper: 1_155_000, ..ai::Budget::WHOLE });
-        assert_eq!(budget(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), wide);
+        // Left to the program, the same model is given what its conversation is compacted for.
+        assert_eq!(budget(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), ai::Budget { records: 178_421, titles: 53_526, pages: 107_052, paper: 339_000 });
         // Half of what the limit leaves beside the tools, at three bytes a token.
-        assert_eq!(budget(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), ai::Budget { records: 83_684, titles: 25_105, pages: 50_210, paper: 159_000 });
-        assert_eq!(budget(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), ai::Budget { records: 57_157, titles: 17_147, pages: 34_294, paper: 108_600 });
+        assert_eq!(budget(&profile(Protocol::Anthropic, "claude-haiku-4-5", 0)), ai::Budget { records: 83_684, titles: 25_105, pages: 50_210, paper: 159_000 });
+        assert_eq!(budget(&profile(Protocol::OpenAI, "some-model", 0)), ai::Budget { records: 57_157, titles: 17_147, pages: 34_294, paper: 108_600 });
         // With the documents full, the instructions and the tools, the request is under the limit as this module counts it.
         for narrow in [profile(Protocol::Anthropic, "claude-opus-5-5", 0), profile(Protocol::OpenAI, "deepseek-v4-pro", 0), profile(Protocol::OpenAI, "kimi", 256_000)] {
             let room = budget(&narrow);

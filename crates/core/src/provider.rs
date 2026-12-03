@@ -102,6 +102,10 @@ pub struct Model {
     /// How many tokens it takes in, for knowing when a conversation has to be compacted; 0 leaves it to `compact::window`.
     #[serde(skip_serializing_if = "crate::ai::is_zero")]
     pub context: usize,
+    /// What the service itself said it takes in when it refused a request as too long (`Settings::learn_context`); 0 when
+    /// it never did. Let go of when the person sets `context`, or the service's address or interface changes.
+    #[serde(skip_serializing_if = "crate::ai::is_zero")]
+    pub told: usize,
 }
 
 /// The windows a model can be said to have in the settings, in tokens.
@@ -184,7 +188,7 @@ impl Provider {
 
     /// What a request with one of its models is made with.
     pub fn profile(&self, model: &Model) -> Profile {
-        Profile { id: model.id.clone(), name: String::new(), provider: self.title(), protocol: self.protocol, base_url: self.base_url.clone(), api_key: self.api_key.clone(), key_env: self.key_env().into(), model: model.model.clone(), effort: model.effort.clone(), proxy: self.proxy.clone(), interface: model.interface.clone(), kind: model.kind.clone(), context: model.context }
+        Profile { id: model.id.clone(), name: String::new(), provider: self.title(), protocol: self.protocol, base_url: self.base_url.clone(), api_key: self.api_key.clone(), key_env: self.key_env().into(), model: model.model.clone(), effort: model.effort.clone(), proxy: self.proxy.clone(), interface: model.interface.clone(), kind: model.kind.clone(), context: model.context, told: model.told }
     }
 
     /// The key it would send now, stored or from the environment.

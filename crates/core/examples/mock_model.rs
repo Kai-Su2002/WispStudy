@@ -1,7 +1,7 @@
 //! A stand-in for a model service, for trying the assistant's tool loop
 //! without an API key:
 //!
-//!     cargo run -p wisp_core --example mock_model -- 8787 [milliseconds]
+//!     cargo run -p wisp_core --example mock_model -- 8787 [milliseconds] [window]
 //!
 //! Point a profile at it (协议 Anthropic, 地址 http://127.0.0.1:8787, any
 //! key and model). It speaks the Claude Messages streaming format and always
@@ -57,7 +57,8 @@
 //! Requests are answered side by side, each after the given number of
 //! milliseconds (none by default), so a run of several screening requests
 //! can be watched. Every request is printed with its model and thinking
-//! setting, which shows what each task was sent with.
+//! setting, which shows what each task was sent with. Given a window, a chat's request of more tokens than that
+//! (`compact::tokens`) is refused as Claude refuses one, as a relay does that allows less than the model takes in.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -264,15 +265,16 @@ fn exploring(request: &str) -> String {
 fn main() {
     let port = std::env::args().nth(1).unwrap_or_else(|| "8787".into());
     let delay: u64 = std::env::args().nth(2).and_then(|ms| ms.parse().ok()).unwrap_or(0);
+    let window: usize = std::env::args().nth(3).and_then(|tokens| tokens.parse().ok()).unwrap_or(usize::MAX);
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind");
     println!("mock model on http://127.0.0.1:{port}");
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        std::thread::spawn(move || answer(stream, delay));
+        std::thread::spawn(move || answer(stream, delay, window));
     }
 }
 
-fn answer(mut stream: TcpStream, delay: u64) {
+fn answer(mut stream: TcpStream, delay: u64, window: usize) {
     {
         let request = body(&mut stream);
         if let Some(reply) = speech(&request) {
@@ -292,6 +294,15 @@ fn answer(mut stream: TcpStream, delay: u64) {
         let kind = if request.contains("图片库助手") { "figure" } else if request.contains("文献检索助手") { "search words for citations" } else if request.contains("只能从给出的候选里选") { "papers to cite" } else if request.contains("核对引用出处") { "passages cited" } else if request.contains("审稿助手") { "review of a section" } else if request.contains("学术写作助手") { "write" } else if request.contains("文献筛选助手") { "screen" } else if request.contains("文献信息提取助手") { "extract" } else if request.contains("写作检索词助手") { "search words" } else if request.contains("翻译助手") { "translate" } else if request.contains("\"tools\"") { "chat" } else { "queries" };
         println!("{kind}: model {} thinking {} output_config {}", sent(&request, "model"), sent(&request, "thinking"), sent(&request, "output_config"));
         std::thread::sleep(std::time::Duration::from_millis(delay));
+        if kind == "chat" && window < usize::MAX {
+            let held = serde_json::from_str(&request).map_or(0, |request| wisp_core::compact::tokens(&request));
+            println!("  {held} tokens of {window}");
+            if held > window {
+                let body = format!(r#"{{"type":"error","error":{{"type":"invalid_request_error","message":"prompt is too long: {held} tokens > {window} maximum"}}}}"#);
+                let _ = stream.write_all(format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                return;
+            }
+        }
         // The last message decides the step: tool results get the answer, a question gets the calls.
         let answered = request.rfind("\"tool_result\"").is_some_and(|at| request.rfind("\"role\":\"user\"").is_some_and(|user| user < at));
         let mut events = String::new();

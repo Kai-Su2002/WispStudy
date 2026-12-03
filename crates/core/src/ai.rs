@@ -60,6 +60,9 @@ pub struct Profile {
     /// How many tokens the model takes in (`provider::Model::context`); 0 leaves it to `compact::window`.
     #[serde(skip_serializing_if = "is_zero")]
     pub context: usize,
+    /// What the service said it takes in when it refused a request (`provider::Model::told`); 0 when it never did.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub told: usize,
 }
 
 pub(crate) fn is_zero(n: &usize) -> bool {
@@ -82,7 +85,7 @@ pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile { id: String::new(), name: "Claude".into(), provider: String::new(), protocol: Protocol::Anthropic, base_url: ANTHROPIC_BASE.into(), api_key: String::new(), key_env: String::new(), model: DEFAULT_MODEL.into(), effort: String::new(), proxy: String::new(), interface: String::new(), kind: String::new(), context: 0 }
+        Profile { id: String::new(), name: "Claude".into(), provider: String::new(), protocol: Protocol::Anthropic, base_url: ANTHROPIC_BASE.into(), api_key: String::new(), key_env: String::new(), model: DEFAULT_MODEL.into(), effort: String::new(), proxy: String::new(), interface: String::new(), kind: String::new(), context: 0, told: 0 }
     }
 }
 

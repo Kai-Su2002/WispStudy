@@ -2770,6 +2770,7 @@
   "回答": "Answer",
   "按模型服务返回的计数；各部分按估算的比例分。": "As counted by the model service; the parts are split by the estimate's proportions.",
   "估算；模型服务返回计数后校正。": "Estimated; corrected once the model service returns its count.",
+  "点击圆环可以改上下文长度。": "Click the ring to change how much the model takes in.",
   "发出下一个问题后，这里显示它占用了多少。": "Once the next question is sent, this shows how much of it is taken.",
   "Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文": "Enter to queue; read after the current step · Answers may be wrong; check the original",
   "排队中：助手做完手上这一步就会读到，不打断它": "Queued: the assistant reads it once the step in hand is done, without being interrupted",
