@@ -10,7 +10,7 @@ use image::{Rgb, RgbImage};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use wisp_core::audit::gray::{Gray, Tones};
-use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
+use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Likest, Picturing, Progress, Proposed, Source, MOST_FIGURES};
 use wisp_core::figfind::{self, Sheet};
 use wisp_core::figref;
 use wisp_core::pdftext::{self, Ink};
@@ -417,6 +417,11 @@ fn put(kept: &Kept, folder: &Path) -> std::io::Result<()> {
     std::fs::rename(&part, folder.join(KEPT))
 }
 
+/// The panels most like each, of what was compared by now and written down.
+pub fn likest(run: &Picturing, folder: &Path) -> Likest {
+    kept(run, folder).likest()
+}
+
 /// What a comparing the program was closed on came to, as far as it was written down: as if it had been stopped there.
 pub fn pick_up(run: &Picturing, folder: &Path, tag: &str) -> Option<Compared> {
     Some(drawn(run, folder, tag, kept(run, folder).result(run)?))
@@ -435,10 +440,11 @@ fn drawn(run: &Picturing, folder: &Path, tag: &str, mut came: Compared) -> Compa
 /// `tag` goes into those pictures' names, so that one comparison's are not taken for an earlier one's. What was
 /// compared before (`Kept`, a file in `folder`) is not compared again, and what is done is written there as it goes, so that
 /// no more than `KEEP_EVERY` is lost with the program. Stopped, what comes is the result of what was compared, which says
-/// so (`Compared::partial`); where nothing was, how many pairs there are.
-pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Result<Compared, (usize, usize)> {
+/// so (`Compared::partial`); where nothing was, how many pairs there are. `again`, what an earlier build compared is compared
+/// again for how like its panels are (`Kept::again`).
+pub fn compare(run: &Picturing, folder: &Path, tag: &str, again: bool, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Result<Compared, (usize, usize)> {
     let pixels = panel_pixels(run, folder);
-    let mut kept = kept(run, folder);
+    let mut kept = Kept { again, ..kept(run, folder) };
     let mut last = Instant::now();
     let came = pictures::compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, &mut |progress, finds| {
         if last.elapsed() >= KEEP_EVERY {
@@ -578,9 +584,9 @@ mod tests {
         run.found(sources, figures);
         assert!(check.join(&run.figures[0].picture).is_file());
         assert_eq!(panel_pixels(&run, &check).iter().map(|(id, gray)| (*id, gray.w, gray.h)).collect::<Vec<_>>(), vec![(2, 240, 240), (3, 200, 200), (4, 240, 240)]);
-        assert_eq!(compare(&run, &check, "a", &|| true, &mut |_, _| {}), Err((0, 3)));
+        assert_eq!(compare(&run, &check, "a", false, &|| true, &mut |_, _| {}), Err((0, 3)));
         assert_eq!(pick_up(&run, &check, "a"), None);
-        let came = compare(&run, &check, "a", &|| false, &mut |_, _| {}).unwrap();
+        let came = compare(&run, &check, "a", false, &|| false, &mut |_, _| {}).unwrap();
         assert_eq!((pick_up(&run, &check, "a").as_ref(), came.partial, check.join(format!("{KEPT}.part")).exists()), (Some(&came), None, false));
         let (leads, checks) = (&came.leads, &came.checks);
         assert_eq!(leads.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second, lead.evidence.as_str())).collect::<Vec<_>>(), vec![("reuse", 2, 3, "lead-a-1.png")], "{checks:?}");

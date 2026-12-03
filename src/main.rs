@@ -63,6 +63,7 @@ mod audit_compare;
 mod audit_desk;
 mod audit_ground;
 mod audit_handed;
+mod audit_like;
 mod audit_pictures;
 mod audit_where;
 mod elsewhere;

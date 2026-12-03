@@ -13,7 +13,7 @@
 //! is what finds a small panel on it.
 //!
 //! The other way round (`Lit::of`): a panel pointed at says how many leads are about it, and a click on it leaves those in
-//! the list and goes to the first; the chip over the list, the same panel again, the ground beside it and Esc bring the
+//! the list, goes to the first and shows the panels most like it (`audit_like.rs`); the chip over the list, the same panel again, the ground beside it and Esc bring the
 //! others back. One without a lead says that, and the list stays.
 //!
 //! The figures of the leads before and after the open one are drawn at no size, so that they are read by the time they are
@@ -22,7 +22,7 @@
 use crate::app::{Cmd, Workspace};
 use crate::audit::Do;
 use crate::audit_ground::{Ground, Which};
-use crate::audit_pictures::{boxed, figure_words, nth_words, outlines_over, panel_name, panel_under, panel_words, several, shown_of, zoom_tools, Act, Looking, Zoom};
+use crate::audit_pictures::{boxed, figure_words, nth_words, outlines_over, panel_name, panel_under, panel_words, several, short, shown_of, zoom_tools, Act, Looking, Zoom, SHORT};
 use crate::i18n::t;
 use crate::theme::{text_px, Theme};
 use crate::ui;
@@ -55,6 +55,8 @@ const LEAST: f32 = 14.;
 const DIMMED: f32 = 0.7;
 /// A panel's picture at least this wide has its file named over it.
 const FILE_FROM: f32 = 340.;
+/// A figure's name over a picture so wide has its first words only from this on.
+const NAME_FROM: f32 = 320.;
 /// How far a pointer goes before a press is no click.
 const STILL: f32 = 3.;
 
@@ -93,6 +95,11 @@ fn rooms(sizes: &[At], room: At) -> (Vec<At>, bool) {
     let least = |each: At| sizes.iter().map(|size| Ground::fit(*size, each)).fold(f32::MAX, f32::min);
     let side = least(beside) >= least(over);
     (sizes.iter().map(|_| if side { beside } else { over }).collect(), side)
+}
+
+/// A figure's name over a picture so wide.
+fn named(name: String, wide: f32) -> String {
+    if wide < NAME_FROM { short(name, SHORT) } else { name }
 }
 
 /// What of a figure is not lit, as boxes that do not overlap: bands across it, parted by what is lit in each.
@@ -308,7 +315,11 @@ impl Workspace {
             let all: Vec<Div> = (0..lk.lit.figures.len()).map(|nth| self.lit_figure(lk, folder, nth, cx)).collect();
             div().flex().flex_none().w(px(parts.figure.0)).map(|d| if lk.lit.side { d.gap(px(GAP)) } else { d.flex_col().gap(px(GAP / 2.)) }).children(all)
         };
-        let pair = lk.open_lead().map_or_else(div, |lead| self.lead_pair(&lk.run, folder, lead, parts, cx));
+        // With a panel asked about, those most like it are under the two, which have so much less room.
+        let lines = if parts.aside { 3 } else { 1 };
+        let like = lk.lit.of.filter(|_| lk.likens()).map(|_| (lk.like_tall(parts.pair.0, lines), self.like_row(lk, folder, parts.pair.0, lines, cx)));
+        let room = (parts.pair.0, (parts.pair.1 - like.as_ref().map_or(0., |(tall, _)| *tall)).max(80.));
+        let pair = div().flex().flex_col().flex_none().w(px(parts.pair.0)).children(lk.open_lead().map(|lead| self.lead_pair(&lk.run, folder, lead, room, parts.aside, cx))).children(like.map(|(_, row)| row));
         // The figures of the leads to come, read before they are gone to.
         let shown = lk.shown();
         let at = lk.current.and_then(|id| shown.iter().position(|one| *one == id));
@@ -335,7 +346,7 @@ impl Workspace {
             .child(ui::icon_action("lit-next", "chevron-right", Theme::text_secondary(), t("这一组的下一张图")).on_click(self.on(act(Act::Turn(true)), cx))));
         let more = tf!("双击一个子图，放大到它", "Double-click a panel to fill the view with it");
         let head = div().flex().flex_none().items_center().gap(px(8.)).h(px(HEAD))
-            .child(div().min_w_0().truncate().text_size(text_px(13.5)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(ui::one_line(&figure_words(run, figure.id)))))
+            .child(div().min_w_0().truncate().text_size(text_px(13.5)).font_weight(FontWeight::MEDIUM).text_color(Theme::text()).child(SharedString::from(named(ui::one_line(&figure_words(run, figure.id)), room.0))))
             .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&about))))
             .children(turner)
             .child(zoom_tools(if nth == 0 { "lit" } else { "lit-other" }, one.ground.zoom, more, &self.settings.shortcuts, |zoom| Box::new(self.on(act(Act::ZoomLit(nth, zoom)), cx))));
@@ -375,7 +386,7 @@ impl Workspace {
         let lit = |id: usize| one.panels.contains(&id) || lk.lit.of == Some(id);
         // To whole pixels, so that no line shows between one dimmed part and the next.
         let on_screen = |rect: [usize; 4]| boxed(rect).map(|v| (v * scale).round());
-        let dim = if one.panels.is_empty() { vec![] } else { around((size.0.round(), size.1.round()), &own.iter().filter(|panel| lit(panel.id)).map(|panel| on_screen(panel.rect)).collect::<Vec<_>>()) };
+        let dim = if one.panels.is_empty() { vec![] } else { around((size.0.ceil(), size.1.ceil()), &own.iter().filter(|panel| lit(panel.id)).map(|panel| on_screen(panel.rect)).collect::<Vec<_>>()) };
         let frames = own.iter().enumerate().filter_map(|(n, panel)| {
             let (of_lead, asked, over) = (one.panels.contains(&panel.id), lk.lit.of == Some(panel.id), lk.lit.over == Some(panel.id));
             if !of_lead && !asked && !over && !with.contains(&panel.id) { return None }
@@ -404,13 +415,14 @@ impl Workspace {
             .when(!outlines.is_empty(), |d| d.child(outlines_over(outlines, scale, size, 2.)))
     }
 
-    /// The open lead's panels in a room of their own, each under its name.
-    fn lead_pair(&self, run: &Picturing, folder: &Path, lead: &Lead, parts: Parts, cx: &mut Context<Self>) -> Div {
+    /// The open lead's panels, each under its name, in so much room without the line over it: beside one another, or
+    /// `aside` over one another.
+    pub(crate) fn lead_pair(&self, run: &Picturing, folder: &Path, lead: &Lead, room: At, aside: bool, cx: &mut Context<Self>) -> Div {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div() };
         let (ids, shown): (Vec<usize>, Vec<_>) = shown_of(run, lead).into_iter().unzip();
         let n = ids.len().max(1) as f32;
         // Over one another at the figure's side, beside one another under it; a frame is a pixel each way.
-        let (wide, tall) = if parts.aside { (parts.pair.0, (parts.pair.1 - (n - 1.) * HEAD) / n) } else { ((parts.pair.0 - (n - 1.) * GAP) / n, parts.pair.1) };
+        let (wide, tall) = if aside { (room.0, (room.1 - (n - 1.) * HEAD) / n) } else { ((room.0 - (n - 1.) * GAP) / n, room.1) };
         let last = ids.len().saturating_sub(1);
         let mut tools = Some(self.lead_tools(&lk.compared, lead, cx));
         let each: Vec<Div> = self.lead_pictures(&lk.compared, folder, lead, shown, (wide - 2., tall - 2.), true, cx).into_iter().zip(ids).enumerate().map(|(nth, (picture, id))| {
@@ -418,12 +430,12 @@ impl Workspace {
             let head = div().flex().flex_none().items_center().gap(px(8.)).w(px(wide)).h(px(HEAD)).text_size(text_px(12.))
                 // The number is what is looked for: the names give way to it.
                 .child(div().id(("lead-pair-name", nth)).flex().flex_1().min_w_0().text_color(Theme::text_secondary()).tooltip(ui::tip(panel_words(run, id)))
-                    .child(div().min_w_0().truncate().child(SharedString::from(figure))).child(div().flex_none().whitespace_nowrap().child(format!("\u{a0}· {}", nth_words(number))))
+                    .child(div().min_w_0().truncate().child(SharedString::from(named(figure, wide)))).child(div().flex_none().whitespace_nowrap().child(format!("\u{a0}· {}", nth_words(number))))
                     .when(!file.is_empty() && wide >= FILE_FROM, |d| d.child(div().flex_1().min_w_0().truncate().ml(px(8.)).text_color(Theme::text_tertiary()).child(SharedString::from(file)))))
-                .children(if nth == if parts.aside { 0 } else { last } { tools.take() } else { None });
+                .children(if nth == if aside { 0 } else { last } { tools.take() } else { None });
             div().flex().flex_col().flex_none().w(px(wide)).child(head).child(div().flex_none().w(px(wide)).h(px(tall)).rounded(px(8.)).border_1().border_color(Theme::line()).overflow_hidden().child(picture))
         }).collect();
-        div().flex().flex_none().w(px(parts.pair.0)).map(|d| if parts.aside { d.flex_col() } else { d.gap(px(GAP)) }).children(each)
+        div().flex().flex_none().w(px(room.0)).map(|d| if aside { d.flex_col() } else { d.gap(px(GAP)) }).children(each)
     }
 }
 

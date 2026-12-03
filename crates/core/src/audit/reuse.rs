@@ -487,26 +487,59 @@ fn outlined(outline: &[[f32; 2]], factor: f32) -> Vec<[f32; 2]> {
     outline.iter().map(|[x, y]| [(x / factor).round(), (y / factor).round()]).collect()
 }
 
-/// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere.
-pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
-    if a.found.len() < 2 || b.found.len() < 2 { return None }
-    let mut best: Option<Match> = None;
+/// A placing that makes a panel a tenth or less of its size, or ten times it or more, places nothing: many points of one
+/// have their nearest at one spot of the other.
+fn places(map: &Map) -> bool {
+    let size = det(map).abs().sqrt();
+    size > 0.1 && size < 10.0
+}
+
+/// How many pairs agree on one placing, of so few that every placing two of them make is tried: less work than the draws
+/// of `fit`, and nothing is missed by them.
+fn few(from: &[[f32; 2]], to: &[[f32; 2]]) -> usize {
+    let agree = |map: &Map| -> Vec<usize> {
+        (0..from.len()).filter(|at| {
+            let [x, y] = apply(map, from[*at]);
+            (x - to[*at][0]).powi(2) + (y - to[*at][1]).powi(2) <= REACH * REACH
+        }).collect()
+    };
+    let mut most = 0;
+    for one in 0..from.len() {
+        for other in one + 1..from.len() {
+            let Some(keep) = alike(from, to, &[one, other]).filter(places).map(|map| agree(&map)).filter(|keep| keep.len() > most) else { continue };
+            // Made again from all that agree, it may hold one more.
+            most = alike(from, to, &keep).filter(places).map_or(0, |map| agree(&map).len()).max(keep.len());
+        }
+    }
+    most
+}
+
+/// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere; and whether or not it does,
+/// the most pairs of points that agree on one placing of the one on the other, by which panels are put in order of how like
+/// another they are (`pictures::Like`). Two that have nothing to do with each other agree on 4 to 12 by chance.
+pub fn held(a: &Seen, b: &Seen) -> (Option<Match>, usize) {
+    if a.found.len() < 2 || b.found.len() < 2 { return (None, 0) }
+    let (mut best, mut points): (Option<Match>, usize) = (None, 0);
     for (mirrored, inverted) in VIEWS {
-        let (points, descs): (Vec<[f32; 2]>, std::borrow::Cow<[u8]>) = if (mirrored, inverted) == (false, false) {
+        let (of_b, descs): (Vec<[f32; 2]>, std::borrow::Cow<[u8]>) = if (mirrored, inverted) == (false, false) {
             (b.found.points.clone(), std::borrow::Cow::Borrowed(&b.found.descs))
         } else {
             (b.found.points.iter().map(|[x, y]| [if mirrored { b.gray.w as f32 - 1.0 - x } else { *x }, *y]).collect(), std::borrow::Cow::Owned(b.found.descs.as_chunks::<DIMS>().0.iter().flat_map(|desc| sift::viewed(desc, mirrored, inverted)).collect()))
         };
         let matched = pairs(&nearest(&a.found.descs, &descs, false));
-        if matched.len() < MIN_INLIERS { continue }
         let in_a: Vec<[f32; 2]> = matched.iter().map(|(n, _)| a.found.points[*n]).collect();
-        let in_b: Vec<[f32; 2]> = matched.iter().map(|(_, m)| points[*m]).collect();
+        let in_b: Vec<[f32; 2]> = matched.iter().map(|(_, m)| of_b[*m]).collect();
+        if matched.len() < MIN_INLIERS {
+            points = points.max(few(&in_b, &in_a));
+            continue;
+        }
         // Resized, turned and shifted: a panel used again is not sheared. A blot stretched to its lane is none
         // of those, though: each axis by itself takes over when it explains half again as many pairs, since with
         // two more things free it always fits a few more by chance.
         let plain = fit(&in_b, &in_a, 2, alike);
         let free = fit(&in_b, &in_a, 3, stretched);
         let agreed = |fitted: &Option<(Map, Vec<bool>)>| fitted.as_ref().map_or(0, |(_, keep)| keep.iter().filter(|kept| **kept).count());
+        if plain.as_ref().is_some_and(|(map, _)| places(map)) { points = points.max(agreed(&plain)) }
         let fitted = if agreed(&free) as f32 > (1.5 * agreed(&plain) as f32).max(MIN_INLIERS as f32 - 1.0) { free } else { plain };
         let Some((map, keep)) = fitted else { continue };
         let inliers = keep.iter().filter(|kept| **kept).count();
@@ -548,7 +581,13 @@ pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
             within: false,
         });
     }
-    best
+    let found = best.as_ref().map_or(0, |found| found.inliers);
+    (best, points.max(found))
+}
+
+/// Where a panel shows up in another, if anywhere (`held`).
+pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
+    held(a, b).0
 }
 
 /// Two places inside one panel that hold the same pixels: a lane pasted twice, or one field shown twice in a grid
@@ -650,14 +689,14 @@ pub fn seen_all(grays: &[&Gray], stop: &(dyn Fn() -> bool + Sync), each: &mut dy
 }
 
 /// Pairs of panels held against each other, each by its places in `panels`; a panel with itself is searched for a
-/// copy within it. `each` is told of every pair as it is done, with how the two agree when they do. Once `stop` says
-/// so no more are begun, and those are not told.
-pub fn scan(panels: &[Seen], pairs: &[(usize, usize)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut((usize, usize), Option<Match>)) {
+/// copy within it. `each` is told of every pair as it is done, with how the two agree when they do and how many points do
+/// either way (`held`; none of a panel with itself). Once `stop` says so no more are begun, and those are not told.
+pub fn scan(panels: &[Seen], pairs: &[(usize, usize)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut((usize, usize), Option<Match>, usize)) {
     spread(pairs.len(), usize::MAX, &|_| 1, &|at| {
         if stop() { return None }
         let (a, b) = pairs[at];
-        Some(if a == b { within(&panels[a]) } else { between(&panels[a], &panels[b]) })
-    }, &mut |at, result: Option<Option<Match>>| if let Some(result) = result { each(pairs[at], result) });
+        Some(if a == b { (within(&panels[a]), 0) } else { held(&panels[a], &panels[b]) })
+    }, &mut |at, result: Option<(Option<Match>, usize)>| if let Some((how, points)) = result { each(pairs[at], how, points) });
 }
 
 /// Every pair of so many panels, and each with itself, in the order they are held against each other.
@@ -804,6 +843,28 @@ mod tests {
     }
 
     #[test]
+    fn how_many_points_agree_is_known_of_a_pair_that_is_none() {
+        // Every placing two of them make is tried: those that agree are counted, however few, and no placing that makes the
+        // panel nothing.
+        let from = [[0.0, 0.0], [100.0, 0.0], [0.0, 80.0], [60.0, 50.0], [20.0, 70.0]];
+        let map: Map = [0.0, -2.0, 5.0, 2.0, 0.0, 1.0];
+        let mut to = from.map(|point| apply(&map, point));
+        assert_eq!((few(&from, &to), few(&from[..2], &to[..2]), few(&from[..1], &to[..1]), few(&[], &[])), (5, 2, 0, 0));
+        to[3] = [900.0, 900.0];
+        assert_eq!(few(&from, &to), 4);
+        assert_eq!(few(&from, &[[7.0, 7.0]; 5]), 0);
+        // Two pictures of one kind agree on little; one and a part of it whose rest is something else on much more.
+        let (one, other) = (textured(260, 200, 101), textured(260, 200, 102));
+        let mut relit = one.clone();
+        for (at, px) in relit.px.iter_mut().enumerate() { if (at / 13) % 3 == 0 { *px = other.px[at] } }
+        let (one, other, relit) = (seen(&one), seen(&other), seen(&relit));
+        let (found, most) = held(&one, &seen(&textured(260, 200, 101).mirrored()));
+        assert_eq!(found.map(|found| found.inliers), Some(most));
+        let points = [&other, &relit].map(|panel| held(&one, panel).1);
+        assert!(held(&one, &other).0.is_none() && points[0] <= 12 && points[1] > points[0], "{points:?}");
+    }
+
+    #[test]
     fn a_patch_pasted_within_a_panel_or_into_another_is_found() {
         let mut one = textured(320, 240, 5);
         // A patch of the left pasted on the right.
@@ -856,7 +917,7 @@ mod tests {
         assert_eq!(every_pair(3), vec![(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]);
         let pairs = every_pair(4);
         let (mut said, mut found) = (vec![], vec![]);
-        scan(&panels, &pairs, &|| false, &mut |pair, how| {
+        scan(&panels, &pairs, &|| false, &mut |pair, how, _| {
             said.push(pair);
             if how.is_some() { found.push(pair) }
         });
@@ -864,7 +925,7 @@ mod tests {
         assert_eq!((said, found), (pairs.clone(), vec![(0, 2)]));
         // Told to stop before it began, it does nothing and says nothing.
         let mut said = 0;
-        scan(&panels, &pairs, &|| true, &mut |_, _| said += 1);
+        scan(&panels, &pairs, &|| true, &mut |_, _, _| said += 1);
         assert_eq!(said, 0);
     }
 }

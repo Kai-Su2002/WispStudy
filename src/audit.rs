@@ -279,6 +279,7 @@ impl Workspace {
         lib.audit_desk.open = lib.info.draft;
         lib.audit_desk.module = if lib.picturing.is_some() { crate::audit_desk::Module::Pictures } else { crate::audit_desk::Module::Tables };
         self.picture_pick_up(cx);
+        self.picture_like(cx);
     }
 
     /// Table files handed to the column, and the paper's PDF when there is one the tables are not held against yet: a
