@@ -2706,7 +2706,7 @@ mod tests {
         let words = |progress: Progress, found: usize, left: Option<usize>| progress_words(Far { progress, steps, left }, found);
         assert_eq!((words(Progress::Ready(2, 9), 0, None), words(Progress::Compared(30, 36), 0, None), words(Progress::Traced(1, 9), 0, None)), ("找特征点 2 / 9".to_string(), "两两比对 30 / 36".to_string(), "查单图痕迹 1 / 9".to_string()));
         assert_eq!((words(Progress::Paged(30, 405), 2, Some(3)), words(Progress::Compared(3000, 4005), 1, Some(0)), words(Progress::Compared(3000, 499_500), 0, Some(100))), ("先比同一页的 30 / 405 · 找到 2 处 · 还要大约 3 分钟".to_string(), "两两比对 3000 / 4005 · 找到 1 处 · 还要不到一分钟".to_string(), "两两比对 3000 / 499500 · 还要大约 1.5 小时".to_string()));
-        assert_eq!((how_long(13, 78), how_long(177, 15_576), how_long(400, 79_800), how_long(1000, 499_500)), ("几秒".to_string(), "不到一分钟".to_string(), "大约 2 分钟".to_string(), "大约 11 分钟".to_string()));
+        assert_eq!((how_long(13, 78), how_long(177, 15_576), how_long(400, 79_800), how_long(1000, 499_500)), ("几秒".to_string(), "不到一分钟".to_string(), "大约 1 分钟".to_string(), "大约 9 分钟".to_string()));
         // From an hour on in halves.
         assert_eq!([59, 60, 74, 75, 104, 105, 400].map(about), ["大约 59 分钟", "大约 1 小时", "大约 1 小时", "大约 1.5 小时", "大约 1.5 小时", "大约 2 小时", "大约 6.5 小时"].map(String::from));
         // How far it is, in panels, for what is said of it elsewhere.

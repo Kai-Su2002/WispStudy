@@ -12,9 +12,11 @@
 //! All the panels ticked are compared, however many. Pairs grow with the square of them, so a large comparing is one that
 //! can be ended anywhere: it goes from the likeliest pairs to the least (`sooner`), what it did is kept as it goes (`Kept`),
 //! and stopped it has a result like the one of the end, which says how much was not looked at (`Kept::result`) and which
-//! going on turns into the one there would have been without the stop. What it takes, on a Mac with 8 threads at it in
-//! December 2026, with a thousand panels of real papers (989 points each): 10 seconds for the points, 2 for the traces,
-//! a millisecond and a third a pair, which is 11 minutes for a thousand panels and 45 for two thousand; 1.5 GB of memory at most, half of it the panels' pixels as they are compared; 5 MB of `Kept`.
+//! going on turns into the one there would have been without the stop. What it takes, on a Mac with 10 threads at it in
+//! December 2026, over 55 papers: 15 milliseconds a panel for the points, 1 for the traces, and from 0.4 to 2 a pair, by how many
+//! points the two have and whether they are strips, which is 22 seconds for the slowest of them, with 289 panels and 38 000 pairs.
+//! A thousand panels of real papers (989 points each) took 1.5 GB of memory at most, half of it the panels' pixels as they are
+//! compared, and 5 MB of `Kept`.
 //!
 //! The record (`Picturing`) keeps where things are and what was found; the pictures themselves are files beside
 //! it, and reading, cutting and drawing them is the caller's (`wisp_net::pictured`). Like a lead of the tables, a
@@ -333,8 +335,9 @@ pub fn proposal(tones: &Tones, rect: Box4) -> Proposed {
 pub fn propose(tones: &Tones, within: Option<Box4>) -> Vec<Proposed> {
     let luma = &tones.luma;
     let [x0, y0, _, _] = within.unwrap_or([0, 0, luma.w, luma.h]);
-    let part = within.map(|within| luma.cut(within));
-    let mut found: Vec<Proposed> = panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| proposal(tones, [left + x0, top + y0, right + x0, bottom + y0])).collect();
+    let part = within.map(|within| tones.cut(within));
+    let part = part.as_ref().unwrap_or(tones);
+    let mut found: Vec<Proposed> = panels::boxes(&part.luma, &panels::blots(part)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| proposal(tones, [left + x0, top + y0, right + x0, bottom + y0])).collect();
     // What stands by itself in a panel and is a unit of it is there once.
     let units: Vec<Box4> = found.iter().flat_map(|one| one.units.iter().map(|unit| unit.rect)).collect();
     found.retain(|one| !one.units.is_empty() || !units.iter().any(|unit| panels::same(*unit, one.rect)));
@@ -425,10 +428,12 @@ pub struct Steps {
 }
 
 impl Steps {
-    /// What a panel's points, its traces and a pair take, in milliseconds on 8 threads (`compare` is measured at the head).
-    pub const POINTS: f32 = 10.;
-    pub const TRACES: f32 = 1.5;
-    pub const PAIR: f32 = 1.3;
+    /// What a panel's points, its traces and a pair take on the average, in milliseconds with all threads at it (measured at the
+    /// head; a little more than that, since most machines are slower). Once the points are there, what each pair takes is
+    /// known better (`reuse::takes`).
+    pub const POINTS: f32 = 15.;
+    pub const TRACES: f32 = 1.;
+    pub const PAIR: f32 = 1.;
 
     /// What each step takes of the time, roughly.
     pub fn shares(self) -> [f32; 4] {
@@ -825,8 +830,8 @@ pub struct Finds<'a> {
 }
 
 impl Finds<'_> {
-    /// How much of the comparing of pairs that is to be done now is through, from 0 to 1, by what each takes and not by
-    /// their number: the likest, which come first, have the most points and take the longest.
+    /// How much of the comparing of pairs that is to be done now is through, from 0 to 1, by what each takes
+    /// (`reuse::takes`) and not by their number: the likest, which come first, have the most points and take the longest.
     pub fn worked(&self) -> f64 {
         self.worked
     }
@@ -988,8 +993,8 @@ pub fn compare(pixels: &[(usize, Gray)], read: &BTreeMap<usize, Read>, name: &dy
     let gists: Vec<Vec<Vec<f32>>> = seen.iter().map(|one| gist(&one.found.descs)).collect();
     let asked = sooner(left.iter().map(|(a, b)| (place[*a], place[*b])).collect(), &needed.iter().map(|at| pages[*at]).collect::<Vec<_>>(), &needed.iter().map(|at| units[*at]).collect::<Vec<_>>(), &gists);
     let (first, then): (Vec<(usize, usize)>, Vec<(usize, usize)>) = asked.into_iter().partition(|(a, b)| near((needed[*a], needed[*b])));
-    // Each point of one is held against each of the other: that is nearly all a pair takes.
-    let takes = |(a, b): (usize, usize)| (1 + seen[a].found.len() * seen[b].found.len()) as f64;
+    // A panel searched within itself is held against itself in one view.
+    let takes = |(a, b): (usize, usize)| if a == b { reuse::takes(&seen[a], &seen[a]) / VIEWS.len() as f64 } else { reuse::takes(&seen[a], &seen[b]) };
     let (work, mut worked) = (first.iter().chain(&then).map(|pair| takes(*pair)).sum::<f64>().max(1.0), 0.0);
     let mut hold = |of: &[(usize, usize)], mut done: usize, said: &dyn Fn(usize) -> Progress, kept: &mut Kept, report: &mut dyn FnMut(Progress, &Finds)| reuse::scan(&seen, of, stop, &mut |(a, b), how, points| {
         let pair = (id(needed[a]), id(needed[b]));

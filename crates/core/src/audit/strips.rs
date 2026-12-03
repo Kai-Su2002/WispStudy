@@ -184,11 +184,13 @@ fn laid(a: &Gray, b: &Gray, [sx, sy, dx, dy, lean]: [f32; 5], step: usize) -> f3
     if sums[0] < LEAST * whole { -1.0 } else { agreement(sums) }
 }
 
-/// The placing made better step by step, each time in the direction that helps, until no small step does.
-fn closely(a: &Gray, b: &Gray, mut at: [f32; 5]) -> (f32, [f32; 5]) {
-    let mut step = [0.06f32, 0.08, 3.0, 2.0, 0.02];
-    let mut fine = 2;
-    let mut best = laid(a, b, at, fine);
+/// How far a placing must agree once no step of so many pixels helps, to be worth smaller ones. Of 26 000 placings of strips in 17 papers
+/// (December 2026) 272 came to `SURE`, and those had 0.858, 0.862, 0.960, 0.979 and 0.986 by then at the least, of the last four
+/// half the others no more than 0.91 and three quarters no more than 0.94: nearly all the time went into those.
+const HOPE: [(f32, f32); 5] = [(3.0, 0.8), (1.5, 0.84), (0.75, 0.94), (0.375, 0.97), (0.1875, 0.98)];
+
+/// The placing made better with steps of one size, every `fine`th pixel looked at, until none of them helps.
+fn settled(a: &Gray, b: &Gray, (mut best, mut at): (f32, [f32; 5]), step: [f32; 5], fine: usize) -> (f32, [f32; 5]) {
     loop {
         let mut moved = false;
         // Each by itself, then size and shift together: made larger, a strip moves too.
@@ -200,10 +202,25 @@ fn closely(a: &Gray, b: &Gray, mut at: [f32; 5]) -> (f32, [f32; 5]) {
             let agree = laid(a, b, next, fine);
             if agree > best + 1e-5 { (best, at, moved) = (agree, next, true) }
         }
-        if moved { continue }
-        if step[2] < 0.15 { return (best, at) }
+        if !moved { return (best, at) }
+    }
+}
+
+/// The placing made better step by step, the steps smaller and smaller, as long as there is hope for it.
+fn closely(a: &Gray, b: &Gray, at: [f32; 5]) -> (f32, [f32; 5]) {
+    let mut step = [0.06f32, 0.08, 3.0, 2.0, 0.02];
+    let mut fine = 2;
+    let mut now = (laid(a, b, at, fine), at);
+    loop {
+        now = settled(a, b, now, step, fine);
+        let hopeless = |agree: f32, shift: f32| HOPE.iter().any(|(of, least)| *of == shift && agree < *least);
+        if step[2] < 0.15 || hopeless(now.0, step[2]) { return now }
         for size in step.iter_mut() { *size /= 2.0 }
-        if fine > 1 && step[2] < 1.0 { (fine, best) = (1, laid(a, b, at, 1)) }
+        if fine > 1 && step[2] < 1.0 {
+            // Every pixel is four times the work: whether it is worth it, every second one tells.
+            if hopeless(settled(a, b, now, step, fine).0, step[2]) { return now }
+            (fine, now.0) = (1, laid(a, b, now.1, 1));
+        }
     }
 }
 
@@ -241,6 +258,11 @@ fn beyond_outline(ink: &Gray) -> Gray {
     let beyond = Gray { w, h, px: rings.iter().zip(&ink.px).map(|(ring, v)| ring.map_or(0.0, |ring| v - usual[ring].1 / usual[ring].0)).collect() };
     let wide = beyond.blurred(2.0);
     Gray { px: beyond.px.iter().zip(&wide.px).map(|(a, b)| a - b).collect(), ..beyond }
+}
+
+/// What `one` takes, in billionths of a second of one thread (`reuse::takes`).
+pub fn takes(a: &Strip, b: &Strip) -> f64 {
+    800_000.0 + 55.0 * (a.ink.w * b.ink.w) as f64
 }
 
 /// How `b` lies on `a` when they are one strip.
