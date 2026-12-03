@@ -9,6 +9,13 @@
 //! proposal: the person draws, moves and removes boxes and says which panels are compared. Only then is anything
 //! compared (`compare`): every pair of panels, each panel within itself, and each by itself for traces.
 //!
+//! All the panels ticked are compared, however many. Pairs grow with the square of them, so a large comparing is one that
+//! can be ended anywhere: it goes from the likeliest pairs to the least (`sooner`), what it did is kept as it goes (`Kept`),
+//! and stopped it has a result like the one of the end, which says how much was not looked at (`Kept::result`) and which
+//! going on turns into the one there would have been without the stop. What it takes, on a Mac with 8 threads at it in
+//! December 2026, with a thousand panels of real papers (989 points each): 10 seconds for the points, 2 for the traces,
+//! a millisecond and a third a pair, which is 11 minutes for a thousand panels and 45 for two thousand; 1.5 GB of memory at most, half of it the panels' pixels as they are compared; 5 MB of `Kept`.
+//!
 //! The record (`Picturing`) keeps where things are and what was found; the pictures themselves are files beside
 //! it, and reading, cutting and drawing them is the caller's (`wisp_net::pictured`). Like a lead of the tables, a
 //! lead here is something to look at against the original images, never a finding of misconduct: a zoomed inset,
@@ -34,8 +41,6 @@ use super::DISCLAIMER;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Panels compared at most: every pair is held against each other.
-pub const MOST_PANELS: usize = 400;
 /// Figures taken of the files in all.
 pub const MOST_FIGURES: usize = 200;
 /// What a lead counts for when leads are put in order: two pictures agreeing is a candidate however exact, and
@@ -186,7 +191,7 @@ pub struct Picturing {
     /// How many of the panels compared were not read for traces (`traces::readable`).
     pub untraced: usize,
     /// The comparing was stopped: how many pairs were compared by then, of how many. What was compared is beside
-    /// the record (`Kept`), and the next comparing goes on from it.
+    /// the record (`Kept`), and the next comparing goes on from it. With leads or `checks`, they are those of that part.
     pub stopped: Option<(usize, usize)>,
     /// The leads struck out by the last comparing that panels were changed after, and those struck out while this one goes
     /// on, by kind and panels: found again, they are struck out still.
@@ -324,37 +329,55 @@ pub fn embedded(figure: [f32; 4], pictures: &[[f32; 4]], scale: f32, size: (usiz
     Embedded::Photographs(found)
 }
 
-/// How far the comparing is.
+/// How far the comparing is, in the order it goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// Panels made ready (their points found), of how many.
     Ready(usize, usize),
-    /// Pairs of panels compared, of how many (each panel's search within itself goes along uncounted): while those of one
-    /// page are not through, which come first, and then the others (`sooner`). All of one page, they are the others.
+    /// Pairs of panels of one page compared, of how many (each panel's search within itself goes along uncounted). They
+    /// come first (`sooner`); where all the panels are of one page there is no such step.
     Paged(usize, usize),
-    Compared(usize, usize),
-    /// Panels read for traces, of how many.
+    /// Panels read for traces, of how many. It takes so little that a comparing stopped among the other pairs has them.
     Traced(usize, usize),
+    /// Pairs compared, of all there are, while the others are.
+    Compared(usize, usize),
 }
 
-impl Progress {
-    /// What the three parts of a comparing take of its time, roughly: on papers of ten to ninety panels the points
-    /// take about a quarter, the pairs most of the rest.
-    pub const SHARES: [f32; 3] = [0.25, 0.6, 0.15];
+/// What there is to a comparing: its panels, the pairs of one page, and the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Steps {
+    pub panels: usize,
+    pub near: usize,
+    pub far: usize,
+}
 
-    /// How far each of the three parts is, from 0 to 1.
-    pub fn parts(self) -> [f32; 3] {
+impl Steps {
+    /// What a panel's points, its traces and a pair take, in milliseconds on 8 threads (`compare` is measured at the head).
+    pub const POINTS: f32 = 10.;
+    pub const TRACES: f32 = 1.5;
+    pub const PAIR: f32 = 1.3;
+
+    /// What each step takes of the time, roughly.
+    pub fn shares(self) -> [f32; 4] {
+        let took = [self.panels as f32 * Self::POINTS, self.near as f32 * Self::PAIR, self.panels as f32 * Self::TRACES, self.far as f32 * Self::PAIR];
+        let all = took.iter().sum::<f32>().max(1e-6);
+        took.map(|one| one / all)
+    }
+
+    /// How far each step is, from 0 to 1.
+    pub fn parts(self, progress: Progress) -> [f32; 4] {
         let share = |done: usize, of: usize| if of == 0 { 1.0 } else { (done as f32 / of as f32).min(1.0) };
-        match self {
-            Progress::Ready(done, of) => [share(done, of), 0.0, 0.0],
-            Progress::Paged(done, of) | Progress::Compared(done, of) => [1.0, share(done, of), 0.0],
-            Progress::Traced(done, of) => [1.0, 1.0, share(done, of)],
+        match progress {
+            Progress::Ready(done, of) => [share(done, of), 0.0, 0.0, 0.0],
+            Progress::Paged(done, of) => [1.0, share(done, of), 0.0, 0.0],
+            Progress::Traced(done, of) => [1.0, 1.0, share(done, of), 0.0],
+            Progress::Compared(done, _) => [1.0, 1.0, 1.0, share(done.saturating_sub(self.near), self.far)],
         }
     }
 
     /// How far all of it is, from 0 to 1.
-    pub fn whole(self) -> f32 {
-        self.parts().iter().zip(Self::SHARES).map(|(part, share)| part * share).sum()
+    pub fn whole(self, progress: Progress) -> f32 {
+        self.parts(progress).iter().zip(self.shares()).map(|(part, share)| part * share).sum()
     }
 }
 
@@ -371,6 +394,8 @@ pub struct Kept {
     pub found: Vec<(usize, usize, Match)>,
     /// The panels read for traces: whether one could be, and the leads that came of it.
     pub traced: BTreeMap<usize, (bool, Vec<Lead>)>,
+    /// The panels too small or all but empty to be compared, though the record has them ticked.
+    pub small: BTreeSet<usize>,
 }
 
 impl Kept {
@@ -381,20 +406,74 @@ impl Kept {
         self.done.retain(|(a, b)| same(a) && same(b));
         self.found.retain(|(a, b, _)| same(a) && same(b));
         self.traced.retain(|id, _| same(id));
+        self.small.retain(same);
         self.boxes = now;
     }
 
-    /// What a comparing that was stopped had found (`Finds::leads`).
-    pub fn leads(&self, run: &Picturing) -> Vec<Lead> {
-        let order: BTreeMap<usize, usize> = run.compared().iter().take(MOST_PANELS).enumerate().map(|(at, panel)| (panel.id, at)).collect();
-        Finds { kept: self, order: &order, traced: if self.through(run).0 < run.pairs().1 { 0 } else { order.len() }, worked: 1.0, name: &|id| run.panel_name(id) }.leads()
+    /// The panels of a record that are held against each other, in the order they are.
+    fn panels(&self, run: &Picturing) -> Vec<usize> {
+        run.figures.iter().flat_map(|figure| run.panels_of(figure.id)).filter(|panel| !panel.left && !self.small.contains(&panel.id)).map(|panel| panel.id).collect()
     }
 
     /// How many pairs of the panels a record compares are through, of how many.
     pub fn through(&self, run: &Picturing) -> (usize, usize) {
-        let compared: BTreeSet<usize> = run.compared().iter().take(MOST_PANELS).map(|panel| panel.id).collect();
-        (self.done.iter().filter(|(a, b)| a != b && compared.contains(a) && compared.contains(b)).count(), run.pairs().1)
+        self.through_of(&places(&self.panels(run)))
     }
+
+    fn through_of(&self, order: &BTreeMap<usize, usize>) -> (usize, usize) {
+        (self.done.iter().filter(|(a, b)| a != b && order.contains_key(a) && order.contains_key(b)).count(), pairs(order.len()))
+    }
+
+    /// What a comparing that did not come to its end came to: as at the end, of what was done, and saying so. Nothing when
+    /// nothing was done.
+    pub fn result(&self, run: &Picturing) -> Option<Compared> {
+        let order = places(&self.panels(run));
+        if !self.done.iter().any(|(a, b)| order.contains_key(a) && order.contains_key(b)) { return None }
+        Some(self.concluded(&order, &|id| run.panel_name(id)))
+    }
+
+    /// The leads of what was compared among the panels of `order`, numbered, and what is to be said of it.
+    fn concluded(&self, order: &BTreeMap<usize, usize>, name: &dyn Fn(usize) -> String) -> Compared {
+        let mut checks = vec![];
+        let total = order.len();
+        if !self.small.is_empty() { checks.push(format!("{} 个子图太小或几乎空白，没有参与比对。", self.small.len())) }
+        let leads = agreeing(self, order, name);
+        let leads_found = leads.len();
+        let mut leads = families(leads, name);
+        let (groups, alike) = (leads.iter().filter(|lead| lead.kind == "alike").count(), leads.iter().filter(|lead| lead.kind != "alike").count());
+        if groups > 0 { checks.push(format!("{} 处重复里有 {groups} 组是 {FAMILY} 个以上子图彼此相似（同一张底图换了着色或标注时会这样），每组只列一条。", leads_found)) }
+        let mut taken: Vec<(usize, usize)> = order.iter().map(|(id, at)| (*at, *id)).collect();
+        taken.sort();
+        let traced: Vec<&(bool, Vec<Lead>)> = taken.iter().filter_map(|(_, id)| self.traced.get(id)).collect();
+        let untraced = traced.iter().filter(|(readable, _)| !readable).count();
+        leads.extend(traced.iter().flat_map(|(_, leads)| leads.iter().cloned()));
+        if untraced > 0 { checks.push(format!("{untraced} 个子图太小，或者底色是纯白、纯黑（对比度到顶，或是印出来的图）：没有查拼接缝和抹平区。")) }
+        // The groups last: they say least.
+        leads.sort_by(|a, b| b.score.total_cmp(&a.score));
+        for (n, lead) in leads.iter_mut().enumerate() { lead.id = n + 1 }
+        let (done, of) = self.through_of(order);
+        let (unsearched, unread) = (order.keys().filter(|id| !self.done.contains(&(**id, **id))).count(), total - traced.len());
+        let partial = (done < of || unsearched > 0 || unread > 0).then_some((done, of));
+        let found = format!("找到 {alike} 处重复、{} 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。", leads.len() - alike - groups);
+        if partial.is_some() {
+            if unread > 0 { checks.insert(0, format!("{unread} 个子图还没有查单图痕迹。")) }
+            if unsearched > 0 { checks.insert(0, format!("{unsearched} 个子图还没有查图内重复。")) }
+            checks.insert(0, format!("停在中途，不是完整的结果：{total} 个子图有 {of} 对，比了 {done} 对（先比同一页的，再从最像的往后比），其余 {} 对没有看。到这里{found}", of - done));
+        } else {
+            checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{of} 对），每个子图查图内重复和单图痕迹：{found}") });
+        }
+        Compared { leads, checks, untraced, partial }
+    }
+}
+
+/// So many panels make so many pairs.
+fn pairs(panels: usize) -> usize {
+    panels * panels.saturating_sub(1) / 2
+}
+
+/// Each panel with its place among them.
+fn places(panels: &[usize]) -> BTreeMap<usize, usize> {
+    panels.iter().enumerate().map(|(at, id)| (*id, at)).collect()
 }
 
 /// What a comparing came to.
@@ -403,7 +482,12 @@ pub struct Compared {
     pub leads: Vec<Lead>,
     pub checks: Vec<String>,
     pub untraced: usize,
+    /// It is the result of a part only: how many pairs were compared, of how many.
+    pub partial: Option<(usize, usize)>,
 }
+
+/// Where the numbers of the traces begin while the comparing goes on: past any find's.
+const TRACE: usize = 1 << 40;
 
 /// What was found by some moment of a comparing, asked for while it goes on: nothing is made before it is asked for,
 /// since the pairs come in thousands.
@@ -411,8 +495,7 @@ pub struct Finds<'a> {
     kept: &'a Kept,
     /// The panels compared, each with its place among them.
     order: &'a BTreeMap<usize, usize>,
-    /// How many of them were read for traces by now.
-    traced: usize,
+    steps: Steps,
     /// How much of the work the pairs asked for are is through, from 0 to 1.
     worked: f64,
     name: &'a dyn Fn(usize) -> String,
@@ -430,17 +513,27 @@ impl Finds<'_> {
         self.kept.found.len() + self.traces().len()
     }
 
-    /// The leads of the traces, as the panels are read for them: the pairs are all done by then, so none comes before these.
+    /// What there is to this comparing.
+    pub fn steps(&self) -> Steps {
+        self.steps
+    }
+
+    /// What was compared by now, to be written down before the end.
+    pub fn kept(&self) -> &Kept {
+        self.kept
+    }
+
+    /// The leads of the traces by now, in the order of their panels.
     fn traces(&self) -> Vec<&Lead> {
-        let mut read: Vec<(usize, usize)> = self.order.iter().map(|(id, at)| (*at, *id)).filter(|(at, _)| *at < self.traced).collect();
+        let mut read: Vec<(usize, usize)> = self.order.iter().map(|(id, at)| (*at, *id)).collect();
         read.sort();
         read.iter().filter_map(|(_, id)| self.kept.traced.get(id)).flat_map(|(_, leads)| leads).collect()
     }
 
     /// The leads there would be if nothing more were found, in the order they came, so that a new one moves none of
-    /// those there. A lead's number is the place its find came at: a pair that turns out to be one of a group leaves its
-    /// place to the group, which has that of its first pair. They are for looking at meanwhile; what is kept are the
-    /// leads of the end (`Compared`).
+    /// those there but the traces, which say less and stand after them. A lead's number is the place its find came at: a pair
+    /// that turns out to be one of a group leaves its place to the group, which has that of its first pair. They are for
+    /// looking at meanwhile; what is kept are the leads of the end (`Compared`).
     pub fn leads(&self) -> Vec<Lead> {
         let (pairs, mut came) = (agreeing(self.kept, self.order, self.name), BTreeMap::new());
         for (at, (a, b, _)) in self.kept.found.iter().enumerate() {
@@ -450,7 +543,7 @@ impl Finds<'_> {
         let first = |lead: &Lead| if lead.kind == "alike" { lead.panels().filter_map(|panel| came.get(&(panel, usize::MAX))).min() } else { came.get(&(lead.first, lead.second)) };
         let mut leads: Vec<Lead> = families(pairs, self.name).into_iter().map(|lead| Lead { id: first(&lead).copied().unwrap_or_default(), ..lead }).collect();
         leads.sort_by_key(|lead| lead.id);
-        leads.extend(self.traces().into_iter().enumerate().map(|(n, lead)| Lead { id: self.kept.found.len() + n + 1, ..lead.clone() }));
+        leads.extend(self.traces().into_iter().enumerate().map(|(n, lead)| Lead { id: TRACE + n, ..lead.clone() }));
         leads
     }
 }
@@ -467,6 +560,12 @@ fn agreeing(kept: &Kept, order: &BTreeMap<usize, usize>, name: &dyn Fn(usize) ->
 pub fn held(leads: &[Lead], lead: &Lead) -> Option<usize> {
     let of_panels = matches!(lead.kind.as_str(), "reuse" | "alike");
     leads.iter().position(|one| one.same(lead)).or_else(|| leads.iter().position(|one| of_panels && one.kind == "alike" && [lead.first, lead.second].iter().all(|id| one.panels().any(|panel| panel == *id))))
+}
+
+/// What was looked at among earlier leads was looked at in later ones. A pair that went into a group was not: the group
+/// says something else.
+pub fn carry_seen(before: &[Lead], leads: &mut [Lead]) {
+    for lead in before.iter().filter(|lead| lead.seen) { if let Some(at) = held(leads, lead).filter(|at| leads[*at].kind == lead.kind) { leads[at].seen = true } }
 }
 
 /// What the points of a panel are like on the whole: the mean of their descriptions, one unit long, in each of the views
@@ -505,67 +604,56 @@ fn sooner(pairs: Vec<(usize, usize)>, pages: &[(usize, usize)], gists: &[Vec<Vec
 /// page it is on, by which it is settled what is compared first (`sooner`); `kept` is what was compared before, which
 /// is not done again, and holds what is done here. `report` is told how far it is, and can ask what was found by then.
 /// What comes are the leads, numbered, without their pictures, and what is to be said of the comparing; nothing when
-/// `stop` ended it, with what was compared by then in `kept` and the last of it reported once more.
+/// `stop` ended it, with what was compared by then in `kept` (`Kept::result`).
 pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Option<Compared> {
-    let mut checks = vec![];
-    let (small, large): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
-    if !small.is_empty() { checks.push(format!("{} 个子图太小或几乎空白，没有参与比对。", small.len())) }
-    let over = large.len().saturating_sub(MOST_PANELS);
-    let taken: Vec<&(usize, Gray)> = large.into_iter().take(MOST_PANELS).collect();
-    if over > 0 { checks.push(format!("另有 {over} 个子图超出上限 {MOST_PANELS}，没有参与比对。")) }
+    let (small, taken): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
+    kept.small = small.iter().map(|(id, _)| *id).collect();
     let total = taken.len();
     let id = |at: usize| taken[at].0;
-    let order: BTreeMap<usize, usize> = taken.iter().enumerate().map(|(at, (id, _))| (*id, at)).collect();
-    // Only what is not known yet is done, and only the panels that takes are made ready for it.
-    let pairs = reuse::every_pair(total);
-    let left: Vec<(usize, usize)> = pairs.iter().copied().filter(|(a, b)| !kept.done.contains(&(id(*a), id(*b)))).collect();
-    let needed: Vec<usize> = (0..total).filter(|at| left.iter().any(|(a, b)| a == at || b == at)).collect();
-    let grays: Vec<&Gray> = needed.iter().map(|at| &taken[*at].1).collect();
-    let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, traced: 0, worked: 0.0, name }));
-    if stop() { return None }
-    let place = |at: usize| needed.binary_search(&at).unwrap_or(0);
-    let pages: Vec<(usize, usize)> = needed.iter().map(|at| page(id(*at))).collect();
-    let asked: Vec<(usize, usize)> = sooner(left.iter().map(|(a, b)| (place(*a), place(*b))).collect(), &pages, &seen.iter().map(|one| gist(&one.found.descs)).collect::<Vec<_>>());
+    let order = places(&taken.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    let pages: Vec<(usize, usize)> = taken.iter().map(|(id, _)| page(*id)).collect();
+    // Of one page all of them, none is nearer than another by it.
+    let several = pages.iter().any(|one| *one != pages[0]);
+    let near = |(a, b): (usize, usize)| several && pages[a] == pages[b];
     let two = |of: &[(usize, usize)]| of.iter().filter(|(a, b)| a != b).count();
-    let all = two(&pairs);
-    let mut done = all - two(&left);
-    let of_page = |(a, b): (usize, usize)| pages[a] == pages[b];
-    let mut near = if pages.iter().all(|one| *one == pages[0]) { 0 } else { asked.iter().filter(|pair| of_page(**pair)).count() };
-    let far = |done: usize, near: usize| if near > 0 { Progress::Paged(done, all) } else { Progress::Compared(done, all) };
+    // Only what is not known yet is done, and only the panels that takes are made ready for it.
+    let every = reuse::every_pair(total);
+    let of_page = every.iter().filter(|pair| pair.0 != pair.1 && near(**pair)).count();
+    let steps = Steps { panels: total, near: of_page, far: pairs(total) - of_page };
+    let left: Vec<(usize, usize)> = every.into_iter().filter(|(a, b)| !kept.done.contains(&(id(*a), id(*b)))).collect();
+    let mut wanted = vec![false; total];
+    for (a, b) in &left { (wanted[*a], wanted[*b]) = (true, true) }
+    let needed: Vec<usize> = (0..total).filter(|at| wanted[*at]).collect();
+    let grays: Vec<&Gray> = needed.iter().map(|at| &taken[*at].1).collect();
+    let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, steps, worked: 0.0, name }));
+    if stop() { return None }
+    let mut place = vec![0; total];
+    for (n, at) in needed.iter().enumerate() { place[*at] = n }
+    let gists: Vec<Vec<Vec<f32>>> = seen.iter().map(|one| gist(&one.found.descs)).collect();
+    let asked = sooner(left.iter().map(|(a, b)| (place[*a], place[*b])).collect(), &needed.iter().map(|at| pages[*at]).collect::<Vec<_>>(), &gists);
+    let (first, then): (Vec<(usize, usize)>, Vec<(usize, usize)>) = asked.into_iter().partition(|(a, b)| near((needed[*a], needed[*b])));
     // Each point of one is held against each of the other: that is nearly all a pair takes.
     let takes = |(a, b): (usize, usize)| (1 + seen[a].found.len() * seen[b].found.len()) as f64;
-    let (work, mut worked) = (asked.iter().map(|pair| takes(*pair)).sum::<f64>().max(1.0), 0.0);
-    reuse::scan(&seen, &asked, stop, &mut |(a, b), how| {
+    let (work, mut worked) = (first.iter().chain(&then).map(|pair| takes(*pair)).sum::<f64>().max(1.0), 0.0);
+    let mut hold = |of: &[(usize, usize)], mut done: usize, said: &dyn Fn(usize) -> Progress, kept: &mut Kept, report: &mut dyn FnMut(Progress, &Finds)| reuse::scan(&seen, of, stop, &mut |(a, b), how| {
         let pair = (id(needed[a]), id(needed[b]));
-        (done, near) = (done + usize::from(a != b), near.saturating_sub(usize::from(of_page((a, b)))));
+        done += usize::from(a != b);
         worked += takes((a, b));
         kept.done.insert(pair);
         if let Some(how) = how { kept.found.push((pair.0, pair.1, how)) }
-        report(far(done, near), &Finds { kept, order: &order, traced: 0, worked: worked / work, name });
+        report(said(done), &Finds { kept, order: &order, steps, worked: worked / work, name });
     });
-    if stop() {
-        report(far(done, near), &Finds { kept, order: &order, traced: 0, worked: worked / work, name });
-        return None;
-    }
+    hold(&first, steps.near - two(&first), &|done| Progress::Paged(done, steps.near), kept, report);
+    if stop() { return None }
+    let through = first.iter().map(|pair| takes(*pair)).sum::<f64>() / work;
     for (n, (id, gray)) in taken.iter().enumerate() {
-        report(Progress::Traced(n, total), &Finds { kept, order: &order, traced: n, worked: 1.0, name });
+        report(Progress::Traced(n, total), &Finds { kept, order: &order, steps, worked: through, name });
         if stop() { return None }
         kept.traced.entry(*id).or_insert_with(|| (traces::readable(gray), traces::inspect(gray).into_iter().map(|trace| Lead { kind: trace.what.into(), first: *id, second: *id, score: CANDIDATE, detail: trace.detail, outline: trace.outline, ..Default::default() }).collect()));
     }
-    let leads = agreeing(kept, &order, name);
-    let leads_found = leads.len();
-    let mut leads = families(leads, name);
-    let (groups, alike) = (leads.iter().filter(|lead| lead.kind == "alike").count(), leads.iter().filter(|lead| lead.kind != "alike").count());
-    if groups > 0 { checks.push(format!("{} 处重复里有 {groups} 组是 {FAMILY} 个以上子图彼此相似（同一张底图换了着色或标注时会这样），每组只列一条。", leads_found)) }
-    let traced: Vec<&(bool, Vec<Lead>)> = taken.iter().filter_map(|(id, _)| kept.traced.get(id)).collect();
-    let untraced = traced.iter().filter(|(readable, _)| !readable).count();
-    leads.extend(traced.iter().flat_map(|(_, leads)| leads.iter().cloned()));
-    if untraced > 0 { checks.push(format!("{untraced} 个子图太小，或者底色是纯白、纯黑（对比度到顶，或是印出来的图）：没有查拼接缝和抹平区。")) }
-    // The groups last: they say least.
-    leads.sort_by(|a, b| b.score.total_cmp(&a.score));
-    for (n, lead) in leads.iter_mut().enumerate() { lead.id = n + 1 }
-    checks.insert(0, if total < 2 { format!("参与比对的子图只有 {total} 个：没有可以两两比对的。") } else { format!("{total} 个子图两两比对（{} 对），每个子图查图内重复和单图痕迹：找到 {alike} 处重复、{} 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。", total * (total - 1) / 2, leads.len() - alike - groups) });
-    Some(Compared { leads, checks, untraced })
+    hold(&then, pairs(total) - two(&then), &|done| Progress::Compared(done, pairs(total)), kept, report);
+    if stop() && !then.iter().all(|(a, b)| kept.done.contains(&(id(needed[*a]), id(needed[*b])))) { return None }
+    Some(kept.concluded(&order, name))
 }
 
 /// Pairs of panels that hang together in a group of `FAMILY` or more made one lead for the group, which keeps the
@@ -611,7 +699,11 @@ impl Picturing {
     /// A record read back after the program was closed while it worked: comparing waits for the person again,
     /// and so does a reading of the files that did not end.
     pub fn resumed(mut self) -> Picturing {
-        if self.stage == Stage::Comparing { self.stage = Stage::Choosing }
+        if self.stage == Stage::Comparing {
+            // What it had done is beside the record, up to a moment before; the leads are made of that anew (`lost`).
+            (self.stage, self.stopped) = (Stage::Choosing, self.stopped.or(Some((0, self.pairs().1))));
+            self.checks.clear();
+        }
         if self.stage == Stage::Finding && self.error.is_empty() {
             let read: Vec<bool> = (0..self.sources.len()).map(|at| self.figures.iter().any(|figure| figure.source == at)).collect();
             for (source, read) in self.sources.iter_mut().zip(read) {
@@ -828,6 +920,19 @@ impl Picturing {
         if self.stage == Stage::Comparing { (self.stage, self.stopped) = (Stage::Choosing, Some((done, of))) }
     }
 
+    /// Whether the comparing ended without a word, as the program was closed on it, and its result is yet to be made of what
+    /// was kept.
+    pub fn lost(&self) -> bool {
+        self.stage == Stage::Choosing && self.stopped.is_some() && self.checks.is_empty()
+    }
+
+    /// The comparing begins, or goes on from where it was stopped: the leads there are stay until it ends, and what was struck
+    /// out of them is struck out then.
+    pub fn begin(&mut self) {
+        for lead in self.leads.clone().iter().filter(|lead| lead.cut) { self.strike(lead, true) }
+        self.stage = Stage::Comparing;
+    }
+
     /// The panels that are compared: (all, of them compared).
     pub fn counts(&self) -> (usize, usize) {
         (self.panels.len(), self.panels.iter().filter(|panel| !panel.left).count())
@@ -840,16 +945,21 @@ impl Picturing {
 
     /// How many panels are held against each other, and the pairs that makes.
     pub fn pairs(&self) -> (usize, usize) {
-        let panels = self.counts().1.min(MOST_PANELS);
-        (panels, panels * panels.saturating_sub(1) / 2)
+        let panels = self.counts().1;
+        (panels, pairs(panels))
     }
 
-    /// What comparing brought. What was struck out before a panel was changed is struck out still.
+    /// What comparing brought, all of it or a part (`stopped`). What was struck out before a panel was changed or the rest
+    /// was compared is struck out still, and what was looked at was.
     pub fn finish(&mut self, came: Compared) {
-        (self.leads, self.checks, self.untraced, self.stage, self.error, self.stopped) = (came.leads, came.checks, came.untraced, Stage::Done, String::new(), None);
+        let before = std::mem::replace(&mut self.leads, came.leads);
+        (self.checks, self.untraced, self.stage, self.error, self.stopped) = (came.checks, came.untraced, Stage::Done, String::new(), came.partial);
+        carry_seen(&before, &mut self.leads);
         let cut: Vec<bool> = self.leads.iter().map(|lead| self.is_struck(lead)).collect();
         for (lead, cut) in self.leads.iter_mut().zip(cut) { lead.cut = cut }
-        self.struck.clear();
+        // Not found again in a part, it may be in the rest.
+        let leads = &self.leads;
+        self.struck.retain(|(kind, first, second)| came.partial.is_some() && !leads.iter().any(|lead| (&lead.kind, lead.first, lead.second) == (kind, *first, *second)));
     }
 
     /// Whether a lead was struck out before the leads of the end are there.
@@ -893,7 +1003,7 @@ impl Picturing {
         for check in &self.checks { record.push_str(&format!("{check}\n")) }
         record.push_str(&format!("{NOT_DONE}\n\n## 线索\n\n"));
         let kept: Vec<&Lead> = self.leads.iter().filter(|lead| !lead.cut).collect();
-        if kept.is_empty() { record.push_str("没有找到重复或单图痕迹。没有找到不等于图片没有问题。\n") }
+        if kept.is_empty() { record.push_str(if self.stopped.is_some() { "比过的部分里没有找到重复或单图痕迹，其余的还没有看。没有找到不等于图片没有问题。\n" } else { "没有找到重复或单图痕迹。没有找到不等于图片没有问题。\n" }) }
         for lead in kept {
             record.push_str(&self.lead_in_words(lead));
             record.push('\n');
@@ -975,7 +1085,9 @@ mod tests {
         assert!(leads[0].detail.starts_with("第 5 页图 1 子图 1是Fig. 1 子图 1的局部"), "{}", leads[0].detail);
         assert_eq!(checks, vec!["2 个子图两两比对（1 对），每个子图查图内重复和单图痕迹：找到 1 处重复、0 处单图痕迹。允许缩放、裁剪、旋转、镜像、反相、单向拉伸和调色。".to_string(), "1 个子图太小或几乎空白，没有参与比对。".to_string()]);
         assert!(said.contains(&Progress::Ready(2, 2)) && said.contains(&Progress::Compared(1, 1)) && said.contains(&Progress::Traced(1, 2)));
-        assert_eq!((Progress::Ready(1, 2).parts(), Progress::Compared(3, 3).parts(), Progress::Traced(0, 0).whole()), ([0.5, 0.0, 0.0], [1.0, 1.0, 0.0], 1.0));
+        let steps = Steps { panels: 100, near: 450, far: 4500 };
+        assert_eq!((steps.parts(Progress::Ready(1, 2)), steps.parts(Progress::Paged(45, 450)), steps.parts(Progress::Compared(2700, 4950))), ([0.5, 0.0, 0.0, 0.0], [1.0, 0.1, 0.0, 0.0], [1.0, 1.0, 1.0, 0.5]));
+        assert!((steps.whole(Progress::Compared(4950, 4950)) - 1.0).abs() < 1e-4 && steps.whole(Progress::Traced(0, 100)) < 0.3 && steps.shares().iter().sum::<f32>() > 0.999);
         // Compared again, nothing is done that was done before, and the same comes of it.
         let mut said = vec![];
         assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap(), came);
@@ -1014,10 +1126,11 @@ mod tests {
         let name = |id: usize| format!("子图 {id}");
         let mut kept = Kept::default();
         kept.fit(&run);
-        // Stopped once a pair is through.
+        // Stopped once a pair is through; those begun by then are done, and where that was all it is at its end.
         let through = std::sync::atomic::AtomicUsize::new(0);
         let stop = || through.load(std::sync::atomic::Ordering::Relaxed) >= 1;
-        assert_eq!(compare(&pixels, &name, &|_| (0, 0), &mut kept, &stop, &mut |progress, _| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) }), None);
+        let came = compare(&pixels, &name, &|_| (0, 0), &mut kept, &stop, &mut |progress, _| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) });
+        assert!(came.is_none_or(|came| came.partial.is_none() && kept.done.len() == 6));
         assert!(!kept.done.is_empty() && kept.done.len() <= 6);
         // Written and read back, it goes on, and comes to what one that was never stopped comes to.
         let mut kept: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
@@ -1087,8 +1200,10 @@ mod tests {
         for page in [(|id| (0, id)) as fn(usize) -> (usize, usize), |id| (id % 2, 1), |id| (0, id / 3)] {
             let (other, _, words) = run(&page, &mut Kept::default(), usize::MAX);
             assert_eq!(other.as_ref(), Some(&came));
-            let near = words.iter().filter(|one| matches!(one, Progress::Paged(..))).count();
-            assert!(near > 0 && words[near + pixels.len()..].iter().all(|one| !matches!(one, Progress::Paged(..))), "{words:?}");
+            // The points, the pairs of one page, the traces and then the others.
+            let steps: Vec<usize> = words.iter().map(|one| match one { Progress::Ready(..) => 0, Progress::Paged(..) => 1, Progress::Traced(..) => 2, Progress::Compared(..) => 3 }).collect();
+            assert!(steps.is_sorted() && (0..4).all(|step| steps.contains(&step)), "{words:?}");
+            assert_eq!(words.last(), Some(&Progress::Compared(21, 21)));
         }
         // Stopped again and again, and gone on with from what was kept, likewise; and what had been found is there meanwhile.
         let (mut kept, mut stops, mut leads) = (Kept::default(), 0, 0);
@@ -1099,10 +1214,86 @@ mod tests {
             leads = seen.last().map_or(0, Vec::len);
             kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
             if let Some(other) = other { break assert_eq!(other, came) }
+            // What there is of it can be used: it is numbered as at the end, and says what it is of.
+            let order: Vec<usize> = pixels.iter().map(|(id, _)| *id).collect();
+            let part = kept.concluded(&places(&order), &name);
+            let (done, of) = part.partial.unwrap();
+            assert!(done < of && of == 21 && part.leads.iter().enumerate().all(|(n, lead)| lead.id == n + 1), "{part:?}");
+            assert!(part.checks[0].starts_with(&format!("停在中途，不是完整的结果：7 个子图有 21 对，比了 {done} 对")) && part.checks[0].contains(&format!("其余 {} 对没有看", of - done)), "{:?}", part.checks);
+            if kept.traced.len() < 7 { assert!(part.checks.iter().any(|check| check.ends_with("个子图还没有查单图痕迹。")), "{:?}", part.checks) }
             stops += 1;
             assert!(stops < 60);
         }
-        assert!(stops > 1);
+        assert!(stops > 0);
+    }
+
+    #[test]
+    fn every_panel_is_compared_however_many_and_only_what_is_missing() {
+        // Nothing is found in a panel half dark and half light, so that the pairs are quick; the last is the first's copy.
+        let photo = textured(90, 80, 81);
+        let mut pixels: Vec<(usize, Gray)> = (1..=409).map(|id| (id, Gray { w: 72, h: 64, px: (0..72 * 64).map(|at| if at % 72 < 36 { 20.0 } else { 220.0 }).collect() })).collect();
+        pixels[0].1 = photo.clone();
+        pixels.push((410, photo));
+        let (name, page) = (|id: usize| format!("子图 {id}"), |id: usize| (0, id / 10));
+        // As a comparing left it that ended with four hundred of them: what is in it is not done again.
+        let mut kept = Kept { done: reuse::every_pair(400).into_iter().map(|(a, b)| (a + 1, b + 1)).collect(), traced: (1..=400).map(|id| (id, (false, vec![]))).collect(), ..Default::default() };
+        let (mut pairs, mut ready) = (0, 0);
+        let came = compare(&pixels, &name, &page, &mut kept, &|| false, &mut |progress, _| match progress {
+            Progress::Ready(_, of) => ready = of,
+            Progress::Paged(..) | Progress::Compared(..) => pairs += 1,
+            Progress::Traced(..) => {}
+        }).unwrap();
+        assert_eq!((pairs, ready), (410 * 411 / 2 - 400 * 401 / 2, 410));
+        assert_eq!(came.leads.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second)).collect::<Vec<_>>(), vec![("reuse", 1, 410)]);
+        assert!(came.partial.is_none() && came.checks[0].starts_with("410 个子图两两比对（83845 对）") && came.checks.iter().all(|check| !check.contains("上限")), "{:?}", came.checks);
+        assert_eq!((kept.done.len(), kept.traced.len()), (410 * 411 / 2, 410));
+    }
+
+    #[test]
+    fn the_result_of_a_part_says_so_and_goes_on_from_there() {
+        let mut run = record();
+        let whole = textured(260, 200, 41);
+        run.leave(3, false);
+        let pixels = vec![(2, whole.clone()), (3, textured(260, 200, 42)), (5, whole.cut([20, 20, 240, 180]))];
+        let full = compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut Kept::default(), &|| false, &mut |_, _| {}).unwrap();
+        // The program ended in it, before anything was written down and after: all of one page was through by then.
+        run.begin();
+        let mut run = run.resumed();
+        assert!(run.lost() && run.stopped == Some((0, 3)));
+        let mut kept = Kept::default();
+        kept.fit(&run);
+        assert_eq!(kept.result(&run), None);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| stop.load(std::sync::atomic::Ordering::Relaxed), &mut |progress, _| if matches!(progress, Progress::Traced(2, _)) { stop.store(true, std::sync::atomic::Ordering::Relaxed) }), None);
+        let part = kept.result(&run).unwrap();
+        assert_eq!((part.partial, part.leads.len(), kept.through(&run), kept.traced.len()), (Some((1, 3)), 0, (1, 3), 2));
+        assert!(part.checks[1] == "1 个子图还没有查单图痕迹。", "{:?}", part.checks);
+        // Stopped as the pairs of different pages begin, every panel was read for traces.
+        let (last, asked) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
+        let stop = || last.load(std::sync::atomic::Ordering::Relaxed) && asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
+        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &stop, &mut |progress, _| if progress == Progress::Traced(2, 3) { last.store(true, std::sync::atomic::Ordering::Relaxed) }), None);
+        let part = kept.result(&run).unwrap();
+        assert!((part.partial, kept.traced.len()) == (Some((1, 3)), 3) && part.checks.iter().all(|check| !check.contains("还没有查")), "{:?}", part.checks);
+        run.finish(part);
+        assert!(!run.lost() && run.stage == Stage::Done);
+        let words = run.record();
+        assert!(words.contains("停在中途，不是完整的结果：3 个子图有 3 对，比了 1 对") && words.contains("其余 2 对没有看") && words.contains("比过的部分里没有找到重复或单图痕迹，其余的还没有看。"), "{words}");
+        // Seen and struck out in a part, a lead is in the rest; one struck out before and not found yet is when it is found.
+        let lead = |kind: &str, first: usize, second: usize| Lead { id: 1, kind: kind.into(), first, second, ..Default::default() };
+        run.strike(&lead("reuse", 2, 5), true);
+        run.finish(Compared { leads: vec![lead("within", 3, 3)], checks: vec!["a part".into()], partial: Some((2, 3)), ..Default::default() });
+        assert!(run.struck.len() == 1 && run.stopped == Some((2, 3)));
+        run.see(1);
+        run.cut(1, true);
+        run.choose_again();
+        assert!(run.settled());
+        run.begin();
+        let mut came = compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |_, _| {}).unwrap();
+        assert_eq!(came, full);
+        came.leads.push(lead("within", 3, 3));
+        run.finish(came);
+        assert_eq!((run.stopped, run.struck.len(), run.leads.iter().map(|lead| (lead.kind.as_str(), lead.cut, lead.seen)).collect::<Vec<_>>()), (None, 0, vec![("reuse", true, false), ("within", true, true)]));
+        assert!(!run.record().contains("停在中途"));
     }
 
     #[test]

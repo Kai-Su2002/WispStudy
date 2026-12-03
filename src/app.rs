@@ -1477,7 +1477,7 @@ impl Workspace {
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
         self.explore_take_up(window, cx);
         self.referee_take_up(window, cx);
-        self.audit_take_up();
+        self.audit_take_up(cx);
         self.extract_missing(cx);
     }
 

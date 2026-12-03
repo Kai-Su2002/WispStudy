@@ -38,8 +38,12 @@
 //! number yet. The page does not turn by itself: it is one click, and the way back stands where it does in the end. A new
 //! one is put last and moves nothing; four panels that turn out to be alike draw together into one lead, in the place of
 //! the first. At the end the final list takes their place (`Looking::finish`), the same as if nobody had looked: the lead
-//! that was open is open still, or the group it went into, and those looked at and struck out are. Stopped, they stay for
-//! as long as no panel is changed, also after the program was closed, so that a person who has seen enough need not go on.
+//! that was open is open still, or the group it went into, and those looked at and struck out are.
+//!
+//! Stopping is an ordinary way to end it. What was compared by then is a result as at the end, numbered, to be handed on
+//! and copied, and it says wherever it is said that it is of a part. The person stays on the page they are on: to see the
+//! leads, or to change a panel. Going on (`Act::Compare` again) ends in the list there would have been without the stop. A
+//! program closed or killed in the middle is a stop a moment before (`picture_pick_up`).
 //!
 //! What comes of it is a list of leads (`picture_leads`), one open at a time: what was found in plain words, the panels
 //! cut out of their figures with the places that agree outlined, made larger together (`audit_compare.rs`), and the
@@ -70,7 +74,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 use std::time::{Duration, Instant};
-use wisp_core::audit::pictures::{self, Figure, Lead, Picturing, Progress, Source, Stage, MOST_PANELS};
+use wisp_core::audit::pictures::{self, Figure, Lead, Picturing, Progress, Source, Stage, Steps};
 use wisp_core::audit::reuse::SAME_CAPTURE;
 use wisp_core::audit::{panels, DISCLAIMER};
 use wisp_core::handles::{self, Grab};
@@ -209,6 +213,7 @@ enum Busy {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Far {
     progress: Progress,
+    steps: Steps,
     left: Option<usize>,
 }
 
@@ -220,9 +225,13 @@ type Heard = (Busy, Option<Vec<Lead>>);
 /// On 177 panels, 40 seconds, the share of the work went with the clock to within a few seconds from the fifth on.
 #[derive(Default)]
 struct Pace {
-    /// When the points and the pairs began.
+    /// When the points began and how long they took; the time spent on pairs, and when that was last counted.
     points: Option<Instant>,
-    pairs: Option<Instant>,
+    ready: Duration,
+    spent: Duration,
+    last: Option<Instant>,
+    /// The panels were read for traces, which comes between the pairs.
+    traced: bool,
     said: Option<usize>,
 }
 
@@ -238,15 +247,18 @@ impl Pace {
                 self.points.get_or_insert(now);
                 return None;
             }
+            Progress::Traced(..) => {
+                (self.traced, self.last) = (true, None);
+                return self.said;
+            }
             Progress::Paged(..) | Progress::Compared(..) => {}
-            Progress::Traced(..) => return self.said.filter(|minutes| *minutes == 0),
         }
-        let began = *self.pairs.get_or_insert(now);
-        let spent = now.duration_since(began);
-        if spent < Self::FROM || worked <= 0. { return None }
-        // The reading for traces comes after it, and takes so much of what the points did.
-        let traces = self.points.map_or(0., |points| began.duration_since(points).as_secs_f64()) * f64::from(Progress::SHARES[2] / Progress::SHARES[0]);
-        let seconds = spent.as_secs_f64() * (1. - worked).max(0.) / worked + traces;
+        if let Some(points) = self.points.take() { self.ready = now.duration_since(points) }
+        self.spent += self.last.map_or(Duration::ZERO, |last| now.duration_since(last));
+        self.last = Some(now);
+        if self.spent < Self::FROM || worked <= 0. { return None }
+        let traces = if self.traced { 0. } else { self.ready.as_secs_f64() * f64::from(Steps::TRACES / Steps::POINTS) };
+        let seconds = self.spent.as_secs_f64() * (1. - worked).max(0.) / worked + traces;
         let minutes = if seconds < Self::SECONDS { None } else if seconds < 60. { Some(0) } else { Some((seconds / 60.).round() as usize) };
         // A minute more than was said is the pace wavering: the number only goes down, unless it was far out.
         if minutes.zip(self.said).is_none_or(|(now, said)| now < said || now > said + 1 + said / 4) { self.said = minutes }
@@ -326,10 +338,11 @@ pub(crate) struct Looking {
     /// Told to the comparing: stop. And that it was told.
     halt: Arc<AtomicBool>,
     halting: bool,
+    /// What a comparing the program was closed on had done is being read (`picture_pick_up`).
+    recalling: bool,
     /// Something was compared since the window has it: its end is worth saying.
     pub ran: bool,
-    /// What was found while the comparing goes on, or before it was stopped, in the order it came; and whether the leads'
-    /// page is on show with it.
+    /// What was found while the comparing goes on, in the order it came; and whether the leads' page is on show with it.
     early: Vec<Lead>,
     early_open: bool,
     /// The figures in the order they are listed: those with panels to compare, those with panels, those with none.
@@ -383,7 +396,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, recalling: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -435,9 +448,9 @@ impl Looking {
         }
     }
 
-    /// Whether there is something to look at of a comparing that goes on, or was stopped and no panel changed since.
+    /// Whether there is something to look at of a comparing that goes on.
     fn meanwhile(&self) -> bool {
-        !self.early.is_empty() && (self.run.stage == Stage::Comparing || self.run.stage == Stage::Choosing && self.run.stopped.is_some())
+        !self.early.is_empty() && self.run.stage == Stage::Comparing
     }
 
     /// Whether the leads' page is on show: at the end, or while there are only those found so far.
@@ -455,23 +468,28 @@ impl Looking {
     pub(crate) fn bring(&mut self, mut leads: Vec<Lead>) {
         for lead in leads.iter_mut() { lead.cut = self.run.is_struck(lead) }
         let before = std::mem::take(&mut self.early);
+        let row = |lk: &Looking| lk.current.and_then(|id| lk.shown().iter().position(|one| *one == id));
+        self.early = before.clone();
+        let was = row(self);
         self.follow(&before, &mut leads);
         self.early = leads;
+        // It moves where a comparing is gone on with, whose leads were in the order of the end, and a trace as a pair is found.
+        if let Some(at) = row(self).filter(|at| Some(*at) != was) { self.scroll.scroll_to_item(at + LEADS_FROM) }
     }
 
     /// The leads `before` give their place to `leads`.
     fn follow(&mut self, before: &[Lead], leads: &mut [Lead]) {
-        // A pair looked at that went into a group: the group says something else, and was not looked at.
-        for lead in before.iter().filter(|lead| lead.seen) { if let Some(at) = pictures::held(leads, lead).filter(|at| leads[*at].kind == lead.kind) { leads[at].seen = true } }
+        pictures::carry_seen(before, leads);
         let Some(open) = self.current.and_then(|id| before.iter().find(|lead| lead.id == id)) else { return };
         let to = pictures::held(leads, open).map(|at| &leads[at]);
         self.compared.follow(open, to);
         self.current = to.map(|lead| lead.id);
     }
 
-    /// What comparing came to. With what was found so far on show, the person goes on where they are.
+    /// What comparing came to, or what it had when it was stopped. With what was found so far on show, the person goes on
+    /// where they are; on the panels, stopped, they stay there.
     fn finish(&mut self, came: pictures::Compared) {
-        let (before, stays) = (std::mem::take(&mut self.early), self.early_open && self.current.is_some());
+        let (before, stays, panels) = (std::mem::take(&mut self.early), self.early_open && self.current.is_some(), came.partial.is_some() && !self.early_open);
         self.run.finish(came);
         let mut leads = std::mem::take(&mut self.run.leads);
         self.follow(&before, &mut leads);
@@ -486,6 +504,17 @@ impl Looking {
             self.current = self.shown().first().copied();
             self.scroll = ScrollHandle::new();
         }
+        if panels { self.run.choose_again() }
+    }
+
+    /// The comparing begins, or goes on with what it had found in view.
+    fn begin(&mut self) {
+        if self.run.stopped.is_some() {
+            (self.early, self.early_open) = (self.run.leads.clone(), self.run.stage == Stage::Done && !self.run.leads.is_empty());
+        } else { (self.early, self.early_open, self.current, self.compared) = (vec![], false, None, Default::default()) }
+        self.run.begin();
+        (self.busy, self.drag, self.picked, self.hover, self.ran, self.halting) = (Some(Busy::Comparing(None)), None, None, None, true, false);
+        (self.halt, self.cuts) = (Arc::new(AtomicBool::new(false)), vec![]);
     }
 
     /// Strike a lead out, or take it up again. One found so far is remembered by what it is, until the end.
@@ -500,12 +529,12 @@ impl Looking {
     pub(crate) fn compared(&self) -> Option<(usize, usize)> {
         let of = self.run.pairs().0;
         match &self.busy {
-            Some(Busy::Comparing(far)) => Some(((far.map_or(0., |far| far.progress.whole()) * of as f32).floor() as usize, of)),
+            Some(Busy::Comparing(far)) => Some(((far.map_or(0., |far| far.steps.whole(far.progress)) * of as f32).floor() as usize, of)),
             Some(Busy::Finding(_) | Busy::Taking) => None,
             None if !self.ran => None,
             None => match (self.run.stage, self.run.stopped) {
-                (Stage::Done, _) => Some((of, of)),
                 (_, Some((done, pairs))) => Some(((done * of / pairs.max(1)).min(of.saturating_sub(1)), of)),
+                (Stage::Done, _) => Some((of, of)),
                 _ => None,
             },
         }
@@ -839,22 +868,29 @@ fn conclusion(lead: &Lead) -> (String, Vec<String>) {
     (head.into(), more)
 }
 
-/// About how long comparing takes, in words: some eighty milliseconds a panel and five a pair on the machine it was
-/// measured on (39 panels, 741 pairs, six seconds).
+/// About how long comparing takes, in words, by what it took where it was measured (`Steps`).
 fn how_long(panels: usize, pairs: usize) -> String {
-    let seconds = panels as f32 * 0.08 + pairs as f32 * 0.005;
-    if seconds < 12. { t("几秒").into() } else if seconds < 60. { t("不到一分钟").into() } else { tf!("大约 {} 分钟", "about {} min", (seconds / 60.).ceil() as usize) }
+    let seconds = (panels as f32 * (Steps::POINTS + Steps::TRACES) + pairs as f32 * Steps::PAIR) / 1000.;
+    if seconds < 12. { t("几秒").into() } else if seconds < 60. { t("不到一分钟").into() } else { about((seconds / 60.).round() as usize) }
+}
+
+/// So many minutes, and from an hour on in halves of one.
+fn about(minutes: usize) -> String {
+    if minutes < 60 { return tf!("大约 {minutes} 分钟", "about {minutes} min") }
+    let halves = (minutes + 15) / 30;
+    let hours = if halves.is_multiple_of(2) { (halves / 2).to_string() } else { format!("{}.5", halves / 2) };
+    tf!("大约 {hours} 小时", "about {hours} h")
 }
 
 /// How far the comparing is, in words, with how many it found and how long it still takes.
-fn progress_words(Far { progress, left }: Far, found: usize) -> String {
+fn progress_words(Far { progress, left, .. }: Far, found: usize) -> String {
     let at = match progress {
         Progress::Ready(done, of) => tf!("找特征点 {} / {}", "Finding points {} of {}", done, of),
         Progress::Paged(done, of) => tf!("先比同一页的 {} / {}", "Panels of one page first {} of {}", done, of),
         Progress::Compared(done, of) => tf!("两两比对 {} / {}", "Comparing {} of {}", done, of),
         Progress::Traced(done, of) => tf!("查单图痕迹 {} / {}", "Reading for traces {} of {}", done, of),
     };
-    let left = left.map(|minutes| if minutes == 0 { t("还要不到一分钟").into() } else { tf!("还要大约 {minutes} 分钟", "about {minutes} min left") });
+    let left = left.map(|minutes| if minutes == 0 { t("还要不到一分钟").into() } else { tf!("还要{}", "{} left", about(minutes)) });
     [Some(at), (found > 0).then(|| found_words(found)), left].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
@@ -960,6 +996,7 @@ impl Workspace {
                 // Nothing to go on: the pages themselves are.
                 let bare = lk.run.sources.iter().position(has_pages).filter(|_| lk.run.figures.is_empty());
                 this.audit_place();
+                this.picture_pick_up(cx);
                 if let Some(at) = bare { this.picture_file(at, cx) }
                 if !compared.is_empty() { this.say_with(tn!("这个文件标过：接着上次的 {n} 个框", "Marked before: going on with the {n} from last time", carried, "frame"), t("重新找"), Cmd::Audit(Do::Picture(Act::Afresh)), cx) }
                 this.picture_keep(cx);
@@ -1102,50 +1139,62 @@ impl Workspace {
     /// compared again.
     fn picture_compare(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        let Some(lk) = lib.picturing.as_mut().filter(|lk| lk.busy.is_none() && lk.run.stage == Stage::Choosing) else { return };
+        let Some(lk) = lib.picturing.as_mut().filter(|lk| lk.busy.is_none() && (lk.run.stage == Stage::Choosing || lk.run.stage == Stage::Done && lk.run.stopped.is_some())) else { return };
         if lk.run.counts().1 == 0 { return }
-        // Gone on with, what it had found stays in view; else nothing is found yet.
-        if lk.run.stopped.is_none() { (lk.early, lk.early_open, lk.current, lk.compared) = (vec![], false, None, Default::default()) }
-        lk.run.stage = Stage::Comparing;
-        (lk.busy, lk.drag, lk.picked, lk.hover, lk.ran, lk.halting) = (Some(Busy::Comparing(None)), None, None, None, true, false);
-        lk.halt = Arc::new(AtomicBool::new(false));
+        lk.begin();
         let (library, id, folder, run, halt) = (lib.info.id.clone(), lk.run.id.clone(), lib.store.check_folder(&lk.run.id), lk.run.clone(), lk.halt.clone());
         // A lead's picture is named anew each time: a picture drawn before under the same name would be shown again.
         let tag = since_epoch().to_string();
         let (said, heard) = async_channel::unbounded::<Heard>();
         let work = cx.background_executor().spawn(async move {
-            let (mut last, mut gap, mut pace, mut told, mut finds) = (Instant::now(), Duration::ZERO, Pace::default(), 0, vec![]);
-            let came = pictured::compare(&run, &folder, &tag, &|| halt.load(Ordering::Relaxed), &mut |progress, found| {
+            let (mut last, mut gap, mut pace, mut told) = (Instant::now(), Duration::ZERO, Pace::default(), 0);
+            pictured::compare(&run, &folder, &tag, &|| halt.load(Ordering::Relaxed), &mut |progress, found| {
                 // Said a few times a second at the most: the comparisons come in thousands, and a list of thousands takes a
-                // while to make. Stopped, the last of it is said whatever the time.
+                // while to make.
                 let now = Instant::now();
                 let left = pace.left(progress, found.worked(), now);
-                if now.duration_since(last) < gap.max(Duration::from_millis(150)) && !halt.load(Ordering::Relaxed) { return }
+                if now.duration_since(last) < gap.max(Duration::from_millis(150)) { return }
                 let more = found.count() != told;
-                if more { (told, finds) = (found.count(), found.leads()) }
-                (last, gap) = (Instant::now(), now.elapsed() * 10);
-                let _ = said.try_send((Busy::Comparing(Some(Far { progress, left })), more.then(|| finds.clone())));
-            });
-            (came, finds)
+                let finds = more.then(|| found.leads());
+                (last, gap, told) = (Instant::now(), now.elapsed() * 10, found.count());
+                let _ = said.try_send((Busy::Comparing(Some(Far { progress, left, steps: found.steps() })), finds));
+            })
         });
         self.picture_listen(library.clone(), id.clone(), heard, cx);
         cx.spawn(async move |this, cx| {
-            let (came, finds) = work.await;
+            let came = work.await;
             let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                 let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.id == id && lk.run.stage == Stage::Comparing) else { return };
                 (lk.busy, lk.halting) = (None, false);
                 match came {
                     Ok(came) => lk.finish(came),
-                    Err((through, pairs)) => {
-                        // The last of it may not have been heard yet.
-                        if !finds.is_empty() { lk.bring(finds) }
-                        lk.run.stop(through, pairs)
-                    }
+                    Err((through, pairs)) => lk.run.stop(through, pairs),
                 }
                 this.picture_keep(cx);
             }));
         }).detach();
         self.picture_keep(cx);
+    }
+
+    /// The program was closed or killed while it compared: what was written down by then is made a result, as if the person
+    /// had stopped it there, unless they did something about it first.
+    pub(crate) fn picture_pick_up(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let Some(lk) = lib.picturing.as_mut().filter(|lk| lk.run.lost() && !lk.working()) else { return };
+        lk.recalling = true;
+        let (library, id, folder, run) = (lib.info.id.clone(), lk.run.id.clone(), lib.store.check_folder(&lk.run.id), lk.run.clone());
+        let work = cx.background_executor().spawn(async move { pictured::pick_up(&run, &folder, &since_epoch().to_string()) });
+        cx.spawn(async move |this, cx| {
+            let came = work.await;
+            let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.id == id) else { return };
+                lk.recalling = false;
+                cx.notify();
+                let Some(came) = came.filter(|_| lk.run.lost() && !lk.working()) else { return };
+                lk.finish(came);
+                this.picture_keep(cx);
+            }));
+        }).detach();
     }
 
     pub(crate) fn run_picture(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -1600,8 +1649,8 @@ impl Workspace {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return 0 };
         match lk.run.stage {
             Stage::Finding => 0,
-            Stage::Choosing if !lk.on_leads() => 1,
-            Stage::Choosing | Stage::Comparing => 2,
+            Stage::Choosing => 1,
+            Stage::Comparing => 2,
             Stage::Done => 3,
         }
     }
@@ -1634,7 +1683,7 @@ impl Workspace {
             Stage::Finding if lk.file.is_some() && !lk.fixed() => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
             Stage::Finding => self.picture_finding(cx),
             // The pictures are as large while there is a foot as they are in the end.
-            _ if lk.on_leads() => (self.picture_leads(width, height + f32::from(text_px(52.)), cx), (lk.run.stage != Stage::Done).then(|| self.picture_foot(cx))),
+            _ if lk.on_leads() => (self.picture_leads(width, height + f32::from(text_px(52.)), cx), (lk.run.stage != Stage::Done || lk.run.stopped.is_some()).then(|| self.picture_foot(cx))),
             _ => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
         }
     }
@@ -1662,16 +1711,16 @@ impl Workspace {
         let run = &lk.run;
         let act = |act: Act| Cmd::Audit(Do::Picture(act));
         // What was found so far is looked at on the leads' page, from which the way back is at its head.
-        let found = if lk.meanwhile() { lk.early.iter().filter(|lead| !lead.cut).count() } else { 0 };
-        let look = (found > 0 && !lk.on_leads()).then(|| ui::secondary_button("picture-early", t("看找到的")).when(lk.working(), |d| d.tooltip(ui::tip(t("比对接着进行")))));
+        let found = if lk.meanwhile() { &lk.early } else { &run.leads }.iter().filter(|lead| !lead.cut).count();
+        let look = (!lk.on_leads() && (lk.meanwhile() && found > 0 || run.settled())).then(|| ui::secondary_button("picture-early", if found > 0 { t("看找到的") } else { t("回到线索") }).when(lk.working(), |d| d.tooltip(ui::tip(t("比对接着进行")))));
         if let Some(Busy::Comparing(far)) = &lk.busy {
-            // Its three parts side by side, each as wide as the time it takes; the words over them, which may be of any length.
-            let parts = far.map_or([0.; 3], |far| far.progress.parts());
-            let bar = div().flex().w_full().max_w(px(560.)).gap(px(3.)).children(parts.iter().zip(Progress::SHARES).map(|(part, share)| div().flex_none().w(relative(share * 0.98)).child(ui::progress_bar(1000, &[((part * 1000.) as usize, "", Theme::accent())]))));
-            let words = if lk.halting { t("正在停下…").to_string() } else { far.map_or_else(|| t("正在比对…").to_string(), |far| progress_words(far, found)) };
+            // Its steps side by side, each as wide as the time it takes; the words over them, which may be of any length.
+            let steps = far.map_or(([0.; 4], Steps { panels: run.counts().1, near: 0, far: run.pairs().1 }.shares()), |far| (far.steps.parts(far.progress), far.steps.shares()));
+            let bar = div().flex().w_full().max_w(px(560.)).gap(px(3.)).children(steps.0.iter().zip(steps.1).filter(|(_, share)| *share > 0.004).map(|(part, share)| div().flex_none().min_w(px(5.)).w(relative(share * 0.96)).child(ui::progress_bar(1000, &[((part * 1000.) as usize, "", Theme::accent())]))));
+            let words = if lk.halting { t("正在停下…").to_string() } else { far.map_or_else(|| t("正在比对…").to_string(), |far| progress_words(far, if lk.meanwhile() { found } else { 0 })) };
             let state = div().flex().flex_col().flex_1().min_w_0().gap(px(5.)).child(div().w_full().truncate().child(words)).child(bar);
             // With the pairs of one page through, what is left is the less likely the further it goes.
-            let stop = if matches!(far, Some(Far { progress: Progress::Compared(..), .. })) { t("最可能的先比过了，越往后越不像。停下后找到的和比过的都留着，之后可以接着比") } else { t("找到的和比过的都会留着，之后可以接着比") };
+            let stop = if matches!(far, Some(Far { progress: Progress::Compared(..), .. })) { t("最可能的先比过了，越往后越不像。停下后，到这里为止的结果就能用，之后也可以接着比") } else { t("停下后，到这里为止的结果就能用，之后也可以接着比") };
             let act = div().flex().flex_none().items_center().gap(px(8.)).when(!lk.halting, |d| d
                 .children(look.map(|button| button.on_click(self.on(act(Act::Leads), cx))))
                 .child(ui::secondary_button("picture-stop", t("停下")).tooltip(ui::tip(stop)).on_click(self.on(act(Act::Stop), cx))));
@@ -1687,16 +1736,16 @@ impl Workspace {
         let (panels, pairs) = run.pairs();
         let compared = run.counts().1;
         if compared == 0 { return Foot::words(String::new(), none()) }
-        if run.settled() { return Foot::words(t("子图没有改动，线索都还在").into(), ui::primary_button("picture-leads", t("回到线索")).on_click(self.on(act(Act::Leads), cx)).into_any_element()) }
+        if run.settled() && run.stopped.is_none() { return Foot::words(t("子图没有改动，线索都还在").into(), ui::primary_button("picture-leads", t("回到线索")).on_click(self.on(act(Act::Leads), cx)).into_any_element()) }
+        if lk.recalling && run.lost() { return Foot::words(t("正在读上次比过的…").into(), div().into_any_element()) }
         if let Some((done, of)) = run.stopped {
-            let words = [(!lk.ran).then(|| t("上次停在这里").to_string()), Some(tf!("已比过 {} / {} 对", "{} of {} pairs compared", done, of)), (found > 0).then(|| found_words(found))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            let words = [(!lk.ran).then(|| t("上次停在这里").to_string()), Some(tf!("比了 {} / {} 对，其余没有看", "{} of {} pairs compared, the rest not looked at", done, of)), (found > 0 && !lk.on_leads()).then(|| found_words(found))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
             let buttons = div().flex().flex_none().items_center().gap(px(8.))
                 .children(look.map(|button| button.on_click(self.on(act(Act::Leads), cx))))
                 .child(ui::primary_button("picture-go", t("继续")).on_click(self.on(act(Act::Compare), cx)));
             return Foot::words(words, buttons.into_any_element());
         }
         let button = ui::primary_button("picture-compare", tn!("比对 {n} 个子图", "Compare {n}", compared, "panel")).on_click(self.on(act(Act::Compare), cx)).into_any_element();
-        if compared > MOST_PANELS { return Foot { state: div().flex().flex_1().min_w_0().items_center().gap(px(5.)).text_color(Theme::warning()).child(ui::icon("triangle-alert", 12., Theme::warning())).child(div().min_w_0().truncate().child(tf!("只比前 {} 个 · {} 对 · {}", "Only the first {} · {} pairs · {}", panels, pairs, how_long(panels, pairs)))).into_any_element(), act: button } }
         if compared == 1 { return Foot::words(t("1 个子图 · 只查图内重复和痕迹").into(), button) }
         Foot::words(tf!("{} 个子图 · {} 对 · {}", "{} panels · {} pairs · {}", panels, pairs, how_long(panels, pairs)), button)
     }
@@ -1961,10 +2010,12 @@ impl Workspace {
         // That these are no conclusions, always; what was compared and what was not, under a fold.
         let (panels, pairs) = run.pairs();
         let compared = if run.untraced > 0 { tf!("比对了 {} 个子图、{} 对；{} 个没有查痕迹", "{} panels, {} pairs compared; {} not read for traces", panels, pairs, run.untraced) } else { tf!("比对了 {} 个子图、{} 对", "{} panels, {} pairs compared", panels, pairs) };
+        // Stopped, how much of them stands at the foot, beside the way on.
+        let compared = if run.stopped.is_some() { t("只比了一部分").to_string() } else { compared };
         rows.push(div().flex().flex_col().gap(px(4.))
             .child(div().flex().flex_wrap().items_start().gap_x(px(12.)).gap_y(px(2.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary())
                 .child(div().child(t(DISCLAIMER)))
-                .when(early, |d| d.child(if lk.working() { t("还在比：找到的先列在这里，比完再编号、排序") } else { t("停下之前找到的") }))
+                .when(early, |d| d.child(t("还在比：找到的先列在这里，比完再编号、排序")))
                 .when(!early, |d| d.child(fold_line("picture-about", compared, lk.about).on_click(self.on(act(Act::About), cx)))))
             .when(lk.about && !early, |d| d
                 .child(quiet(t("放大的插图、同一样品有意重复展示、通道与合成图、已声明的拼接都会留下同样的痕迹。").into()))
@@ -1980,7 +2031,7 @@ impl Workspace {
                 .when(count > 0 || chosen, |d| d.cursor_pointer().hover(|s| s.bg(Theme::hover())).on_click(this.on(act(Act::Show(group)), cx)))
         };
         let kinds: Vec<Stateful<Div>> = std::iter::once((None, "全部")).chain(Group::ALL.map(|(group, name)| (Some(group), name))).enumerate().map(|(n, (group, name))| kind(n, name, group, self, cx)).collect();
-        rows.push(if leads.is_empty() { div().py(px(14.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(t("没有找到重复或修改痕迹。没有找到不等于图片没有问题。")).into_any_element() } else { div().flex().flex_wrap().items_center().gap(px(6.)).py(px(4.)).children(kinds).into_any_element() });
+        rows.push(if leads.is_empty() { div().py(px(14.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(if run.stopped.is_some() { t("比过的部分里没有找到重复或修改痕迹，其余的还没有看。") } else { t("没有找到重复或修改痕迹。没有找到不等于图片没有问题。") }).into_any_element() } else { div().flex().flex_wrap().items_center().gap(px(6.)).py(px(4.)).children(kinds).into_any_element() });
         for lead in leads.iter().filter(|lead| !lead.cut && lk.group.is_none_or(|group| group == Group::of(&lead.kind))) { rows.push(self.picture_lead(run, &folder, lead, read, height, cx)) }
         let struck: Vec<&Lead> = leads.iter().filter(|lead| lead.cut).collect();
         if !struck.is_empty() {
@@ -2081,10 +2132,10 @@ fn since_epoch() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use super::{conclusion, how_long, pair_words, panel_words, progress_words, Busy, Far, Group, Leaf, Looking, Pace, Row};
+    use super::{about, conclusion, how_long, pair_words, panel_words, progress_words, Busy, Far, Group, Leaf, Looking, Pace, Row};
     use crate::context::Nav;
     use std::time::{Duration, Instant};
-    use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source, Stage};
+    use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source, Stage, Steps};
     use wisp_core::audit::reuse::Match;
 
     fn looking() -> Looking {
@@ -2257,14 +2308,16 @@ mod tests {
         let at = |seconds: f32| start + Duration::from_secs_f32(seconds);
         let (paged, compared) = (Progress::Paged(1, 79_800), Progress::Compared(9000, 79_800));
         assert_eq!((pace.left(Progress::Ready(1, 400), 0., start), pace.left(paged, 0., at(10.))), (None, None));
-        // Eight hundred seconds' work, and six for the traces: not said at once, then thirteen minutes.
+        // Eight hundred seconds' work, and two for the traces: not said at once, then thirteen minutes.
         assert_eq!((pace.left(paged, 3. / 800., at(13.)), pace.left(paged, 5. / 800., at(15.))), (None, Some(13)));
         // A little slower for a while, it stays; the minutes go down one by one, then less than one, then nothing.
         assert_eq!(pace.left(paged, 13. / 800., at(24.5)), Some(13));
         let mut steps: Vec<Option<usize>> = (15..798).map(|n| pace.left(compared, n as f64 / 800., at(10. + n as f32 + (n % 7) as f32 / 3.))).collect();
         steps.dedup();
         assert_eq!(steps, (0..14).rev().map(Some).chain([None]).collect::<Vec<_>>());
-        assert_eq!(pace.left(Progress::Traced(1, 400), 1., at(810.)), None);
+        // The traces between the pairs count for none of them, however long they take.
+        let mut pace = Pace::default();
+        assert_eq!((pace.left(paged, 0., start), pace.left(paged, 0.05, at(6.)), pace.left(Progress::Traced(1, 400), 0.05, at(90.)), pace.left(compared, 0.05, at(200.)), pace.left(compared, 0.06, at(201.2))), (None, Some(2), Some(2), Some(2), Some(2)));
         // A matter of seconds is not said at all; one that turns out much slower than it looked is said anew.
         let mut pace = Pace::default();
         assert!((0..=40).all(|n| pace.left(compared, n as f64 / 72., at(n as f32 / 4.)).is_none()));
@@ -2292,15 +2345,26 @@ mod tests {
         // What was open turns out to be one of a group, which stands in its place, not looked at before.
         lk.bring(vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "alike", 7, 8, vec![9, 10]), lead(3, "within", 5, 5, vec![])]);
         assert_eq!((lk.current, lk.early[1].seen), (Some(2), false));
-        // Stopped, they are there still, until a panel is changed; gone on with, it ends where the person is.
-        lk.run.stop(3, 6);
-        assert!(lk.on_leads());
-        lk.run.stopped = None;
-        assert!(!lk.on_leads());
-        lk.run.stage = Stage::Comparing;
+        // Stopped, it is a result, on the page the person is on, with the way on; gone on with, they are there still.
+        lk.finish(Compared { leads: vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "alike", 7, 8, vec![9, 10])], checks: vec!["a part".into()], partial: Some((3, 6)), ..Default::default() });
+        assert_eq!((lk.run.stage, lk.run.stopped, lk.current, lk.on_leads(), lk.early.len(), lk.shown()), (Stage::Done, Some((3, 6)), Some(2), true, 0, vec![2]));
+        lk.begin();
+        assert_eq!((lk.run.stage, lk.on_leads(), lk.current, lk.shown()), (Stage::Comparing, true, Some(2), vec![2]));
+        lk.bring(vec![lead(1, "reuse", 1, 2, vec![]), lead(4, "within", 5, 5, vec![]), lead(7, "alike", 7, 8, vec![9, 10])]);
+        assert_eq!((lk.current, lk.shown()), (Some(7), vec![4, 7]));
         lk.finish(Compared { leads: vec![lead(1, "within", 5, 5, vec![]), lead(2, "reuse", 1, 2, vec![]), lead(3, "alike", 7, 8, vec![9, 10])], checks: vec!["one".into()], ..Default::default() });
         assert_eq!((lk.run.stage, lk.current, lk.early_open, lk.early.len()), (Stage::Done, Some(3), false, 0));
         assert_eq!(lk.run.leads.iter().map(|lead| (lead.cut, lead.seen)).collect::<Vec<_>>(), vec![(false, false), (true, true), (false, false)]);
+        // Stopped from the panels, the person stays at them, with the leads to go to; begun anew after a change, nothing is found yet.
+        let mut lk = looking();
+        lk.begin();
+        lk.bring(vec![lead(1, "reuse", 8, 9, vec![])]);
+        lk.finish(Compared { leads: vec![lead(1, "reuse", 8, 9, vec![])], checks: vec!["a part".into()], partial: Some((1, 6)), ..Default::default() });
+        assert_eq!((lk.run.stage, lk.run.settled(), lk.current), (Stage::Choosing, true, Some(1)));
+        let panel = lk.run.panels[0].id;
+        lk.run.leave(panel, true);
+        lk.begin();
+        assert!(lk.early.is_empty() && !lk.meanwhile() && lk.run.stopped.is_none() && lk.current.is_none());
         // Nobody looked: the first lead is open, as ever.
         let mut lk = looking();
         lk.run.stage = Stage::Comparing;
@@ -2326,13 +2390,16 @@ mod tests {
         let last = lk.run.panels.last().unwrap().id;
         let first = lk.run.panels[0].id;
         assert_eq!((panel_words(&lk.run, last), pair_words(&lk.run, last, last), pair_words(&lk.run, last - 1, last), pair_words(&lk.run, first, last)), ("Figure 3 · 子图 2".to_string(), "Figure 3 · 2".to_string(), "Figure 3 · 1 ↔ 2".to_string(), "Figure 2 · 1 ↔ Figure 3 · 2".to_string()));
-        let words = |progress: Progress, found: usize, left: Option<usize>| progress_words(Far { progress, left }, found);
+        let steps = Steps { panels: 2, near: 0, far: 1 };
+        let words = |progress: Progress, found: usize, left: Option<usize>| progress_words(Far { progress, steps, left }, found);
         assert_eq!((words(Progress::Ready(2, 9), 0, None), words(Progress::Compared(30, 36), 0, None), words(Progress::Traced(1, 9), 0, None)), ("找特征点 2 / 9".to_string(), "两两比对 30 / 36".to_string(), "查单图痕迹 1 / 9".to_string()));
-        assert_eq!((words(Progress::Paged(30, 4005), 2, Some(3)), words(Progress::Compared(3000, 4005), 1, Some(0))), ("先比同一页的 30 / 4005 · 找到 2 处 · 还要大约 3 分钟".to_string(), "两两比对 3000 / 4005 · 找到 1 处 · 还要不到一分钟".to_string()));
-        assert_eq!((how_long(13, 78), how_long(90, 4005), how_long(400, 79_800)), ("几秒".to_string(), "不到一分钟".to_string(), "大约 8 分钟".to_string()));
+        assert_eq!((words(Progress::Paged(30, 405), 2, Some(3)), words(Progress::Compared(3000, 4005), 1, Some(0)), words(Progress::Compared(3000, 499_500), 0, Some(100))), ("先比同一页的 30 / 405 · 找到 2 处 · 还要大约 3 分钟".to_string(), "两两比对 3000 / 4005 · 找到 1 处 · 还要不到一分钟".to_string(), "两两比对 3000 / 499500 · 还要大约 1.5 小时".to_string()));
+        assert_eq!((how_long(13, 78), how_long(177, 15_576), how_long(400, 79_800), how_long(1000, 499_500)), ("几秒".to_string(), "不到一分钟".to_string(), "大约 2 分钟".to_string(), "大约 11 分钟".to_string()));
+        // From an hour on in halves.
+        assert_eq!([59, 60, 74, 75, 104, 105, 400].map(about), ["大约 59 分钟", "大约 1 小时", "大约 1 小时", "大约 1.5 小时", "大约 1.5 小时", "大约 2 小时", "大约 6.5 小时"].map(String::from));
         // How far it is, in panels, for what is said of it elsewhere.
         assert_eq!(lk.compared(), None);
-        (lk.busy, lk.ran) = (Some(Busy::Comparing(Some(Far { progress: Progress::Traced(2, 2), left: None }))), true);
+        (lk.busy, lk.ran) = (Some(Busy::Comparing(Some(Far { progress: Progress::Compared(1, 1), steps, left: None }))), true);
         assert_eq!(lk.compared(), Some((2, 2)));
         lk.busy = None;
         lk.run.stopped = Some((1, 3));

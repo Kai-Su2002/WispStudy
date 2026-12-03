@@ -80,7 +80,8 @@ fn main() {
             last = Instant::now();
             match progress {
                 Progress::Ready(done, of) => eprintln!("找特征点 {done} / {of}"),
-                Progress::Paged(done, of) | Progress::Compared(done, of) => eprintln!("比对 {done} / {of}，找到 {}；{:.1} 秒，做了 {:.0}%", finds.leads().len(), started.elapsed().as_secs_f32(), finds.worked() * 100.0),
+                Progress::Paged(done, of) => eprintln!("同一页 {done} / {of}，找到 {}", finds.leads().len()),
+                Progress::Compared(done, of) => eprintln!("比对 {done} / {of}，找到 {}；{:.1} 秒，做了 {:.0}%", finds.leads().len(), started.elapsed().as_secs_f32(), finds.worked() * 100.0),
                 Progress::Traced(done, of) => eprintln!("单图痕迹 {done} / {of}"),
             }
         }

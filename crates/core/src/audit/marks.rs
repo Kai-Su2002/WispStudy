@@ -135,6 +135,7 @@ impl Kept {
         self.boxes.extend(then.boxes.iter().filter_map(|(id, rect)| Some((of(id)?, *rect))));
         self.done.extend(then.done.iter().filter_map(|(a, b)| Some((of(a)?, of(b)?))));
         self.found.extend(then.found.iter().filter_map(|(a, b, how)| Some((of(a)?, of(b)?, how.clone()))));
+        self.small.extend(then.small.iter().filter_map(of));
         self.traced.extend(then.traced.iter().filter_map(|(id, (readable, leads))| Some((of(id)?, (*readable, leads.iter().filter_map(|lead| renumbered(lead, numbers)).collect())))));
     }
 }

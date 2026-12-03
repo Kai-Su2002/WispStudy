@@ -8,6 +8,7 @@
 use crate::pages;
 use image::{Rgb, RgbImage};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use wisp_core::audit::gray::{Gray, Tones};
 use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
 use wisp_core::figfind::{self, Sheet};
@@ -174,7 +175,7 @@ fn brought(from: &Path, run: &Picturing, source: usize, folder: &Path, tag: &str
 pub fn carry_compared(folder: &Path, earlier: &[(Kept, std::collections::BTreeMap<usize, usize>)]) {
     let mut kept: Kept = std::fs::read(folder.join(KEPT)).ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
     for (then, numbers) in earlier { kept.carry(then, numbers) }
-    if let Ok(body) = serde_json::to_vec(&kept) { let _ = std::fs::write(folder.join(KEPT), body); }
+    let _ = put(&kept, folder);
 }
 
 /// The pictures the pages of a PDF embed, each with its page from 0: a figure's photographs, where its charts are drawn.
@@ -395,6 +396,8 @@ pub fn evidence(run: &Picturing, folder: &Path, lead: &Lead) -> Option<RgbImage>
 
 /// The file beside a record's pictures that holds what was compared so far.
 const KEPT: &str = "compared.json";
+/// How often it is written while the comparing goes on. Of half a million pairs it is 5 MB and takes some milliseconds.
+const KEEP_EVERY: Duration = Duration::from_secs(20);
 
 /// What was compared before of the panels as they are now.
 fn kept(run: &Picturing, folder: &Path) -> Kept {
@@ -403,27 +406,51 @@ fn kept(run: &Picturing, folder: &Path) -> Kept {
     kept
 }
 
-/// What a comparing that was stopped had found, to be looked at without going on with it.
-pub fn so_far(run: &Picturing, folder: &Path) -> Vec<Lead> {
-    kept(run, folder).leads(run)
+/// Written down beside its place and put there once it is whole: a program that ends in the middle leaves what was there.
+fn put(kept: &Kept, folder: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let part = folder.join(format!("{KEPT}.part"));
+    let mut file = std::fs::File::create(&part)?;
+    file.write_all(&serde_json::to_vec(kept)?)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&part, folder.join(KEPT))
 }
 
-/// Compare the panels of a record that are to be compared, and write a picture for each lead into `folder`.
-/// `tag` goes into those pictures' names, so that one comparison's are not taken for an earlier one's. What was
-/// compared before (`Kept`, a file in `folder`) is not compared again. Stopped, what comes is how many pairs are
-/// through, of how many; what was compared is kept.
-pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Result<Compared, (usize, usize)> {
-    let pixels = panel_pixels(run, folder);
-    let mut kept = kept(run, folder);
-    let came = pictures::compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, report);
-    // Not kept, a later comparing begins anew: nothing is lost but its time.
-    if let Ok(body) = serde_json::to_vec(&kept) { let _ = std::fs::write(folder.join(KEPT), body); }
-    let Some(mut came) = came else { return Err(kept.through(run)) };
+/// What a comparing the program was closed on came to, as far as it was written down: as if it had been stopped there.
+pub fn pick_up(run: &Picturing, folder: &Path, tag: &str) -> Option<Compared> {
+    Some(drawn(run, folder, tag, kept(run, folder).result(run)?))
+}
+
+/// A picture for each lead of what comparing came to.
+fn drawn(run: &Picturing, folder: &Path, tag: &str, mut came: Compared) -> Compared {
     for lead in came.leads.iter_mut() {
         let name = format!("lead-{tag}-{}.png", lead.id);
         if evidence(run, folder, lead).is_some_and(|picture| keep(&picture, folder, &name).is_ok()) { lead.evidence = name }
     }
-    Ok(came)
+    came
+}
+
+/// Compare the panels of a record that are to be compared, and write a picture for each lead into `folder`.
+/// `tag` goes into those pictures' names, so that one comparison's are not taken for an earlier one's. What was
+/// compared before (`Kept`, a file in `folder`) is not compared again, and what is done is written there as it goes, so that
+/// no more than `KEEP_EVERY` is lost with the program. Stopped, what comes is the result of what was compared, which says
+/// so (`Compared::partial`); where nothing was, how many pairs there are.
+pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Result<Compared, (usize, usize)> {
+    let pixels = panel_pixels(run, folder);
+    let mut kept = kept(run, folder);
+    let mut last = Instant::now();
+    let came = pictures::compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, &mut |progress, finds| {
+        if last.elapsed() >= KEEP_EVERY {
+            let _ = put(finds.kept(), folder);
+            last = Instant::now();
+        }
+        report(progress, finds)
+    });
+    // Not kept, a later comparing begins anew: nothing is lost but its time.
+    let _ = put(&kept, folder);
+    let came = came.or_else(|| kept.result(run)).ok_or_else(|| kept.through(run))?;
+    Ok(drawn(run, folder, tag, came))
 }
 
 #[cfg(test)]
@@ -552,9 +579,9 @@ mod tests {
         assert!(check.join(&run.figures[0].picture).is_file());
         assert_eq!(panel_pixels(&run, &check).iter().map(|(id, gray)| (*id, gray.w, gray.h)).collect::<Vec<_>>(), vec![(2, 240, 240), (3, 200, 200), (4, 240, 240)]);
         assert_eq!(compare(&run, &check, "a", &|| true, &mut |_, _| {}), Err((0, 3)));
-        assert!(so_far(&run, &check).is_empty());
+        assert_eq!(pick_up(&run, &check, "a"), None);
         let came = compare(&run, &check, "a", &|| false, &mut |_, _| {}).unwrap();
-        assert_eq!(so_far(&run, &check), came.leads.iter().map(|lead| Lead { evidence: String::new(), ..lead.clone() }).collect::<Vec<_>>());
+        assert_eq!((pick_up(&run, &check, "a").as_ref(), came.partial, check.join(format!("{KEPT}.part")).exists()), (Some(&came), None, false));
         let (leads, checks) = (&came.leads, &came.checks);
         assert_eq!(leads.iter().map(|lead| (lead.kind.as_str(), lead.first, lead.second, lead.evidence.as_str())).collect::<Vec<_>>(), vec![("reuse", 2, 3, "lead-a-1.png")], "{checks:?}");
         // The lead's picture: both panels, the shared region outlined in each.
