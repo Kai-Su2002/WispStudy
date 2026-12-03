@@ -37,8 +37,10 @@
 pub mod across;
 pub mod cells;
 pub mod copies;
+pub mod dataset;
 pub mod digits;
 pub mod gray;
+pub mod marks;
 pub mod panels;
 pub mod pictures;
 pub mod reuse;

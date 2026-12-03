@@ -113,6 +113,70 @@ fn picture_figure(path: &Path, source: usize, folder: &Path, tag: &str, figures:
     Ok(())
 }
 
+/// A file handed in that was marked before: its place among those handed in, the record it was marked in, with the
+/// pictures named as they are in this check's folder now, its place there, and what was compared in it.
+pub struct Earlier {
+    pub at: usize,
+    pub run: Picturing,
+    pub source: usize,
+    pub kept: Kept,
+}
+
+/// Read the files handed in as `find` does, but for those that were marked before in a library under `root`, which go
+/// on from there: what was done last in any of them counts, and its pictures are copied into `folder`. Without a `root`
+/// all are read. `own` is the check they come into, which is no earlier one.
+pub fn bring(files: &[(PathBuf, Source)], root: Option<&Path>, own: &str, folder: &Path, tag: &str, said: &mut dyn FnMut(usize, usize, &str)) -> Result<(Found, Vec<Earlier>), String> {
+    let files: Vec<(PathBuf, Source)> = files.iter().map(|(path, source)| (path.clone(), Source { sum: std::fs::read(path).map(|bytes| wisp_core::update::sha256(&bytes)).unwrap_or_default(), ..source.clone() })).collect();
+    let mut marked: Vec<(String, PathBuf, Picturing)> = root.and_then(|root| std::fs::read_dir(root).ok()).into_iter().flatten().flatten()
+        // Only a library with a check in it has the folder.
+        .map(|entry| entry.path()).filter(|dir| dir.join("checks").is_dir())
+        .flat_map(|dir| wisp_core::store::Store::picturings_in(&dir).into_iter().map(move |(at, run)| (at, dir.join("checks").join(&run.id), run)))
+        .filter(|(_, _, run)| run.id != own).collect();
+    marked.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut earlier: Vec<Earlier> = vec![];
+    for (at, (path, file)) in files.iter().enumerate() {
+        let found = marked.iter().find_map(|(_, from, run)| run.sources.iter().position(|source| same_file(path, file, source, run)).filter(|source| run.worked_on(*source)).map(|source| (from, run, source)));
+        if let Some((from, run, source)) = found && let Some(run) = brought(from, run, source, folder, &format!("{tag}e{at}-")) {
+            let kept = std::fs::read(from.join(KEPT)).ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
+            earlier.push(Earlier { at, run, source, kept });
+        }
+    }
+    // The others are read; what comes is told by their places among all.
+    let left: Vec<usize> = (0..files.len()).filter(|at| earlier.iter().all(|one| one.at != *at)).collect();
+    let (read, mut figures) = find(&left.iter().map(|at| files[*at].clone()).collect::<Vec<_>>(), folder, tag, said)?;
+    for (figure, _) in figures.iter_mut() { figure.source = left[figure.source] }
+    let mut sources: Vec<Source> = files.into_iter().map(|(_, source)| source).collect();
+    for (at, source) in left.into_iter().zip(read) { sources[at] = source }
+    Ok(((sources, figures), earlier))
+}
+
+/// Whether a file is one a record was made of: by its bytes; a record of an earlier build has not written them down,
+/// and there it is the same place, not written to since.
+fn same_file(path: &Path, file: &Source, then: &Source, run: &Picturing) -> bool {
+    if !then.sum.is_empty() { return then.sum == file.sum }
+    let written = || std::fs::metadata(path).and_then(|about| about.modified()).ok().map(wisp_core::time::iso_at);
+    !file.sum.is_empty() && Path::new(&then.from) == path && written().is_some_and(|written| written < run.created_at)
+}
+
+/// A record with the pictures of one of its files copied into another check's folder and named as they are there; none
+/// when one of them is gone.
+fn brought(from: &Path, run: &Picturing, source: usize, folder: &Path, tag: &str) -> Option<Picturing> {
+    std::fs::create_dir_all(folder).ok()?;
+    let mut run = run.clone();
+    let copy = |name: &str| std::fs::copy(from.join(name), folder.join(format!("{tag}{name}"))).ok().map(|_| format!("{tag}{name}"));
+    for figure in run.figures.iter_mut().filter(|figure| figure.source == source) { figure.picture = copy(&figure.picture)? }
+    // A lead without its picture is one still.
+    for lead in run.leads.iter_mut().filter(|lead| !lead.evidence.is_empty()) { lead.evidence = copy(&lead.evidence).unwrap_or_default() }
+    Some(run)
+}
+
+/// What was compared of files that were marked before goes into this check's own, under the numbers their panels got.
+pub fn carry_compared(folder: &Path, earlier: &[(Kept, std::collections::BTreeMap<usize, usize>)]) {
+    let mut kept: Kept = std::fs::read(folder.join(KEPT)).ok().and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
+    for (then, numbers) in earlier { kept.carry(then, numbers) }
+    if let Ok(body) = serde_json::to_vec(&kept) { let _ = std::fs::write(folder.join(KEPT), body); }
+}
+
 /// The pictures the pages of a PDF embed, each with its page from 0: a figure's photographs, where its charts are drawn.
 fn embedded_on(data: Vec<u8>, pages: &[usize]) -> Vec<(usize, [f32; 4])> {
     let mut embedded = vec![];
@@ -382,6 +446,52 @@ mod tests {
                 picture.put_pixel(x, y, Rgb([tone, tone, tone]));
             }
         }
+    }
+
+    #[test]
+    fn a_file_marked_in_another_library_goes_on_from_there() {
+        let root = std::env::temp_dir().join(format!("wisp-marked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("files")).unwrap();
+        let file = root.join("files").join("figure.png");
+        let mut figure = RgbImage::from_pixel(520, 260, Rgb([255, 255, 255]));
+        paint(&mut figure, [10, 10, 250, 250], 7);
+        paint(&mut figure, [270, 10, 510, 250], 9);
+        figure.save(&file).unwrap();
+        let handed = |path: &Path| vec![(path.to_path_buf(), Source { name: "figure.png".into(), from: path.display().to_string(), ..Default::default() })];
+        let mut store = wisp_core::store::Store::open(&root.join("one")).unwrap();
+        let mut run = Picturing::new("figure", vec![]);
+        let folder = store.check_folder(&run.id);
+        let first = run.reading(handed(&file).into_iter().map(|(_, source)| source).collect());
+        let ((sources, figures), earlier) = bring(&handed(&file), Some(&root), &run.id, &folder, "", &mut |_, _, _| {}).unwrap();
+        assert!(earlier.is_empty() && figures.len() == 1 && !sources[0].sum.is_empty());
+        run.read(first, sources, figures);
+        store.save_picturing(&run).unwrap();
+        // The same bytes under another name; only read, not marked: there is nothing to go on from.
+        let copy = root.join("files").join("copy.png");
+        std::fs::copy(&file, &copy).unwrap();
+        let there = root.join("two").join("checks").join("G-new");
+        let again = |root: Option<&Path>| bring(&handed(&copy), root, "G-new", &there, "", &mut |_, _, _| {}).unwrap();
+        assert!(again(Some(&root)).1.is_empty());
+        let before = run.clone();
+        run.reshape(run.panels[0].id, [12, 10, 252, 250]);
+        run.log(&before, "");
+        store.save_picturing(&run).unwrap();
+        // Read while the other library is open, as it is when the window has it.
+        let ((sources, figures), earlier) = again(Some(&root));
+        assert!(figures.is_empty() && earlier.len() == 1 && sources.len() == 1);
+        let mut next = Picturing::new("copy", vec![]);
+        next.read(0, sources, figures);
+        next.carry(0, &earlier[0].run, earlier[0].source);
+        assert_eq!(next.panels[0].rect, [12, 10, 252, 250]);
+        assert!(there.join(&next.figures[0].picture).is_file());
+        // Asked for anew, or with its picture gone, it is read.
+        assert!(again(None).1.is_empty());
+        std::fs::remove_file(folder.join(&run.figures[0].picture)).unwrap();
+        let ((_, figures), earlier) = again(Some(&root));
+        assert!(earlier.is_empty() && figures.len() == 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

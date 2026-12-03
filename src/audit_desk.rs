@@ -490,9 +490,15 @@ impl Workspace {
         self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()).is_some_and(|ck| ck.pending.is_none() && ck.error.is_empty() && (ck.run.choosing() || ck.before.is_some()))
     }
 
+    /// J and K: to the next of the list, whatever the arrows do there.
+    pub(crate) fn audit_next(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_none() && self.modal.is_none() { self.picture_unpick(); }
+        self.nav(nav, window, cx);
+    }
+
     /// An arrow, Home, End or a screenful, while the column has the page: among the tables to choose from it goes
     /// from one to the next whatever file it is of, and ← and → fold and unfold the file; among the leads it goes
-    /// to the next and opens it; among the figures to the next figure.
+    /// to the next and opens it; among the figures to the next figure, or with a panel picked it moves that.
     pub(crate) fn audit_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         if lib.audit_desk.module == Module::Pictures { return self.picture_nav(nav, cx) }
@@ -537,7 +543,8 @@ impl Workspace {
             }
             "x" if module == Module::Tables && !self.audit_choosing_tables() => self.audit_strike(cx),
             "x" if module == Module::Pictures => self.picture_strike(cx),
-            "backspace" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Delete, window, cx),
+            "backspace" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Untick, window, cx),
+            "delete" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Delete, window, cx),
             "undo" | "redo" => match module {
                 Module::Pictures => self.run_picture(if key == "undo" { crate::audit_pictures::Act::Undo } else { crate::audit_pictures::Act::Redo }, window, cx),
                 Module::Tables => self.audit_undo(key == "undo", cx),
@@ -662,12 +669,14 @@ impl Workspace {
             Module::Pictures => (Do::Picture(crate::audit_pictures::Act::Hand(None)), Do::Picture(crate::audit_pictures::Act::Copy), lib.picturing.as_ref().is_some_and(|lk| !lk.run.leads.is_empty())),
             Module::Tables => (Do::Hand(None), Do::Copy, lib.auditing.as_ref().is_some_and(|ck| !ck.run.leads.is_empty())),
         };
+        let frames = module == Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| !lk.run.panels.is_empty());
         ui::column_head()
             .child(switch)
             .child(div().flex_1().min_w_0().pl(px(8.)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&state))))
             .when(some, |d| d
                 .child(ui::icon_action("audit-hand", "quote", Theme::text_secondary(), t("把整份核查记录交给对话")).on_click(self.on(Cmd::Audit(hand), cx)))
                 .child(ui::icon_action("audit-copy", "copy", Theme::text_secondary(), t("复制核查记录")).on_click(self.on(Cmd::Audit(copy), cx))))
+            .when(frames, |d| d.child(ui::icon_action("audit-frames", "export", Theme::text_secondary(), t("导出子图标注：图片、框和操作记录，COCO 格式，可以用来训练")).on_click(self.on(Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Export)), cx))))
             .child(ui::icon_action("audit-close", "x", Theme::text_secondary(), t("收起这一栏，只留对话")).on_click(self.on(Cmd::Audit(Do::Beside(false)), cx)))
     }
 

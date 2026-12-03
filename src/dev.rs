@@ -389,8 +389,8 @@ impl Workspace {
                 // returns, `auditdo:stop|go|hand|digest|copy|struck|about` is the rest. Of the figures: `riafigure:2` shows
                 // the third figure, `riapick:7` picks the panel with that id, `rialeave:7` / `rialeave:-7` leaves it out or
                 // takes it in, `riaopen:2` goes to a lead, `riacut:2` / `riacut:-2` strikes one out or takes it up again,
-                // `riado:all|none|bare|compare|stop|back|undo|redo|in|out|fit|leads|basis|struck|about|hand|copy` is the rest; a frame is drawn with
-                // the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
+                // `riado:all|none|bare|compare|stop|back|undo|redo|afresh|in|out|fit|leads|basis|struck|about|hand|copy` is the rest; `riaexport:<file.zip>` writes
+                // the panels as training data there without asking; a frame is drawn with the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
                 // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
                 // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
                 "ria" => {
@@ -445,6 +445,7 @@ impl Workspace {
                     return;
                 }
                 "riacut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Cut(id, !arg.starts_with('-'))))),
+                "riaexport" => return self.picture_export(Some(arg.into()), cx),
                 "riado" => {
                     use crate::audit_pictures::Act;
                     match arg {
@@ -460,6 +461,7 @@ impl Workspace {
                         "back" => Some(Act::Back),
                         "undo" => Some(Act::Undo),
                         "redo" => Some(Act::Redo),
+                        "afresh" => Some(Act::Afresh),
                         "in" => Some(Act::Zoom(crate::audit_pictures::Zoom::In)),
                         "out" => Some(Act::Zoom(crate::audit_pictures::Zoom::Out)),
                         "fit" => Some(Act::Zoom(crate::audit_pictures::Zoom::Fit)),

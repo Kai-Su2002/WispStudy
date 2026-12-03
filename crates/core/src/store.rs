@@ -1783,6 +1783,15 @@ impl Store {
         bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::pictures::Picturing>(body).context("一次图片核查的记录读不出来")?.resumed())).collect()
     }
 
+    /// The checks of figures a library keeps in the folder `dir`, each with when it was last saved, read without creating
+    /// or changing anything: for one made in another library. Those that cannot be read are not there.
+    pub fn picturings_in(dir: &Path) -> Vec<(String, crate::audit::pictures::Picturing)> {
+        let Ok(db) = Connection::open_with_flags(dir.join(DB_FILE), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return vec![] };
+        let Ok(mut rows) = db.prepare("SELECT updated_at, body FROM picturings") else { return vec![] };
+        let Ok(found) = rows.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) else { return vec![] };
+        found.flatten().filter_map(|(at, body)| Some((at, serde_json::from_str(&body).ok()?))).collect()
+    }
+
     /// The folder a check keeps its pictures in, under the library's own.
     pub fn check_folder(&self, id: &str) -> PathBuf {
         self.root().join("checks").join(id)

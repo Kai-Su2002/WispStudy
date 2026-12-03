@@ -6,6 +6,11 @@ pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// A moment of the file system's as timestamps are stored.
+pub fn iso_at(moment: std::time::SystemTime) -> String {
+    DateTime::<Utc>::from(moment).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
 pub fn now_millis() -> i64 {
     Utc::now().timestamp_millis()
 }

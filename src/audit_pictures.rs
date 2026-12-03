@@ -4,9 +4,13 @@
 //! the person settles which panels are compared, on two things that are one (`picture_choosing`): the figure with its
 //! panels framed on it, and under it a tray with every panel of that figure as a small picture with a tick, which is
 //! enough to settle a figure by. What is pointed at in one is lit in the other, and what is picked in one is picked in
-//! the other. A frame is drawn by dragging over the figure, picked by a click, moved by its edge and sized by its
-//! handles (`wisp_core::handles`, as a frame on a PDF page is), or removed. The list of figures is in the order it came
+//! the other. A frame is drawn by dragging over the figure, picked by a click, moved by its edge or, once it is picked,
+//! from anywhere in it, sized by its handles (`wisp_core::handles`, as a frame on a PDF page is), or removed. The list of figures is in the order it came
 //! to when the files were read (`Looking::order`): a tick moves no row of it.
+//!
+//! The arrows are the picked panel's: a press moves it by what is just seen at the size the figure is shown at, with
+//! Shift ten times that (`Looking::nudge`); presses that follow one another are one step of Undo. With none picked they
+//! go from figure to figure, as J and K always do. Esc picks none.
 //!
 //! What the reading did not find is the person's to take. A file's chip shows that file alone (`Act::File`): its
 //! figures, and after them the pages nothing was taken of, drawn for this in the background (`leaves`). A page is ticked
@@ -14,8 +18,10 @@
 //! a figure that is only a part of what its page shows is changed for the page (`Act::Whole`). These are done one after
 //! another (`wanted`) while the rest can be worked on. A tick on a figure in the list is all its panels'.
 //!
-//! Backspace or Delete removes the panel picked, and picks the next; with none picked, the figure on show
-//! (`Act::Delete`). Every change to the figures and their panels is a step of Undo and Redo (`Looking::step`), which is
+//! Two keys for two things a frame can be, which is what the marks are worth something by later (`Act::Export`): Backspace
+//! unticks the panel picked, which is framed as it should be and not wanted (`Act::Untick`); Delete, or ⌘ or Ctrl with
+//! Backspace where a keyboard has none, removes it, which is none, and picks the next (`Act::Delete`). With no panel
+//! picked they are about the figure on show. Every change to the figures and their panels is a step of Undo and Redo (`Looking::step`), which is
 //! the record as it was: the leads a change took away come back with it. Among the leads Undo takes the one last struck
 //! out up again.
 //!
@@ -33,6 +39,11 @@
 //! The pictures shown here are all cut out of the figures' own (`panel_picture`): a figure is one picture on the screen
 //! however many panels of it are shown.
 //!
+//! What is marked is worth something by itself: it goes out as training data with what was done to every frame
+//! (`picture_export`, `wisp_core::audit::dataset`, `marks`). And it is not done twice: a file marked before is known by its
+//! bytes in any library and goes on from where it was left (`pictured::bring`), unless the person has it read anew
+//! (`Act::Afresh`). Checked in a window in December 2026 with the program killed a moment after a frame was moved.
+//!
 //! The record is kept after every change (`Store::save_picturing`). A comparison that the window was closed on
 //! waits for the person again. Not built: a bar beside the frame picked, photographs parted by a line thinner than a gutter (a grid set close is one panel), and the two panels of a lead laid over one another.
 
@@ -49,6 +60,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+use std::time::{Duration, Instant};
 use wisp_core::audit::pictures::{self, Figure, Lead, Picturing, Progress, Source, Stage, MOST_PANELS};
 use wisp_core::audit::reuse::SAME_CAPTURE;
 use wisp_core::audit::{panels, DISCLAIMER};
@@ -75,6 +87,8 @@ const READ_W: f32 = 960.;
 const REACH: f32 = 5.;
 const GRIP: f32 = 8.;
 const HANDLE: f32 = 8.;
+/// How far a pointer goes, in the window's pixels, before what it holds goes with it.
+const STILL: f32 = 3.;
 /// The least a frame drawn by hand is across, in the figure's pixels.
 const LEAST: f32 = 12.;
 
@@ -98,7 +112,9 @@ pub enum Act {
     /// The page a figure was found on in its place; a figure that is none after all.
     Whole(usize),
     GiveBack(usize),
-    /// Backspace: the panel picked, else the figure on show; and what was last removed back again.
+    /// Backspace: the panel picked is not compared, else none of the figure on show.
+    Untick,
+    /// Delete: the panel picked, else the figure on show, goes; and what was last done back again.
     Delete,
     Undo,
     Redo,
@@ -117,8 +133,9 @@ pub enum Act {
     /// Back to the panels from the leads, and to the leads from panels left as they were.
     Back,
     Leads,
-    /// Read the files again that were not read.
+    /// Read the files again that were not read; those that went on from where they were left before, as if they never were.
     Again,
+    Afresh,
     /// The leads of one kind alone, or all; a lead gone to, or folded; the numbers it goes by; the ones struck out;
     /// what was compared and what was not.
     Show(Option<Group>),
@@ -130,6 +147,8 @@ pub enum Act {
     /// Hand a lead, or the whole record, to the conversation.
     Hand(Option<usize>),
     Copy,
+    /// The figures and the panels framed in them, as data to train on.
+    Export,
 }
 
 /// The kinds of lead as the list is sorted out by them.
@@ -203,6 +222,10 @@ struct Step {
 
 /// Steps that are kept.
 const STEPS: usize = 60;
+/// Presses of the arrows this near one another move a panel in one step of Undo: longer than a key held waits to repeat.
+const ONE_MOVE: Duration = Duration::from_millis(1000);
+/// How much further a press goes with Shift.
+const FAR: f32 = 10.;
 
 /// How a figure is made larger.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -258,6 +281,10 @@ pub(crate) struct Looking {
     /// file comes or goes. And the leads struck out, to be taken up again.
     undone: (Vec<Step>, Vec<Step>),
     cuts: Vec<usize>,
+    /// The panel the last change moved with an arrow, and when: the next press goes on with that step.
+    nudged: Option<(usize, Instant)>,
+    /// The files last handed in that went on from where they were left before.
+    carried: Vec<String>,
     /// The pictures of the open lead, and how much larger they were made (`audit_compare.rs`).
     pub(crate) compared: crate::audit_compare::Compared,
     /// How much larger than it fits the figure on show is, and where its corner stands in the room it has; how it was
@@ -291,7 +318,7 @@ pub(crate) struct Looking {
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, ran: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -415,8 +442,10 @@ impl Looking {
     /// Something is done to the figures or their panels: a step of Undo, when it changed any.
     fn step<T>(&mut self, change: impl FnOnce(&mut Looking) -> T) -> T {
         let before = self.now();
+        self.nudged = None;
         let came = change(self);
         if before.run.figures != self.run.figures || before.run.panels != self.run.panels {
+            self.run.log(&before.run, "");
             self.undone.0.push(before);
             if self.undone.0.len() > STEPS { self.undone.0.remove(0); }
             self.undone.1.clear();
@@ -428,8 +457,10 @@ impl Looking {
     fn walk(&mut self, back: bool) -> bool {
         let Some(to) = (if back { self.undone.0.pop() } else { self.undone.1.pop() }) else { return false };
         let now = self.now();
-        if back { self.undone.1.push(now) } else { self.undone.0.push(now) }
+        self.nudged = None;
         self.run.back_to(to.run);
+        self.run.log(&now.run, if back { "undo" } else { "redo" });
+        if back { self.undone.1.push(now) } else { self.undone.0.push(now) }
         self.order = to.order;
         // What was changed is seen: a page only where its file is still shown alone.
         self.show(match to.page.filter(|_| self.file.is_some()) { Some(page) => Row::Page(page), None => Row::Figure(to.figure) });
@@ -485,6 +516,41 @@ impl Looking {
         let seen = at.0 + x0 * scale >= 0. && at.1 + y0 * scale >= 0. && at.0 + x1 * scale <= room.0 && at.1 + y1 * scale <= room.1;
         if larger || !seen { self.pan = (room.0 / 2. - (x0 + x1) / 2. * scale, room.1 / 2. - (y0 + y1) / 2. * scale) }
         self.pan = self.corner();
+    }
+
+    /// The panel the arrows move: the one picked, while the panels are settled and none is held.
+    fn movable(&self) -> Option<usize> {
+        if self.run.stage != Stage::Choosing || self.fixed() || self.page.is_some() || self.drag.is_some() { return None }
+        self.picked.filter(|id| self.run.panel(*id).is_some_and(|panel| panel.figure == self.figure))
+    }
+
+    /// An arrow moves the panel picked: by one of the window's pixels, or one of the figure's own where that is more
+    /// (a large figure is shown small, and a pixel of it would not be seen), and no further than the figure goes.
+    /// Whether it moved.
+    fn nudge(&mut self, nav: Nav, when: Instant) -> bool {
+        let (x, y) = match nav {
+            Nav::Left | Nav::MarkLeft => (-1., 0.),
+            Nav::Right | Nav::MarkRight => (1., 0.),
+            Nav::Up | Nav::MarkUp => (0., -1.),
+            Nav::Down | Nav::MarkDown => (0., 1.),
+            _ => return false,
+        };
+        let Some(panel) = self.movable().and_then(|id| self.run.panel(id)) else { return false };
+        let Some(figure) = self.run.figure(panel.figure) else { return false };
+        let (id, was, scale) = (panel.id, panel.rect, self.scale.get());
+        let by = if scale > 0. { (1. / scale).round().max(1.) } else { 1. } * if matches!(nav, Nav::MarkLeft | Nav::MarkRight | Nav::MarkUp | Nav::MarkDown) { FAR } else { 1. };
+        let to = handles::drag(boxed(was), Grab::Body, (0., 0.), (x * by, y * by), (figure.w as f32, figure.h as f32), LEAST);
+        let Some(rect) = panels::clamped(to, figure.w, figure.h).filter(|rect| *rect != was) else { return false };
+        if self.nudged.is_some_and(|(last, then)| last == id && when.duration_since(then) < ONE_MOVE) {
+            self.run.reshape(id, rect);
+            self.run.moved_on(id);
+        } else { self.step(|lk| lk.run.reshape(id, rect)) }
+        self.nudged = Some((id, when));
+        // Out of the room it comes back into view; one larger than the room, or at its edge, stays where the eye is.
+        let (at, room, scale) = (self.corner(), self.room.get(), self.fits.get() * self.zoom);
+        let [x0, y0, x1, y1] = boxed(rect);
+        if at.0 + x1 * scale <= 0. || at.1 + y1 * scale <= 0. || at.0 + x0 * scale >= room.0 || at.1 + y0 * scale >= room.1 { self.look_at(id, false) }
+        true
     }
 
     /// A panel goes, and the next one of its figure is picked when it was: the key goes on from panel to panel.
@@ -551,6 +617,17 @@ fn why_words(why: &str, short: bool) -> &'static str {
         pictures::EMPTY if short => t("几乎空白"),
         _ => [pictures::PLOT, pictures::EMPTY, pictures::SMALL].into_iter().find(|known| *known == why).map_or("", t),
     }
+}
+
+/// The keys that remove, as they are said: a Mac's own keyboard has no Delete of its own.
+fn remove_keys() -> String {
+    let delete = crate::shortcuts::pretty("delete");
+    if cfg!(target_os = "macos") { tf!("{} 或 {}", "{} or {}", format!("Del {delete}"), crate::shortcuts::pretty("secondary-backspace")) } else { delete }
+}
+
+/// Whether a place is in a box.
+fn within([x0, y0, x1, y1]: [f32; 4], (x, y): (f32, f32)) -> bool {
+    x >= x0 && x <= x1 && y >= y0 && y <= y1
 }
 
 fn boxed(rect: [usize; 4]) -> [f32; 4] {
@@ -692,8 +769,15 @@ pub(crate) fn zoom_tools(id: &'static str, zoom: f32, more: String, keys: &std::
 
 impl Workspace {
     /// Files handed to the figures' module: a check is made of them, or they are added to the one there, and they are
-    /// read for their figures. What is there already stays as the person left it.
+    /// read for their figures. What is there already stays as the person left it, and a file marked before, in this
+    /// conversation or another, goes on from there (`pictured::bring`).
     pub(crate) fn picture_add(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.picture_bring(paths, false, cx)
+    }
+
+    /// The same; `afresh`, what was marked of the files before is left alone and they are read again.
+    fn picture_bring(&mut self, paths: Vec<PathBuf>, afresh: bool, cx: &mut Context<Self>) {
+        let root = (!afresh).then(|| self.root.clone());
         let Some(lib) = self.lib.as_mut() else { return };
         if lib.picturing.as_ref().is_some_and(|lk| lk.working()) { return }
         let files: Vec<(PathBuf, Source)> = paths.into_iter().map(|path| {
@@ -713,8 +797,9 @@ impl Workspace {
         let tag = if first == 0 { String::new() } else { format!("{}-", since_epoch()) };
         let (said, heard) = async_channel::unbounded::<Busy>();
         let names: Vec<Source> = files.iter().map(|(_, source)| source.clone()).collect();
+        let (own, place) = (id.clone(), folder.clone());
         let work = cx.background_executor().spawn(async move {
-            pictured::find(&files, &folder, &tag, &mut |at, of, name| { let _ = said.try_send(Busy::Finding(tf!("读 {}（{} / {}）", "Reading {} ({} of {})", name, at + 1, of))); })
+            pictured::bring(&files, root.as_deref(), &own, &folder, &tag, &mut |at, of, name| { let _ = said.try_send(Busy::Finding(tf!("读 {}（{} / {}）", "Reading {} ({} of {})", name, at + 1, of))); })
         });
         self.picture_listen(library.clone(), id.clone(), heard, cx);
         cx.spawn(async move |this, cx| {
@@ -722,13 +807,23 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
                 let Some(lk) = this.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.id == id) else { return };
                 lk.busy = None;
-                let (sources, figures) = found.unwrap_or_else(|error| (names.into_iter().map(|source| Source { error: error.clone(), ..source }).collect(), vec![]));
+                let ((sources, figures), earlier) = found.unwrap_or_else(|error| ((names.into_iter().map(|source| Source { error: error.clone(), ..source }).collect(), vec![]), vec![]));
                 lk.run.read(first, sources, figures);
+                let before = lk.run.panels.len();
+                let done = earlier.len() == 1 && earlier[0].run.stage == Stage::Done;
+                lk.carried = earlier.iter().filter_map(|one| lk.run.sources.get(first + one.at)).map(|source| source.from.clone()).collect();
+                let compared: Vec<_> = earlier.into_iter().map(|one| (one.kept, lk.run.carry(first + one.at, &one.run, one.source))).collect();
+                if !compared.is_empty() { pictured::carry_compared(&place, &compared) }
                 lk.sort();
+                // The leads came along with the only file there is: they are where it was left.
+                if done { lk.run.back_to_leads() }
+                lk.current = lk.shown().first().copied();
+                let carried = lk.run.panels.len() - before;
                 // Nothing to go on: the pages themselves are.
                 let bare = lk.run.sources.iter().position(has_pages).filter(|_| lk.run.figures.is_empty());
                 this.audit_place();
                 if let Some(at) = bare { this.picture_file(at, cx) }
+                if !compared.is_empty() { this.say_with(tn!("这个文件标过：接着上次的 {n} 个框", "Marked before: going on with the {n} from last time", carried, "frame"), t("重新找"), Cmd::Audit(Do::Picture(Act::Afresh)), cx) }
                 this.picture_keep(cx);
             }));
         }).detach();
@@ -993,6 +1088,7 @@ impl Workspace {
                 cx.write_to_clipboard(ClipboardItem::new_string(lk.run.record()));
                 return self.say(t("核查记录已复制。"), cx);
             }
+            Act::Export => return self.picture_export(None, cx),
             Act::Show(group) => {
                 lk.group = if lk.group == group { None } else { group };
                 let shown = lk.shown();
@@ -1009,6 +1105,13 @@ impl Workspace {
                 for at in (0..lk.run.sources.len()).rev() { if read_again(&lk.run.sources[at]) { lk.run.drop_source(at) } }
                 return self.picture_add(again, cx);
             }
+            Act::Afresh => {
+                if lk.working() { return }
+                let files = std::mem::take(&mut lk.carried);
+                for at in (0..lk.run.sources.len()).rev() { if files.contains(&lk.run.sources[at].from) { lk.drop_source(at) } }
+                self.toast = None;
+                return self.picture_bring(files.into_iter().map(PathBuf::from).collect(), true, cx);
+            }
             _ if lk.fixed() => return,
             Act::Leave(id, left) => lk.step(|lk| lk.run.leave(id, left)),
             Act::LeaveAll(left) => lk.step(|lk| lk.run.leave_figure(lk.figure, left)),
@@ -1018,18 +1121,14 @@ impl Workspace {
                 removed = Some(t("去掉了这张图。"));
             }
             Act::Remove(id) => lk.step(|lk| lk.remove_panel(id)),
-            Act::Delete => {
-                // Only while the panels are settled: among the leads the key strikes nothing out.
+            Act::Untick => {
                 if lk.run.stage != Stage::Choosing || lk.drag.is_some() || lk.page.is_some() { return }
-                match lk.picked {
-                    Some(id) => lk.step(|lk| lk.remove_panel(id)),
-                    None if lk.run.figure(lk.figure).is_some() => {
-                        lk.step(|lk| lk.remove_figure(lk.figure));
-                        removed = Some(t("去掉了这张图。"));
-                    }
-                    None => return,
-                }
+                lk.step(|lk| match lk.picked {
+                    Some(id) => lk.run.leave(id, true),
+                    None => lk.run.leave_figure(lk.figure, true),
+                })
             }
+            Act::Delete => return self.picture_remove(cx),
             // Among the leads, the one last struck out is taken up again.
             Act::Undo | Act::Redo if lk.run.stage == Stage::Done => {
                 let Some(id) = (act == Act::Undo).then(|| lk.cuts.pop()).flatten() else { return };
@@ -1057,9 +1156,78 @@ impl Workspace {
         self.picture_keep(cx);
     }
 
-    /// An arrow: among the leads to the next, which opens; among the figures to the next one.
+    /// The panels settled so far as training data (`wisp_core::audit::dataset`): a zip written where the person
+    /// chooses, or to `to` without asking (a scripted run's).
+    pub(crate) fn picture_export(&mut self, to: Option<PathBuf>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(run) = lib.picturing.as_ref().map(|lk| lk.run.clone()).filter(|run| !run.panels.is_empty()) else { return };
+        let folder = lib.store.check_folder(&run.id);
+        // Named by the first file, as the conversation is.
+        let first = run.sources.first().map_or(run.title.as_str(), |source| source.name.as_str());
+        let stem = wisp_core::archive::file_stem(&Path::new(first).file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default(), "figures");
+        let directory = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_else(|| self.root.clone());
+        let picked = to.is_none().then(|| self.pick_new_path(crate::app::Pick::Frames, &directory, &tf!("{stem}（子图标注）.zip", "{stem} (panels).zip"), cx));
+        cx.spawn(async move |this, cx| {
+            let path = match (picked, to) {
+                (Some(picked), _) => match picked.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Ok(None)) => return,
+                    Ok(Err(err)) => return drop(this.update(cx, |this, cx| this.fail(format!("{err:#}"), cx))),
+                    Err(_) => return,
+                },
+                (None, Some(to)) => to,
+                (None, None) => return,
+            };
+            let path = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) { path } else {
+                let mut named = path.into_os_string();
+                named.push(".zip");
+                PathBuf::from(named)
+            };
+            let (target, figures, panels) = (path.clone(), run.figures.len(), run.panels.len());
+            let written = cx.background_executor().spawn(async move {
+                let zip = wisp_core::audit::dataset::zip(&run, env!("CARGO_PKG_VERSION"), |name| std::fs::read(folder.join(name)).map_err(|err| format!("{name}：{err}")))?;
+                std::fs::write(&target, zip).map_err(|err| format!("{}：{err}", target.display()))
+            }).await;
+            this.update(cx, |this, cx| match written {
+                Ok(()) => this.say_with(tf!("已导出 {figures} 张图、{panels} 个框到 {}", "Exported {figures} figures with {panels} frames to {}", path.display()), ui::reveal_label(), Cmd::RevealPath(path), cx),
+                Err(err) => this.fail(tf!("没有导出：{err}", "Not exported: {err}"), cx),
+            }).ok();
+        }).detach();
+    }
+
+    /// Whether the arrows move a panel: one is picked on the figure on show.
+    pub(crate) fn picture_moves(&self) -> bool {
+        self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.movable().is_some()))
+    }
+
+    /// Esc: no panel is picked any more, and the arrows go from figure to figure again. Whether one was.
+    pub(crate) fn picture_unpick(&mut self) -> bool {
+        self.picture_moves() && self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).is_some_and(|lk| lk.picked.take().is_some())
+    }
+
+    /// The panel picked goes, else the figure on show: while the panels are settled (among the leads the key strikes
+    /// nothing out). A panel is seen to go from the tray; a figure is more, and the way back is said.
+    fn picture_remove(&mut self, cx: &mut Context<Self>) {
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.run.stage == Stage::Choosing && !lk.fixed() && lk.drag.is_none() && lk.page.is_none()) else { return };
+        match lk.picked {
+            Some(id) => lk.step(|lk| lk.remove_panel(id)),
+            None if lk.run.figure(lk.figure).is_some() => {
+                lk.step(|lk| lk.remove_figure(lk.figure));
+                self.say_undoable(t("去掉了这张图。"), Cmd::Audit(Do::Picture(Act::Undo)), cx);
+            }
+            None => return,
+        }
+        self.picture_keep(cx);
+    }
+
+    /// An arrow: the panel picked moves; else among the leads to the next, which opens; among the figures to the next one.
     pub(crate) fn picture_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
         let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
+        if nav == Nav::Trash { return self.picture_remove(cx) }
+        if lk.movable().is_some() && matches!(nav, Nav::Left | Nav::Right | Nav::Up | Nav::Down | Nav::MarkLeft | Nav::MarkRight | Nav::MarkUp | Nav::MarkDown) {
+            if lk.nudge(nav, Instant::now()) { self.picture_keep(cx) }
+            return;
+        }
         match lk.run.stage {
             Stage::Done => {
                 let Some(to) = stepped(&lk.shown(), lk.current, nav) else { return };
@@ -1107,12 +1275,14 @@ impl Workspace {
         Some(((f32::from(position.x - bounds.origin.x) / scale, f32::from(position.y - bounds.origin.y) / scale), scale))
     }
 
-    /// What of a frame is under the pointer to be held: a handle or the edge of the picked panel, else another panel's edge.
+    /// What of a frame is under the pointer to be held: a handle or the edge of the picked panel, else another panel's
+    /// edge, else the picked panel from inside.
     fn picture_grab(&self, at: (f32, f32), scale: f32) -> Option<(usize, Grab, [f32; 4])> {
         let lk = self.lib.as_ref()?.picturing.as_ref()?;
         let (reach, grip) = (REACH / scale, GRIP / scale);
         let held = lk.picked.and_then(|id| lk.run.panel(id)).filter(|panel| panel.figure == lk.figure).and_then(|panel| handles::grab_at(boxed(panel.rect), at, grip, reach).map(|grab| (panel.id, grab, boxed(panel.rect))));
         held.or_else(|| lk.run.panels_of(lk.figure).filter(|panel| handles::on_edge(boxed(panel.rect), at, reach)).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| (panel.id, Grab::Body, boxed(panel.rect))))
+            .or_else(|| lk.movable().and_then(|id| lk.run.panel(id)).map(|panel| (panel.id, Grab::Body, boxed(panel.rect))).filter(|(_, _, rect)| within(*rect, at)))
     }
 
     /// The smallest panel of the figure on show that holds a place of it.
@@ -1122,8 +1292,8 @@ impl Workspace {
     }
 
     /// The pointer went down on the figure: on a handle or the edge of the picked panel it holds that; on another
-    /// panel's edge it picks and holds that one; anywhere else a new frame begins (a frame is hollow: inside a
-    /// panel a smaller one can be drawn). Twice, it makes what it is on larger, or the figure as it fits again.
+    /// panel's edge it picks and holds that one; inside the picked panel it holds that too; anywhere else a new frame
+    /// begins (a frame not picked is hollow: inside a panel a smaller one can be drawn). Twice, it makes what it is on larger, or the figure as it fits again.
     fn picture_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         // The ground under the figure has a press of its own.
         cx.stop_propagation();
@@ -1169,6 +1339,8 @@ impl Workspace {
         }
         let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
         let size = lk.run.figure(lk.figure).map_or((0., 0.), |figure| (figure.w as f32, figure.h as f32));
+        // A click is never quite still: a panel goes with the pointer once that has gone somewhere.
+        if let Some(Drag::Hold(_, Grab::Body, from, was, now)) = lk.drag && was == now && (at.0 - from.0).abs().max((at.1 - from.1).abs()) * scale < STILL { return }
         lk.drag = match lk.drag {
             Some(Drag::Draw(from, _)) => Some(Drag::Draw(from, (at.0.clamp(0., size.0), at.1.clamp(0., size.1)))),
             Some(Drag::Hold(id, grab, from, rect, _)) => Some(Drag::Hold(id, grab, from, rect, handles::drag(rect, grab, from, at, size, LEAST))),
@@ -1236,7 +1408,8 @@ impl Workspace {
     /// smallest panel under it, or none; a panel held is where it was left.
     fn picture_release(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).and_then(|lk| lk.drag.take()) else { return };
-        let under = if let Drag::Draw(from, _) = drag { self.picture_under(from) } else { None };
+        let (Drag::Draw(from, _) | Drag::Hold(_, _, from, ..)) = drag;
+        let under = self.picture_under(from);
         let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
         let size = lk.run.figure(lk.figure).map_or((0, 0), |figure| (figure.w, figure.h));
         match drag {
@@ -1248,8 +1421,11 @@ impl Workspace {
                 self.picture_show_picked();
                 return cx.notify();
             }
-            Drag::Hold(id, _, _, was, now) => {
+            Drag::Hold(id, grab, from, was, now) => {
                 if was == now {
+                    // Only a click: in the picked panel, on a smaller one in it, that is picked.
+                    let scale = lk.scale.get().max(0.01);
+                    if grab == Grab::Body && !handles::on_edge(was, from, REACH / scale) { lk.picked = under }
                     self.picture_show_picked();
                     return cx.notify();
                 }
@@ -1395,7 +1571,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(about))
             // The figure as it was cut is not what the page shows: the page in its place, or no figure at all.
             .when(!lk.fixed() && figure.page > 0, |d| if figure.whole {
-                d.child(ui::ghost_button("picture-give-back", None, Some(t("不要这张图").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("从图里去掉（退格键也行）；之后还能从这个文件的页里勾回来"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::GiveBack(figure.id))), cx)))
+                d.child(ui::ghost_button("picture-give-back", None, Some(t("不要这张图").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(tf!("从图里去掉（{}）；之后还能从这个文件的页里勾回来", "Takes it off the figures ({}); it can be ticked again among the file’s pages", remove_keys()))).on_click(self.on(Cmd::Audit(Do::Picture(Act::GiveBack(figure.id))), cx)))
             } else {
                 d.child(ui::ghost_button("picture-whole", None, Some(t("改用整页").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("图没有截全时：用这一页的全部内容代替在这一页上找到的图"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::Whole(figure.id))), cx)))
             });
@@ -1580,8 +1756,8 @@ impl Workspace {
             .child(div().flex_none().child(t("这张图的子图")))
             .when(!own.is_empty(), |d| d.child(div().flex_none().text_color(Theme::text_tertiary()).child(tf!("{} / {} 参与", "{} of {} compared", on, own.len()))))
             .children(picked.filter(|_| !comparing).map(|nth| div().flex().flex_none().items_center().gap(px(2.)).ml(px(8.)).pl(px(10.)).border_l_1().border_color(Theme::line()).text_color(Theme::accent())
-                .child(tf!("选中了 {}", "{} picked", nth + 1))
-                .child(ui::icon_action("picture-remove", "bin", Theme::text_secondary(), t("删掉这个框（退格键）")).on_click(self.on(act(Act::Remove(own[nth].id)), cx)))))
+                .child(div().id("picture-picked").child(tf!("选中了 {}", "{} picked", nth + 1)).tooltip(ui::tip(tf!("拖动或用方向键微调位置，按住 Shift 一次挪得多些\n框得对但用不上：{} 取消勾选", "Drag it, or move it a little with the arrow keys; hold Shift to go further\nFramed well but not needed: {} unticks it", crate::shortcuts::pretty("backspace")))))
+                .child(ui::icon_action("picture-remove", "bin", Theme::text_secondary(), tf!("框错了：删掉这个框（{}）", "Framed wrongly: remove this frame ({})", remove_keys())).on_click(self.on(act(Act::Remove(own[nth].id)), cx)))))
             .child(div().flex_1())
             .when(!comparing && !own.is_empty(), |d| d.child(quiet("picture-all", "都参与", Act::LeaveAll(false), self, cx)).child(quiet("picture-none", "都不参与", Act::LeaveAll(true), self, cx)));
         if own.is_empty() { return div().flex().flex_col().flex_none().child(head).child(div().h(px(tall)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("这张图没有找到照片：在图上拖一下，框出要比对的子图。"))) }
@@ -1733,6 +1909,8 @@ fn since_epoch() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::{conclusion, how_long, pair_words, panel_words, progress_words, Busy, Group, Leaf, Looking, Row};
+    use crate::context::Nav;
+    use std::time::{Duration, Instant};
     use wisp_core::audit::pictures::{Compared, Figure, Lead, Picturing, Progress, Proposed, Source};
     use wisp_core::audit::reuse::Match;
 
@@ -1819,6 +1997,41 @@ mod tests {
         lk.run.choose_again();
         lk.step(|lk| lk.run.leave(own[0], false));
         assert!(lk.run.leads.is_empty() && lk.walk(true) && lk.run.leads.len() == 1 && lk.run.settled());
+    }
+
+    #[test]
+    fn the_arrows_move_the_panel_picked() {
+        let mut lk = looking();
+        for figure in lk.run.figures.iter_mut() { (figure.w, figure.h) = (800, 400) }
+        lk.room.set((436., 236.));
+        lk.fits.set(0.5);
+        lk.scale.set(0.5);
+        let (id, start) = (lk.run.panels_of(lk.figure).next().unwrap().id, Instant::now());
+        let at = |lk: &Looking| lk.run.panel(id).unwrap().rect;
+        let after = |ms: u64| start + Duration::from_millis(ms);
+        // None picked, or at the figure's edge: nothing moves, and it is no step.
+        assert!(!lk.nudge(Nav::Right, start));
+        lk.picked = Some(id);
+        assert!(!lk.nudge(Nav::Left, start) && !lk.nudge(Nav::MarkUp, start) && !lk.nudge(Nav::First, start) && lk.undone.0.is_empty());
+        // What is just seen at half its size is two of the figure's pixels, with Shift ten times that; the size stays.
+        assert!(lk.nudge(Nav::Right, start) && at(&lk) == [2, 0, 92, 90]);
+        assert!(lk.nudge(Nav::MarkDown, after(300)) && at(&lk) == [2, 20, 92, 110]);
+        // Made larger, it is one.
+        lk.scale.set(4.);
+        assert!(lk.nudge(Nav::Up, after(600)) && at(&lk) == [2, 19, 92, 109]);
+        assert_eq!(lk.undone.0.len(), 1);
+        // After a rest it is a step of its own; each goes back whole, and the press after is a new one.
+        assert!(lk.nudge(Nav::Left, after(5000)) && at(&lk) == [1, 19, 91, 109]);
+        assert!(lk.walk(true) && at(&lk) == [2, 19, 92, 109] && lk.picked == Some(id));
+        assert!(lk.nudge(Nav::MarkRight, after(5100)) && at(&lk) == [12, 19, 102, 109] && !lk.walk(false));
+        assert!(lk.walk(true) && lk.walk(true) && at(&lk) == [0, 0, 90, 90] && !lk.walk(true));
+        // Not further than the figure goes, and not while it is compared.
+        for n in 0..30 { lk.nudge(Nav::MarkRight, after(6000 + n)); lk.nudge(Nav::MarkDown, after(6000 + n)); }
+        lk.scale.set(0.5);
+        for n in 0..30 { lk.nudge(Nav::MarkRight, after(6100 + n)); lk.nudge(Nav::MarkDown, after(6100 + n)); }
+        assert_eq!(at(&lk), [710, 310, 800, 400]);
+        lk.busy = Some(Busy::Comparing(None));
+        assert!(!lk.nudge(Nav::Left, after(7000)));
     }
 
     #[test]

@@ -85,6 +85,8 @@ pub struct Source {
     pub name: String,
     /// Where it was handed in from, so that it can be read again.
     pub from: String,
+    /// The SHA-256 of its bytes: the same file is known by it wherever it comes from (`marks`).
+    pub sum: String,
     pub pages: usize,
     pub error: String,
 }
@@ -176,6 +178,8 @@ pub struct Picturing {
     /// The leads struck out by the last comparing that panels were changed after, by kind and panels: found again,
     /// they are struck out still.
     pub struck: Vec<(String, usize, usize)>,
+    /// What the person did to the figures and their panels, the first first (`marks`).
+    pub operations: Vec<super::marks::Operation>,
     /// The number the next figure or panel gets.
     pub next: usize,
 }
@@ -583,10 +587,11 @@ impl Picturing {
     }
 
     /// The record as it was before something was changed, or is again after that was taken back: its figures, panels
-    /// and what was found of them. A number once given is not given again, so what was compared of a panel holds.
+    /// and what was found of them. A number once given is not given again, so what was compared of a panel holds; and
+    /// what was done stays in the log.
     pub fn back_to(&mut self, then: Picturing) {
-        let next = self.next.max(then.next);
-        *self = Picturing { next, ..then };
+        let (next, operations) = (self.next.max(then.next), std::mem::take(&mut self.operations));
+        *self = Picturing { next, operations, ..then };
     }
 
     /// A figure is none after all: it goes, with its panels.
@@ -610,7 +615,7 @@ impl Picturing {
     }
 
     /// Where the files leave the check: at the panels, or with nothing to go on and why.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         let why = self.sources.iter().find(|source| !source.error.is_empty()).map_or("没有可以核查的图片。".to_string(), |source| format!("{}：{}", source.name, source.error));
         (self.stage, self.error) = if self.figures.is_empty() { (Stage::Finding, why) } else { (Stage::Choosing, String::new()) };
     }
@@ -666,7 +671,7 @@ impl Picturing {
     }
 
     /// The panels changed: what was found of the old ones no longer holds. What was struck out of it is remembered.
-    fn touched(&mut self) {
+    pub(super) fn touched(&mut self) {
         self.stopped = None;
         for lead in self.leads.iter().filter(|lead| lead.cut) {
             let struck = (lead.kind.clone(), lead.first, lead.second);
