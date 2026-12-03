@@ -1472,6 +1472,8 @@ impl Workspace {
         let versed = calls.iter().any(|call| wisp_core::facing::WRITES.contains(&call.name.as_str()) && call.outside.is_none() && (allowed || !call.confirm)).then(|| self.versions_read());
         let commented = calls.iter().any(|call| call.name == COMMENT);
         let taken_in = calls.iter().any(|call| call.name == TAKE_IN && call.outside.is_none() && (allowed || !call.confirm));
+        // The calls that read a paper's full text, by id: what the conversation still holds of it is not given again.
+        let reads: Vec<(String, &'static str)> = calls.iter().filter(|call| call.outside.is_none()).filter_map(|call| Some((call.id.clone(), *ai::READS.iter().find(|name| **name == call.name)?))).collect();
         // The last card offered in this step; arguments that are no card are the tool's to refuse.
         let offer = calls.iter().filter(|call| call.name == OFFER).filter_map(|call| call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok())).next_back();
         let library = info.id.clone();
@@ -1517,7 +1519,15 @@ impl Workspace {
                             if let Some(ChatItem::Tool { result, .. }) = chat.messages.get_mut(first + n) { *result = Some((shown.clone(), *failed)) }
                         }
                         if let Some(offer) = offer { chat.offer = Some((chat.messages.len(), offer)) }
-                        let results: Vec<(String, String, bool)> = done.into_iter().map(|(id, output, failed, _)| (id, output, failed)).collect();
+                        let mut results: Vec<(String, String, bool)> = done.into_iter().map(|(id, output, failed, _)| (id, output, failed)).collect();
+                        // A page that stands whole in the documents or in a result still on the wire is said to be there (`ai::without_held`).
+                        if !reads.is_empty() {
+                            let documents = chat.ctx.as_ref().map_or("", |ctx| ctx.documents.as_str());
+                            let earlier = compact::results(protocol, &chat.wire);
+                            for (id, output, _) in results.iter_mut().filter(|(_, _, failed)| !*failed) {
+                                if let Some((_, name)) = reads.iter().find(|(read, _)| read == id) && let Some(shorter) = ai::without_held(name, output, documents, &earlier) { *output = shorter }
+                            }
+                        }
                         let mut results = ai::tool_results(protocol, &results);
                         // One step is left: the model is told to answer with what it has. Not before a question that waited: it is asked next (`next_step`).
                         if chat.steps + 1 >= MAX_CHAT_STEPS && chat.queued.is_empty() { results = ai::with_note(protocol, results, ai::LAST_STEP_NOTE) }

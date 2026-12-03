@@ -52,6 +52,7 @@ const PHRASES: &[(&str, &str)] = &[
     // What a tool was called with (`tools::describe_call`).
     ("第 {n} 页起", "from page {0}"),
     ("第 {n} 行起", "from row {0}"),
+    ("第 {n} 段起", "from paragraph {0}"),
     ("最多 {n} 行", "{0} {0|row|rows} at most"),
     ("全文 {n} 字", "{0} {0|character|characters} in all"),
     ("全文 {n} 词", "{0} {0|word|words} in all"),
@@ -414,6 +415,7 @@ mod tests {
     #[test]
     fn a_tools_call_and_what_came_back_are_read_in_english() {
         assert_eq!(english_call("阅读全文：P-1 · 第 3 页起"), "Read full text: P-1 · from page 3");
+        assert_eq!(english_call(&describe_call("read_fulltext_section", &json!({"paperId": "P-1", "section": "methods", "from": 9}))), "Read full text by section: P-1 · Methods · from paragraph 9");
         assert_eq!(english_call("读取表格：FLC · R-1 · 第 51 行起 · 最多 20 行"), "Read table: FLC · R-1 · from row 51 · 20 rows at most");
         assert_eq!((english_of("读了 50 行，共 302 行").as_deref(), english_of("找到 12 行，读了 5 行").as_deref(), english_of("找到 1 行").as_deref(), english_of("没有找到这样的行").as_deref()), (Some("Read 50 of 302 rows"), Some("Found 12 rows, read 5"), Some("Found 1 row"), Some("No such rows")));
         assert_eq!(english_call("检索文本文件：paste-1.txt · error · 第 1 行起"), "Search text file: paste-1.txt · error · from row 1");

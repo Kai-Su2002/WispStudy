@@ -663,7 +663,7 @@ pub fn note(named: &[Thing]) -> String {
                 out.push_str(&format!(
                     "  全文：{}\n",
                     match paper.fulltext.as_str() {
-                        "stored" => format!("已保存，用 read_fulltext 读（paper 填 {label}），search_fulltext 在其中找原文。问到方法、实验、数据、图表这些摘要之外的细节时，先读全文里相关的部分再回答，不要只凭摘要作答。"),
+                        "stored" => format!("已保存，用 read_fulltext_section 按部分读（paperId 填 {label}；方法、结果、讨论、图注各是一个部分），read_fulltext 按页读，search_fulltext 在其中找原文。问到方法、实验、数据、图表这些摘要之外的细节时，先读全文里相关的部分再回答，不要只凭摘要作答。"),
                         "textless" => format!("存了 PDF，但没有读出文字，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
                         "linked" => format!("只有全文的链接，没有保存全文，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
                         _ => format!("没有保存全文，只有上面的记录和摘要。{ABSTRACT_ONLY}"),
