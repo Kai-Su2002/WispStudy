@@ -18,13 +18,14 @@ use crate::filter::{self, Filters, filter_papers};
 use crate::find;
 use crate::fulltext::{self, terms};
 use crate::libraries::{self, LibraryInfo};
-use crate::model::{FULLTEXTS, Paper, PaperFile, READINGS, SCREENINGS, one_of};
+use crate::model::{FULLTEXTS, Paper, PaperFile, READINGS, SCREENINGS, label, one_of};
 use crate::openaccess;
 use crate::organise;
 use crate::pdftext;
 use crate::sources::{self, Download, Fetch};
 use crate::websearch;
 use crate::store::{SavedSearch, Store, Suggestion};
+use crate::structure;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -239,7 +240,7 @@ pub fn catalog() -> Vec<ToolDef> {
         ),
         scoped("journal_metrics", "查期刊分区与影响因子", "查一种期刊的影响因子和分区：JCR 影响因子与最佳分区（Q1–Q4）、中科院分区表升级版大类分区与是否 Top、新锐期刊分区表分区，以及预警名单。数据随应用附带，不联网。给 journal（刊名，全称或 PubMed 式缩写，或 ISSN），或 paperId（用这篇文献的期刊）。查不到时 found 为 false。", json!({"journal": {"type": "string", "description": "刊名或 ISSN，例如 Nature Communications、Nat Commun、2041-1723。"}, "paperId": {"type": "string", "description": "文献 ID；不给 journal 时用这篇文献的期刊。"}}), &[]),
         scoped("mind_map", "读取思维导图", "读取一篇文献的思维导图：读者自己做的，或让模型起草后改过的。返回大纲（Markdown 嵌套列表），节点后面的方括号是它的出处：页码和原文里的那一小段。还没有导图时 nodes 为 0。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
-        scoped("get_paper", "读取文献", "按 ID 读取一篇文献的完整记录：书目信息、摘要、笔记、标签、自定义词条和附件。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
+        scoped("get_paper", "读取文献", "按 ID 读取一篇文献的完整记录：书目信息、摘要、笔记、标签、自定义词条和附件。存了全文时，sections 是全文认出的各个部分（导言、方法、结果……）各在哪几页、多少字，用 read_fulltext_section 读其中一个。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
         scoped(
             "search_fulltext",
             "检索全文",
@@ -279,6 +280,17 @@ pub fn catalog() -> Vec<ToolDef> {
                 "pages": {"type": "integer", "description": "读几页，默认 4，最大 8。"},
             }),
             &["paperId"],
+        ),
+        scoped(
+            "read_fulltext_section",
+            "按节阅读全文",
+            "读一篇文献全文的一个部分：导言、方法、结果、讨论、其他正文或图注，一段一段给出，每段带页码（它开始的那一页）。要了解一篇文献做了什么、怎么做的、得出什么时用它，只读要的部分，不要用 read_fulltext 从头到尾逐页读；只找一个具体的数值或说法时，先用 search_fulltext 定位再读那一页更省。段落的文字取自全文，断行和行末连字符已接好，页眉页脚、参考文献、致谢和作者信息不在其中，可以照着逐字引用。结果里的 sections 是这篇全文认出的各个部分和篇幅（get_paper 的结果里也有）。一次给出的段落有上限，没读完时 next 是接着读的段落号，填进 from。分节是按版面和标题认出来的，可能有出入：认不出要的部分时用 read_fulltext 按页读。摘要在文献记录里。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "section": {"type": "string", "enum": keys(&crate::structure::READ), "description": "读哪个部分：introduction 导言、methods 方法、results 结果、discussion 讨论（含结论）、other 其他正文（如综述的主题章节）、legends 图注和表注。"},
+                "from": {"type": "integer", "description": "从第几段读起，默认 1；接着上一次读时填上一次结果里的 next。"},
+            }),
+            &["paperId", "section"],
         ),
         scoped(
             "read_table",
@@ -890,7 +902,7 @@ pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
-pub const ACROSS: [&str; 11] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
+pub const ACROSS: [&str; 12] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_fulltext_section", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
 
 /// The tools of the home page's assistant, whose conversation is a library of its own that is not on the shelf
 /// yet: those of a library, bound to the conversation's own papers, and beside them `list_libraries` and a
@@ -985,6 +997,8 @@ pub fn describe_call(name: &str, args: &Value) -> String {
         match (key.as_str(), value) {
             ("page", Value::Number(n)) => numbers.push((key, format!("第 {n} 页起"))),
             ("from", Value::Number(n)) if matches!(name, "read_table" | "read_text_file" | "search_text_file") => numbers.push((key, format!("第 {n} 行起"))),
+            ("from", Value::Number(n)) if name == "read_fulltext_section" => numbers.push((key, format!("第 {n} 段起"))),
+            ("section", Value::String(part)) if name == "read_fulltext_section" && one_of(&crate::structure::READ, part.trim()) => words.push((key, label(&crate::structure::READ, part.trim()).to_string())),
             ("rows", Value::Number(n)) if name == "read_table" => numbers.push((key, format!("最多 {n} 行"))),
             ("lines", Value::Number(n)) if name == "read_text_file" => numbers.push((key, format!("最多 {n} 行"))),
             ("path", Value::String(text)) if matches!(name, "read_text_file" | "search_text_file") && !text.trim().is_empty() => {
@@ -1355,6 +1369,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "journal_metrics" => journal_metrics(store, args),
         "search_fulltext" => search_fulltext(store, args),
         "read_fulltext" => read_fulltext(store, args),
+        "read_fulltext_section" => read_fulltext_section(store, args),
         "read_table" => local::read_table(store, args),
         "search_text_file" => crate::pasted::search_file(
             &info.dir,
@@ -1660,6 +1675,8 @@ fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
     }
     out["fields"] = Value::Object(fields);
     out["fieldProposals"] = json!(proposed);
+    // The parts its full text was sorted into, for `read_fulltext_section`; a paper without a text that reads has none.
+    if let Ok((_, paragraphs)) = parted(store, &paper) { out["sections"] = json!(sections_of(&paragraphs)) }
     out["link"] = json!(paper.link());
     out["journalMetrics"] = json!(crate::journals::find(&paper.journal));
     out["suggestion"] = json!(store.suggestion(&paper.id)?);
@@ -1917,31 +1934,97 @@ fn search_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
     Ok(found)
 }
 
-fn read_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
-    let paper = store.get_paper(text(args, "paperId")?)?;
+/// The pages of a paper's main text: those of its first full-text file that gave any. The error says, to a model
+/// as much as to a person, what is known of a file that gave none and where the knowledge ends.
+fn main_pages(store: &mut Store, paper: &Paper) -> Result<(PaperFile, Vec<String>)> {
     extract_missing(store, Some(&paper.id))?;
     let mut failure = String::new();
-    let mut found = None;
     for file in store.paper_files(&paper.id)?.into_iter().filter(|f| f.kind == "fulltext") {
         match store.fulltext_pages(&file.id)? {
-            Some(Ok(pages)) => {
-                found = Some(pages);
-                break;
-            }
+            Some(Ok(pages)) => return Ok((file, pages)),
             Some(Err(error)) => failure = error,
             None => {}
         }
     }
-    let Some(pages) = found else {
-        if failure.is_empty() { bail!("「{}」没有保存全文，只有书目信息和摘要。", paper.title) }
-        // Said to a model as much as to a person: what is known, and where the knowledge ends.
-        bail!("「{}」有 PDF，但全文的文字没有读出来：{failure}现在只有它的书目信息和摘要可用；这句话说的是读取的结果，不要据此推测文件的其他情况。", paper.title)
-    };
+    if failure.is_empty() { bail!("「{}」没有保存全文，只有书目信息和摘要。", paper.title) }
+    bail!("「{}」有 PDF，但全文的文字没有读出来：{failure}现在只有它的书目信息和摘要可用；这句话说的是读取的结果，不要据此推测文件的其他情况。", paper.title)
+}
+
+fn read_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let (_, pages) = main_pages(store, &paper)?;
     let from = number(args, "page", 1, usize::MAX)?.max(1);
     let count = number(args, "pages", 4, 8)?.max(1);
     if from > pages.len() { bail!("这篇文献的全文只有 {} 页。", pages.len()) }
     let read: Vec<Value> = pages.iter().enumerate().skip(from - 1).take(count).map(|(n, page)| json!({"page": n + 1, "text": page})).collect();
     Ok(json!({"paperId": paper.id, "title": paper.title, "pageCount": pages.len(), "pages": read}))
+}
+
+/// A paper's main text as the paragraphs of its parts, in reading order, and how many pages it has. The parts are
+/// those its kept sentences are sorted into (`find_sentences`): the rules', or a model's where it sorted the text.
+fn parted(store: &mut Store, paper: &Paper) -> Result<(usize, Vec<structure::Paragraph>)> {
+    let (file, pages) = main_pages(store, paper)?;
+    let blocks = structure::blocks(&pages);
+    let (rules, sure) = structure::assign_sure(&blocks, &paper.abstract_text);
+    let labels = if store.sorted_by_model(&file.id)? {
+        let kept: Vec<structure::Sentence> = store.section_sentences("", &paper.id)?.into_iter().map(|kept| kept.sentence).collect();
+        structure::labels_kept(&blocks, &rules, &sure, &kept)
+    } else {
+        rules
+    };
+    Ok((pages.len(), structure::paragraphs(&blocks, &labels)))
+}
+
+/// The parts a paper's text was sorted into, in the order the paper has them (its methods may come last) and the
+/// legends after them: where each stands and how long it is, for a reader choosing what to read.
+fn sections_of(paragraphs: &[structure::Paragraph]) -> Vec<Value> {
+    let mut order: Vec<&str> = vec![];
+    for paragraph in paragraphs.iter().filter(|p| p.section != structure::LEGENDS) {
+        if !order.contains(&paragraph.section) { order.push(paragraph.section) }
+    }
+    if paragraphs.iter().any(|p| p.section == structure::LEGENDS) { order.push(structure::LEGENDS) }
+    order
+        .into_iter()
+        .map(|section| {
+            let own: Vec<&structure::Paragraph> = paragraphs.iter().filter(|p| p.section == section).collect();
+            json!({"section": section, "firstPage": own.iter().map(|p| p.page).min(), "lastPage": own.iter().map(|p| p.page).max(), "paragraphs": own.len(), "chars": own.iter().map(|p| p.text.chars().count()).sum::<usize>()})
+        })
+        .collect()
+}
+
+/// The most of a part one call reads, in tokens as `compact::text_tokens` counts them: some three pages, so that
+/// a part asked for and not needed costs no more. A longer part is read on from `next`.
+const SECTION_ROOM: usize = 4_000;
+
+fn read_fulltext_section(store: &mut Store, args: &Value) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let section = choice(args, "section", &structure::READ)?;
+    if section.is_empty() { bail!("请用 section 指明读哪个部分：{}。", structure::READ.iter().map(|(key, name)| format!("{key}（{name}）")).collect::<Vec<_>>().join("、")) }
+    let from = number(args, "from", 1, usize::MAX)?.max(1);
+    let (page_count, paragraphs) = parted(store, &paper)?;
+    let own: Vec<&structure::Paragraph> = paragraphs.iter().filter(|p| p.section == section).collect();
+    if own.is_empty() {
+        // What the paper has, for a caller that asked for what it has not.
+        let parts: Vec<String> = structure::READ.iter().filter(|(key, _)| paragraphs.iter().any(|p| p.section == *key)).map(|(key, name)| format!("{key}（{name}）")).collect();
+        let has = if parts.is_empty() { "这篇全文没有认出分节，用 read_fulltext 按页读".to_string() } else { format!("认出的部分有：{}；要的内容不在其中时用 read_fulltext 按页读", parts.join("、")) };
+        bail!("「{}」的全文里没有认出「{}」这一部分。{has}。", paper.title, label(&structure::READ, section))
+    }
+    if from > own.len() { bail!("这一部分只有 {} 段。", own.len()) }
+    let (mut given, mut used) = (vec![], 0);
+    for paragraph in own.iter().skip(from - 1) {
+        let weight = crate::compact::text_tokens(&paragraph.text);
+        if !given.is_empty() && used + weight > SECTION_ROOM { break }
+        used += weight;
+        given.push(json!({"page": paragraph.page, "text": paragraph.text}));
+    }
+    let next = from - 1 + given.len();
+    let mut read = json!({"paperId": paper.id, "title": paper.title, "pageCount": page_count, "sections": sections_of(&paragraphs), "section": section, "paragraphCount": own.len(), "from": from});
+    if next < own.len() {
+        read["next"] = json!(next + 1);
+        read["remainingChars"] = json!(own[next..].iter().map(|p| p.text.chars().count()).sum::<usize>());
+    }
+    read["paragraphs"] = json!(given);
+    Ok(read)
 }
 
 /// A name for a fetched file: how the paper is cited, as a file name.
@@ -3256,6 +3339,77 @@ pub(crate) mod tests {
         assert_eq!((english["otherLanguages"].clone(), english["sentencesInSection"].as_u64()), (json!({"zh": 2}), Some(7)));
         // Not asked for a language, nothing is left out.
         assert_eq!(call(&root, "find_sentences", &json!({"section": "abstract"})).unwrap()["otherLanguages"], json!({}));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn fulltext_by_section() {
+        const INTRO: &str = "Crops such as rice thrive in arable soils that show natural heterogeneity. However, our understanding of how roots respond to complex soil environments at a cellular level remains limited.";
+        const FOUND: &str = "Protoplasts of rice primary roots were adopted to generate a high-quality reference dataset. Using the 10X Genomics platform, we profiled more than 47,000 root cells across ten sets of seedlings.";
+        const MORE: &str = "Auxin accumulated at the root tip within two hours of the treatment. The gradient was lost in the mutant, which grew shorter roots than the wild type.";
+        const MEANS: &str = "Together these findings show that the niche is kept by a signal from the cells around it. Whether the same holds in other species remains to be tested.";
+        const DONE: &str = "Seeds were surface-sterilised and sown on half-strength medium. Roots were imaged five days after germination with a confocal microscope.";
+        let (root, id) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        let file = store.paper_files(&id).unwrap().remove(0);
+        let pages = vec![
+            format!("Root stem cell niche\n\nZhang Wei, Li Na\n\nIntroduction\n\n{INTRO}\n\nResults\n\nWOX5 marks the niche\n\n{FOUND}\n\nFig. 1 | WOX5 expression in the root tip. Scale bar, 50 µm."),
+            format!("Seeds were sown. They grew.\n\nAuxin shapes the gradient\n\n{MORE}\n\nDiscussion\n\n{MEANS}\n\nReferences\n\n1. Smith J. A paper about roots that is listed and not read. Journal of Roots 1, 1–10 (2020).\n\nMethods\n\n{DONE}"),
+        ];
+        store.save_fulltext_pages(&file.id, &Ok(pages)).unwrap();
+
+        // The record says which parts the text has, in the paper's order, where each stands and how long it is; no text.
+        let record = call(&root, "get_paper", &json!({"id": id})).unwrap();
+        let sections = record["sections"].as_array().unwrap();
+        assert_eq!(sections.iter().map(|s| s["section"].as_str().unwrap()).collect::<Vec<_>>(), ["introduction", "results", "discussion", "methods", "legends"]);
+        assert_eq!(sections[1], json!({"section": "results", "firstPage": 1, "lastPage": 2, "paragraphs": 5, "chars": FOUND.chars().count() + MORE.chars().count() + 27 + 20 + 25}));
+        assert!(!record["sections"].to_string().contains("Protoplasts"));
+
+        // A part, paragraph by paragraph: whole paragraphs with their pages, nothing of the back matter, and the parts there are.
+        let results = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results"})).unwrap();
+        assert_eq!(results["paragraphs"], json!([{"page": 1, "text": "WOX5 marks the niche"}, {"page": 1, "text": FOUND}, {"page": 2, "text": "Seeds were sown. They grew."}, {"page": 2, "text": "Auxin shapes the gradient"}, {"page": 2, "text": MORE}]));
+        assert_eq!((results["paragraphCount"].as_u64(), results["from"].as_u64(), results.get("next"), &results["sections"]), (Some(5), Some(1), None, &record["sections"]));
+        assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "methods"})).unwrap()["paragraphs"], json!([{"page": 2, "text": DONE}]));
+        assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "legends"})).unwrap()["paragraphs"][0]["text"], "Fig. 1 | WOX5 expression in the root tip. Scale bar, 50 µm.");
+        assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": "3"})).unwrap()["paragraphs"].as_array().unwrap().len(), 3);
+        // What is not there is said with what is.
+        let none = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "other"})).unwrap_err();
+        assert!(none.contains("其他正文") && none.contains("introduction（导言）、methods（方法）、results（结果）、discussion（讨论）、legends（图注和表注）") && none.contains("read_fulltext 按页读"), "{none}");
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": 6})).unwrap_err().contains("只有 5 段"));
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "abstract"})).unwrap_err().contains("section"));
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id})).unwrap_err().contains("section"));
+        let leaf = Store::open(&info.dir).unwrap().list_papers().unwrap().into_iter().find(|p| p.title == "Leaf development").unwrap().id;
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": leaf, "section": "methods"})).unwrap_err().contains("没有保存全文"));
+        assert!(call(&root, "get_paper", &json!({"id": leaf})).unwrap().get("sections").is_none());
+
+        // A long part comes in pieces of whole paragraphs, each call saying where the next begins.
+        let long: Vec<String> = (0..30).map(|n| format!("Sample {n} was grown in the dark. {}", "It was measured again and again. ".repeat(27))).collect();
+        store.save_fulltext_pages(&file.id, &Ok(vec![format!("Results\n\n{}", long.join("\n\n"))])).unwrap();
+        let first = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results"})).unwrap();
+        let (given, next) = (first["paragraphs"].as_array().unwrap().len(), first["next"].as_u64().unwrap() as usize);
+        assert!((10..30).contains(&given) && next == given + 1 && first["remainingChars"].as_u64().unwrap() > 0, "{given} {next}");
+        assert!(crate::compact::text_tokens(&first["paragraphs"].to_string()) < SECTION_ROOM + 1_000);
+        // Read on from `next` until there is none: every paragraph once, in order.
+        let (mut read, mut from) = (given, Some(next));
+        while let Some(at) = from {
+            let more = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": at})).unwrap();
+            assert!(more["paragraphs"][0]["text"].as_str().unwrap().starts_with(&format!("Sample {read} ")), "{at}");
+            read += more["paragraphs"].as_array().unwrap().len();
+            from = more["next"].as_u64().map(|next| next as usize);
+        }
+        assert_eq!(read, 30);
+
+        // A review a model sorted: the parts are its reading, as the kept sentences have them.
+        store.save_fulltext_pages(&file.id, &Ok(vec![format!("A review of roots\n\nZhang Wei, Li Na\n\n{INTRO} {MEANS}\n\nRoot hairs\n\n{FOUND} {MORE}")])).unwrap();
+        let parts = |root: &Path| call(root, "get_paper", &json!({"id": id})).unwrap()["sections"].as_array().unwrap().iter().map(|s| s["section"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(parts(&root), ["introduction", "other"]);
+        let kept: Vec<structure::Sentence> = store.section_sentences("", &id).unwrap().into_iter().map(|kept| structure::Sentence { section: if kept.sentence.section == "other" { "results".into() } else { kept.sentence.section.clone() }, ..kept.sentence }).collect();
+        store.save_model_structure(&file.id, "m", &kept).unwrap();
+        assert_eq!(parts(&root), ["introduction", "results"]);
+
+        assert_eq!(describe_call("read_fulltext_section", &json!({"paperId": "P-1", "section": "methods", "from": 9})), "按节阅读全文：P-1 · 方法 · 第 9 段起");
+        assert!(catalog().iter().any(|tool| tool.name == "read_fulltext_section" && !tool.writes && !tool.confirm) && ACROSS.contains(&"read_fulltext_section"));
         std::fs::remove_dir_all(root).ok();
     }
 
