@@ -78,6 +78,7 @@ pub mod compact;
 pub mod complete;
 pub mod compose;
 pub mod connector;
+pub mod contexts;
 pub mod csl;
 pub mod discuss;
 pub mod copied;

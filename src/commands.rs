@@ -250,6 +250,8 @@ pub enum Cmd {
     SetChatEffort(crate::app::Place, String),
     /// How many tokens the n-th model of the provider on show takes in; 0 leaves it to its name.
     SetModelContext(usize, usize),
+    /// The same for the model with this id, from a conversation's ring.
+    SetContextOf(String, usize),
     /// What kind the n-th model of the provider on show is: one that answers in words (empty), draws, or judges.
     SetModelKind(usize, String),
     /// How the n-th model of the provider on show is asked for a picture, a key of `imagegen::INTERFACES`.
@@ -1231,6 +1233,7 @@ impl Workspace {
             Cmd::SetDefaultChatEffort(value) => self.set_default_chat_effort(value, cx),
             Cmd::SetChatEffort(place, value) => self.set_chat_effort(place, value, cx),
             Cmd::SetModelContext(index, tokens) => self.set_model_context(index, tokens, cx),
+            Cmd::SetContextOf(id, tokens) => self.set_context_of(&id, tokens, cx),
             Cmd::SetModelKind(index, kind) => {
                 let Some(provider) = self.settings_view.as_ref().map(|view| view.provider()) else { return };
                 self.settings.set_model_kind(provider, index, &kind);

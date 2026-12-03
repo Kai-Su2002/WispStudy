@@ -776,7 +776,8 @@ impl Workspace {
             // What the model is given is new from its first word: the tools are those on offer now, and none of before.
             chat.table.clear();
             // The panel over the conversation lists what was handed over from here on: all of it, not what its search had narrowed the list to.
-            if talk == Talk::Library && lib.scope_hits.take().is_some() {
+            chat.narrowed = if talk == Talk::Library { lib.scope_hits.take() } else { None };
+            if chat.narrowed.is_some() {
                 lib.scope_words.clear();
                 lib.scope_find.update(cx, |input, cx| input.set_text("", cx));
             }
@@ -1036,6 +1037,28 @@ impl Workspace {
         }
     }
 
+    /// The question under way, whose first request was refused as too long, is asked again with its context built for the
+    /// window the model is now known to have (`Settings::learn_context`). The papers are those it was asked about.
+    fn ask_anew(&mut self, talk: Talk, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = chat_of!(lib, talk);
+        let Some(asked) = chat.messages.iter().rposition(|item| matches!(item, ChatItem::User { .. })) else { return };
+        chat.busy = false;
+        let question = chat.cut(asked).remove(0);
+        let ChatItem::User { text, images, files, .. } = &question else { return };
+        let again = (text.clone(), images.clone(), files.clone());
+        chat.forget_context();
+        if let Some(narrowed) = chat.narrowed.take() { lib.scope_hits = Some(narrowed) }
+        if !self.send_question(talk, Some(again), None, cx) && let Some(lib) = self.lib.as_mut() {
+            // Not sent: the question stands, and the conversation says why.
+            let chat = chat_of!(lib, talk);
+            chat.messages.push(question);
+            chat.end_run();
+            self.save_chat(talk, cx);
+            cx.notify();
+        }
+    }
+
     /// 从这里分支: what was said up to the end of the answer at `at`
     /// becomes a conversation of its own, the one on show from now on; the
     /// whole of the one it came from stays in the history.
@@ -1140,6 +1163,8 @@ impl Workspace {
         chat.scroll.scroll_to_bottom();
         let (generation, key) = (chat.generation, chat.key);
         let library = lib.info.id.clone();
+        // What was asked, and about how much: a refusal as too long says something of the model (`Settings::learn_context`).
+        let (model, sent) = (profile.id.clone(), scaled(chat.sent_estimate));
 
         let (sender, events) = async_channel::unbounded();
         let protocol = profile.protocol;
@@ -1165,6 +1190,9 @@ impl Workspace {
                 for (n, event) in batch.into_iter().enumerate() {
                     // The conversation's library, on show or answering off screen (`in_library`), and the conversation, in its place or set aside (`in_chat`).
                     alive = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
+                        // Too long, and by how much: the model's window is kept as its service says it, for this question and the next.
+                        let narrower = matches!(&event, ChatEvent::Error(error) if this.settings.learn_context(&model, error, sent));
+                        if narrower { this.save_settings(cx) }
                         let Some(lib) = this.lib.as_mut() else { return false };
                         let chat = chat_of!(lib, talk);
                         if chat.generation != generation { return false }
@@ -1172,6 +1200,7 @@ impl Workspace {
                         let at_bottom = chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
                         let mut calls = None;
                         let mut again = false;
+                        let mut anew = false;
                         let more = match event {
                             ChatEvent::Text(text) => {
                                 chat.note.clear();
@@ -1196,6 +1225,11 @@ impl Workspace {
                                     if let Some(cost) = usage::deepseek_cost(model, &used, time::now_millis() / 1000) { spent.cost = Some(spent.cost.unwrap_or(0.) + cost) }
                                 }
                                 true
+                            }
+                            // The window is smaller than the documents were chosen for, and nothing was answered yet: the question is asked anew, with as many as there is room for.
+                            ChatEvent::Error(_) if narrower && chat.steps == 1 => {
+                                anew = true;
+                                false
                             }
                             // Too long for the model after all (its window is smaller than assumed): the conversation is compacted and the step taken again, once for a question.
                             ChatEvent::Error(error) if compact::context_exceeded(&error) && !chat.squeezed => {
@@ -1243,6 +1277,7 @@ impl Workspace {
                         if at_bottom { chat.scroll.scroll_to_bottom() }
                         let ended = !chat.busy;
                         if let Some(calls) = calls { this.run_tools(talk, calls, cx) }
+                        if anew { this.ask_anew(talk, cx) }
                         if ended || (again && !this.chat_step(talk, cx)) { this.save_chat(talk, cx) }
                         if ended { this.read_balance(talk, cx) }
                         // The answer ended by itself: the first question that waited is asked. After an error they wait on, for
@@ -1557,7 +1592,7 @@ impl Workspace {
             return cx.notify();
         }
         // What the summary takes the place of, as the model would be sent it.
-        let prompt = compact::summary_prompt(&items, &earlier, compact::window(&profile) / 2);
+        let prompt = compact::summary_prompt(&items, &earlier, (compact::window(&profile) / 2).min(compact::limit(&profile)));
         let before = if chat.wire.is_empty() { compact::text_tokens(&prompt) } else if manual { compact::wire_tokens(&chat.wire) } else { compact::wire_tokens(&chat.wire[..compact::turn_starts(&chat.wire).last().copied().unwrap_or(0)]) };
         let request = ai::plain_request(&profile, compact::SUMMARY_SYSTEM, &prompt);
         chat.busy = true;

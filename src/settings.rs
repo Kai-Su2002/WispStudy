@@ -1202,9 +1202,13 @@ impl Workspace {
     /// How many tokens the n-th model of the provider on show takes in: when a conversation with it is compacted.
     pub fn set_model_context(&mut self, index: usize, tokens: usize, cx: &mut Context<Self>) {
         let Some(view) = self.settings_view.as_ref() else { return };
-        let Some(model) = self.settings.providers.get_mut(view.provider).and_then(|p| p.models.get_mut(index)) else { return };
-        if model.context == tokens { return }
-        model.context = tokens;
+        let Some(id) = self.settings.providers.get(view.provider).and_then(|p| p.models.get(index)).map(|model| model.id.clone()) else { return };
+        self.set_context_of(&id, tokens, cx);
+    }
+
+    /// The same for a model by its id: the ring under a conversation's box (`MenuKind::ChatContext`).
+    pub fn set_context_of(&mut self, id: &str, tokens: usize, cx: &mut Context<Self>) {
+        if !self.settings.set_context(id, tokens) { return }
         self.save_settings(cx);
         cx.notify();
     }
@@ -1523,6 +1527,8 @@ impl Workspace {
         (provider.name, provider.protocol, provider.base_url, provider.api_key, provider.proxy) = (text(&fields.name), view.protocol, text(&fields.base_url), text(&fields.api_key), text(&fields.proxy));
         cx.notify();
         if *saved == provider { return }
+        // Another address or interface is another service: what the one before said of its models' windows is not its word.
+        if (saved.protocol, &saved.base_url) != (provider.protocol, &provider.base_url) { provider.models.iter_mut().for_each(|model| model.told = 0) }
         self.settings.providers[index] = provider;
         self.save_settings(cx);
     }

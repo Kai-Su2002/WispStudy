@@ -947,6 +947,24 @@ impl Settings {
         self.tidy();
     }
 
+    /// How many tokens a model takes in, as the person says: one of `provider::CONTEXTS`, or 0 to leave it to
+    /// `compact::window`. What its service said of it is let go of either way: it may have changed, and says so again. True
+    /// when that changed anything.
+    pub fn set_context(&mut self, id: &str, tokens: usize) -> bool {
+        let Some(model) = self.providers.iter_mut().flat_map(|provider| provider.models.iter_mut()).find(|model| model.id == id) else { return false };
+        if (model.context, model.told) == (tokens, 0) { return false }
+        (model.context, model.told) = (tokens, 0);
+        true
+    }
+
+    /// Keep what a service's refusal says of a model's window (`compact::learned`), so that the next question fits from the
+    /// start. True when it said something new.
+    pub fn learn_context(&mut self, id: &str, error: &str, sent: usize) -> bool {
+        let Some(told) = self.model(id).and_then(|(provider, model)| crate::compact::learned(&provider.profile(model), error, sent)) else { return false };
+        for model in self.providers.iter_mut().flat_map(|provider| provider.models.iter_mut()).filter(|model| model.id == id) { model.told = told }
+        true
+    }
+
     pub fn remove_model(&mut self, provider: usize, index: usize) {
         let Some(provider) = self.providers.get_mut(provider) else { return };
         if index >= provider.models.len() { return }
@@ -1311,6 +1329,18 @@ mod tests {
         assert_eq!(s.speech_provider().map(|p| p.title()), Some("mine".into()));
         s.providers.retain(|p| p.preset != "deepseek" && !crate::speech::is_service(&p.base_url));
         assert!(s.speech_provider().is_none());
+    }
+
+    #[test]
+    fn a_models_window_is_learned_and_set() {
+        let mut settings = Settings { providers: vec![Provider { base_url: "https://relay.example/v1".into(), ..Default::default() }], ..Default::default() };
+        let id = settings.add_model_with_kind(0, "gpt-6.2-sol", None).unwrap();
+        let refused = "This model's maximum context length is 131072 tokens.";
+        assert!(settings.learn_context(&id, refused, 150_000) && !settings.learn_context(&id, refused, 150_000) && !settings.learn_context("none", refused, 150_000));
+        assert_eq!(settings.providers[0].models[0].told, 131_072);
+        // What the person says goes before it, the choice of 自动 too: the service is asked anew.
+        assert!(settings.set_context(&id, 0) && !settings.set_context(&id, 0) && settings.set_context(&id, 1_000_000));
+        assert_eq!((settings.providers[0].models[0].context, settings.providers[0].models[0].told), (1_000_000, 0));
     }
 
     #[test]

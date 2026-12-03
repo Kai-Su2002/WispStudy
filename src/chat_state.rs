@@ -331,6 +331,9 @@ pub struct Chat {
     pub(crate) calibration: f32,
     /// The estimate of the request in flight.
     pub(crate) sent_estimate: usize,
+    /// The papers the panel over the library's conversation was narrowed to when its context was built: built again for a
+    /// narrower window (`Workspace::ask_anew`), it is of the same ones.
+    pub(crate) narrowed: Option<HashSet<String>>,
     /// The service refused the last request as too long, in these words: the next step compacts whatever the estimate says.
     pub(crate) overflow: Option<String>,
     /// That was already tried for the question being answered.
@@ -477,6 +480,7 @@ impl Chat {
             no_summary: false,
             calibration: 1.,
             sent_estimate: 0,
+            narrowed: None,
             overflow: None,
             squeezed: false,
             spent: None,
