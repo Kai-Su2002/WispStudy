@@ -5,7 +5,7 @@
 //! and a picture file is a figure by itself. Each figure then proposes its panels. In a PDF the page itself says
 //! what is a photograph: the pictures it embeds are (`embedded`), and what it draws with lines and fills is a
 //! chart, which is no panel. A figure that is one picture altogether (a page of a scan, a picture file) is cut
-//! along its gutters instead (`propose`), and there nothing tells a chart from a photograph. Either way it is a
+//! along its gutters instead (`propose`), and there a chart is told from a photograph by its pixels (`drawn`). Either way it is a
 //! proposal: the person draws, moves and removes boxes and says which panels are compared. Only then is anything
 //! compared (`compare`): every pair of panels, each panel within itself, and each by itself for traces.
 //!
@@ -32,6 +32,7 @@
 //! No paper with a known reused picture was run. A change to `sift`, `reuse` or `traces` is measured against
 //! the reference again; a change to what is proposed or left out, by looking at the probe's sheets of real papers.
 
+use super::drawn::Signs;
 use super::gray::{Gray, Tones};
 use super::panels::{self, Box4};
 use super::reuse::{self, Match};
@@ -61,7 +62,8 @@ pub fn kind_label(kind: &str) -> &'static str {
     KINDS.iter().find(|(key, _)| *key == kind).map_or("", |(_, label)| label)
 }
 
-/// Why a panel is left out of comparing at first.
+/// Why a panel is left out of comparing at first. The first stands in records as it is here; the window says it in other
+/// words, since an even ground is no longer all it goes by (`drawn`).
 pub const PLOT: &str = "像画出来或印出来的图：底色是平整的浅色";
 pub const EMPTY: &str = "几乎是空白";
 pub const SMALL: &str = "太小";
@@ -250,8 +252,8 @@ const PLOT_BLOCK: usize = 12;
 const FLAT: f32 = 2.0;
 const LIGHT: f32 = 200.0;
 /// A plot: this share of its blocks flat light ground, and this share of its pixels coloured; or so much of it
-/// flat light ground that it is print or a plot whatever its colours (a blot whose ground was pushed to pure
-/// white over nearly half of it is left out with them, for the person to take in).
+/// flat light ground that it is print or a plot whatever its colours, unless what stands on it are the bands of a blot
+/// whose ground was pushed to pure white (`Signs::banded`).
 const FLAT_SHARE: f32 = 0.12;
 const COLOURED: f32 = 30.0;
 const COLOURED_SHARE: f32 = 0.04;
@@ -276,14 +278,15 @@ pub fn plot_numbers(tones: &Tones) -> (f32, f32) {
     (flat as f32 / (rows * cols) as f32, chroma.px.iter().filter(|v| **v > COLOURED).count() as f32 / chroma.px.len().max(1) as f32)
 }
 
-/// Whether a panel is compared as it stands, and why not: too small, all but empty, or a plot set as a picture.
-/// `tones` is the panel in its own pixels.
+/// Whether a panel is compared as it stands, and why not: too small, all but empty, or a plot set as a picture, by its
+/// ground or by other signs of having been drawn (`drawn`). `tones` is the panel in its own pixels.
 pub fn judged(tones: &Tones) -> &'static str {
     let strongest = &tones.strongest;
     if !reuse::big_enough(strongest.w, strongest.h) { return SMALL }
     if panels::content(strongest) < panels::MIN_CONTENT { return EMPTY }
     let (flat, coloured) = plot_numbers(tones);
-    if flat >= MOSTLY_FLAT || (flat >= FLAT_SHARE && coloured >= COLOURED_SHARE) { return PLOT }
+    let signs = Signs::of(tones);
+    if flat >= MOSTLY_FLAT && !signs.banded() || flat >= FLAT_SHARE && coloured >= COLOURED_SHARE || signs.drawn() { return PLOT }
     ""
 }
 
@@ -2151,8 +2154,8 @@ mod tests {
         assert_eq!(judged(&Tones::gray(&photo)), "");
         assert_eq!(judged(&Tones::gray(&Gray { w: 30, h: 30, px: vec![0.0; 900] })), SMALL);
         assert_eq!(judged(&Tones::gray(&Gray { w: 200, h: 160, px: vec![255.0; 32000] })), EMPTY);
-        // A plot set as a picture: coloured dots on a flat white ground. The same dots in gray are a blot's
-        // bands for all this can tell, and a photograph in colour has no flat ground.
+        // A plot set as a picture: coloured dots on a flat white ground. A photograph in colour has no
+        // flat ground.
         let mut rgb = vec![255u8; 200 * 160 * 3];
         for n in 0..900usize {
             let (x, y) = (60 + (n * 37) % 80, 40 + (n * 91) % 70);
@@ -2160,8 +2163,8 @@ mod tests {
         }
         let plot = Tones::of(200, 160, &rgb);
         assert_eq!(judged(&plot), PLOT);
-        // In gray it is a plot still, by how much of it is flat ground; with less ground it could be a blot's bands.
-        assert_eq!((judged(&Tones::gray(&plot.luma)), judged(&Tones::gray(&plot.luma.cut([48, 28, 152, 122])))), (PLOT, ""));
+        // In gray it is a plot still, by how much of it is flat ground; and with less ground, by its edges.
+        assert_eq!((judged(&Tones::gray(&plot.luma)), judged(&Tones::gray(&plot.luma.cut([48, 28, 152, 122])))), (PLOT, PLOT));
         let coloured: Vec<u8> = photo.px.iter().flat_map(|v| [*v as u8, (*v * 0.5) as u8, 30]).collect();
         assert_eq!(judged(&Tones::of(200, 160, &coloured)), "");
         // A picture of two photographs side by side proposes both; cut within a part of it, only what is there.

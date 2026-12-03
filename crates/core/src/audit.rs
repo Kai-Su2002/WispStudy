@@ -39,6 +39,7 @@ pub mod cells;
 pub mod copies;
 pub mod dataset;
 pub mod digits;
+pub mod drawn;
 pub mod gray;
 pub mod handed;
 pub mod marks;

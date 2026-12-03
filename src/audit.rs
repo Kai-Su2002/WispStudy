@@ -1081,7 +1081,7 @@ mod tests {
         labels.extend([90.0, 60.0, 30.0, 0.0].map(screen::conclusion));
         labels.extend([Kind::Tables, Kind::Read, Kind::Review, Kind::Find].map(step_label));
         labels.extend(audit::pictures::KINDS.iter().map(|kind| kind.1));
-        labels.extend([audit::pictures::PLOT, audit::pictures::EMPTY, audit::pictures::SMALL, audit::pictures::NOT_DONE]);
+        labels.extend([audit::pictures::EMPTY, audit::pictures::SMALL, audit::pictures::NOT_DONE]);
         labels.extend(crate::audit_desk::LABELS);
         labels.extend(crate::audit_desk::WHYS);
         labels.extend(crate::audit_pictures::LABELS);

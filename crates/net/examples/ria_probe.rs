@@ -1,9 +1,9 @@
 //! What 图片分析 makes of a paper's figures, without a window: `cargo run --release -p wisp_net --example
-//! ria_probe -- FILE.pdf [PICTURE.png …] --out DIR [--find] [--panels]`. The files are read for their figures, each figure
+//! ria_probe -- FILE.pdf [PICTURE.png …] --out DIR [--find] [--panels] [--signs]`. The files are read for their figures, each figure
 //! proposes its panels, and the panels are compared as the window does it (`--find` stops before comparing).
 //! It prints every figure with its panels (the box, whether it is compared, and the numbers that was decided
-//! by), every lead, and what it cost in time; into DIR go each figure's picture, `sheet-N.png` with the panels
-//! framed on it (green: compared, orange: a unit of the one around it, blue: left out as a plot, grey: too small or empty), a picture for each lead,
+//! by; with `--signs` those of `drawn` too), every lead, and what it cost in time; into DIR go each figure's picture,
+//! `sheet-N.png` with the panels framed on it (green: compared, orange: a unit of the one around it, blue: left out as a plot, grey: too small or empty), a picture for each lead,
 //! `ria.json`, the record a library would keep, and with `--panels` every compared panel as `panel-<id>.png`.
 
 use image::{Rgb, RgbImage};
@@ -31,7 +31,7 @@ fn main() {
                 out = PathBuf::from(args.get(at).cloned().unwrap_or_default());
             }
             "--find" => only_find = true,
-            "--panels" => {}
+            "--panels" | "--signs" => {}
             file => files.push(PathBuf::from(file)),
         }
         at += 1;
@@ -54,6 +54,7 @@ fn main() {
         for panel in run.panels_of(figure.id) {
             let (flat, coloured) = pictures::plot_numbers(&tones.cut(panel.rect));
             println!("    {}{:>3} {:?} {}  平整浅底 {flat:.2}  彩色 {coloured:.2}  {}", if panel.of > 0 { "  └ " } else { "" }, panel.id, panel.rect, if panel.left { "☐" } else { "☑" }, panel.why);
+            if args.iter().any(|arg| arg == "--signs") { println!("        {:.2?}", wisp_core::audit::drawn::Signs::of(&tones.cut(panel.rect))) }
             frame(&mut picture, panel.rect, if !panel.left { if panel.of > 0 { Rgb([240, 120, 0]) } else { Rgb([20, 170, 60]) } } else if panel.why == pictures::PLOT { Rgb([40, 90, 230]) } else { Rgb([150, 150, 150]) });
         }
         let by = (1400.0 / picture.width().max(picture.height()) as f32).min(1.0);

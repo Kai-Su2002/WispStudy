@@ -841,8 +841,9 @@ const LEADS_FROM: usize = 2;
 fn why_words(why: &str, short: bool) -> &'static str {
     match why {
         pictures::PLOT if short => t("像画出来的图"),
+        pictures::PLOT => t("像画出来或印出来的图，不像照片"),
         pictures::EMPTY if short => t("几乎空白"),
-        _ => [pictures::PLOT, pictures::EMPTY, pictures::SMALL].into_iter().find(|known| *known == why).map_or("", t),
+        _ => [pictures::EMPTY, pictures::SMALL].into_iter().find(|known| *known == why).map_or("", t),
     }
 }
 
