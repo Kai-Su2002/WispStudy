@@ -51,6 +51,7 @@ mod leafing;
 mod filing;
 mod floating;
 mod folds;
+mod formula;
 mod glossary;
 mod dialogs;
 mod draft;

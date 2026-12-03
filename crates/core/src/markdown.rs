@@ -5,10 +5,13 @@
 //! MIT). What does not close (an answer is drawn while it streams) stays as
 //! written, and a citation like `[P3 p.5 "…"]` is ordinary text. Beyond
 //! Markdown, a manuscript's spans of colour (`tint`): `[words]{color=red}`,
-//! `[words]{bg=yellow}`, `[words]{.underline}`, and `==words==`.
+//! `[words]{bg=yellow}`, `[words]{.underline}`, and `==words==`; and, for
+//! drawing (`parse`, `inline`, not `lines`), formulas (`math`): one that stands
+//! alone is a block of its own, one among words is written as words.
 
 use std::ops::Range;
 
+use crate::math;
 use crate::tint::{self, Dress, Paint};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +29,9 @@ pub struct Marks {
     pub sup: bool,
     /// Lowered under the line, `~words~`: the `2` of H~2~O.
     pub sub: bool,
+    /// A formula among words, `$…$` or `\(…\)`: its TeX in the pieces of a line, what `math::linear` makes of
+    /// it in a `Rich` (`inline`). The editor's `lines` reads none.
+    pub math: bool,
 }
 
 /// Text with marks: `runs` are (byte length, marks), cover `text` exactly,
@@ -88,6 +94,9 @@ pub enum Block {
     Rule,
     /// The first row is the header; every row has one cell per column.
     Table { aligns: Vec<Align>, rows: Vec<Vec<Rich>> },
+    /// A formula that stands alone, its TeX: `$$…$$` or `\[…\]` on lines of their own, or a paragraph that is
+    /// nothing but one formula. `closed` is whether its closing mark was read, as for code.
+    Math { tex: String, closed: bool },
 }
 
 pub fn parse(text: &str) -> Vec<Block> {
@@ -111,6 +120,7 @@ pub fn texts(text: &str) -> Vec<String> {
                     walk(children, out);
                 }
                 Block::Code { text, .. } => out.push(text.clone()),
+                Block::Math { tex, .. } => out.push(tex.clone()),
                 Block::Quote(inner) => walk(inner, out),
                 Block::Rule => {}
                 Block::Table { rows, .. } => out.extend(rows.iter().flatten().map(|cell| cell.text.clone())),
@@ -204,7 +214,13 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
     // Lines of the paragraph being read.
     let mut para: Vec<&str> = vec![];
     fn close(para: &mut Vec<&str>, out: &mut Vec<Block>) {
-        if !para.is_empty() { out.push(Block::Paragraph(inline(&para.join("\n")))) }
+        if !para.is_empty() {
+            let text = para.join("\n");
+            out.push(match lone_formula(&text) {
+                Some(tex) => Block::Math { tex: tex.to_string(), closed: true },
+                None => Block::Paragraph(inline(&text)),
+            });
+        }
         para.clear();
     }
     let mut i = 0;
@@ -229,6 +245,13 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
             }
             out.push(Block::Code { lang: info.split_whitespace().next().unwrap_or("").to_string(), text: code.join("\n"), closed: j < lines.len() });
             i = j + 1;
+            continue;
+        }
+        // A formula on lines of its own, closed or (still streaming) running to the end.
+        if let Some((tex, used, closed)) = display_math(&lines[i..]) {
+            close(&mut para, &mut out);
+            out.push(Block::Math { tex, closed });
+            i += used;
             continue;
         }
         if let Some((marker, col, content)) = list_item(line) {
@@ -297,6 +320,36 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
     }
     close(&mut para, &mut out);
     out
+}
+
+/// A formula set on lines of its own at the start of `lines`: `$$` or `\[` opening the first, its closing mark
+/// ending a line, nothing but blanks after it. Its TeX, the lines it took, and whether it was closed: one not
+/// closed runs to the end, as an answer still being written has it, but a blank line before any closing mark
+/// says it was no formula (TeX has none inside one).
+fn display_math(lines: &[&str]) -> Option<(String, usize, bool)> {
+    let first = lines.first()?.trim();
+    let (open, close) = [("$$", "$$"), ("\\[", "\\]")].into_iter().find(|(open, _)| first.starts_with(open))?;
+    let mut tex = vec![];
+    for (n, line) in lines.iter().enumerate() {
+        let body = if n == 0 { &first[open.len()..] } else { line.trim_end() };
+        if n > 0 && body.trim().is_empty() { return None }
+        if let Some(end) = body.find(close) {
+            if !body[end + close.len()..].trim().is_empty() { return None }
+            tex.push(&body[..end]);
+            let tex = tex.join("\n").trim().to_string();
+            return (!tex.is_empty()).then_some((tex, n + 1, true));
+        }
+        tex.push(body);
+    }
+    Some((tex.join("\n").trim().to_string(), lines.len(), false))
+}
+
+/// The TeX of a paragraph that is nothing but one formula, `$…$` or `\(…\)`: it stands alone, as one in `$$` does.
+fn lone_formula(text: &str) -> Option<&str> {
+    let text = text.trim();
+    if !(text.starts_with('$') || text.starts_with("\\(")) { return None }
+    let (open, end, close) = math::at(text, false)?;
+    (end + close == text.len()).then(|| text[open..end].trim())
 }
 
 fn table_cells(line: &str) -> Vec<String> {
@@ -385,9 +438,9 @@ fn link_ok(url: &str) -> bool {
 pub fn inline(s: &str) -> Rich {
     let mut out = Rich::default();
     let mut pieces = vec![];
-    pieces_of(s, 0, &Marks::default(), &mut pieces, &mut Read::default());
+    pieces_of(s, 0, &Marks::default(), &mut pieces, &mut Read { math: true, ..Read::default() });
     for piece in pieces.into_iter().filter(|piece| piece.part != Part::Syntax) {
-        out.push(&s[piece.range], piece.marks);
+        if piece.marks.math { out.push(&math::linear(&s[piece.range]), piece.marks) } else { out.push(&s[piece.range], piece.marks) }
     }
     out
 }
@@ -448,6 +501,8 @@ struct Read {
     tints: Vec<Tinted>,
     nests: Vec<Nest>,
     inline: Vec<Option<Range<usize>>>,
+    /// Formulas are read as such (`Marks::math`): for drawing, not for the editor, which keeps them as written.
+    math: bool,
 }
 
 /// A span of colour as the reader closed it, in bytes of the text: its opening (`[`, or `==`), its closing
@@ -1002,6 +1057,15 @@ fn pieces_of(s: &str, base: usize, marks: &Marks, out: &mut Vec<Piece>, read: &m
         let rest = &s[i..];
         let c = rest.chars().next().unwrap();
         let prev = s[..i].chars().next_back();
+        // A formula among words, `$…$` or `\(…\)`, read whole: its `_` and `*` are no emphasis. `\[` here is
+        // more often a bracket written as itself than a formula; one of those stands on lines of its own (`display_math`).
+        if read.math && (c == '$' || rest.starts_with("\\(")) && let Some((open, end, close)) = math::at(rest, false) {
+            syntax(out, i..i + open);
+            push(out, i + open..i + end, Marks { math: true, ..marks.clone() }, Part::Text, false);
+            syntax(out, i + end..i + end + close);
+            i += end + close;
+            continue;
+        }
         // `\*`, `\_` …: the character itself.
         if c == '\\' && let Some(next) = rest[1..].chars().next().filter(char::is_ascii_punctuation) {
             syntax(out, i..i + 1);
@@ -1381,6 +1445,49 @@ mod tests {
         assert_eq!(nested.runs[4].1, Marks { bold: true, italic: true, ..Marks::default() });
         // Chinese text right against the stars, as models write it.
         assert_eq!(inline("扩展到**多种粮食作物**，以及").runs[1], ("多种粮食作物".len(), bold()));
+    }
+
+    #[test]
+    fn a_formula_among_words_is_drawn_as_words() {
+        let rich = inline("where $E_f$ and $x^2 * y$ in **$\\alpha$** and \\(10^{-3}\\)");
+        assert_eq!(rich.text, "where E_f and x² * y in α and 10⁻³");
+        let math: Vec<&str> = rich.spans().filter(|(_, marks)| marks.math).map(|(range, _)| &rich.text[range]).collect();
+        assert_eq!(math, ["E_f", "x² * y", "α", "10⁻³"]);
+        // Its stars and underscores are its own: `x^2 * y` does not open an italic.
+        assert!(rich.spans().all(|(_, marks)| !marks.italic));
+        assert_eq!(rich.spans().find(|(_, marks)| marks.bold).map(|(range, _)| &rich.text[range]), Some("α"));
+        // Prices are words, a formula in code is code, and an escaped dollar is a dollar.
+        assert_eq!(inline("from $5 to $10").text, "from $5 to $10");
+        assert_eq!(inline("`$x$` and \\$y$").text, "$x$ and $y$");
+        // `\[1\]` among words is a bracket written as itself.
+        assert_eq!(inline("see \\[1\\]").text, "see [1]");
+        // The editor keeps a formula as it is written.
+        let line = &lines("a $x_1$ b")[0];
+        assert!(line.pieces.iter().all(|piece| !piece.marks.math));
+        assert_eq!(plain("a $x_1$ b"), "a $x_1$ b");
+    }
+
+    #[test]
+    fn a_formula_that_stands_alone_is_a_block() {
+        let math = |tex: &str, closed: bool| Block::Math { tex: tex.into(), closed };
+        assert_eq!(parse("$$\\frac{a}{b}$$"), [math("\\frac{a}{b}", true)]);
+        assert_eq!(parse("所以\n$$\np = \\frac{1}{1 + e^{E_b}}\n$$\n分母三项"), [Block::Paragraph(Rich::plain("所以")), math("p = \\frac{1}{1 + e^{E_b}}", true), Block::Paragraph(Rich::plain("分母三项"))]);
+        assert_eq!(parse("\\[\na = b\n\\]"), [math("a = b", true)]);
+        assert_eq!(parse("$$ a \\\\\n b $$"), [math("a \\\\\n b", true)]);
+        // A paragraph that is one formula and nothing else.
+        assert_eq!(parse("$p = 1 + e^{x}$"), [math("p = 1 + e^{x}", true)]);
+        assert_eq!(parse("\\(x\\)"), [math("x", true)]);
+        // Under a list item, as its own lines are read.
+        let items = parse("1. 写出 p：\n   $$\n   p = x\n   $$");
+        let Block::Item { children, .. } = &items[0] else { panic!("{items:?}") };
+        assert_eq!(children, &[math("p = x", true)]);
+        // Still being written: what has come of it, not closed.
+        assert_eq!(parse("先看\n$$\np = \\frac{1}{"), [Block::Paragraph(Rich::plain("先看")), math("p = \\frac{1}{", false)]);
+        // Words after its closing mark, or a blank line before one: it was no formula on lines of its own.
+        assert!(matches!(&parse("$$a$$ and b")[..], [Block::Paragraph(_)]));
+        assert!(matches!(&parse("$$100 for\n\nthe rest")[..], [Block::Paragraph(_), Block::Paragraph(_)]));
+        // Its TeX is a piece of what is drawn, as code is.
+        assert_eq!(texts("a\n$$x^2$$\nb"), ["a", "x^2", "b"]);
     }
 
     #[test]

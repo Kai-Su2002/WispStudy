@@ -29,6 +29,10 @@ Wisp Study 本体以 MIT 协议发布（见 [LICENSE](LICENSE)）。下面是随
 
 `crates/core/styles/*.csl`（Science、PNAS、The New England Journal of Medicine 的引用样式，编进程序）取自 CSL 项目的样式库 [citation-style-language/styles](https://github.com/citation-style-language/styles)，文件未作改动，按各文件 `<rights>` 所写以 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) 授权，作者见各文件的 `<info>`。其余内置样式随 `hayagriva` 的样式档案而来，出处和许可相同。这些样式文件不随本项目的 MIT 许可一起授权。
 
+## 字体
+
+公式排版（`src/formula.rs`）用 [katex-native](https://crates.io/crates/katex-native)（MIT）编进程序的 KaTeX 字体（`KaTeX_*`，20 个字体文件），以 [SIL Open Font License 1.1](https://openfontlicense.org/) 授权，保留字体名 `KaTeX_*`，版权归 KaTeX 的作者（Khan Academy 及其他贡献者）所有；许可全文见 katex-native 的 `fonts/OFL.txt`。这些字体不随本项目的 MIT 许可一起授权。
+
 ## 图标
 
 `assets/icons/*.svg` 除 `provider-*.svg` 外全部来自 [Lucide](https://lucide.dev/)（lucide-static 0.469.0，ISC 许可，见 `assets/icons/LICENSE-lucide`），文件名按用途改过。

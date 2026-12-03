@@ -96,7 +96,7 @@ fn hash_of(value: impl Hash) -> u64 {
 }
 
 /// A colour as `#RRGGBB`, what shows through it taken from `ground`.
-fn hex(color: Hsla, ground: Hsla) -> String {
+pub(crate) fn hex(color: Hsla, ground: Hsla) -> String {
     let (over, under) = (Rgba::from(color), Rgba::from(ground));
     let mix = |over_part: f32, under_part: f32| ((over_part * over.a + under_part * (1. - over.a)).clamp(0., 1.) * 255.).round() as u8;
     format!("#{:02X}{:02X}{:02X}", mix(over.r, under.r), mix(over.g, under.g), mix(over.b, under.b))
@@ -164,7 +164,7 @@ fn toggle(set: &'static std::thread::LocalKey<RefCell<HashSet<u64>>>, source: &s
 }
 
 /// The three parts of a `#RRGGBB`.
-fn rgb_of(hex: &str) -> [u8; 3] {
+pub(crate) fn rgb_of(hex: &str) -> [u8; 3] {
     let part = |at: usize| hex.get(at..at + 2).and_then(|part| u8::from_str_radix(part, 16).ok()).unwrap_or(255);
     [part(1), part(3), part(5)]
 }
