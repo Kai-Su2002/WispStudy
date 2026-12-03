@@ -674,7 +674,13 @@ pub fn citation_spans(answer: &str) -> Vec<(std::ops::Range<usize>, Vec<Citation
             let Some(first) = words.next() else { continue };
             // "[@P3 p.5]": a label written after the manuscript's `[@Key]`, as a smaller model does when it writes a manuscript.
             let first = first.strip_prefix('@').unwrap_or(first);
-            let page = |word: &str| word.trim_start_matches("p.").trim_start_matches('p').parse::<usize>().ok();
+            // "p.3–4", a passage over a page break: where it begins.
+            let page = |word: &str| {
+                let word = word.trim_start_matches("p.").trim_start_matches('p');
+                let (first, rest) = word.split_at(word.find(|c: char| !c.is_ascii_digit()).unwrap_or(word.len()));
+                let ranged = rest.strip_prefix(['-', '–', '—']).is_some_and(|last| !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()));
+                (rest.is_empty() || ranged).then(|| first.parse::<usize>().ok()).flatten()
+            };
             if first.starts_with('P') && first.len() > 1 && first[1..].bytes().all(|b| b.is_ascii_digit()) {
                 // "[P3 S2 p.4]": page 4 of the paper's second attachment.
                 let mut next = words.next();
@@ -749,11 +755,14 @@ pub fn bracketed(answer: &str) -> Vec<(std::ops::Range<usize>, &str, &str)> {
 
 /// A passage of a paper as a question hands it to the model: written the
 /// way answers cite, so that an answer can point back at it. The marks a
-/// quotation is closed by are taken out of the passage.
-pub fn quoted_passage(label: &str, file: Option<usize>, page: usize, text: &str) -> String {
+/// quotation is closed by are taken out of the passage. One that runs on
+/// over a page break names the pages it stands on (`p.3–4`): `page` is the
+/// 1-based page it begins on, `last` the one it ends on.
+pub fn quoted_passage(label: &str, file: Option<usize>, page: usize, last: usize, text: &str) -> String {
     let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().map(|c| if matches!(c, '"' | '“' | '”') { '\'' } else { c }).collect();
     let file = file.map(|n| format!(" S{n}")).unwrap_or_default();
-    format!("[{label}{file} p.{page} \"{text}\"]")
+    let pages = if last > page { format!("{page}–{last}") } else { page.to_string() };
+    format!("[{label}{file} p.{pages} \"{text}\"]")
 }
 
 /// How a quotation in an answer stands against the text of the paper it names.
@@ -2568,8 +2577,11 @@ mod tests {
         // Cited back: the attachment by its number, the main text without one.
         let cited = citations("见 [P1 S1 p.2 \"Table S2\"]，以及 [P1 p.1]。");
         assert_eq!(cited.iter().map(|c| (c.file, c.page)).collect::<Vec<_>>(), [(Some(1), Some(2)), (None, Some(1))]);
-        assert_eq!(quoted_passage("P1", Some(1), 2, "Table S2"), "[P1 S1 p.2 \"Table S2\"]");
-        assert_eq!(citations(&quoted_passage("P1", None, 3, "x")).first().map(|c| (c.file, c.page)), Some((None, Some(3))));
+        assert_eq!(quoted_passage("P1", Some(1), 2, 2, "Table S2"), "[P1 S1 p.2 \"Table S2\"]");
+        assert_eq!(citations(&quoted_passage("P1", None, 3, 3, "x")).first().map(|c| (c.file, c.page)), Some((None, Some(3))));
+        // A passage over a page break names both pages, and is cited back by the first.
+        assert_eq!(quoted_passage("P1", None, 3, 4, "x"), "[P1 p.3–4 \"x\"]");
+        assert_eq!(citations("[P1 p.3–4 \"x\"] [P2 p.5-6] [P3 p.7x]").iter().map(|c| c.page).collect::<Vec<_>>(), [Some(3), Some(5), None]);
     }
 
     #[test]

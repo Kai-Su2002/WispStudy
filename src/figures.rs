@@ -126,6 +126,8 @@ pub struct FigureForm {
     from_pdf: bool,
     /// A figure kept was framed anew on its page: `png`, `page` and `bbox` are kept with the words.
     reframed: bool,
+    /// Cut over a page break (#527): its box is where it begins, so no frame on the page sizes it; it is cut again instead.
+    over_pages: bool,
     /// How many times the size it is first drawn at the picture is shown: 1 as the dialog opens.
     pub zoom: f32,
     /// Where a picture larger than its stage is scrolled to.
@@ -504,6 +506,7 @@ impl Workspace {
             uploaded: from.uploaded().then(|| from.file_name.clone()),
             from_pdf: false,
             reframed: false,
+            over_pages: from.over_pages(),
             zoom: 1.,
             pan: ScrollHandle::new(),
             panning: None,
@@ -612,7 +615,7 @@ impl Workspace {
         }
         let mut form = self.figure_form(Some(&figure), cx);
         let png = Arc::new(piece.png.clone());
-        (form.id, form.key, form.png, form.guessed, form.from_pdf) = (None, new_id("N"), Some(png.clone()), piece.caption.is_some(), true);
+        (form.id, form.key, form.png, form.guessed, form.from_pdf, form.over_pages) = (None, new_id("N"), Some(png.clone()), piece.caption.is_some(), true, piece.over_pages);
         let key = form.key.clone();
         self.modal_subscriptions.clear();
         self.modal_error.clear();
@@ -648,7 +651,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_ref() else { return (vec![], None) };
         let kept = lib.gallery.items.iter().filter(|f| f.resource_id == resource && f.page > 0).filter_map(|f| Some(crate::pdf::KeptFigure { id: f.id.clone(), page: f.page, rect: f.bbox?, label: f.label.clone() })).collect();
         let collecting = match self.modal.as_ref() {
-            Some(Modal::Figure(form)) if form.beside_page() && form.resource_id == resource => form.bbox.map(|rect| crate::pdf::Collecting { figure: form.id.clone(), page: form.page, rect }),
+            Some(Modal::Figure(form)) if form.beside_page() && form.resource_id == resource && !form.over_pages => form.bbox.map(|rect| crate::pdf::Collecting { figure: form.id.clone(), page: form.page, rect }),
             _ => None,
         };
         (kept, collecting)
