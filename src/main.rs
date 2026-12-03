@@ -77,6 +77,7 @@ mod mascot;
 mod memo;
 mod mention;
 mod mindmap;
+mod nap;
 mod notes;
 mod offer;
 mod open_file;
