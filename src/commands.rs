@@ -2810,7 +2810,7 @@ impl Workspace {
             if let Some(lib) = self.lib.as_mut() { (lib.screen.titles.ticked, lib.screen.titles.anchor) = (Default::default(), None) }
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Trash && !l.trash_chosen.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { (lib.trash_chosen, lib.trash_anchor) = (vec![], None) }
-        } else if self.picture_unpick() {
+        } else if self.picture_escape() {
             // A panel picked in the column beside the conversation.
         } else if self.lib.as_ref().is_some_and(|l| !l.marked.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { lib.marked.clear() }

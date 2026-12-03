@@ -159,9 +159,25 @@ pub struct Lead {
 }
 
 impl Lead {
-    /// The panels it is about.
-    fn panels(&self) -> impl Iterator<Item = usize> {
+    /// The panels it is about; one within a panel names that twice.
+    pub fn panels(&self) -> impl Iterator<Item = usize> {
         [self.first, self.second].into_iter().chain(self.also.iter().copied())
+    }
+
+    pub fn is_about(&self, panel: usize) -> bool {
+        self.panels().any(|one| one == panel)
+    }
+
+    /// What is outlined of it in one of its panels, in that panel's own pixels: the place that agrees with the other, both
+    /// places where they are in one panel, or the trace. Of a group only the pair that stands for it is outlined.
+    pub fn outlines(&self, panel: usize) -> Vec<&Vec<[f32; 2]>> {
+        match &self.found {
+            Some(found) if self.first == self.second && panel == self.first => vec![&found.outline_1, &found.outline_2],
+            Some(found) if panel == self.first => vec![&found.outline_1],
+            Some(found) if panel == self.second => vec![&found.outline_2],
+            None if panel == self.first => vec![&self.outline],
+            _ => vec![],
+        }.into_iter().filter(|outline| outline.len() > 2).collect()
     }
 
     /// Whether another lead is the same one, whatever its number and what was done with it.
@@ -730,6 +746,22 @@ impl Picturing {
         self.leads.iter().find(|lead| lead.id == id)
     }
 
+    /// Where a lead is, one look after another: first the figures of the two panels that stand for it, each with every panel
+    /// of it that is there; then, of a group that is on more figures, each of those by itself.
+    pub fn places(&self, lead: &Lead) -> Vec<Vec<(usize, Vec<usize>)>> {
+        let (mut figures, mut first): (Vec<(usize, Vec<usize>)>, usize) = (vec![], 0);
+        for (nth, id) in lead.panels().enumerate() {
+            let Some(panel) = self.panel(id) else { continue };
+            match figures.iter_mut().find(|(figure, _)| *figure == panel.figure) {
+                Some((_, own)) => if !own.contains(&id) { own.push(id) },
+                None => figures.push((panel.figure, vec![id])),
+            }
+            if nth < 2 { first = figures.len() }
+        }
+        let others = figures.split_off(first);
+        Some(figures).filter(|figures| !figures.is_empty()).into_iter().chain(others.into_iter().map(|one| vec![one])).collect()
+    }
+
     /// Whether a figure is all there is of its file, which it is called by: a picture, or a page that is the whole PDF.
     pub fn is_file(&self, figure: &Figure) -> bool {
         figure.page == 0 || figure.whole && figure.label.is_empty() && self.sources.get(figure.source).is_some_and(|source| source.pages == 1)
@@ -1069,6 +1101,34 @@ mod tests {
         run.sources.push(Source { name: "blot.png".into(), ..Default::default() });
         run.figures.push(Figure { id: 20, source: 1, ..Default::default() });
         assert_eq!((run.figure_name(1), run.figure_name(20)), ("paper.pdf · Fig. 1".to_string(), "blot.png".to_string()));
+    }
+
+    #[test]
+    fn a_lead_says_where_it_is_on_its_figures() {
+        let mut run = record();
+        // Figure 1 has panels 2, 3 and 6, figure 4 panel 5, a third one panels 8 and 9.
+        let more = run.draw(1, [0, 0, 90, 90], "").unwrap();
+        let third = run.take(0, Figure { page: 8, w: 100, h: 100, ..Default::default() }, vec![Proposed { rect: [0, 0, 50, 50], left: false, why: "" }, Proposed { rect: [50, 0, 99, 50], left: false, why: "" }]).unwrap();
+        assert_eq!((more, third), (6, 7));
+        let outline = |x: f32| vec![[x, 0.0], [x + 9.0, 0.0], [x, 9.0]];
+        let found = Some(Match { outline_1: outline(1.0), outline_2: outline(2.0), ..Default::default() });
+        let lead = |kind: &str, first: usize, second: usize, also: Vec<usize>, found: Option<Match>| Lead { kind: kind.into(), first, second, also, found, ..Default::default() };
+        // Of one figure, of two, and within one panel, where both places are of that panel.
+        let one = lead("reuse", 2, 6, vec![], found.clone());
+        assert_eq!((run.places(&one), one.outlines(2), one.outlines(6), one.outlines(3)), (vec![vec![(1, vec![2, 6])]], vec![&outline(1.0)], vec![&outline(2.0)], vec![]));
+        assert_eq!(run.places(&lead("reuse", 3, 5, vec![], found.clone())), vec![vec![(1, vec![3]), (4, vec![5])]]);
+        let within = lead("within", 5, 5, vec![], found.clone());
+        assert_eq!((run.places(&within), within.outlines(5)), (vec![vec![(4, vec![5])]], vec![&outline(1.0), &outline(2.0)]));
+        // A trace has an outline of its own; one with none has nothing to outline.
+        let trace = Lead { outline: outline(3.0), ..lead("seam", 2, 2, vec![], None) };
+        assert_eq!((trace.outlines(2), lead("seam", 2, 2, vec![], None).outlines(2)), (vec![&outline(3.0)], vec![]));
+        // A group: the figures of its surest pair with all of it that is there, then the others one by one.
+        let group = lead("alike", 2, 5, vec![3, 6, 8, 9], found.clone());
+        assert_eq!(run.places(&group), vec![vec![(1, vec![2, 3, 6]), (4, vec![5])], vec![(7, vec![8, 9])]]);
+        assert_eq!((group.outlines(5), group.outlines(8)), (vec![&outline(2.0)], vec![]));
+        assert_eq!([2, 5, 9, 7].map(|panel| group.is_about(panel)), [true, true, true, false]);
+        // Panels that are gone are nowhere.
+        assert!(run.places(&lead("reuse", 90, 91, vec![], found)).is_empty());
     }
 
     #[test]

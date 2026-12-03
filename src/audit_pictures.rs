@@ -25,7 +25,7 @@
 //! the record as it was: the leads a change took away come back with it. Among the leads Undo takes the one last struck
 //! out up again.
 //!
-//! The figure has a room of its own that it is made larger in (`zoom_to`): the wheel with ⌘ or Ctrl, a pinch, the keys
+//! The figure has a room of its own that it is made larger in (`audit_ground.rs`): the wheel with ⌘ or Ctrl, a pinch, the keys
 //! that size a PDF, the buttons at its head, a double click on a panel. Larger than its room it goes with the wheel, with
 //! the middle button, with the ground beside it, and along with a frame drawn to the edge.
 //!
@@ -45,9 +45,11 @@
 //! leads, or to change a panel. Going on (`Act::Compare` again) ends in the list there would have been without the stop. A
 //! program closed or killed in the middle is a stop a moment before (`picture_pick_up`).
 //!
-//! What comes of it is a list of leads (`picture_leads`), one open at a time: what was found in plain words, the panels
-//! cut out of their figures with the places that agree outlined, made larger together (`audit_compare.rs`), and the
-//! numbers under a fold.
+//! What comes of it is a list of leads (`picture_leads`), one open at a time: what was found in plain words, and the numbers
+//! under a fold. Beside the list, where the column is wide enough, stand the figure the open one is on, lit where it is, and
+//! its panels with the places that agree outlined (`audit_where.rs`), made larger together (`audit_compare.rs`); in a narrow
+//! column the panels are in the open lead's card. A list of hundreds is as quick as one of ten: what is out of view is not
+//! built (`rows.rs`; 210 leads took 3 ms a frame in December 2026, in a debug build).
 //!
 //! The pictures shown here are all cut out of the figures' own (`panel_picture`): a figure is one picture on the screen
 //! however many panels of it are shown.
@@ -63,9 +65,12 @@
 use crate::app::{Cmd, Talk, Workspace};
 use crate::audit::{current_mark, stepped, Do};
 use crate::audit_compare::Shown;
-use crate::audit_desk::{file_name, fold_line, tick, Foot};
+use crate::audit_desk::{file_name, fold_line, tick, Foot, FOOT_H};
+use crate::audit_ground::{Ground, Which, GROUND, SPOT};
+use crate::audit_where::{Lit, Parts};
 use crate::context::Nav;
 use crate::i18n::t;
+use crate::rows::Rows;
 use crate::theme::{text_px, Theme};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
@@ -94,10 +99,10 @@ const THUMB_GAP: f32 = 10.;
 const MOST_ALSO: usize = 24;
 const TRAY_HEAD: f32 = 34.;
 const TRAY_ROWS: usize = 2;
-/// The ground around the figure, with room for the numbers that hang outside its frames.
-const GROUND: f32 = 18.;
-/// How wide the leads are read at most: two pictures side by side want more than text does.
+/// How wide the leads are read at most: two pictures side by side want more than text does. What is left and right of them
+/// where their figure stands beside the list: at the left the mark of the open one has its place.
 const READ_W: f32 = 960.;
+const LIST_PAD: (f32, f32) = (22., 12.);
 /// How near, in the window's pixels, a pointer is to an edge or a handle to hold it, and a handle's size.
 const REACH: f32 = 5.;
 const GRIP: f32 = 8.;
@@ -134,6 +139,12 @@ pub enum Act {
     Undo,
     Redo,
     Zoom(Zoom),
+    /// The open lead's two panels made larger, or one of the figures it is on (`audit_where.rs`).
+    ZoomPair(Zoom),
+    ZoomLit(usize, Zoom),
+    /// The leads about a panel, or all of them again; the next figures of a group on several, or those before.
+    Of(Option<usize>),
+    Turn(bool),
     /// A panel picked, in the tray as on the figure; pointed at, or no longer.
     Pick(usize),
     Hover(usize, bool),
@@ -310,19 +321,9 @@ pub enum Zoom {
     Panel(usize),
 }
 
-/// A step of the zoom's buttons and keys; the most of the window's pixels one of a figure's own is made.
-const ZOOM_STEP: f32 = 1.4;
-const ZOOM_MOST: f32 = 8.;
 /// How near the edge of its room a frame being drawn moves a figure made larger along, and by how much at a time.
 const NEAR_EDGE: f32 = 28.;
 const ALONG: f32 = 14.;
-
-/// Where a figure of this size stands in its room, when it would stand at `at`: in the middle while it fits, else with
-/// no more ground beside it than there is around one that fits.
-fn placed(size: (f32, f32), room: (f32, f32), at: (f32, f32)) -> (f32, f32) {
-    let one = |size: f32, room: f32, at: f32| if size + 2. * GROUND <= room + 0.5 { (room - size) / 2. } else { at.clamp(room - size - GROUND, GROUND) };
-    (one(size.0, room.0, at.0), one(size.1, room.1, at.1))
-}
 
 /// A row of the list while one file is on show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,16 +364,12 @@ pub(crate) struct Looking {
     nudged: Option<(usize, Instant)>,
     /// The files last handed in that went on from where they were left before.
     carried: Vec<String>,
+    /// What stands beside the leads: the figures the open one is on (`audit_where.rs`).
+    pub(crate) lit: Lit,
     /// The pictures of the open lead, and how much larger they were made (`audit_compare.rs`).
     pub(crate) compared: crate::audit_compare::Compared,
-    /// How much larger than it fits the figure on show is, and where its corner stands in the room it has; how it was
-    /// last drawn (the room, and the scale it fits at); and where a hand holds it to move it.
-    zoom: f32,
-    pan: (f32, f32),
-    room: Cell<(f32, f32)>,
-    fits: Cell<f32>,
-    ground: Rc<Cell<Bounds<Pixels>>>,
-    hand: Option<(Point<Pixels>, (f32, f32))>,
+    /// The room the figure on show is made larger in (`audit_ground.rs`).
+    pub(crate) ground: Ground,
     /// The figure on show, the panel picked and the one pointed at, by their ids.
     figure: usize,
     picked: Option<usize>,
@@ -381,8 +378,8 @@ pub(crate) struct Looking {
     over: Option<Grab>,
     drag: Option<Drag>,
     /// The leads shown, the one gone to, and what of the page is unfolded.
-    group: Option<Group>,
-    current: Option<usize>,
+    pub(crate) group: Option<Group>,
+    pub(crate) current: Option<usize>,
     basis: bool,
     struck: bool,
     about: bool,
@@ -392,11 +389,13 @@ pub(crate) struct Looking {
     list: ScrollHandle,
     tray: ScrollHandle,
     scroll: ScrollHandle,
+    /// The leads out of view stand as empty blocks (`rows.rs`): there can be hundreds.
+    rows: Rows,
 }
 
 impl Looking {
     pub(crate) fn new(run: Picturing) -> Looking {
-        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, recalling: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], compared: Default::default(), zoom: 1., pan: (0., 0.), room: Cell::new((0., 0.)), fits: Cell::new(0.), ground: Rc::new(Cell::new(Bounds::default())), hand: None, figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new() };
+        let mut looking = Looking { run, busy: None, halt: Default::default(), halting: false, recalling: false, ran: false, early: vec![], early_open: false, order: vec![], bare: false, file: None, leaves: vec![], leaves_error: String::new(), page: None, wanted: vec![], undone: (vec![], vec![]), cuts: vec![], nudged: None, carried: vec![], lit: Default::default(), compared: Default::default(), ground: Default::default(), figure: 0, picked: None, hover: None, over: None, drag: None, group: None, current: None, basis: false, struck: false, about: false, bounds: Rc::new(Cell::new(Bounds::default())), scale: Cell::new(0.), list: ScrollHandle::new(), tray: ScrollHandle::new(), scroll: ScrollHandle::new(), rows: Rows::default() };
         looking.sort();
         looking.current = looking.shown().first().copied();
         looking
@@ -427,7 +426,7 @@ impl Looking {
 
     /// Show a row. Another figure is shown as it fits.
     fn show(&mut self, row: Row) {
-        if row != self.page.map_or(Row::Figure(self.figure), Row::Page) { (self.zoom, self.pan, self.hand) = (1., (0., 0.), None) }
+        if row != self.page.map_or(Row::Figure(self.figure), Row::Page) { self.ground.reset() }
         match row {
             Row::Figure(id) => (self.figure, self.page) = (id, None),
             Row::Page(page) => self.page = Some(page),
@@ -459,7 +458,7 @@ impl Looking {
     }
 
     /// The leads of that page: the final ones, or those found so far.
-    fn leads(&self) -> &[Lead] {
+    pub(crate) fn leads(&self) -> &[Lead] {
         if self.run.stage == Stage::Done { &self.run.leads } else if self.on_leads() { &self.early } else { &[] }
     }
 
@@ -563,7 +562,7 @@ impl Looking {
     }
 
     fn drop_kept_choice(&mut self) {
-        (self.current, self.group, self.basis, self.struck, self.about) = (None, None, false, false, false);
+        (self.current, self.group, self.basis, self.struck, self.about, self.lit.of) = (None, None, false, false, false, None);
     }
 
     /// A file is taken away.
@@ -631,46 +630,20 @@ impl Looking {
     }
 
     /// Whether there is a figure on show that can be made larger.
-    fn zooms(&self) -> bool {
-        matches!(self.run.stage, Stage::Choosing | Stage::Comparing) && !self.on_leads() && self.page.is_none() && self.run.figure(self.figure).is_some() && self.fits.get() > 0.
+    pub(crate) fn zooms(&self) -> bool {
+        matches!(self.run.stage, Stage::Choosing | Stage::Comparing) && !self.on_leads() && self.page.is_none() && self.run.figure(self.figure).is_some() && self.ground.fits.get() > 0.
     }
 
-    /// Make the figure so much larger than it fits, the place `about` of its room staying where it is.
-    fn zoom_to(&mut self, to: f32, about: (f32, f32)) {
-        let fits = self.fits.get();
-        if fits <= 0. { return }
-        let to = to.clamp(1., (ZOOM_MOST / fits).max(1.));
-        let (now, next) = (fits * self.zoom, fits * to);
-        let at = self.corner();
-        self.zoom = to;
-        self.pan = (about.0 - (about.0 - at.0) * next / now, about.1 - (about.1 - at.1) * next / now);
-        self.pan = self.corner();
+    /// The size of the figure on show.
+    pub(crate) fn size(&self) -> (f32, f32) {
+        self.run.figure(self.figure).map_or((0., 0.), |figure| (figure.w as f32, figure.h as f32))
     }
 
-    /// A place of the window as one of the figure's room.
-    fn in_room(&self, at: Point<Pixels>) -> (f32, f32) {
-        let origin = self.ground.get().origin;
-        (f32::from(at.x - origin.x), f32::from(at.y - origin.y))
-    }
-
-    /// Where the figure's corner stands in its room.
-    fn corner(&self) -> (f32, f32) {
-        let scale = self.fits.get() * self.zoom;
-        let size = self.run.figure(self.figure).map_or((0., 0.), |figure| (figure.w as f32 * scale, figure.h as f32 * scale));
-        placed(size, self.room.get(), self.pan)
-    }
-
-    /// A panel in the middle of the room: as large as fits there, or at the size the figure has.
+    /// A panel of the figure on show in the middle of its room (`Ground::look_at`).
     fn look_at(&mut self, id: usize, larger: bool) {
-        let Some([x0, y0, x1, y1]) = self.run.panel(id).filter(|panel| panel.figure == self.figure).map(|panel| boxed(panel.rect)) else { return };
-        let (room, fits) = (self.room.get(), self.fits.get());
-        if fits <= 0. { return }
-        if larger { self.zoom = (((room.0 - 4. * GROUND) / (x1 - x0).max(1.)).min((room.1 - 4. * GROUND) / (y1 - y0).max(1.)) / fits).clamp(1., (ZOOM_MOST / fits).max(1.)) }
-        let scale = fits * self.zoom;
-        let at = self.corner();
-        let seen = at.0 + x0 * scale >= 0. && at.1 + y0 * scale >= 0. && at.0 + x1 * scale <= room.0 && at.1 + y1 * scale <= room.1;
-        if larger || !seen { self.pan = (room.0 / 2. - (x0 + x1) / 2. * scale, room.1 / 2. - (y0 + y1) / 2. * scale) }
-        self.pan = self.corner();
+        let size = self.size();
+        let Some(of) = self.run.panel(id).filter(|panel| panel.figure == self.figure).map(|panel| boxed(panel.rect)) else { return };
+        self.ground.look_at(size, of, larger);
     }
 
     /// The panel the arrows move: the one picked, while the panels are settled and none is held.
@@ -702,7 +675,7 @@ impl Looking {
         } else { self.step(|lk| lk.run.reshape(id, rect)) }
         self.nudged = Some((id, when));
         // Out of the room it comes back into view; one larger than the room, or at its edge, stays where the eye is.
-        let (at, room, scale) = (self.corner(), self.room.get(), self.fits.get() * self.zoom);
+        let (at, room, scale) = (self.ground.corner(self.size()), self.ground.room.get(), self.ground.scale());
         let [x0, y0, x1, y1] = boxed(rect);
         if at.0 + x1 * scale <= 0. || at.1 + y1 * scale <= 0. || at.0 + x0 * scale >= room.0 || at.1 + y0 * scale >= room.1 { self.look_at(id, false) }
         true
@@ -741,9 +714,15 @@ impl Looking {
         if self.run.figure(self.figure).is_none() { self.figure = self.order.first().copied().unwrap_or(0) }
     }
 
-    /// The leads listed, by their ids: those not struck out, of the kind chosen.
-    fn shown(&self) -> Vec<usize> {
-        self.leads().iter().filter(|lead| !lead.cut && self.group.is_none_or(|group| group == Group::of(&lead.kind))).map(|lead| lead.id).collect()
+    /// Whether a lead is listed: one not struck out, of the kind chosen and about the panel asked about (`asked`).
+    fn lists(&self, lead: &Lead, asked: Option<usize>) -> bool {
+        !lead.cut && self.group.is_none_or(|group| group == Group::of(&lead.kind)) && asked.is_none_or(|panel| lead.is_about(panel))
+    }
+
+    /// The leads listed, by their ids.
+    pub(crate) fn shown(&self) -> Vec<usize> {
+        let asked = self.asked();
+        self.leads().iter().filter(|lead| self.lists(lead, asked)).map(|lead| lead.id).collect()
     }
 
     /// The leads not looked at yet; with the module on show the one gone to is being looked at.
@@ -758,10 +737,12 @@ impl Looking {
     }
 
     /// Go to a lead: it and the one left were looked at.
-    fn go(&mut self, to: Option<usize>) {
+    pub(crate) fn go(&mut self, to: Option<usize>) {
         for seen in self.current.into_iter().chain(to) { self.see(seen) }
-        if self.current != to { self.basis = false }
+        let same = self.current == to;
+        if !same { self.basis = false }
         self.current = to;
+        self.turn_to(same);
         if let Some(row) = to.and_then(|to| self.shown().iter().position(|id| *id == to)) { self.scroll.scroll_to_item(row + LEADS_FROM) }
     }
 }
@@ -790,13 +771,13 @@ fn within([x0, y0, x1, y1]: [f32; 4], (x, y): (f32, f32)) -> bool {
     x >= x0 && x <= x1 && y >= y0 && y <= y1
 }
 
-fn boxed(rect: [usize; 4]) -> [f32; 4] {
+pub(crate) fn boxed(rect: [usize; 4]) -> [f32; 4] {
     rect.map(|v| v as f32)
 }
 
 /// A figure as a line names it: by its legend, its page or its file, in the window's language. The record names it in
 /// its own (`Picturing::figure_name`).
-fn figure_words(run: &Picturing, id: usize) -> String {
+pub(crate) fn figure_words(run: &Picturing, id: usize) -> String {
     let Some(figure) = run.figure(id) else { return String::new() };
     if run.is_file(figure) { return run.sources.get(figure.source).map_or(String::new(), |source| source.name.clone()) }
     if !figure.label.is_empty() { return figure.label.clone() }
@@ -806,7 +787,7 @@ fn figure_words(run: &Picturing, id: usize) -> String {
 }
 
 /// Whether the figures are of more files than one: a figure is then named with its file.
-fn several(run: &Picturing) -> bool {
+pub(crate) fn several(run: &Picturing) -> bool {
     run.figures.iter().any(|figure| figure.source != run.figures[0].source)
 }
 
@@ -824,17 +805,52 @@ fn pair_words(run: &Picturing, first: usize, second: usize) -> String {
     if first == second { named(one) } else if one.0 == other.0 { format!("{} ↔ {}", named(one), other.1) } else { format!("{} ↔ {}", named(one), named(other)) }
 }
 
-/// A panel as it is named under its picture: its file where there are several, its figure, its place in it.
-fn panel_words(run: &Picturing, id: usize) -> String {
-    let Some(panel) = run.panel(id) else { return String::new() };
+/// What a panel is named by: its figure, its place in it, and its file where there are several.
+pub(crate) fn panel_name(run: &Picturing, id: usize) -> (String, usize, String) {
+    let Some(panel) = run.panel(id) else { return Default::default() };
     let nth = run.panels_of(panel.figure).position(|other| other.id == id).unwrap_or(0) + 1;
-    let figure = figure_words(run, panel.figure);
-    let file = run.figure(panel.figure).filter(|figure| !run.is_file(figure) && several(run)).and_then(|figure| run.sources.get(figure.source)).map_or(String::new(), |source| format!("{} · ", source.name));
-    format!("{file}{figure} · {}", tf!("子图 {nth}", "panel {nth}"))
+    let file = run.figure(panel.figure).filter(|figure| !run.is_file(figure) && several(run)).and_then(|figure| run.sources.get(figure.source)).map_or(String::new(), |source| source.name.clone());
+    (ui::one_line(&figure_words(run, panel.figure)), nth, ui::one_line(&file))
+}
+
+pub(crate) fn nth_words(nth: usize) -> String {
+    tf!("子图 {nth}", "panel {nth}")
+}
+
+/// A panel as it is named under its picture, the file first.
+pub(crate) fn panel_words(run: &Picturing, id: usize) -> String {
+    let (figure, nth, file) = panel_name(run, id);
+    format!("{}{figure} · {}", if file.is_empty() { file } else { format!("{file} · ") }, nth_words(nth))
+}
+
+/// The panels of a lead as `pair_words` names them, on a line that may be too short for it: the figures' names are cut, not
+/// the numbers.
+fn pair_line(run: &Picturing, first: usize, second: usize) -> Div {
+    let figure = |name: String| div().min_w_0().truncate().child(SharedString::from(name));
+    let number = |words: String| div().flex_none().whitespace_nowrap().child(words);
+    let (one, other) = (panel_name(run, first), panel_name(run, second));
+    let of = |id: usize| run.panel(id).map(|panel| panel.figure);
+    let line = div().flex().min_w_0().child(figure(one.0)).child(number(format!("\u{a0}· {}", one.1)));
+    if first == second { line } else if of(first) == of(second) { line.child(number(format!("\u{a0}↔ {}", other.1))) } else { line.child(number("\u{a0}↔\u{a0}".into())).child(figure(other.0)).child(number(format!("\u{a0}· {}", other.1))) }
+}
+
+/// The smallest panel of a figure that holds a place of it.
+pub(crate) fn panel_under(run: &Picturing, figure: usize, at: (f32, f32)) -> Option<usize> {
+    run.panels_of(figure).filter(|panel| within(boxed(panel.rect), at)).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| panel.id)
+}
+
+/// The panels of a lead that are looked at together, each with what is outlined in it.
+pub(crate) fn shown_of<'a>(run: &'a Picturing, lead: &Lead) -> Vec<(usize, Shown<'a>)> {
+    let ids = if lead.first == lead.second { vec![lead.first] } else { vec![lead.first, lead.second] };
+    ids.into_iter().filter_map(|id| {
+        let panel = run.panel(id)?;
+        Some((id, Shown { figure: run.figure(panel.figure)?, rect: panel.rect, outlines: lead.outlines(id).into_iter().cloned().collect() }))
+    }).collect()
 }
 
 /// What a lead found, in a few plain words, and what there is to add: where it is, and what was done to one of the two.
-fn conclusion(lead: &Lead) -> (String, Vec<String>) {
+/// `over`, the first of its pictures stands over the second, not to the left of it.
+fn conclusion(lead: &Lead, over: bool) -> (String, Vec<String>) {
     let percent = |share: f32| format!("{:.0}%", share * 100.);
     let mut more = vec![];
     let found = match (lead.kind.as_str(), &lead.found) {
@@ -843,18 +859,19 @@ fn conclusion(lead: &Lead) -> (String, Vec<String>) {
         ("reuse", Some(found)) => found,
         (kind, _) => return (t(pictures::kind_label(kind)).into(), vec![]),
     };
-    let shares = tf!("占左图 {}、右图 {}", "{} of the left, {} of the right", percent(found.cover_1), percent(found.cover_2));
+    let (one, other) = if over { (t("上图"), t("下图")) } else { (t("左图"), t("右图")) };
+    let shares = tf!("占{one} {}、{other} {}", "{} of the {one}, {} of the {other}", percent(found.cover_1), percent(found.cover_2));
     let head = if found.partial {
         more.push(shares);
         t("局部相同")
     } else if found.cover_1.min(found.cover_2) >= 0.8 {
         t("整幅重复")
     } else if found.cover_2 >= 0.8 {
-        more.push(tf!("占左图 {}", "{} of the left", percent(found.cover_1)));
-        t("右图是左图的局部")
+        more.push(tf!("占{one} {}", "{} of the {one}", percent(found.cover_1)));
+        if over { t("下图是上图的局部") } else { t("右图是左图的局部") }
     } else if found.cover_1 >= 0.8 {
-        more.push(tf!("占右图 {}", "{} of the right", percent(found.cover_2)));
-        t("左图是右图的局部")
+        more.push(tf!("占{other} {}", "{} of the {other}", percent(found.cover_2)));
+        if over { t("上图是下图的局部") } else { t("左图是右图的局部") }
     } else {
         more.push(shares);
         t("部分重叠")
@@ -910,19 +927,24 @@ fn panel_picture(folder: &Path, figure: &Figure, rect: [usize; 4], room: (f32, f
 pub(crate) fn panel_at(folder: &Path, figure: &Figure, rect: [usize; 4], scale: f32, outlines: Vec<Vec<[f32; 2]>>) -> Div {
     let [x0, y0, x1, y1] = boxed(rect);
     let (w, h) = ((x1 - x0).max(1.), (y1 - y0).max(1.));
-    let drawn = !outlines.is_empty();
     div().relative().flex_none().w(px(w * scale)).h(px(h * scale)).overflow_hidden()
         .child(img(folder.join(&figure.picture)).absolute().left(px(-x0 * scale)).top(px(-y0 * scale)).w(px(figure.w as f32 * scale)).h(px(figure.h as f32 * scale)))
-        .when(drawn, |d| d.child(canvas(|_, _, _| {}, move |bounds, _, window, _| {
-            for outline in outlines.iter().filter(|outline| outline.len() > 2) {
-                let at = |[x, y]: [f32; 2]| bounds.origin + point(px((x * scale).clamp(1., w * scale - 1.)), px((y * scale).clamp(1., h * scale - 1.)));
-                let mut path = PathBuilder::stroke(px(2.5));
-                path.move_to(at(outline[0]));
-                for corner in &outline[1..] { path.line_to(at(*corner)) }
-                path.close();
-                if let Ok(path) = path.build() { window.paint_path(path, Theme::danger()) }
-            }
-        }).absolute().top_0().left_0().size_full()))
+        .when(!outlines.is_empty(), |d| d.child(outlines_over(outlines, scale, (w * scale, h * scale), 2.5)))
+}
+
+/// Outlines drawn over a picture of `size` in the window that is shown at `scale`, in the picture's own pixels, with a line
+/// so thick.
+pub(crate) fn outlines_over(outlines: Vec<Vec<[f32; 2]>>, scale: f32, size: (f32, f32), thick: f32) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, _| {
+        for outline in outlines.iter().filter(|outline| outline.len() > 2) {
+            let at = |[x, y]: [f32; 2]| bounds.origin + point(px((x * scale).clamp(1., (size.0 - 1.).max(1.))), px((y * scale).clamp(1., (size.1 - 1.).max(1.))));
+            let mut path = PathBuilder::stroke(px(thick));
+            path.move_to(at(outline[0]));
+            for corner in &outline[1..] { path.line_to(at(*corner)) }
+            path.close();
+            if let Ok(path) = path.build() { window.paint_path(path, Theme::danger()) }
+        }
+    }).absolute().top_0().left_0().size_full()
 }
 
 /// What a button does when it is clicked.
@@ -1201,6 +1223,11 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(lk) = lib.picturing.as_mut() else { return };
         let mut removed = None;
+        // Among the leads the keys are for what was last worked in: the open one's panels, or a figure it is on.
+        let act = match act {
+            Act::Zoom(to) if lk.on_leads() => lk.led().map_or(Act::ZoomPair(to), |nth| Act::ZoomLit(nth, to)),
+            act => act,
+        };
         match act {
             Act::Figure(id) => {
                 lk.show(Row::Figure(id));
@@ -1231,28 +1258,35 @@ impl Workspace {
             Act::Pick(id) => {
                 lk.picked = if lk.picked == Some(id) { None } else { Some(id) };
                 // In a figure made larger, what is picked in the tray is brought into view.
-                if lk.zoom > 1. && let Some(id) = lk.picked { lk.look_at(id, false) }
+                if lk.ground.zoom > 1. && let Some(id) = lk.picked { lk.look_at(id, false) }
                 return cx.notify();
             }
-            Act::Zoom(to) if lk.on_leads() => {
+            Act::ZoomPair(to) => {
+                lk.lit.led_away();
                 if let Some(lead) = lk.open_lead().cloned() { lk.compared.step(&lead, to) }
                 return cx.notify();
             }
+            Act::ZoomLit(nth, to) => {
+                lk.zoom_lit(nth, to);
+                return cx.notify();
+            }
+            Act::Turn(on) => {
+                lk.turn(on);
+                return cx.notify();
+            }
+            Act::Of(panel) => {
+                if !lk.on_leads() || panel.is_none() && lk.lit.of.is_none() { return }
+                lk.ask(panel);
+            }
             Act::Zoom(to) => {
                 if !lk.zooms() { return }
-                let room = lk.room.get();
-                // About the panel picked, when it is in view: it is what the person wants to see larger.
-                let (corner, scale) = (lk.corner(), lk.fits.get() * lk.zoom);
-                let picked = lk.picked.and_then(|id| lk.run.panel(id)).filter(|panel| panel.figure == lk.figure).map(|panel| boxed(panel.rect)).map(|[x0, y0, x1, y1]| (corner.0 + (x0 + x1) / 2. * scale, corner.1 + (y0 + y1) / 2. * scale));
-                let middle = picked.filter(|(x, y)| *x > 0. && *y > 0. && *x < room.0 && *y < room.1).unwrap_or((room.0 / 2., room.1 / 2.));
-                match to {
-                    Zoom::In => lk.zoom_to(lk.zoom * ZOOM_STEP, middle),
-                    Zoom::Out => lk.zoom_to(lk.zoom / ZOOM_STEP, middle),
-                    Zoom::Fit => lk.zoom_to(1., middle),
-                    Zoom::Panel(id) => {
-                        lk.picked = Some(id);
-                        lk.look_at(id, true);
-                    }
+                if let Zoom::Panel(id) = to {
+                    lk.picked = Some(id);
+                    lk.look_at(id, true);
+                } else {
+                    // About the panel picked, when it is in view: it is what the person wants to see larger.
+                    let (size, picked) = (lk.size(), lk.picked.and_then(|id| lk.run.panel(id)).filter(|panel| panel.figure == lk.figure).map(|panel| boxed(panel.rect)));
+                    lk.ground.step(size, to, picked);
                 }
                 return cx.notify();
             }
@@ -1284,10 +1318,12 @@ impl Workspace {
             Act::Export => return self.picture_export(None, cx),
             Act::Show(group) => {
                 lk.group = if lk.group == group { None } else { group };
+                lk.lit.of = None;
                 let shown = lk.shown();
                 if lk.current.is_none_or(|current| !shown.contains(&current)) { lk.go(shown.first().copied()) }
             }
-            Act::Open(id) => lk.go(if lk.current == Some(id) { None } else { Some(id) }),
+            // Beside its figure the open lead is the one the page is about, and there is nothing to fold.
+            Act::Open(id) => lk.go(if lk.current == Some(id) && !lk.lit.beside.get() { None } else { Some(id) }),
             Act::Basis | Act::Struck | Act::About => {
                 let fold = match act { Act::Basis => &mut lk.basis, Act::Struck => &mut lk.struck, _ => &mut lk.about };
                 *fold = !*fold;
@@ -1335,7 +1371,7 @@ impl Workspace {
             Act::Undo | Act::Redo if lk.on_leads() => {
                 let Some(id) = (act == Act::Undo).then(|| lk.cuts.pop()).flatten() else { return };
                 lk.strike(id, false);
-                if !lk.shown().contains(&id) { lk.group = None }
+                if !lk.shown().contains(&id) { (lk.group, lk.lit.of) = (None, None) }
                 lk.go(Some(id));
             }
             Act::Undo | Act::Redo => {
@@ -1402,9 +1438,18 @@ impl Workspace {
         self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| lk.movable().is_some()))
     }
 
-    /// Esc: no panel is picked any more, and the arrows go from figure to figure again. Whether one was.
+    /// No panel is picked any more, and the arrows go from figure to figure again. Whether one was.
     pub(crate) fn picture_unpick(&mut self) -> bool {
         self.picture_moves() && self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).is_some_and(|lk| lk.picked.take().is_some())
+    }
+
+    /// Esc: no panel is picked any more; among the leads none is asked about. Whether one was.
+    pub(crate) fn picture_escape(&mut self) -> bool {
+        if self.picture_unpick() { return true }
+        let here = self.audit_has_page() && self.lib.as_ref().is_some_and(|lib| lib.audit_desk.module == crate::audit_desk::Module::Pictures);
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| here && lk.on_leads() && lk.lit.of.is_some()) else { return false };
+        lk.ask(None);
+        true
     }
 
     /// The panel picked goes, else the figure on show: while the panels are settled (among the leads the key strikes
@@ -1462,6 +1507,8 @@ impl Workspace {
         let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.on_leads()) else { return };
         let shown = lk.shown();
         let Some(id) = lk.current.filter(|id| shown.contains(id)) else { return };
+        // The last one about the panel asked about: the others are there again.
+        let shown = if shown.len() == 1 && lk.lit.of.take().is_some() { lk.shown() } else { shown };
         let next = stepped(&shown, Some(id), Nav::Down).or_else(|| stepped(&shown, Some(id), Nav::Up));
         lk.strike(id, true);
         lk.cuts.push(id);
@@ -1488,9 +1535,9 @@ impl Workspace {
     }
 
     /// The smallest panel of the figure on show that holds a place of it.
-    fn picture_under(&self, (x, y): (f32, f32)) -> Option<usize> {
+    fn picture_under(&self, at: (f32, f32)) -> Option<usize> {
         let lk = self.lib.as_ref()?.picturing.as_ref()?;
-        lk.run.panels_of(lk.figure).filter(|panel| x >= panel.rect[0] as f32 && x <= panel.rect[2] as f32 && y >= panel.rect[1] as f32 && y <= panel.rect[3] as f32).min_by_key(|panel| (panel.rect[2] - panel.rect[0]) * (panel.rect[3] - panel.rect[1])).map(|panel| panel.id)
+        panel_under(&lk.run, lk.figure, at)
     }
 
     /// The pointer went down on the figure: on a handle or the edge of the picked panel it holds that; on another
@@ -1503,14 +1550,14 @@ impl Workspace {
         if event.click_count == 2 {
             let under = self.picture_under(at);
             let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
-            let about = lk.in_room(event.position);
+            let (about, size) = (lk.ground.about(event.position), lk.size());
             match under {
-                _ if lk.zoom > 1.01 => lk.zoom_to(1., about),
+                _ if lk.ground.zoom > 1.01 => lk.ground.zoom_to(size, 1., about),
                 Some(id) => {
                     lk.picked = Some(id);
                     lk.look_at(id, true);
                 }
-                None => lk.zoom_to(3., about),
+                None => lk.ground.zoom_to(size, SPOT, about),
             }
             return cx.notify();
         }
@@ -1549,33 +1596,12 @@ impl Workspace {
             None => None,
         };
         // Near the edge of its room, a figure made larger comes along: a frame may be longer than is seen at once.
-        if lk.zoom > 1. {
-            let ((x, y), room) = (lk.in_room(event.position), lk.room.get());
+        if lk.ground.zoom > 1. {
+            let ((x, y), room) = (lk.ground.about(event.position), lk.ground.room.get());
             let along = |at: f32, room: f32| if at < NEAR_EDGE { ALONG } else if at > room - NEAR_EDGE { -ALONG } else { 0. };
-            lk.pan = (lk.pan.0 + along(x, room.0), lk.pan.1 + along(y, room.1));
-            lk.pan = lk.corner();
+            lk.ground.pan = (lk.ground.pan.0 + along(x, room.0), lk.ground.pan.1 + along(y, room.1));
+            lk.ground.pan = lk.ground.corner(size);
         }
-        cx.notify();
-    }
-
-    /// The wheel over the figure: with ⌘ or Ctrl (a pinch comes as the wheel with Ctrl) it is made larger about the
-    /// pointer, and once it is larger than its room the wheel moves it. One that fits leaves the wheel to the page.
-    fn picture_wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
-        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.zooms()) else { return };
-        let delta = event.delta.pixel_delta(px(20.));
-        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        if event.modifiers.secondary() || event.modifiers.control {
-            cx.stop_propagation();
-            let about = lk.in_room(event.position);
-            lk.zoom_to(lk.zoom * (dy / 240.).exp(), about);
-            return cx.notify();
-        }
-        if lk.zoom <= 1. { return }
-        cx.stop_propagation();
-        // A wheel that only turns one way moves sideways with Shift held.
-        let (dx, dy) = if event.modifiers.shift && dx == 0. { (dy, 0.) } else { (dx, dy) };
-        lk.pan = (lk.pan.0 + dx, lk.pan.1 + dy);
-        lk.pan = lk.corner();
         cx.notify();
     }
 
@@ -1584,17 +1610,7 @@ impl Workspace {
     fn picture_hold(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()).filter(|lk| lk.zooms()) else { return };
         if event.button == MouseButton::Left { lk.picked = None }
-        if lk.zoom > 1. { lk.hand = Some((event.position, lk.corner())) }
-        cx.notify();
-    }
-
-    fn picture_carry(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return };
-        let Some((from, pan)) = lk.hand else { return };
-        if event.pressed_button.is_none() { lk.hand = None } else {
-            lk.pan = (pan.0 + f32::from(event.position.x - from.x), pan.1 + f32::from(event.position.y - from.y));
-            lk.pan = lk.corner();
-        }
+        if lk.ground.zoom > 1. { lk.ground.hand = Some((event.position, lk.ground.corner(lk.size()))) }
         cx.notify();
     }
 
@@ -1677,13 +1693,19 @@ impl Workspace {
     /// The figures' page: the files being read, the figures with their panels to settle, or the leads; with its foot.
     /// `height` is the room between the column's rows and the foot.
     pub(crate) fn picture_page(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> (Div, Option<Foot>) {
-        let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return (div(), None) };
+        let Some(lk) = self.lib.as_mut().and_then(|lib| lib.picturing.as_mut()) else { return (div(), None) };
+        if lk.on_leads() {
+            // Without a foot the page has its room as well.
+            let foot = lk.run.stage != Stage::Done || lk.run.stopped.is_some();
+            let parts = crate::audit_where::parts(width, if foot { height } else { height + f32::from(text_px(FOOT_H)) }).filter(|_| !lk.leads().is_empty());
+            lk.light(parts);
+            // In a narrow column the pictures are as large while there is a foot as they are in the end.
+            return (self.picture_leads(width, height + f32::from(text_px(FOOT_H)), parts, cx), foot.then(|| self.picture_foot(cx)));
+        }
         match lk.run.stage {
             // With nothing found, the pages of the file on show are what there is to choose from.
             Stage::Finding if lk.file.is_some() && !lk.fixed() => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
             Stage::Finding => self.picture_finding(cx),
-            // The pictures are as large while there is a foot as they are in the end.
-            _ if lk.on_leads() => (self.picture_leads(width, height + f32::from(text_px(52.)), cx), (lk.run.stage != Stage::Done || lk.run.stopped.is_some()).then(|| self.picture_foot(cx))),
             _ => (self.picture_choosing(width, height, cx), Some(self.picture_foot(cx))),
         }
     }
@@ -1772,12 +1794,10 @@ impl Workspace {
         let left = (height - if wide { 0. } else { 136. } - TRAY_HEAD * 2. - tray - 2. * GROUND - 20.).max(160.);
         // The room the figure has stands whatever the figure is, so that one made larger has all of it.
         let (across_room, down_room) = (room - 2., left + 2. * GROUND);
-        let fits = ((across_room - 2. * GROUND) / figure.w.max(1) as f32).min(left / figure.h.max(1) as f32).min(1.5);
-        lk.fits.set(fits);
-        lk.room.set((across_room, down_room));
-        let scale = fits * lk.zoom;
+        lk.ground.lay(lk.size(), (across_room, down_room));
+        let scale = lk.ground.scale();
         lk.scale.set(scale);
-        let corner = lk.corner();
+        let corner = lk.ground.corner(lk.size());
         let file = run.sources.get(figure.source).filter(|_| several(run) && !run.is_file(figure)).map(|source| source.name.clone());
         let about = [file, (figure.page > 0 && !figure.label.is_empty()).then(|| tf!("第 {} 页", "Page {}", figure.page))].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let head = div().flex().flex_none().items_center().gap(px(8.)).h(px(TRAY_HEAD))
@@ -1790,15 +1810,15 @@ impl Workspace {
                 d.child(ui::ghost_button("picture-whole", None, Some(t("改用整页").into())).h(text_px(26.)).text_size(text_px(12.)).tooltip(ui::tip(t("图没有截全时：用这一页的全部内容代替在这一页上找到的图"))).on_click(self.on(Cmd::Audit(Do::Picture(Act::Whole(figure.id))), cx)))
             });
         let head = head.child(self.picture_tools(lk, cx));
-        let bounds = lk.ground.clone();
+        let bounds = lk.ground.place.clone();
         let ground = div().id("picture-ground").relative().flex_none().w_full().h(px(down_room + 2.)).overflow_hidden().rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_sunken())
-            .when(lk.zoom > 1., |d| d.cursor(if lk.hand.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
+            .when(lk.ground.zoom > 1., |d| d.cursor(if lk.ground.hand.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand }))
             .child(canvas(move |now, _, _| bounds.set(now), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .child(div().absolute().left(px(corner.0)).top(px(corner.1)).child(self.picture_view(&folder, figure, &own, scale, cx)))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| this.picture_wheel(event, cx)))
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| this.ground_wheel(Which::Settled, event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_hold(event, cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| this.picture_hold(event, cx)))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.picture_carry(event, cx)));
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.ground_carry(Which::Settled, event, cx)));
         let view = div().flex().flex_col().flex_1().min_w_0().min_h_0()
             .child(div().id("picture-pane").flex().flex_col().flex_1().min_w_0().min_h_0().overflow_y_scroll().px(px(16.)).pb(px(10.)).child(head).child(ground).child(self.picture_tray(&folder, figure, &own, picked, tray, cx)));
         if wide { div().flex().flex_1().min_h_0().child(list).child(view) } else { div().flex().flex_col().flex_1().min_h_0().child(list).child(view) }
@@ -1811,7 +1831,7 @@ impl Workspace {
         let more = tf!("双击一个子图，放大到它", "Double-click a panel to fill the view with it");
         div().flex().flex_none().items_center().gap(px(2.)).child(undo)
             .child(div().flex_none().w(px(1.)).h(text_px(14.)).mx(px(4.)).bg(Theme::line()))
-            .child(zoom_tools("picture", lk.zoom, more, &self.settings.shortcuts, |zoom| Box::new(self.on(Cmd::Audit(Do::Picture(Act::Zoom(zoom))), cx))))
+            .child(zoom_tools("picture", lk.ground.zoom, more, &self.settings.shortcuts, |zoom| Box::new(self.on(Cmd::Audit(Do::Picture(Act::Zoom(zoom))), cx))))
     }
 
     /// The figures as small pictures, those with panels to compare first, and those without any panel folded to a line.
@@ -1998,13 +2018,14 @@ impl Workspace {
     }
 
     /// What comparing found: that these are leads, the kinds there are, and each lead, the one gone to open and the
-    /// others a line; those struck out folded at the end.
-    fn picture_leads(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+    /// others a line; those struck out folded at the end. Beside it, where there is room (`parts`), the figures the open one
+    /// is on and its panels (`audit_where.rs`).
+    fn picture_leads(&self, width: f32, height: f32, parts: Option<Parts>, cx: &mut Context<Self>) -> Div {
         let Some(lib) = self.lib.as_ref() else { return div() };
         let Some(lk) = lib.picturing.as_ref() else { return div() };
         let (run, leads, early) = (&lk.run, lk.leads(), lk.run.stage != Stage::Done);
         let folder = lib.store.check_folder(&run.id);
-        let read = (width - 64.).clamp(120., READ_W);
+        let read = parts.map_or((width - 64.).clamp(120., READ_W), |parts| parts.list - LIST_PAD.0 - LIST_PAD.1);
         let act = |act: Act| Cmd::Audit(Do::Picture(act));
         let mut rows: Vec<AnyElement> = vec![];
         // That these are no conclusions, always; what was compared and what was not, under a fold.
@@ -2032,74 +2053,98 @@ impl Workspace {
         };
         let kinds: Vec<Stateful<Div>> = std::iter::once((None, "全部")).chain(Group::ALL.map(|(group, name)| (Some(group), name))).enumerate().map(|(n, (group, name))| kind(n, name, group, self, cx)).collect();
         rows.push(if leads.is_empty() { div().py(px(14.)).text_size(text_px(13.)).line_height(text_px(21.)).text_color(Theme::text_secondary()).child(if run.stopped.is_some() { t("比过的部分里没有找到重复或修改痕迹，其余的还没有看。") } else { t("没有找到重复或修改痕迹。没有找到不等于图片没有问题。") }).into_any_element() } else { div().flex().flex_wrap().items_center().gap(px(6.)).py(px(4.)).children(kinds).into_any_element() });
-        for lead in leads.iter().filter(|lead| !lead.cut && lk.group.is_none_or(|group| group == Group::of(&lead.kind))) { rows.push(self.picture_lead(run, &folder, lead, read, height, cx)) }
+        // The panel whose leads these are, and the way back to all of them.
+        if let Some(panel) = lk.asked() {
+            let words = tn!("{} 的 {n} 条线索", "{n} about {}", lk.shown().len(), "lead", { let (figure, nth, _) = panel_name(run, panel); format!("{figure} · {}", nth_words(nth)) });
+            rows.push(div().flex().pb(px(4.)).child(div().id("picture-asked").flex().items_center().gap(px(6.)).max_w(px(read)).h(text_px(26.)).pl(px(10.)).pr(px(7.)).rounded(px(7.)).bg(Theme::accent_soft()).cursor_pointer().hover(|s| s.bg(Theme::hover())).text_size(text_px(12.)).text_color(Theme::accent()).tooltip(ui::tip(tf!("看全部线索 {}", "All leads again {}", crate::shortcuts::pretty("escape"))))
+                .child(div().min_w_0().truncate().child(SharedString::from(ui::one_line(&words)))).child(ui::icon("x", 12., Theme::accent())).on_click(self.on(act(Act::Of(None)), cx))).into_any_element());
+        }
+        let asked = lk.asked();
+        // A lead out of view is an empty block as high as it was when it was last drawn: what its height comes of is its print.
+        lk.rows.frame();
+        let look = crate::rows::look();
+        let row = |lead: &Lead, cx: &mut Context<Self>| {
+            let open = lk.current == Some(lead.id) && !lead.cut;
+            let print = crate::memo::key((look, read.to_bits(), height.to_bits(), parts.is_some(), open, lk.basis));
+            lk.rows.row(&lk.scroll, crate::memo::key((lead.id, lead.cut)), print, open, None, || self.picture_lead(run, &folder, lead, read, height, parts, cx))
+        };
+        for lead in leads.iter().filter(|lead| lk.lists(lead, asked)) { rows.push(row(lead, cx)) }
         let struck: Vec<&Lead> = leads.iter().filter(|lead| lead.cut).collect();
         if !struck.is_empty() {
             rows.push(div().flex().pt(px(8.)).child(fold_line("picture-struck", tf!("已划掉 {}", "Struck out {}", struck.len()), lk.struck).on_click(self.on(act(Act::Struck), cx))).into_any_element());
-            if lk.struck { for lead in struck { rows.push(self.picture_lead(run, &folder, lead, read, height, cx)) } }
+            if lk.struck { for lead in struck { rows.push(row(lead, cx)) } }
         }
-        div().flex().flex_col().flex_1().min_h_0().child(div().id("picture-leads").flex_1().min_h_0().overflow_y_scroll().track_scroll(&lk.scroll).px(px(20.)).py(px(12.)).flex().flex_col().gap(px(4.))
-            .children(rows.into_iter().map(|row| div().flex().flex_none().justify_center().child(div().flex().flex_col().flex_none().w(px(read)).child(row)))))
+        let list = div().id("picture-leads").min_h_0().overflow_y_scroll().track_scroll(&lk.scroll).py(px(12.)).flex().flex_col().gap(px(if parts.is_some() { 0. } else { 4. }));
+        let rows = rows.into_iter().map(|row| div().flex().flex_none().justify_center().child(div().flex().flex_col().flex_none().w(px(read)).child(row)));
+        match parts {
+            None => div().flex().flex_col().flex_1().min_h_0().child(list.flex_1().px(px(20.)).children(rows)),
+            Some(parts) => div().flex().flex_1().min_h_0()
+                .child(list.flex_none().w(px(parts.list)).h_full().pl(px(LIST_PAD.0)).pr(px(LIST_PAD.1)).children(rows))
+                .child(self.picture_where(&folder, parts, cx)),
+        }
     }
 
     /// One lead: its number and what was found in plain words; open, the panels as large as the column has room for, each
-    /// under its name, with the places that agree outlined, and the numbers under a fold. Not open, a line.
-    fn picture_lead(&self, run: &Picturing, folder: &Path, lead: &Lead, read: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// under its name, with the places that agree outlined, and the numbers under a fold. Not open, a line. Where its figure
+    /// stands beside the list (`parts`), the panels do too, and what it found is said of them there; the line has where it is.
+    fn picture_lead(&self, run: &Picturing, folder: &Path, lead: &Lead, read: f32, height: f32, parts: Option<Parts>, cx: &mut Context<Self>) -> AnyElement {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div().into_any_element() };
         let act = |act: Act| Cmd::Audit(Do::Picture(act));
         let id = lead.id;
         let open = lk.current == Some(id) && !lead.cut;
-        let (found, more) = conclusion(lead);
+        let (found, more) = conclusion(lead, parts.is_some_and(|parts| parts.aside));
+        let beside = parts.is_some();
         let names = pair_words(run, lead.first, lead.second);
         let fresh = !lead.cut && !lead.seen;
         // Found so far, it has no number to be spoken of by: neither said here nor handed to the conversation.
         let early = run.stage != Stage::Done;
         let head = div().id(("picture-lead", id)).flex().items_center().gap(px(8.)).min_h(text_px(28.)).when(!lead.cut, |d| d.cursor_pointer().on_click(self.on(act(Act::Open(id)), cx)))
             .child(div().flex_none().w(text_px(34.)).h(text_px(22.)).flex().items_center().justify_center().rounded(px(5.)).bg(if fresh { Theme::note() } else { Theme::bg_sunken() }).text_size(text_px(11.5)).font_weight(FontWeight::MEDIUM).text_color(if fresh { Theme::warning() } else if lead.cut { Theme::text_tertiary() } else { Theme::text_secondary() }).child(if early { "…".to_string() } else { format!("I{id}") }))
-            .child(div().flex_none().text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if lead.cut { Theme::text_tertiary() } else { Theme::text() }).when(lead.cut, |d| d.line_through()).child(found))
-            .child(div().flex_1().min_w_0().truncate().text_size(text_px(12.5)).text_color(Theme::text_tertiary()).child(more.join(" · ")))
-            .when(!open, |d| d.child(div().flex_none().max_w(relative(0.45)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&names)))))
-            .when(open, |d| d.child(self.lead_tools(&lk.compared, lead, cx)))
+            .child(div().map(|d| if beside { d.min_w_0().truncate() } else { d.flex_none() }).text_size(text_px(14.)).line_height(text_px(22.)).font_weight(FontWeight::MEDIUM).text_color(if lead.cut { Theme::text_tertiary() } else { Theme::text() }).when(lead.cut, |d| d.line_through()).child(found))
+            // Beside its figure the line has where it is, for which what was found gives way.
+            .when(beside && several(run), |d| d.tooltip(ui::tip(if lead.first == lead.second { panel_words(run, lead.first) } else { format!("{}\n{}", panel_words(run, lead.first), panel_words(run, lead.second)) })))
+            .when(beside, |d| d.child(div().flex().flex_none().max_w(relative(0.5)).text_size(text_px(12.5)).text_color(Theme::text_tertiary()).child(pair_line(run, lead.first, lead.second))).child(div().flex_1()))
+            .when(!beside, |d| d.child(div().flex_1().min_w_0().truncate().text_size(text_px(12.5)).text_color(Theme::text_tertiary()).child(more.join(" · "))))
+            .when(!open && !beside, |d| d.child(div().flex_none().max_w(relative(0.45)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&names)))))
+            .when(open && !beside, |d| d.child(self.lead_tools(&lk.compared, lead, cx)))
             .when(open && !early, |d| d.child(ui::icon_action(("picture-lead-hand", id), "quote", Theme::text_tertiary(), t("把这条线索交给对话")).on_click(self.on_alone(act(Act::Hand(Some(id))), cx))))
             .child(ui::icon_action(("picture-lead-cut", id), if lead.cut { "undo-2" } else { "x" }, Theme::text_tertiary(), if lead.cut { t("恢复这条线索").to_string() } else { t("划掉（X）：核对过了，或者不必看；交给对话或复制时不带它").to_string() }).on_click(self.on_alone(act(Act::Cut(id, !lead.cut)), cx)));
         // The line in the margin marks the one gone to: nothing in the card moves when it comes or goes.
         let card = div().relative().flex().flex_col().gap(px(8.)).py(px(7.)).border_b_1().border_color(Theme::line()).when(open, |d| d.child(current_mark())).child(head);
         if !open { return card.into_any_element() }
-        // The panels: one, or two side by side over the whole width, no taller than leaves the card in the view.
-        let alone = lead.first == lead.second;
-        let each = if alone { read } else { (read - 12.) / 2. } - 18.;
-        // A group's small pictures are under them, in as many rows as they take.
-        let also = lead.also.len().min(MOST_ALSO);
-        let across = ((read + THUMB_GAP) / (THUMB.0 + THUMB_GAP)).floor().max(1.) as usize;
-        let tall = (height - 200. - also.div_ceil(across) as f32 * (THUMB.1 + THUMB_GAP)).clamp(180., 520.);
-        let outlines = |nth: usize| match &lead.found {
-            Some(found) if alone => vec![found.outline_1.clone(), found.outline_2.clone()],
-            Some(found) => vec![if nth == 0 { found.outline_1.clone() } else { found.outline_2.clone() }],
-            None => vec![lead.outline.clone()],
+        // The panels: one, or two side by side over the whole width, no taller than leaves the card in the view. A group's
+        // small pictures are under them, in as many rows as they take.
+        let pictures = || {
+            let n = if lead.first == lead.second { 1. } else { 2. };
+            let each = (read - (n - 1.) * 12.) / n - 18.;
+            let also = lead.also.len().min(MOST_ALSO);
+            let across = ((read + THUMB_GAP) / (THUMB.0 + THUMB_GAP)).floor().max(1.) as usize;
+            let tall = (height - 200. - also.div_ceil(across) as f32 * (THUMB.1 + THUMB_GAP)).clamp(180., 520.);
+            let (ids, parts): (Vec<usize>, Vec<Shown>) = shown_of(run, lead).into_iter().unzip();
+            let pictures: Vec<Div> = self.lead_pictures(&lk.compared, folder, lead, parts, (each, tall), false, cx).into_iter().zip(ids).enumerate().map(|(nth, (picture, id))| {
+                div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).p(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line()).child(picture)
+                    .child(self.selectable(format!("picture-lead-panel-{}-{nth}", lead.id), panel_words(run, id), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()))
+            }).collect();
+            // The other panels of a group, small. Without its width in pixels the row is measured with each on a line of its
+            // own, and the card is as much too tall.
+            let others = (!lead.also.is_empty()).then(|| div().flex().flex_wrap().w(px(read)).gap(px(THUMB_GAP)).children(lead.also.iter().take(MOST_ALSO).filter_map(|id| {
+                let panel = run.panel(*id)?;
+                Some(div().id(("picture-also", *id)).flex().flex_none().items_center().justify_center().w(px(THUMB.0)).h(px(THUMB.1)).rounded(px(6.)).overflow_hidden().border_1().border_color(Theme::line()).tooltip(ui::tip(panel_words(run, *id))).child(panel_picture(folder, run.figure(panel.figure)?, panel.rect, (THUMB.0 - 2., THUMB.1 - 2.), 4., vec![])))
+            })));
+            div().flex().flex_col().gap(px(8.)).child(div().flex().gap(px(12.)).children(pictures)).children(others)
         };
-        let ids = if alone { vec![lead.first] } else { vec![lead.first, lead.second] };
-        let parts: Vec<(usize, Shown)> = ids.into_iter().enumerate().filter_map(|(nth, id)| {
-            let panel = run.panel(id)?;
-            Some((id, Shown { figure: run.figure(panel.figure)?, rect: panel.rect, outlines: outlines(nth) }))
-        }).collect();
-        let (ids, parts): (Vec<usize>, Vec<Shown>) = parts.into_iter().unzip();
-        let pictures: Vec<Div> = self.lead_pictures(&lk.compared, folder, lead, parts, each, tall, cx).into_iter().zip(ids).enumerate().map(|(nth, (picture, id))| {
-            div().flex().flex_col().flex_1().min_w_0().gap(px(6.)).p(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line()).child(picture)
-                .child(self.selectable(format!("picture-lead-panel-{}-{nth}", lead.id), panel_words(run, id), cx).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()))
-        }).collect();
-        // The other panels of a group, small. Without its width in pixels the row is measured with each on a line of its
-        // own, and the card is as much too tall.
-        let others = (!lead.also.is_empty()).then(|| div().flex().flex_wrap().w(px(read)).gap(px(THUMB_GAP)).children(lead.also.iter().take(MOST_ALSO).filter_map(|id| {
-            let panel = run.panel(*id)?;
-            Some(div().id(("picture-also", *id)).flex().flex_none().items_center().justify_center().w(px(THUMB.0)).h(px(THUMB.1)).rounded(px(6.)).overflow_hidden().border_1().border_color(Theme::line()).tooltip(ui::tip(panel_words(run, *id))).child(panel_picture(folder, run.figure(panel.figure)?, panel.rect, (THUMB.0 - 2., THUMB.1 - 2.), 4., vec![])))
-        })));
+        let pictures = (!beside).then(pictures);
+        // What there is to add then stands under it.
+        let more = (beside && !more.is_empty()).then(|| div().w(px(read)).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()).child(more.join(" · ")));
         // What a trace or a group is says more than its numbers; of two places that agree the numbers are all there is to add:
         // the rest of the record's sentence is in the head already.
         let says = lead.found.is_none() || lead.kind == "alike";
         let numbers = lead.found.as_ref().map(|found| tf!("{} 对特征点一致 · 像素相关 {:.2} · 噪点相关 {:.2}", "{} pairs of points agree · pixels {:.2} · grain {:.2}", found.inliers, found.pixel, found.noise));
-        let detail = says.then(|| self.selectable(format!("picture-lead-detail-{id}"), lead.detail.clone(), cx).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()));
+        // A group's panels are shown, so that its words need not name them.
+        let detail = if lead.kind == "alike" { t("同一张底图换了着色或标注（一张细胞图上逐个基因着色）时会这样；框出的是其中最像的一对。").to_string() } else { lead.detail.clone() };
+        let detail = says.then(|| self.selectable(format!("picture-lead-detail-{id}"), detail, cx).text_size(text_px(12.5)).line_height(text_px(20.)).text_color(Theme::text_secondary()));
         let basis = numbers.map(|numbers| div().flex().flex_col().gap(px(3.)).child(div().flex().child(fold_line(("picture-lead-basis", id), t("依据").into(), lk.basis).on_click(self.on(act(Act::Basis), cx)))).when(lk.basis, |d| d.child(quiet(numbers).pl(px(15.)))));
-        card.child(div().flex().gap(px(12.)).children(pictures)).children(others).children(detail).children(basis).pb(px(12.)).into_any_element()
+        card.children(pictures).children(more).children(detail).children(basis).pb(px(if beside { 9. } else { 12. })).into_any_element()
     }
 }
 
@@ -2227,8 +2272,8 @@ mod tests {
     fn the_arrows_move_the_panel_picked() {
         let mut lk = looking();
         for figure in lk.run.figures.iter_mut() { (figure.w, figure.h) = (800, 400) }
-        lk.room.set((436., 236.));
-        lk.fits.set(0.5);
+        lk.ground.room.set((436., 236.));
+        lk.ground.fits.set(0.5);
         lk.scale.set(0.5);
         let (id, start) = (lk.run.panels_of(lk.figure).next().unwrap().id, Instant::now());
         let at = |lk: &Looking| lk.run.panel(id).unwrap().rect;
@@ -2263,28 +2308,29 @@ mod tests {
         let mut lk = looking();
         let id = lk.figure;
         for figure in lk.run.figures.iter_mut() { (figure.w, figure.h) = (800, 400) }
-        lk.room.set((836., 636.));
-        lk.fits.set(1.);
+        let size = (800., 400.);
+        lk.ground.room.set((836., 636.));
+        lk.ground.fits.set(1.);
         // It fits: in the middle, wherever it was.
-        assert_eq!((lk.corner(), super::placed((800., 400.), (836., 636.), (-99., 7.))), ((18., 118.), (18., 118.)));
+        assert_eq!((lk.ground.corner(size), crate::audit_ground::placed((800., 400.), (836., 636.), (-99., 7.))), ((18., 118.), (18., 118.)));
         // Larger about a place, which stays under the pointer.
-        lk.zoom_to(2., (418., 318.));
-        assert_eq!((lk.zoom, lk.corner()), (2., (-382., -82.)));
+        lk.ground.zoom_to(size, 2., (418., 318.));
+        assert_eq!((lk.ground.zoom, lk.ground.corner(size)), (2., (-382., -82.)));
         // Never past its edge, never smaller than it fits, never larger than the most.
-        lk.pan = (500., -5000.);
-        assert_eq!(lk.corner(), (18., 636. - 800. - 18.));
-        lk.zoom_to(0.2, (0., 0.));
-        assert_eq!((lk.zoom, lk.corner()), (1., (18., 118.)));
-        lk.zoom_to(99., (0., 0.));
-        assert_eq!(lk.zoom, super::ZOOM_MOST);
+        lk.ground.pan = (500., -5000.);
+        assert_eq!(lk.ground.corner(size), (18., 636. - 800. - 18.));
+        lk.ground.zoom_to(size, 0.2, (0., 0.));
+        assert_eq!((lk.ground.zoom, lk.ground.corner(size)), (1., (18., 118.)));
+        lk.ground.zoom_to(size, 99., (0., 0.));
+        assert_eq!(lk.ground.zoom, crate::audit_ground::ZOOM_MOST);
         // A panel fills the room, in the middle of it.
         let panel = lk.run.draw(id, [100, 100, 300, 200], "").unwrap();
         lk.look_at(panel, true);
-        let (scale, corner) = (lk.zoom, lk.corner());
+        let (scale, corner) = (lk.ground.zoom, lk.ground.corner(size));
         assert!((corner.0 + 200. * scale - 418.).abs() < 0.1 && (corner.1 + 150. * scale - 318.).abs() < 0.1 && (scale - (836. - 72.) / 200.).abs() < 0.01);
         // Another figure is shown as it fits.
         lk.show(Row::Figure(lk.order[1]));
-        assert_eq!((lk.zoom, lk.pan), (1., (0., 0.)));
+        assert_eq!((lk.ground.zoom, lk.ground.pan), (1., (0., 0.)));
     }
 
     #[test]
@@ -2377,11 +2423,11 @@ mod tests {
     fn a_lead_is_said_in_plain_words_first() {
         let lead = |kind: &str, found: Option<Match>| Lead { kind: kind.into(), found, ..Default::default() };
         let whole = Match { inliers: 377, scale: 1., stretch: 1., cover_1: 0.97, cover_2: 0.95, noise: 0.9, ..Default::default() };
-        assert_eq!(conclusion(&lead("reuse", Some(whole.clone()))), ("整幅重复".to_string(), vec!["噪点也一致".to_string()]));
+        assert_eq!(conclusion(&lead("reuse", Some(whole.clone())), false), ("整幅重复".to_string(), vec!["噪点也一致".to_string()]));
         let part = Match { partial: true, scale: 0.68, rotation: 358, mirrored: true, cover_1: 0.25, cover_2: 0.12, noise: 0.1, ..whole.clone() };
-        assert_eq!(conclusion(&lead("reuse", Some(part))), ("局部相同".to_string(), vec!["占左图 25%、右图 12%".to_string(), "缩放 0.68 倍".into(), "镜像".into()]));
-        assert_eq!(conclusion(&lead("reuse", Some(Match { cover_1: 0.3, ..whole.clone() }))).0, "右图是左图的局部");
-        assert_eq!((conclusion(&lead("within", Some(whole))).0, conclusion(&lead("seam", None)).0, conclusion(&Lead { also: vec![4, 5], ..lead("alike", None) }).1), ("图内两处相同".to_string(), "拼接缝".to_string(), vec!["4 个子图彼此相似".to_string()]));
+        assert_eq!(conclusion(&lead("reuse", Some(part)), false), ("局部相同".to_string(), vec!["占左图 25%、右图 12%".to_string(), "缩放 0.68 倍".into(), "镜像".into()]));
+        assert_eq!([false, true].map(|over| conclusion(&lead("reuse", Some(Match { cover_1: 0.3, ..whole.clone() })), over).0), ["右图是左图的局部", "下图是上图的局部"]);
+        assert_eq!((conclusion(&lead("within", Some(whole)), false).0, conclusion(&lead("seam", None), false).0, conclusion(&Lead { also: vec![4, 5], ..lead("alike", None) }, false).1), ("图内两处相同".to_string(), "拼接缝".to_string(), vec!["4 个子图彼此相似".to_string()]));
     }
 
     #[test]
