@@ -2049,6 +2049,12 @@ impl Store {
         Ok(self.db.query_row("SELECT 1 FROM structures WHERE resource_id = ?1", [resource_id], |_| Ok(())).optional()?.is_none())
     }
 
+    /// Whether a model sorted this file's sentences into parts (`save_model_structure`): their parts are then
+    /// its reading of the text, not what `structure::assign` makes of it.
+    pub fn sorted_by_model(&self, resource_id: &str) -> Result<bool> {
+        Ok(self.db.query_row("SELECT method = 'model' FROM structures WHERE resource_id = ?1", [resource_id], |r| r.get(0)).optional()?.unwrap_or(false))
+    }
+
     /// Whether any full-text file (of one paper, or of all with `""`) has yet
     /// to be read and sorted, or was sorted by rules older than these:
     /// what `tools::extract_missing` would do something about.

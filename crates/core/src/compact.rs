@@ -196,6 +196,19 @@ pub fn trim_results(protocol: Protocol, wire: &mut [Value]) -> usize {
     done
 }
 
+/// The tool results a wire holds, as they stand now: one that was cut is what is left of it.
+pub fn results(protocol: Protocol, wire: &[Value]) -> Vec<&str> {
+    let mut out = vec![];
+    for message in wire {
+        match protocol {
+            Protocol::Anthropic => out.extend(message.get("content").and_then(Value::as_array).into_iter().flatten().filter(|block| block["type"] == "tool_result").filter_map(|block| block["content"].as_str())),
+            Protocol::OpenAI => out.extend(message.get("content").and_then(Value::as_str).filter(|_| message["role"] == "tool")),
+            Protocol::Responses => out.extend(message.get("output").and_then(Value::as_str).filter(|_| message["type"] == "function_call_output")),
+        }
+    }
+    out
+}
+
 /// What the rules alone made of a conversation that was too long.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
