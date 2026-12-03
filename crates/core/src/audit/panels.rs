@@ -22,9 +22,12 @@
 //! was made: strips of a blot stacked with a thin gap, the cells of a grid of micrographs, the rows of a plate of spots. They are
 //! frames of their own that belong to the panel, which stays. They are cut only along a seam the picture itself shows, a thin
 //! line across all of it; where there is none, the person cuts (`pictures::Picturing::part`).
+//! Of the same 50 pairs 28 were found before there were units, and 34 with them, none lost (December 2026): most of the new ones
+//! are strips of a blot that stand under another. In 39 ordinary papers they brought 56 pairs, all of one field in two channels or
+//! one map of cells coloured by two genes, which are 9 leads more.
 //!
 //! A jump of the ground is a seam too, and is the person's to cut: looked for in 55 papers (December 2026: two rows or columns
-//! that differ everywhere by a step of one pixel), it cut 104 and 171 more panels, nearly all of them heat maps, charts
+//! that differ everywhere by a step of one pixel), it cut some 270 panels, nearly all of them heat maps, charts
 //! and blots along the edge of a band; the two montages of spots among them came apart in part only.
 
 use super::gray::{groups, median, quantile, Gray};
