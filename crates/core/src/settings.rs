@@ -445,6 +445,9 @@ pub struct Session {
     /// The paper takes most of the window, or all of it (reading mode).
     pub wide: bool,
     pub reading: bool,
+    /// The conversation on show, once it is kept (`Library::talk_on_show`): for an agent outside the window that is to
+    /// go on from it (`tools::list_libraries`). The next start does not go back to it.
+    pub conversation: String,
 }
 
 pub fn session_file() -> PathBuf {
@@ -1247,10 +1250,13 @@ mod tests {
         std::fs::write(&path, "{broken").unwrap();
         assert!(Settings::load(&path).is_err());
         // Where the window was is kept beside it; a file that cannot be read is the home page.
-        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false };
+        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false, conversation: "C1".into() };
         session.save(&dir.join("session.json")).unwrap();
         assert_eq!(Session::load(&dir.join("session.json")), session);
         assert_eq!((Session::load(&path), Session::load(&dir.join("none.json"))), (Session::default(), Session::default()));
+        // One written by a build that kept no conversation.
+        std::fs::write(dir.join("old.json"), r#"{"library":"L1","page":"papers","paper":"P1","tab":"ask","wide":false,"reading":false}"#).unwrap();
+        assert_eq!((Session::load(&dir.join("old.json")).paper.as_str(), Session::load(&dir.join("old.json")).conversation.as_str()), ("P1", ""));
         // A file from before a setting existed takes that setting's default.
         std::fs::write(&path, r#"{"dataDir":"/x","shortcuts":{"search":""}}"#).unwrap();
         let old = Settings::load(&path).unwrap();

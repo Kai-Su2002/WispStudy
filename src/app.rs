@@ -654,6 +654,21 @@ impl Library {
         }
     }
 
+    /// The conversation on show: a paper's where the paper is asked about (it stands over the page, or has the window),
+    /// the library's on 助手, the one that writes on 写作 while the assistant leads there (`agent_writing`). None is
+    /// where nothing is being talked over.
+    pub fn talk_on_show(&self, agent_writing: bool) -> Option<Talk> {
+        let paper = self.selected.is_some() && !matches!(self.page, Page::Trash | Page::Sources | Page::Guide);
+        if paper && self.tab == Tab::Ask { return Some(Talk::Paper) }
+        // Reading mode: the paper alone.
+        if paper && self.reading { return None }
+        match self.page {
+            Page::Ask => Some(Talk::Library),
+            Page::Write if agent_writing => Some(Talk::Write),
+            _ => None,
+        }
+    }
+
     pub(crate) fn chat_mut(&mut self, talk: Talk) -> &mut Chat {
         chat_of!(self, talk)
     }
@@ -1032,7 +1047,7 @@ impl Workspace {
     // ponytail: the window's size, the scroll positions and the PDF's page are not kept; fields of `Session` when they are missed.
     fn keep_session(&mut self) {
         if !self.settings.restore_session { return }
-        let now = self.lib.as_ref().map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading }).unwrap_or_default();
+        let now = self.lib.as_ref().map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading, conversation: lib.talk_on_show(self.settings.agent_writing).map(|talk| lib.chat(talk).id.clone()).unwrap_or_default() }).unwrap_or_default();
         if now != self.session {
             let _ = now.save(&session_file());
             self.session = now;

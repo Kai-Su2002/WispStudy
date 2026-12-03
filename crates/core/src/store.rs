@@ -1863,6 +1863,11 @@ impl Store {
         self.read_conversations("", [])
     }
 
+    /// A conversation as the history lists it, whatever it is about; None when it is not in this library.
+    pub fn conversation_info(&self, id: &str) -> Result<Option<ConversationInfo>> {
+        Ok(self.read_conversations("WHERE c.id = ?1", [id])?.pop())
+    }
+
     /// When a conversation was last spoken in, set by a test that needs an order.
     #[cfg(test)]
     pub(crate) fn set_conversation_time(&self, id: &str, at: &str) -> Result<()> {
@@ -1951,6 +1956,11 @@ impl Store {
     /// A picture of a conversation: its media type and bytes.
     pub fn conversation_image(&self, conversation_id: &str, id: &str) -> Result<Option<(String, Vec<u8>)>> {
         Ok(self.db.query_row("SELECT media_type, data FROM conversation_images WHERE conversation_id = ?1 AND id = ?2", [conversation_id, id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    /// What a picture of a conversation is, without reading it: its media type and how many bytes it has.
+    pub fn conversation_image_info(&self, conversation_id: &str, id: &str) -> Result<Option<(String, u64)>> {
+        Ok(self.db.query_row("SELECT media_type, length(data) FROM conversation_images WHERE conversation_id = ?1 AND id = ?2", [conversation_id, id], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))).optional()?)
     }
 
     /// The pages of a paper's stored full text, when its text has been extracted.

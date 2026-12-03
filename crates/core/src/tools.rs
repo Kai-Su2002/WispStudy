@@ -830,6 +830,18 @@ pub fn catalog() -> Vec<ToolDef> {
             crate::offer::properties(),
             &["text", "actions"],
         ),
+        // For an agent outside the window; not in the assistant's tables (`TAKING_UP`).
+        scoped(
+            "read_conversation",
+            "读取对话",
+            "按 ID 读一次保存在文献库里的对话，用来接着 Wisp Study 里的讨论往下做。只读，不改动对话，也不重新执行其中的工具调用。ID 来自 list_libraries 的 openConversation（窗口里正开着的那次，文献库用 openLibrary）或 list_note_sources。messages 按说的先后给出：role 为 user（用户的问题）、assistant（回答）或 tool（助手当时调用工具的记录：call 是哪个工具、查了什么，result 是一句结果），question 是它属于第几个问题。问题和回答里的 [P3 p.5 \"原句\"] 是出处，逐条列在 citations：paperId、页码 page（从 1 开始，没有写页码时没有这一项）、原句 quote、附件编号 file；sources 是各个标签对应的文献，library 不为空时那篇在另一个文献库里。回答是助手说的话，不是文献原文，不能当作出处：核对或展开时按 paperId 和页码用 read_fulltext 等工具去读原文。篇幅超过 maxChars 时先保留最近的问题，没有返回的问题序号列在 omitted。不返回：发给模型的提示词、工具结果的全文、图片本身（images 只有 ID、类型和大小，图片存在数据库里，没有文件路径，要取出来用 export_note）。files 是随问题附上的文件，inLibrary 为 true 时 path 相对文献库文件夹，可以交给 read_text_file。",
+            json!({
+                "id": {"type": "string", "description": "对话 ID（C-…）。"},
+                "questions": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "只读这几个问题和它们的回答，从 1 开始，与 list_note_sources 的序号相同；省略或空数组表示全部。"},
+                "maxChars": {"type": "integer", "minimum": crate::talks::READ_MIN, "maximum": crate::talks::READ_MAX, "description": "最多返回多少字的问答，默认 20000，最大 100000。"},
+            }),
+            &["id"],
+        ),
         // For a program outside the window (an extension, `docs/EXTENSIONS.md`); not in the assistant's tables (`OUTSIDE`).
         scoped(
             "find_paper",
@@ -883,7 +895,7 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !TAKING_UP.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
     }
@@ -901,6 +913,11 @@ pub const WINDOW_HAS: [&str; 7] = ["manuscript_contributions", "export_manuscrip
 /// stay as they were, byte for byte.
 pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 
+/// What an agent outside the window takes a discussion up with (`talks::read`). The window's assistants are not given
+/// it: they are in their conversation already, and their requests stay as they were. It is no part of the contract with
+/// extensions, so it is not in `OUTSIDE`.
+pub const TAKING_UP: [&str; 1] = ["read_conversation"];
+
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
 pub const ACROSS: [&str; 12] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_fulltext_section", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
@@ -910,7 +927,7 @@ pub const ACROSS: [&str; 12] = ["library_status", "list_papers", "get_paper", "s
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name));
+    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !TAKING_UP.contains(&t.name));
     for tool in &mut tools {
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
         if ACROSS.contains(&tool.name) {
@@ -1366,6 +1383,14 @@ fn web_search(args: &Value, reach: Reach) -> Result<Value, String> {
 fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fetch: Fetch, download: Download) -> Result<Value> {
     match name {
         "list_note_sources" => crate::notes::sources(store, text(args, "paperId")?),
+        "read_conversation" => {
+            let questions: Vec<usize> = match &args["questions"] {
+                Value::Null => vec![],
+                value => value.as_array().and_then(|items| items.iter().map(|n| n.as_u64().and_then(|n| usize::try_from(n).ok())).collect()).ok_or_else(|| anyhow!("参数 questions 应是一组从 1 开始的问题序号。"))?,
+            };
+            let most = number(args, "maxChars", crate::talks::READ_CHARS, crate::talks::READ_MAX)?.max(crate::talks::READ_MIN);
+            crate::talks::read(store, info, text(args, "id")?, &questions, most)
+        }
         "prepare_note" => Ok(crate::notes::from_args(store, info, args)?.summary()),
         "export_note" => crate::notes::export(&crate::notes::from_args(store, info, args)?, Path::new(text(args, "path")?)),
         "resolve_note_save" => {
@@ -1492,14 +1517,18 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
 /// The library `wanted` names by id or by name; the only one when it is empty. A conversation of the home
 /// page not yet made a library (`LibraryInfo::draft`) is found only by its id: it is no library to count or
 /// to name, and an agent outside the window has no business there unless it was handed that id.
-/// The libraries on the shelf, and the one the window has open (`openLibrary`, from what it keeps of where it was in
-/// `session`): on the home page, or open on a library of another data folder, none. While the app is closed it is the
-/// one it was left on, which it opens again.
+/// The libraries on the shelf, and where the window is, from what it keeps of that in `session`: the library it has open
+/// (`openLibrary`), the paper on show there (`openPaper`) and the conversation on show (`openConversation`, which
+/// `read_conversation` reads). On the home page, or open on a library of another data folder, none of them. While the
+/// app is closed they are what it was left on.
 fn list_libraries(root: &Path, session: &Path) -> Value {
     let shelved = libraries::shelved(root);
     let all: Vec<Value> = shelved.iter().map(|l| json!({"id": l.id, "name": l.name, "topic": l.topic, "papers": l.paper_count, "autoSyncHours": l.auto_sync_hours})).collect();
-    let open = crate::settings::Session::load(session).library;
-    json!({"libraries": all, "openLibrary": shelved.iter().find(|l| !open.is_empty() && l.id == open).map(|l| &l.id)})
+    let session = crate::settings::Session::load(session);
+    let open = shelved.iter().find(|l| !session.library.is_empty() && l.id == session.library).map(|l| &l.id);
+    // Both are of that library: without it they would lead nowhere.
+    let of_it = |id: &str| open.filter(|_| !id.is_empty()).map(|_| id.to_string());
+    json!({"libraries": all, "openLibrary": open, "openPaper": of_it(&session.paper), "openConversation": of_it(&session.conversation)})
 }
 
 pub fn find_library(root: &Path, wanted: &str) -> Result<LibraryInfo, String> {
@@ -3999,7 +4028,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len());
+        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len() - TAKING_UP.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -4447,7 +4476,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len() - TAKING_UP.len());
     }
 
     #[test]
@@ -4455,13 +4484,52 @@ pub(crate) mod tests {
         let (root, _) = sample();
         let info = find_library(&root, "").unwrap();
         let session = root.join("session.json");
-        assert_eq!(list_libraries(&root, &session)["openLibrary"], Value::Null);
+        // Always there, and null where nothing is open.
+        let open = |listed: &Value| ["openLibrary", "openPaper", "openConversation"].map(|key| listed.get(key).expect(key).clone());
+        let none = [Value::Null, Value::Null, Value::Null];
+        assert_eq!(open(&list_libraries(&root, &session)), none);
         crate::settings::Session { library: info.id.clone(), ..Default::default() }.save(&session).unwrap();
         let listed = list_libraries(&root, &session);
-        assert_eq!((listed["openLibrary"].as_str(), listed["libraries"][0]["id"].as_str()), (Some(info.id.as_str()), Some(info.id.as_str())));
-        // A conversation of the home page, or a library of another data folder, is none of these.
-        crate::settings::Session { library: "L-elsewhere".into(), ..Default::default() }.save(&session).unwrap();
-        assert_eq!(list_libraries(&root, &session)["openLibrary"], Value::Null);
+        assert_eq!((open(&listed), listed["libraries"][0]["id"].as_str()), ([json!(info.id), Value::Null, Value::Null], Some(info.id.as_str())));
+        crate::settings::Session { library: info.id.clone(), paper: "P-1".into(), conversation: "C-1".into(), ..Default::default() }.save(&session).unwrap();
+        assert_eq!(open(&list_libraries(&root, &session)), [json!(info.id), json!("P-1"), json!("C-1")]);
+        // A conversation of the home page, or a library of another data folder, is none of these, nor is what is open in it.
+        crate::settings::Session { library: "L-elsewhere".into(), paper: "P-1".into(), conversation: "C-1".into(), ..Default::default() }.save(&session).unwrap();
+        assert_eq!(open(&list_libraries(&root, &session)), none);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_discussion_is_taken_up_by_its_id() {
+        use crate::ai::{Said, Transcript};
+        let (root, atlas) = sample();
+        let here = find_library(&root, "").unwrap();
+        let there = libraries::create(&root, "叶", "", "blue").unwrap();
+        let mut conversation = crate::store::Conversation { paper_id: atlas.clone(), transcript: Transcript { items: vec![
+            Said::User { text: "WOX5 在哪里？".into(), images: vec![], files: vec![], prompt: String::new() },
+            Said::Answer { text: "在静止中心。".into() },
+            Said::User { text: "依据呢？".into(), images: vec![], files: vec![], prompt: String::new() },
+            Said::Answer { text: "见全文第 2 页。".into() },
+        ], ..Default::default() }, ..Default::default() };
+        Store::open(&here.dir).unwrap().save_conversation(&mut conversation).unwrap();
+        // The ids and the numbers `list_note_sources` gives are the ones it reads by.
+        let listed = call(&root, "list_note_sources", &json!({"library": here.id, "paperId": atlas})).unwrap();
+        let id = listed["conversations"][0]["id"].as_str().unwrap();
+        let number = listed["conversations"][0]["questions"][1]["number"].clone();
+        let got = call(&root, "read_conversation", &json!({"library": here.id, "id": id, "questions": [number]})).unwrap();
+        assert_eq!(got["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect::<Vec<_>>(), ["依据呢？", "见全文第 2 页。"]);
+        assert_eq!(call(&root, "read_conversation", &json!({"library": here.id, "id": id})).unwrap()["messages"].as_array().unwrap().len(), 4);
+        // Unknown, or another library's: said, with where to look.
+        for (library, id) in [(&here, "C-none"), (&there, id)] {
+            let error = call(&root, "read_conversation", &json!({"library": library.id, "id": id})).unwrap_err();
+            assert!(error.contains(&format!("文献库「{}」里没有这次对话", library.name)) && error.contains("library"), "{error}");
+        }
+        assert!(call(&root, "read_conversation", &json!({"library": here.id, "id": id, "questions": ["一"]})).unwrap_err().contains("questions"));
+        // It reads only, and it is for an agent outside: neither assistant of the window is given it.
+        for name in TAKING_UP {
+            assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm) && !OUTSIDE.contains(&name));
+            assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name));
+        }
         std::fs::remove_dir_all(root).ok();
     }
 
