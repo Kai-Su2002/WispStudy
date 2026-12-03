@@ -3776,7 +3776,9 @@ impl PdfView {
         let at = if self.stretched {
             // Held past the last page it may cover: all its text, to the end or from the start, without its furniture there.
             let (down, height) = (page > begun, self.page_size(page).1);
-            let runs = pdftext::seam_runs(marks, 0, marks.len() - 1, height, !down, down);
+            let anchor = self.selection.and_then(|selection| Some((self.marks.get(&begun)?.as_slice(), selection.anchor.1)));
+            let sizes = pdftext::seam_sizes(&anchor.into_iter().collect::<Vec<_>>());
+            let runs = pdftext::seam_runs(marks, 0, marks.len() - 1, height, !down, down, &sizes);
             if down { runs.last().map_or(marks.len() - 1, |run| run.end - 1) } else { runs.first().map_or(0, |run| run.start) }
         } else {
             let Some((x, y)) = self.point_on(self.held, page, position) else { return };
@@ -4686,14 +4688,17 @@ impl PdfView {
     }
 
     /// What a selection takes of each of its pages whose glyphs are at hand, in the order they read: the runs of the
-    /// page's glyphs it covers, the page's furniture left out where it goes over the page's edge (`pdftext::seam_runs`).
+    /// page's glyphs it covers, over a page break the text alone without what the pages draw beside it
+    /// (`pdftext::seam_runs`). What is drawn, copied, quoted and marked all goes by this.
     fn selection_runs(&self, selection: Selection) -> Vec<(usize, Vec<std::ops::Range<usize>>)> {
         let (first, last) = selection.ends();
+        let ends: Vec<(&[Mark], usize)> = [first, last].into_iter().filter_map(|(page, at)| Some((self.marks.get(&page)?.as_slice(), at))).collect();
+        let sizes = if first.0 == last.0 { vec![] } else { pdftext::seam_sizes(&ends) };
         selection.pages().filter_map(|page| {
             let marks = self.marks.get(&page)?;
             if marks.is_empty() { return Some((page, vec![])) }
             let (from, to) = (if page == first.0 { first.1 } else { 0 }, if page == last.0 { last.1 } else { marks.len() - 1 });
-            Some((page, pdftext::seam_runs(marks, from, to, self.page_size(page).1, page > first.0, page < last.0)))
+            Some((page, pdftext::seam_runs(marks, from, to, self.page_size(page).1, page > first.0, page < last.0, &sizes)))
         }).collect()
     }
 
