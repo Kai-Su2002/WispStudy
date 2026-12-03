@@ -295,7 +295,7 @@ const RULES: &str = "回答时遵循：\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
 - read_table 读文献的表格附件（副表、补充表格：.xlsx、.csv、.tsv），附件的 ID 见 get_paper 的 files。用户问到补充表格、附表里的数据（某个基因的表达量、引物序列、样本信息）时主动去读，不要只凭正文里对它的描述作答；表很大时用 find 只取含某个词的行。说到表里的数据时写明出自哪个附件的哪个表和第几行，后面照常跟文献标签；表里没有的数值不要编。\n\
-- list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript 把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
+- list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
 - 工具结果里每篇文献带有 label，就是引用它时用的标签；工具的 paperId、id 和 paper 参数可以直接填标签（如 P3）。没有保存全文的文献只有记录和摘要，回答依据的只是摘要时要说明。\n\
 - 人物之间的合作、方法的步骤、时间先后、分类这类关系，画成图比文字清楚时，用 ```mermaid 代码块写一张图（flowchart、sequenceDiagram、mindmap、timeline、pie 等），窗口会把它画出来。图里只放材料里有的内容，节点不宜过多；节点文字含括号、引号或标点时用双引号包起来，例如 A[\"张伟 (2021)\"]。不要给图指定颜色（classDef、style 里的 fill、stroke、color）：窗口按浅色或深色主题上色，写死的颜色换了主题可能看不清；要突出某些节点，用不同的形状或粗线（==>、===）。图只是辅助：结论和引用标签仍写在文字里。\n\
 - 用用户提问的语言回答，直接回答问题，不必复述材料。";
@@ -1090,7 +1090,9 @@ pub fn chat_request_with(profile: &Profile, ctx: &Context, wire: &[Value], tools
 /// (some 16,000 tokens on DeepSeek and on Kimi, measured with the `cache_probe` example), with one added at the
 /// end only the conversation. So a conversation's table only grows. What it was given stays as it was sent when
 /// it is no longer on offer (a call of it then fails and says why); what comes on offer later is added after it,
-/// and only when a question is asked (`offer`), never between the steps of an answer.
+/// and only when a question is asked (`offer`), never between the steps of an answer, but for a tool of a group
+/// (`tools::table`) the answer has just named, which is added at the end (`add`): measured with `cache_probe --tools
+/// shift`, the request after a tool came in at the end of 64 was read 98% from the cache on Claude Haiku 5.5.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     tools: Vec<crate::connector::Tool>,
@@ -1106,6 +1108,15 @@ impl Table {
                 Some(known) => *known = tool,
                 None => self.tools.push(tool),
             }
+        }
+    }
+
+    /// Between the steps of an answer: the tools of `library` the table does not have yet, at its end. One it has
+    /// stays as it was sent.
+    pub fn add(&mut self, library: &[ToolDef]) {
+        for tool in library {
+            if self.has(tool.name) { continue }
+            self.tools.push(crate::connector::Tool { name: tool.name.into(), tool: tool.name.into(), description: tool.description.into(), input_schema: tool.input_schema.clone(), read_only: !tool.writes });
         }
     }
 

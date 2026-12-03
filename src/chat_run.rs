@@ -1098,13 +1098,16 @@ impl Workspace {
         let draft = lib.info.draft && talk == Talk::Library;
         let chat = chat_of!(lib, talk);
         if chat.ctx.is_none() { return false }
+        // The tools of a kind of work beside reading come in when the conversation names one of them (`tools::table`): the one
+        // that writes a manuscript and a conversation of the home page, which collects papers, have theirs from the start.
+        let open: &[&str] = if talk == Talk::Write { &["writing", "citing"] } else if draft { &["import"] } else { &[] };
+        let said = serde_json::to_string(&chat.wire).unwrap_or_default();
+        let mut table = tools::table(&if draft { tools::draft_catalog() } else { tools::library_catalog() }, open, &said);
+        table.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
         // What is on offer is looked at when a question is asked, not at every step of its answer: a connector that comes up or
-        // drops out in the middle of one would have the service read the whole request anew (`ai::Table`).
-        if chat.steps == 0 || chat.table.is_empty() {
-            let mut catalog = if draft { tools::draft_catalog() } else { tools::library_catalog() };
-            catalog.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
-            chat.table.offer(&catalog, &outside);
-        }
+        // drops out in the middle of one would have the service read the whole request anew (`ai::Table`). A tool the answer has
+        // just named is added at the end.
+        if chat.steps == 0 || chat.table.is_empty() { chat.table.offer(&table, &outside) } else { chat.table.add(&table) }
         let build = |chat: &Chat| ai::chat_request_with(&profile, chat.ctx.as_ref()?, &chat.wire, &[], chat.table.tools()).ok();
         let mut request = match chat.ctx.as_ref().map(|ctx| ai::chat_request_with(&profile, ctx, &chat.wire, &[], chat.table.tools())) {
             Some(Ok(request)) => request,
@@ -1314,6 +1317,8 @@ impl Workspace {
         let store = &lib.store;
         // The manuscript the conversation that writes is about.
         let about = Some(lib.writing.agent.about.clone()).filter(|id| talk == Talk::Write && !id.is_empty());
+        // The tools a call of `more_tools` brings: those of the conversation's kind (`tools::bring`).
+        let kind = if lib.info.draft && talk == Talk::Library { tools::draft_catalog() } else { tools::library_catalog() };
         let chat = chat_of!(lib, talk);
         let first = chat.messages.len();
         let catalog = tools::catalog();
@@ -1324,6 +1329,15 @@ impl Workspace {
             if let Some((outside, confirm, line, details)) = outside.pop().flatten() {
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) });
+                continue;
+            }
+            // A group of tools for the table (`tools::table`): answered here, the tools it names come in with the next step.
+            if call.name == tools::MORE {
+                let group = call.args.as_ref().ok().and_then(|args| args["group"].as_str()).unwrap_or("").trim().to_string();
+                let line = format!("取用工具：{}", tools::GROUPS.iter().find(|known| known.key == group).map_or(group.as_str(), |known| known.title));
+                let said = call.args.as_ref().map_err(Clone::clone).and_then(|args| tools::bring(&kind, args)).map(|value| tools::output_text(&value));
+                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
+                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)) });
                 continue;
             }
             let tool = catalog.iter().find(|t| t.name == call.name);

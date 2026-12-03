@@ -5,15 +5,19 @@
 //! of that from its cache, what it had to read anew.
 //!
 //!     cargo run -p wisp_net --example cache_probe -- --base http://127.0.0.1:3425/v1 --model deepseek/deepseek-flash
-//!         [--protocol openai|anthropic|responses] [--key …] [--tools full|reading|none|shift|drop] [--pause 0]
-//!         [--drop web_search] [--effort off] [--steps 4] [--warm]
+//!         [--protocol openai|anthropic|responses] [--key …] [--tools window|full|reading|none|shift|drop] [--pause 0]
+//!         [--drop web_search] [--effort off] [--steps 4] [--warm] [--group]
 //!
-//! `--tools`: `full` is the table of a conversation inside a library, `reading` only the tools that read papers
+//! `--tools`: `window` (the default) is the table a conversation inside a library is given: the tools of no group,
+//! `more_tools`, and those of a group once the conversation names them (`tools::table`), added at the end as the window
+//! adds them (`ai::Table`); `full` is every tool of a library's conversation, as the window sent them before there were groups, `reading` only the tools that read papers
 //! (`tools::ACROSS`), `none` no tool at all (what the rest of the request weighs), `shift` the full table
 //! with one more tool after it from the fourth request on, as when a connector comes up in the middle of a
 //! conversation, and `drop` the full table without one tool (`--drop`, `web_search` unless told) from the fourth request on, as
 //! when its engine is switched off in the middle of one. Every run starts with words of its own at the head of the instructions and of the first tool,
-//! so nothing an earlier run left in the service's cache is counted; `--warm` leaves them out. `--pause` waits
+//! so nothing an earlier run left in the service's cache is counted; `--warm` leaves them out. `--group` asks three
+//! things more, each of which needs a tool of a group without naming it (`GROUP_ASKS`): in the window's table the model
+//! is to ask `more_tools` for the group, and the last lines say whether it called the tool. `--pause` waits
 //! that many seconds between requests: a service may need a moment before what it just read can be read from
 //! its cache. Nothing of a real library is read or sent.
 //!
@@ -39,12 +43,19 @@ const ASKS: [&str; 3] = [
     "用 get_paper 读讲 belzutifan 的那一篇，用一句话说它的结论。",
     "用 search_fulltext 检索 hypoxia，用一句话告诉我有没有命中。",
 ];
+/// What `--group` asks after them, and the tool that answers it.
+const GROUP_ASKS: [(&str, &str); 3] = [
+    ("这个文献库保存了哪些检索式？只回答有几条。", "list_searches"),
+    ("有哪些引用格式可以用？只回答有几种。", "list_cite_styles"),
+    ("讲 belzutifan 的那一篇，我想把它的笔记和问答导出成 Markdown：先给我预览一下草稿，不要保存。只回答草稿有多少字。", "prepare_note"),
+];
 
 /// The request from which `shift` has one more tool and `drop` one less.
 const SHIFT_AT: usize = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Table {
+    Window,
     Full,
     Reading,
     None,
@@ -60,6 +71,7 @@ struct Options {
     dropped: String,
     steps: usize,
     warm: bool,
+    group: bool,
 }
 
 fn options() -> Result<Options, String> {
@@ -73,12 +85,13 @@ fn options() -> Result<Options, String> {
         Some(other) => return Err(format!("--protocol is openai, anthropic or responses: {other}")),
     };
     let table = match take("tools").as_deref() {
-        None | Some("full") => Table::Full,
+        None | Some("window") => Table::Window,
+        Some("full") => Table::Full,
         Some("reading") => Table::Reading,
         Some("none") => Table::None,
         Some("shift") => Table::Shift,
         Some("drop") => Table::Drop,
-        Some(other) => return Err(format!("--tools is full, reading, none, shift or drop: {other}")),
+        Some(other) => return Err(format!("--tools is window, full, reading, none, shift or drop: {other}")),
     };
     let base_url = take("base").ok_or("--base is the service's address, e.g. http://127.0.0.1:3425/v1")?;
     let model = take("model").ok_or("--model is the model's name")?;
@@ -86,7 +99,7 @@ fn options() -> Result<Options, String> {
     let local = ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| base_url.contains(&format!("//{host}")));
     let api_key = take("key").or_else(|| std::env::var("WISP_PROBE_KEY").ok()).unwrap_or_else(|| if local { "local".into() } else { String::new() });
     let profile = Profile { protocol, base_url, model, api_key, effort: take("effort").unwrap_or_default(), proxy: take("proxy").unwrap_or_else(|| if local { "direct".into() } else { String::new() }), ..Default::default() };
-    Ok(Options { profile, table, dropped: take("drop").unwrap_or_else(|| "web_search".into()), pause: number("pause", 0)?, steps: number("steps", 4)? as usize, warm: words.iter().any(|word| word == "--warm") })
+    Ok(Options { profile, table, dropped: take("drop").unwrap_or_else(|| "web_search".into()), pause: number("pause", 0)?, steps: number("steps", 4)? as usize, warm: words.iter().any(|word| word == "--warm"), group: words.iter().any(|word| word == "--group") })
 }
 
 /// An error of the engine as a sentence, its causes with it.
@@ -117,27 +130,40 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
     let mut ctx = ai::build_context(&info.name, &info.topic, &papers.iter().collect::<Vec<_>>(), &store.list_fields().map_err(said)?, &BTreeMap::new(), &[], &Scope::Library, ASKS[0], &[]);
     ctx.add_sources(&papers);
     let mut catalog = match options.table {
-        Table::Full | Table::Shift | Table::Drop => tools::library_catalog(),
+        Table::Window | Table::Full | Table::Shift | Table::Drop => tools::library_catalog(),
         Table::Reading => tools::library_catalog().into_iter().filter(|tool| tools::ACROSS.contains(&tool.name)).collect(),
         Table::None => vec![],
     };
     if !options.warm {
         let mark = format!("（探测 {}-{}）", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos()));
         ctx.instructions = format!("{mark}\n{}", ctx.instructions);
-        if let Some(first) = catalog.first_mut() { first.description = Box::leak(format!("{mark}{}", first.description).into_boxed_str()) }
+        // The first tool sent: in the window's table, the first of no group.
+        let first = if options.table == Table::Window { catalog.iter_mut().find(|tool| tools::group_of(tool.name).is_none()) } else { catalog.first_mut() };
+        if let Some(first) = first { first.description = Box::leak(format!("{mark}{}", first.description).into_boxed_str()) }
     }
     let late = [connector::Tool { name: "notes__search".into(), tool: "search".into(), description: "在用户的笔记应用里按关键词查找笔记，返回标题和摘要。".into(), input_schema: json!({"type": "object", "properties": {"query": {"type": "string", "description": "关键词"}}, "required": ["query"]}), read_only: true }];
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     println!("{:>3} {:>3} {:>5} {:>8} {:>8} {:>8} {:>6} {:>7}  {:>9} {:>9}  calls", "#", "ask", "tools", "input", "cached", "missed", "hit", "output", "est.all", "est.tools");
     let (mut wire, mut sent, mut all, mut later) = (vec![], 0, Usage::default(), Usage::default());
-    for (at, ask) in ASKS.iter().enumerate() {
+    // The window's table: what the conversation has named comes in at the end (`tools::table`, `ai::Table`).
+    let mut window = ai::Table::default();
+    let asks: Vec<&str> = ASKS.iter().copied().chain(GROUP_ASKS.iter().map(|(ask, _)| *ask).filter(|_| options.group)).collect();
+    let mut called: Vec<String> = vec![];
+    for (at, ask) in asks.iter().enumerate() {
         wire.push(ai::user_message_with(protocol, ask, &[]));
-        for _ in 0..options.steps {
+        for step in 0..options.steps {
             if sent > 0 && options.pause > 0 { std::thread::sleep(std::time::Duration::from_secs(options.pause)) }
             sent += 1;
             if options.table == Table::Drop && sent == SHIFT_AT { catalog.retain(|tool| tool.name != options.dropped) }
             let more: &[connector::Tool] = if options.table == Table::Shift && sent >= SHIFT_AT { &late } else { &[] };
-            let request = ai::chat_request_with(profile, &ctx, &wire, &catalog, more)?;
+            let request = if options.table == Table::Window {
+                let offered = tools::table(&catalog, &[], &serde_json::to_string(&wire).unwrap_or_default());
+                if step == 0 { window.offer(&offered, &[]) } else { window.add(&offered) }
+                ai::chat_request_with(profile, &ctx, &wire, &[], window.tools())?
+            } else {
+                ai::chat_request_with(profile, &ctx, &wire, &catalog, more)?
+            };
+            let listed = request.body.get("tools").and_then(|tools| tools.as_array()).map_or(0, Vec::len);
             let (whole, table) = (compact::tokens(&request.body), request.body.get("tools").map_or(0, compact::tokens));
             let (events, heard) = async_channel::unbounded();
             wisp_net::stream_chat(request, protocol, events);
@@ -153,8 +179,9 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
             let turn = turn.ok_or("the stream ended without a turn")?;
             let used = used.ok_or("the service did not say what the request used")?;
             let names: Vec<&str> = turn.calls.iter().map(|call| call.name.as_str()).collect();
+            if at >= ASKS.len() { called.extend(names.iter().map(|name| format!("{}:{name}", at - ASKS.len()))) }
             let hit = match used.cached { Some(cached) if used.input > 0 => format!("{:.0}%", cached as f64 * 100. / used.input as f64), _ => "?".into() };
-            println!("{sent:>3} {:>3} {:>5} {:>8} {:>8} {:>8} {hit:>6} {:>7}  {whole:>9} {table:>9}  {}", at + 1, catalog.len() + more.len(), used.input, used.cached.map_or("?".into(), |cached| cached.to_string()), used.missed(), used.output, names.join(","));
+            println!("{sent:>3} {:>3} {:>5} {:>8} {:>8} {:>8} {hit:>6} {:>7}  {whole:>9} {table:>9}  {}", at + 1, listed, used.input, used.cached.map_or("?".into(), |cached| cached.to_string()), used.missed(), used.output, names.join(","));
             all.add(&used);
             if sent > 1 { later.add(&used) }
             wire.extend(turn.wire());
@@ -166,6 +193,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
                     // As the window does: a paper may be named by its label.
                     ai::resolve_labels(&mut args, &ctx.sources);
                     if call.name.contains("__") { return Err("这个连接器在探测里不可用。".into()) }
+                    if call.name == tools::MORE { return tools::bring(&catalog, &args) }
                     tools::call_in_with(&mut store, &info, &call.name, &args, &offline, &nothing, tools::Reach::default())
                 });
                 results.push(match ended {
@@ -179,6 +207,9 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
     let share = |used: &Usage| if used.input == 0 { 0. } else { used.cached.unwrap_or(0) as f64 * 100. / used.input as f64 };
     println!("\nall {sent} requests: read {}, from the cache {} ({:.0}%), anew {}", all.input, all.cached.unwrap_or(0), share(&all), all.missed());
     println!("after the first:  read {}, from the cache {} ({:.0}%), anew {}", later.input, later.cached.unwrap_or(0), share(&later), later.missed());
+    for (at, (ask, tool)) in GROUP_ASKS.iter().enumerate().filter(|_| options.group) {
+        println!("{tool}: {} ({ask})", if called.contains(&format!("{at}:{tool}")) { "called" } else { "NOT called" });
+    }
     Ok(())
 }
 
@@ -186,7 +217,7 @@ fn main() {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("{error}\n\ncache_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--tools full|reading|none|shift|drop] [--pause <seconds>] [--drop <tool>] [--effort <level>] [--steps 4] [--warm]");
+            eprintln!("{error}\n\ncache_probe --base <address> --model <name> [--key <key>] [--protocol openai|anthropic|responses] [--tools window|full|reading|none|shift|drop] [--pause <seconds>] [--drop <tool>] [--effort <level>] [--steps 4] [--warm] [--group]");
             std::process::exit(2);
         }
     };
