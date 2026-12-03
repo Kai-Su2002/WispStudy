@@ -230,12 +230,19 @@ impl Match {
 
 /// For each description of `a`, its nearest in `b` and how far the nearest and the second nearest are, squared.
 /// `own` is set when both are the same list: a point is not its own neighbour.
+///
+/// Every one is held against every other, and how far apart they are is worked out from their lengths and their
+/// product (`sift::product`): the lengths are needed once for each, which leaves one product to a pair. It is the
+/// same whole number the squared differences sum to, so nothing is found or missed for it.
 fn nearest(a: &[u8], b: &[u8], own: bool) -> Vec<(usize, u32, u32)> {
+    let others: Vec<(&[u8; DIMS], u32)> = b.as_chunks::<DIMS>().0.iter().map(|other| (other, sift::product(other, other))).collect();
     a.as_chunks::<DIMS>().0.iter().enumerate().map(|(n, desc)| {
+        let length = sift::product(desc, desc);
         let (mut at, mut first, mut second) = (0, u32::MAX, u32::MAX);
-        for (m, other) in b.as_chunks::<DIMS>().0.iter().enumerate() {
+        for (m, (other, other_length)) in others.iter().enumerate() {
             if own && m == n { continue }
-            let far = sift::apart(desc, other);
+            // The lengths first: their sum is never less than twice the product.
+            let far = length + other_length - 2 * sift::product(desc, other);
             if far < first { (at, first, second) = (m, far, first) } else if far < second { second = far }
         }
         (at, first, second)
@@ -661,7 +668,7 @@ pub fn every_pair(panels: usize) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::sift::tests::textured;
+    use crate::audit::sift::tests::{apart, textured};
 
     /// A picture turned a quarter round (what was the top is the right).
     fn quarter(gray: &Gray) -> Gray {
@@ -687,6 +694,50 @@ mod tests {
         let (more, less) = axes(&[3.0, 0.0, 0.0, 0.0, 1.5, 0.0]);
         assert!((more - 3.0).abs() < 1e-5 && (less - 1.5).abs() < 1e-5);
         assert!(big_enough(300, 20) && !big_enough(300, 12) && !big_enough(40, 40));
+    }
+
+    /// `nearest` with the distance by its definition.
+    fn nearest_by_differences(a: &[u8], b: &[u8], own: bool) -> Vec<(usize, u32, u32)> {
+        a.as_chunks::<DIMS>().0.iter().enumerate().map(|(n, desc)| {
+            let (mut at, mut first, mut second) = (0, u32::MAX, u32::MAX);
+            for (m, other) in b.as_chunks::<DIMS>().0.iter().enumerate() {
+                if own && m == n { continue }
+                let far = apart(desc, other);
+                if far < first { (at, first, second) = (m, far, first) } else if far < second { second = far }
+            }
+            (at, first, second)
+        }).collect()
+    }
+
+    #[test]
+    fn the_nearest_are_those_of_the_squared_differences_to_the_last_digit() {
+        // Two pictures with nothing in common, and one with a part of it cut out and made smaller.
+        let whole = textured(300, 220, 41);
+        let (one, other, part) = (seen(&whole), seen(&textured(260, 200, 42)), seen(&whole.cut([50, 30, 250, 190]).resized(150, 120)));
+        for (a, b) in [(&one, &other), (&other, &one), (&one, &part)] {
+            assert!(a.found.len() > 50 && b.found.len() > 50, "{} {}", a.found.len(), b.found.len());
+            for (mirrored, inverted) in VIEWS {
+                let view: Vec<u8> = b.found.descs.as_chunks::<DIMS>().0.iter().flat_map(|desc| sift::viewed(desc, mirrored, inverted)).collect();
+                assert_eq!(nearest(&a.found.descs, &view, false), nearest_by_differences(&a.found.descs, &view, false), "{mirrored} {inverted}");
+            }
+        }
+        for panel in [&one, &other, &part] { assert_eq!(nearest(&panel.found.descs, &panel.found.descs, true), nearest_by_differences(&panel.found.descs, &panel.found.descs, true)) }
+    }
+
+    #[test]
+    fn the_nearest_hold_at_the_ends_of_what_a_description_can_be() {
+        const FULL: u32 = 255 * 255 * DIMS as u32;
+        let (most, none) = ([255u8; DIMS], [0u8; DIMS]);
+        // As far apart as two can be, either way round, and the longest there is against itself.
+        assert_eq!(nearest(&most, &none, false), [(0, FULL, u32::MAX)]);
+        assert_eq!(nearest(&none, &most, false), [(0, FULL, u32::MAX)]);
+        assert_eq!(nearest(&most, &most, false), [(0, 0, u32::MAX)]);
+        // Of several as near as each other the first is the nearest, and a point is not its own neighbour.
+        let list = [most, none, most, none, most].concat();
+        assert_eq!(nearest(&list, &list, false), [(0, 0, 0), (1, 0, 0), (0, 0, 0), (1, 0, 0), (0, 0, 0)]);
+        assert_eq!(nearest(&list, &list, true), [(2, 0, 0), (3, 0, FULL), (0, 0, 0), (1, 0, FULL), (0, 0, 0)]);
+        for own in [false, true] { assert_eq!(nearest(&list, &list, own), nearest_by_differences(&list, &list, own)) }
+        assert_eq!((nearest(&most, &[], false), nearest(&most, &most, true)), (vec![(0, u32::MAX, u32::MAX)], vec![(0, u32::MAX, u32::MAX)]));
     }
 
     #[test]

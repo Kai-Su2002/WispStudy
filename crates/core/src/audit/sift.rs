@@ -316,13 +316,19 @@ pub fn viewed(desc: &[u8], mirrored: bool, inverted: bool) -> [u8; DIMS] {
     out
 }
 
-/// How far apart two descriptions are, squared.
+/// The products of two descriptions' numbers, summed; of a description with itself, its length squared. How far
+/// apart two are, squared, is `product(a, a) + product(b, b) - 2 * product(a, b)`: the sum of the squared
+/// differences to the last digit, since all of it is whole numbers and none can overflow (128 products of two
+/// bytes come to 8.4 million at most).
+///
+/// Nearly all the time of comparing two pictures is spent in here, so it is written for the compiler to make into
+/// the processor's own instructions for such sums, 16 places at a time. One sum over all 128 does as well on Apple
+/// Silicon, but for x86-64 the compiler then takes 4 bytes at a time and leaves its instruction for this unused.
 #[inline]
-pub fn apart(a: &[u8], b: &[u8]) -> u32 {
+pub fn product(a: &[u8; DIMS], b: &[u8; DIMS]) -> u32 {
     let mut sum = 0u32;
-    for (x, y) in a.iter().zip(b) {
-        let d = *x as i32 - *y as i32;
-        sum += (d * d) as u32;
+    for (x, y) in a.as_chunks::<16>().0.iter().zip(b.as_chunks::<16>().0) {
+        sum += x.iter().zip(y).map(|(x, y)| *x as u32 * *y as u32).sum::<u32>();
     }
     sum
 }
@@ -354,6 +360,11 @@ pub(crate) mod tests {
         }
         for value in gray.px.iter_mut() { *value = (*value + (next() - 0.5) * 6.0).clamp(0.0, 255.0) }
         gray
+    }
+
+    /// How far apart two descriptions are, squared, by its definition: what the quicker way by `product` is held to.
+    pub(crate) fn apart(a: &[u8; DIMS], b: &[u8; DIMS]) -> u32 {
+        a.iter().zip(b).map(|(x, y)| (*x as i32 - *y as i32).pow(2) as u32).sum()
     }
 
     /// For each point of `a`, the nearest of `b` when it is clearly nearer than the second nearest.
