@@ -115,7 +115,7 @@ pub struct Selecting {
 struct Draw<'a> {
     id: &'a str,
     links: usize,
-    /// The diagrams so far: what keeps the buttons of one apart from those of the next.
+    /// The diagrams and formulas so far: what keeps the buttons of one apart from those of the next.
     diagrams: usize,
     cite: Option<Citing>,
     /// Each paper cited so far, where its label stands: the piece, the bytes of it a click on that paper takes, and the citation.
@@ -471,6 +471,21 @@ fn block(block: &Block, links: &mut Draw) -> AnyElement {
                 Some((id, drawn)) => crate::diagram::source(&id, text, code, drawn.err().as_deref()),
                 None => code,
             }
+        }
+        Block::Math { tex, closed } => {
+            // A formula written to its end is typeset; one still being written, or one that cannot be set, shows its TeX.
+            links.diagrams += 1;
+            let id = format!("{}-formula-{}", links.id, links.diagrams);
+            let set = closed.then(|| crate::formula::set(tex, f32::from(text_px(ANSWER_SIZE + links.lift))));
+            if let Some(Ok(set)) = &set {
+                // Still a piece of the answer, so the places after it count as they do in `texts`; there is no text of it to select.
+                links.layouts.push(None);
+                return crate::formula::picture(&id, tex, set);
+            }
+            let code = StyledText::new(tex.clone()).with_highlights(with_selection(with_tints(vec![], links, tex), selected_in(links, tex)));
+            links.layouts.push(Some(code.layout().clone()));
+            let code = div().font_family(theme::MONO_FONT).text_size(text_px(12.5)).line_height(theme::body_line(19.)).text_color(Theme::text_secondary()).child(code).into_any_element();
+            crate::formula::source(&id, tex, code, set.and_then(Result::err).as_deref())
         }
         Block::Quote(inner) => div().flex().flex_col().gap(theme::paragraph_gap(8.)).pl(px(12.)).border_l_2().border_color(Theme::line_strong()).text_color(Theme::text_secondary()).children(blocks(inner, links)).into_any_element(),
         Block::Rule => div().h(px(1.)).bg(Theme::line()).into_any_element(),

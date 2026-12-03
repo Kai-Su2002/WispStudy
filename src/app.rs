@@ -982,6 +982,11 @@ impl Workspace {
             let crate::diagram::Ask::CopyPicture(source) = ask;
             workspace.update(cx, |this, cx| this.run(Cmd::CopyDiagram(source), window, cx)).ok();
         });
+        // And what a formula's button asks.
+        let workspace = cx.weak_entity();
+        crate::formula::on_copy(move |tex, window, cx| {
+            workspace.update(cx, |this, cx| this.run(Cmd::CopyText(tex), window, cx)).ok();
+        });
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);

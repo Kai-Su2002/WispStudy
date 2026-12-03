@@ -26,7 +26,7 @@ A Word file that comes out wrong: `cargo run -p wisp_core --example docx -- a.do
 
 ## A diagram that comes out wrong
 
-A diagram that comes out wrong: `cargo run -p wisp_core --example mermaid -- a.mmd [dark] > a.svg` writes the SVG an answer's `mermaid` block is drawn from (open it in a browser), or says why Mermaid does not read the source. In a chat with the mock model, a question containing 「试试画图」 is answered with a graph of authors, a pie and a diagram that does not parse.
+A diagram that comes out wrong: `cargo run -p wisp_core --example mermaid -- a.mmd [dark] > a.svg` writes the SVG an answer's `mermaid` block is drawn from (open it in a browser), or says why Mermaid does not read the source. In a chat with the mock model, a question containing 「试试画图」 is answered with a graph of authors, a pie and a diagram that does not parse. A formula that comes out wrong: in a chat with the mock model, 「试试公式」 is answered with formulas alone and among words (the binding fraction of #537, Chinese in `\text`, an `aligned` derivation, one wider than the column, one KaTeX cannot read, two prices that are no formula), e.g. `WISP_STUDY_DEV=homeask:试试公式,5@shot:/tmp/f.png`.
 
 ## The mock model (no API key)
 

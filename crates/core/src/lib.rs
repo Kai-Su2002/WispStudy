@@ -116,6 +116,7 @@ pub mod lookup;
 pub mod manuscript;
 pub mod threeway;
 pub mod markdown;
+pub mod math;
 pub mod mcp;
 pub mod mention;
 pub mod mermaid;
