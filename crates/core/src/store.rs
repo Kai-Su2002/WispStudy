@@ -1766,7 +1766,11 @@ impl Store {
     pub fn auditings(&self) -> Result<Vec<crate::audit::Auditing>> {
         let mut rows = self.db.prepare("SELECT body FROM auditings ORDER BY updated_at DESC, rowid DESC")?;
         let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::Auditing>(body).context("一次核查的记录读不出来")?.resumed())).collect()
+        bodies.iter().map(|body| {
+            let mut run = serde_json::from_str::<crate::audit::Auditing>(body).context("一次核查的记录读不出来")?.resumed();
+            for from in run.materials.iter_mut().map(|material| &mut material.from).chain([&mut run.pdf_from]) { crate::audit::handed::placed(from, &self.root) }
+            Ok(run)
+        }).collect()
     }
 
     /// Keep a check of a paper's figures as it stands, in place of what was kept of it.
@@ -1780,7 +1784,11 @@ impl Store {
     pub fn picturings(&self) -> Result<Vec<crate::audit::pictures::Picturing>> {
         let mut rows = self.db.prepare("SELECT body FROM picturings ORDER BY updated_at DESC, rowid DESC")?;
         let bodies: Vec<String> = rows.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        bodies.iter().map(|body| Ok(serde_json::from_str::<crate::audit::pictures::Picturing>(body).context("一次图片核查的记录读不出来")?.resumed())).collect()
+        bodies.iter().map(|body| {
+            let mut run = serde_json::from_str::<crate::audit::pictures::Picturing>(body).context("一次图片核查的记录读不出来")?.resumed();
+            for source in run.sources.iter_mut() { crate::audit::handed::placed(&mut source.from, &self.root) }
+            Ok(run)
+        }).collect()
     }
 
     /// The checks of figures a library keeps in the folder `dir`, each with when it was last saved, read without creating

@@ -1627,6 +1627,15 @@ impl Workspace {
         .detach();
     }
 
+    /// What came of taking in a `.wispstudy` file. A conversation in one is not on the shelf: it is offered to be opened.
+    pub(crate) fn library_came(&mut self, file: &str, came: anyhow::Result<LibraryInfo>, cx: &mut Context<Self>) {
+        match came {
+            Ok(info) if info.draft => self.say_with(tf!("已导入「{}」", "Imported “{}”", info.name), t("打开"), Cmd::OpenLibrary(info.id), cx),
+            Ok(info) => self.say(tf!("已导入文献库「{}」，{} 篇文献", "Imported library “{}” with {} papers", info.name, info.paper_count), cx),
+            Err(err) => self.fail(tf!("无法导入 {file}：{}", "Cannot import {file}: {}", format!("{err:#}")), cx),
+        }
+    }
+
     /// A `.wispstudy` file taken in as a new library; the home page shows it once it is whole.
     pub fn import_library(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let root = self.root.clone();
@@ -1636,10 +1645,7 @@ impl Workspace {
             let result = cx.background_executor().spawn(async move { archive::import(&root, &path) }).await;
             this.update(cx, |this, cx| {
                 this.libraries = libraries::list(&this.root);
-                match result {
-                    Ok(info) => this.say(tf!("已导入文献库「{}」，{} 篇文献", "Imported library “{}” with {} papers", info.name, info.paper_count), cx),
-                    Err(err) => this.fail(tf!("无法导入 {file}：{}", "Cannot import {file}: {}", format!("{err:#}")), cx),
-                }
+                this.library_came(&file, result, cx);
                 cx.notify();
             })
             .ok();

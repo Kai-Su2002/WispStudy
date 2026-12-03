@@ -21,6 +21,8 @@ pub enum MenuKind {
     /// The columns of the paper table: which are on show (a right click on their names).
     Columns,
     Export,
+    /// What the side column's record is written as (`audit_handed.rs`).
+    AuditExport,
     /// 写作's reference list: its cited papers as a file.
     CitedExport,
     Reading(String),
@@ -332,6 +334,7 @@ impl Workspace {
             MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
             MenuKind::TagOrder => items = self.tag_order_menu(),
+            MenuKind::AuditExport => items = self.audit_export_menu(),
             MenuKind::PdfExport | MenuKind::PdfFile(_) | MenuKind::PdfPages => (items, breaks) = self.pdf_mode_menu(&kind),
             MenuKind::Excerpt(id) => (items, breaks) = self.excerpt_menu(&id),
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),

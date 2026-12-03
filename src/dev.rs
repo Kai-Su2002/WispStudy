@@ -390,7 +390,7 @@ impl Workspace {
                 // the third figure, `riapick:7` picks the panel with that id, `rialeave:7` / `rialeave:-7` leaves it out or
                 // takes it in, `riaopen:2` goes to a lead, `riacut:2` / `riacut:-2` strikes one out or takes it up again,
                 // `riado:all|none|bare|compare|stop|back|undo|redo|afresh|in|out|fit|leads|basis|struck|about|hand|copy` is the rest; `riaexport:<file.zip>` writes
-                // the panels as training data there without asking; a frame is drawn with the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
+                // the panels as training data there without asking, `riahand:<file.wispstudy>` the whole check (dropped or given to `audit:` it is opened); a frame is drawn with the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
                 // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
                 // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
                 "ria" => {
@@ -445,6 +445,7 @@ impl Workspace {
                     return;
                 }
                 "riacut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Cut(id, !arg.starts_with('-'))))),
+                "riahand" => return self.audit_hand_out(Some(arg.into()), cx),
                 "riaexport" => return self.picture_export(Some(arg.into()), cx),
                 "riado" => {
                     use crate::audit_pictures::Act;

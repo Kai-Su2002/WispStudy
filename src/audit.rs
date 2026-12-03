@@ -102,6 +102,8 @@ pub enum Do {
     /// Back to the choice of tables from the leads, and to the leads again from a choice left as it was.
     Back,
     Leads,
+    /// The whole check as a file for another person (`audit_handed.rs`).
+    HandOut,
     /// What is done with the figures (`audit_pictures.rs`).
     Picture(crate::audit_pictures::Act),
 }
@@ -495,7 +497,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ck) = lib.auditing.as_mut() else { return };
         match what {
-            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) => return,
+            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) | Do::HandOut => return,
             Do::Pick(at, on) => {
                 ck.ticking();
                 ck.run.pick(at, on);

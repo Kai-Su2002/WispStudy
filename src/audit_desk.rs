@@ -298,8 +298,12 @@ impl Workspace {
         figures + lib.auditing.as_ref().filter(|_| tables).map_or(0, |ck| ck.run.leads.len())
     }
 
-    /// Files handed to the column, dropped on it or picked. What is none of the column's kinds is said and left.
+    /// Files handed to the column, dropped on it or picked. What is none of the column's kinds is said and left; a check
+    /// another person handed on is opened by itself (`audit_handed.rs`).
     pub(crate) fn audit_take(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let (packed, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && wisp_core::archive::is_archive_name(path));
+        for path in packed { self.audit_hand_in(path, window, cx) }
+        if paths.is_empty() { return }
         let (paths, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::audit::is_table(path) || is_pdf(path) || path.is_file() && pictured::is_picture(path));
         if !rest.is_empty() {
             let named = rest.iter().take(3).map(|path| file_name(path)).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
@@ -415,7 +419,7 @@ impl Workspace {
 
     /// The system's panel for files.
     fn audit_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let formats = wisp_core::table::FORMATS.iter().chain(pictured::PICTURES.iter()).map(|format| SharedString::from(*format)).chain(["pdf".into()]).collect();
+        let formats = wisp_core::table::FORMATS.iter().chain(pictured::PICTURES.iter()).map(|format| SharedString::from(*format)).chain(["pdf".into(), wisp_core::archive::EXTENSION.into()]).collect();
         let picked = self.pick_paths(Pick::ChatFile, Choose::Files, t("选择论文的 PDF、图片和数据表，可以一起选"), Some(formats), cx);
         let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
         cx.spawn_in(window, async move |this, cx| {
@@ -473,6 +477,7 @@ impl Workspace {
             Do::Review(review) => if let Some(lib) = self.lib.as_mut() { lib.audit_desk.review = review },
             Do::Look(at) => if let Some(lib) = self.lib.as_mut() { lib.audit_desk.look = at },
             Do::FoldFile(file) => if let Some(lib) = self.lib.as_mut() && !lib.audit_desk.folded_files.remove(&file) { lib.audit_desk.folded_files.insert(file); },
+            Do::HandOut => self.audit_hand_out(None, cx),
             Do::Picture(act) => self.run_picture(act, window, cx),
             what => return Some(what),
         }
@@ -676,7 +681,7 @@ impl Workspace {
             .when(some, |d| d
                 .child(ui::icon_action("audit-hand", "quote", Theme::text_secondary(), t("把整份核查记录交给对话")).on_click(self.on(Cmd::Audit(hand), cx)))
                 .child(ui::icon_action("audit-copy", "copy", Theme::text_secondary(), t("复制核查记录")).on_click(self.on(Cmd::Audit(copy), cx))))
-            .when(frames, |d| d.child(ui::icon_action("audit-frames", "export", Theme::text_secondary(), t("导出子图标注：图片、框和操作记录，COCO 格式，可以用来训练")).on_click(self.on(Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Export)), cx))))
+            .children(self.audit_export_button(frames, cx))
             .child(ui::icon_action("audit-close", "x", Theme::text_secondary(), t("收起这一栏，只留对话")).on_click(self.on(Cmd::Audit(Do::Beside(false)), cx)))
     }
 

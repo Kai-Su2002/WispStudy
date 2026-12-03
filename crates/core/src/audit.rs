@@ -40,6 +40,7 @@ pub mod copies;
 pub mod dataset;
 pub mod digits;
 pub mod gray;
+pub mod handed;
 pub mod marks;
 pub mod panels;
 pub mod pictures;

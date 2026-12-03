@@ -61,6 +61,7 @@ mod referee;
 mod audit;
 mod audit_compare;
 mod audit_desk;
+mod audit_handed;
 mod audit_pictures;
 mod elsewhere;
 mod excerpts;
