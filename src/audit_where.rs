@@ -22,7 +22,7 @@
 use crate::app::{Cmd, Workspace};
 use crate::audit::Do;
 use crate::audit_ground::{Ground, Which};
-use crate::audit_pictures::{boxed, figure_words, nth_words, outlines_over, panel_name, panel_under, panel_words, several, short, shown_of, zoom_tools, Act, Looking, Zoom, SHORT};
+use crate::audit_pictures::{boxed, covers, figure_words, nth_words, outlines_over, panel_name, panel_under, panel_words, several, short, shown_of, zoom_tools, Act, Looking, Zoom, SHORT};
 use crate::i18n::t;
 use crate::theme::{text_px, Theme};
 use crate::ui;
@@ -387,6 +387,10 @@ impl Workspace {
         // To whole pixels, so that no line shows between one dimmed part and the next.
         let on_screen = |rect: [usize; 4]| boxed(rect).map(|v| (v * scale).round());
         let dim = if one.panels.is_empty() { vec![] } else { around((size.0.ceil(), size.1.ceil()), &own.iter().filter(|panel| lit(panel.id)).map(|panel| on_screen(panel.rect)).collect::<Vec<_>>()) };
+        // Where a group's panels stand close, a number is left off rather than set on one of them.
+        let of_group: Vec<(usize, [f32; 4])> = own.iter().filter(|panel| one.panels.contains(&panel.id)).map(|panel| (panel.id, on_screen(panel.rect))).collect();
+        let places: Vec<[f32; 4]> = of_group.iter().map(|(_, rect)| *rect).collect();
+        let bare = |id: usize| of_group.iter().position(|(one, _)| *one == id).is_some_and(|nth| covers(&places, nth));
         let frames = own.iter().enumerate().filter_map(|(n, panel)| {
             let (of_lead, asked, over) = (one.panels.contains(&panel.id), lk.lit.of == Some(panel.id), lk.lit.over == Some(panel.id));
             if !of_lead && !asked && !over && !with.contains(&panel.id) { return None }
@@ -398,7 +402,7 @@ impl Workspace {
             let words = if asked || over {
                 let about = lk.about(panel.id);
                 Some(format!("{} · {}", n + 1, if about == 0 { t("没有线索").to_string() } else { tn!("{n} 条线索", "{n}", about, "lead") }))
-            } else { of_lead.then(|| (n + 1).to_string()) };
+            } else { (of_lead && !bare(panel.id)).then(|| (n + 1).to_string()) };
             Some(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).border_color(colour).map(|d| if wide > 1. { d.border_2() } else { d.border_1() }).when(asked && !of_lead, |d| d.border_dashed())
                 .children(words.map(|words| div().absolute().left(px(-wide)).top(px(-15. - wide)).h(px(15.)).px(px(4.)).rounded_t(px(4.)).bg(colour).whitespace_nowrap().text_size(px(10.)).line_height(px(15.)).text_color(Theme::on_accent()).child(words))))
         }).collect::<Vec<_>>();

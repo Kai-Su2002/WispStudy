@@ -111,6 +111,8 @@ const LIST_PAD: (f32, f32) = (22., 12.);
 /// How much of a lead's line there where it is may have; so many letters of a figure's name are left where that is too little.
 const LINE_SHARE: f32 = 0.56;
 pub(crate) const SHORT: usize = 11;
+/// A panel less than that across in the window has a thin frame.
+const THIN: f32 = 16.;
 /// How near, in the window's pixels, a pointer is to an edge or a handle to hold it, and a handle's size.
 const REACH: f32 = 5.;
 const GRIP: f32 = 8.;
@@ -1011,6 +1013,14 @@ pub(crate) fn outlines_over(outlines: Vec<Vec<[f32; 2]>>, scale: f32, size: (f32
     }).absolute().top_0().left_0().size_full()
 }
 
+/// The number hung over the corner of the `nth` of so many frames, in the window's pixels: how high it is, and how wide at
+/// most. Whether it would cover another of them: strips set close under one another would not be seen for their numbers.
+pub(crate) const NUMBER: (f32, f32) = (17., 24.);
+pub(crate) fn covers(frames: &[[f32; 4]], nth: usize) -> bool {
+    let [x, y, ..] = frames[nth];
+    frames.iter().enumerate().any(|(other, [x0, y0, x1, y1])| other != nth && *x0 < x + NUMBER.1 && *x1 > x && *y0 < y - 1. && *y1 > y - NUMBER.0 + 1.)
+}
+
 /// What a button does when it is clicked.
 pub(crate) type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -1880,7 +1890,7 @@ impl Workspace {
         // Once something was compared, a row under the tray for those most like the panel picked; in a low window the tray gives
         // way to it, not the figure.
         let likens = lk.likens();
-        let rows = own.len().div_ceil(across).clamp(1, if height > 760. { TRAY_ROWS + 1 } else if likens && height < 660. { 1 } else { TRAY_ROWS });
+        let rows = own.len().div_ceil(across).clamp(1, if height > 760. && !likens { TRAY_ROWS + 1 } else if likens && height < 660. { 1 } else { TRAY_ROWS });
         let tray = if own.is_empty() { 24. } else { rows as f32 * row };
         let like = if likens { crate::audit_like::tall(run, room, 1) } else { 0. };
         let left = (height - if wide { 0. } else { 136. } - TRAY_HEAD * 2. - tray - like - 2. * GROUND - 20.).max(160.);
@@ -2028,11 +2038,13 @@ impl Workspace {
     }
 
     /// The figure on show with its panels framed: those compared with a full line and their number hung outside the
-    /// corner, those left out with a thin broken line, and their number once they are pointed at.
+    /// corner, those left out with a thin broken line, and their number once they are pointed at, as it is of one whose number
+    /// would cover another panel.
     fn picture_view(&self, folder: &Path, figure: &Figure, own: &[&pictures::Panel], scale: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let Some(lk) = self.lib.as_ref().and_then(|lib| lib.picturing.as_ref()) else { return div().id("picture-view") };
         let comparing = lk.fixed();
         let (w, h) = (figure.w as f32 * scale, figure.h as f32 * scale);
+        let places: Vec<[f32; 4]> = own.iter().map(|panel| boxed(panel.rect).map(|v| v * scale)).collect();
         let frames = own.iter().enumerate().map(|(nth, panel)| {
             let (picked, lit) = (lk.picked == Some(panel.id), lk.hover == Some(panel.id) && lk.drag.is_none());
             // A panel being held is drawn where it is held.
@@ -2042,9 +2054,11 @@ impl Workspace {
                 let (hx, hy) = handles::handle_point(rect, handle);
                 div().absolute().left(px((hx - rect[0]) * scale - HANDLE / 2. - 2.)).top(px((hy - rect[1]) * scale - HANDLE / 2. - 2.)).size(px(HANDLE)).rounded(px(2.)).bg(Theme::handle_fill()).border_1().border_color(Theme::handle_ring())
             }).collect::<Vec<_>>());
-            let line = if panel.left && !picked && !lit { 1. } else { 2. };
+            // Of a strip some pixels high two lines of two would leave nothing to see.
+            let thin = (rect[2] - rect[0]).min(rect[3] - rect[1]) * scale < THIN;
+            let line = if (panel.left || thin) && !picked && !lit { 1. } else { 2. };
             div().absolute().left(px(rect[0] * scale)).top(px(rect[1] * scale)).w(px((rect[2] - rect[0]) * scale)).h(px((rect[3] - rect[1]) * scale)).border_color(colour).map(|d| if line > 1. { d.border_2() } else { d.border_1() }).when(panel.left, |d| d.border_dashed()).when(lit, |d| d.bg(colour.opacity(0.16)))
-                .when(!panel.left || picked || lit, |d| d.child(div().absolute().left(px(-line)).top(px(-15. - line)).h(px(15.)).px(px(4.)).rounded_t(px(4.)).bg(colour).whitespace_nowrap().text_size(px(10.)).line_height(px(15.)).text_color(Theme::on_accent()).child((nth + 1).to_string())))
+                .when(picked || lit || !panel.left && !covers(&places, nth), |d| d.child(div().absolute().left(px(-line)).top(px(-15. - line)).h(px(15.)).px(px(4.)).rounded_t(px(4.)).bg(colour).whitespace_nowrap().text_size(px(10.)).line_height(px(15.)).text_color(Theme::on_accent()).child((nth + 1).to_string())))
                 .children(grips.into_iter().flatten())
         });
         let drawing = match lk.drag {
@@ -2526,6 +2540,14 @@ mod tests {
         lk.bring(vec![lead(1, "reuse", 8, 9, vec![])]);
         lk.finish(Compared { leads: vec![lead(1, "reuse", 1, 2, vec![]), lead(2, "reuse", 8, 9, vec![])], ..Default::default() });
         assert_eq!((lk.current, lk.shown()), (Some(1), vec![1, 2]));
+    }
+
+    #[test]
+    fn a_number_does_not_stand_on_another_panel() {
+        // Three strips close under one another, one far under them, and one to the left whose corner none is over.
+        let frames = [[100., 100., 160., 112.], [100., 116., 160., 128.], [100., 150., 160., 162.], [10., 112., 90., 124.], [118., 90., 200., 95.]];
+        assert_eq!((0..5).map(|nth| super::covers(&frames, nth)).collect::<Vec<_>>(), vec![true, true, false, false, false]);
+        assert!(!super::covers(&frames[..1], 0));
     }
 
     #[test]
