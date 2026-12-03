@@ -313,11 +313,17 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
     let seeded = if case.versed() { store.version_blocks(&manuscript_id, "en").map_err(said)? } else { vec![] };
     let mut wire = vec![ai::user_message_with(protocol, &asked, &[])];
     let catalog = tools::library_catalog();
+    // The window's table: the conversation that writes has the groups it is for from the start, the library's none; a tool
+    // of another group comes in once the conversation names it, at the end (`tools::table`).
+    let open: &[&str] = if case.library() { &[] } else { &["writing", "citing"] };
+    let mut table = ai::Table::default();
     let (offline, nothing) = (|_: &str| -> Result<String, String> { Err("这次探测不联网。".into()) }, |_: &str| -> Result<Vec<u8>, String> { Err("这次探测不联网。".into()) });
     while run.steps < options.steps {
         run.steps += 1;
         let (events, heard) = async_channel::unbounded();
-        wisp_net::stream_chat(ai::chat_request(&profile, &ctx, &wire, &catalog)?, protocol, events);
+        let offered = tools::table(&catalog, open, &serde_json::to_string(&wire).unwrap_or_default());
+        if run.steps == 1 { table.offer(&offered, &[]) } else { table.add(&offered) }
+        wisp_net::stream_chat(ai::chat_request_with(&profile, &ctx, &wire, &[], table.tools())?, protocol, events);
         let mut turn = None;
         while let Ok(event) = heard.try_recv() {
             match event {
@@ -339,6 +345,7 @@ fn talk(options: &Options, model: &str, case: &'static Case, root: &Path, run: &
             let ended = call.args.clone().and_then(|mut args| {
                 // As the window does: a paper may be named by its label, and a call that names no manuscript is about the one on show.
                 ai::resolve_labels(&mut args, &ctx.sources);
+                if call.name == tools::MORE { return tools::bring(&catalog, &args) }
                 let composes = tools::MANUSCRIPT.contains(&call.name.as_str()) || ["read_manuscript", "comment_manuscript"].contains(&call.name.as_str()) || facing::TOOLS.contains(&call.name.as_str());
                 if composes && args.is_object() && args["manuscript"].as_str().is_none_or(|named| named.trim().is_empty()) { args["manuscript"] = json!(manuscript_id) }
                 let asks = call.name == "write_section" && compose::replacing(&store, &args, &ctx.sources).is_some_and(|replacing| replacing.drops);

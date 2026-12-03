@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[derive(Clone)]
 pub struct ToolDef {
     /// What the window calls it while it runs: 「检索全文」.
     pub title: &'static str,
@@ -919,6 +920,101 @@ pub fn draft_catalog() -> Vec<ToolDef> {
         }
     }
     tools
+}
+
+/// Tools a conversation of the window is not given until it needs them (`table`): those of one kind of work beside
+/// reading and asking, which most conversations never call. The window's table was 64 tools, 36,800 tokens of every
+/// request as Claude counts them; these are three fifths of it. A tool of no group is always there.
+pub struct Group {
+    pub key: &'static str,
+    /// What the window calls it in the line of a `more_tools` call: 「取用工具：幻灯片」.
+    pub title: &'static str,
+    /// What the work is, for the model: the description of `more_tools` lists every group with it.
+    pub about: &'static str,
+    pub tools: &'static [&'static str],
+}
+
+pub const GROUPS: [Group; 7] = [
+    Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
+    Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
+    Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
+    Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
+    Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
+    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
+    Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
+];
+
+/// The tool that brings a group into a conversation's table.
+pub const MORE: &str = "more_tools";
+
+/// The group a tool is in; None for one that is always in the table.
+pub fn group_of(name: &str) -> Option<&'static Group> {
+    GROUPS.iter().find(|group| group.tools.contains(&name))
+}
+
+/// `more_tools`, for a conversation whose tools are `catalog` (`library_catalog`, `draft_catalog`): every group that
+/// has a tool there, with its tools by name. It is the same for every request of the conversation, whatever came in.
+pub fn more_tools(catalog: &[ToolDef]) -> ToolDef {
+    let groups: Vec<&Group> = GROUPS.iter().filter(|group| group.tools.iter().any(|name| catalog.iter().any(|tool| tool.name == *name))).collect();
+    let mut description = String::from("工具表里只放了阅读和回答常用的工具。下面几组工具要用时先用这个工具取来那一组，下一步起就可以直接调用：\n");
+    for group in &groups {
+        let tools: Vec<&str> = group.tools.iter().copied().filter(|name| catalog.iter().any(|tool| tool.name == *name)).collect();
+        description.push_str(&format!("- {}（{}）：{}。{}\n", group.key, group.title, group.about, tools.join("、")));
+    }
+    description.push_str("用户要做的事用得上其中一组时就取来，不要说做不到；只是读文献、回答问题时不必取。");
+    ToolDef {
+        name: MORE,
+        title: "取用工具",
+        description: kept(description),
+        input_schema: json!({"type": "object", "properties": {"group": {"type": "string", "enum": groups.iter().map(|group| group.key).collect::<Vec<_>>(), "description": "要取来的那一组。"}}, "required": ["group"], "additionalProperties": false}),
+        writes: false,
+        confirm: false,
+    }
+}
+
+/// A text made once and kept for good, as a description is: the same text is kept once, however often it is made.
+fn kept(text: String) -> &'static str {
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = kept.iter().find(|known| **known == text) { return known }
+    let made: &'static str = Box::leak(text.into_boxed_str());
+    kept.push(made);
+    made
+}
+
+/// What `more_tools` answers: the tools of the group asked for that `catalog` has. A tool is in the table once the
+/// conversation names it (`table`), so naming them here is what brings them in.
+pub fn bring(catalog: &[ToolDef], args: &Value) -> Result<Value, String> {
+    let wanted = args["group"].as_str().unwrap_or("").trim();
+    let Some(group) = GROUPS.iter().find(|group| group.key == wanted || group.title == wanted) else {
+        return Err(format!("没有这一组工具：{wanted}。可用：{}", GROUPS.iter().map(|group| group.key).collect::<Vec<_>>().join("、")));
+    };
+    let tools: Vec<Value> = group.tools.iter().filter_map(|name| catalog.iter().find(|tool| tool.name == *name)).map(|tool| json!({"name": tool.name, "title": tool.title})).collect();
+    if tools.is_empty() { return Err(format!("这次对话里没有「{}」这一组工具。", group.title)) }
+    Ok(json!({"group": group.key, "tools": tools, "note": "这些工具已经加入，现在可以直接调用。"}))
+}
+
+/// The table a conversation of the window is given: the tools of `catalog` that are in no group, those of the groups
+/// `open` (what the conversation is for: the one that writes a manuscript has `writing`), those that `said` names
+/// as a word (the conversation as it is on the wire: a question, a slash command's template, a call, a result,
+/// `more_tools`'s answer), and `more_tools` after the first of them. A tool the conversation named stays named, so
+/// the table of one conversation only grows, and what comes in is added at its end (`ai::Table`).
+pub fn table(catalog: &[ToolDef], open: &[&str], said: &str) -> Vec<ToolDef> {
+    let named: std::collections::HashSet<&str> = said.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')).filter(|word| word.contains('_')).collect();
+    let more = more_tools(catalog);
+    let (mut base, mut brought) = (vec![], vec![]);
+    for tool in catalog {
+        let copy = tool.clone();
+        match group_of(tool.name) {
+            None => base.push(copy),
+            Some(group) if open.contains(&group.key) => base.push(copy),
+            Some(_) if named.contains(tool.name) => brought.push(copy),
+            Some(_) => {}
+        }
+    }
+    if more.input_schema["properties"]["group"]["enum"].as_array().is_some_and(|groups| !groups.is_empty()) { base.push(more) }
+    base.extend(brought);
+    base
 }
 
 /// The library a call of the home page's assistant is to read, when it names another than the conversation's
@@ -4298,6 +4394,47 @@ pub(crate) mod tests {
         store.trash_paper(&waiting).unwrap();
         assert!(call(&root, "add_files", &json!({"paperId": waiting, "files": [{"path": pdf, "kind": "fulltext"}]})).unwrap_err().contains("回收站"));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_window_brings_a_group_of_tools_in_when_the_conversation_names_one() {
+        // Every tool of a group is a tool, in one group only, and none of those that read papers is in one.
+        let all = catalog();
+        for group in GROUPS {
+            for name in group.tools {
+                assert!(all.iter().any(|tool| tool.name == *name), "{name}");
+                assert_eq!(GROUPS.iter().filter(|other| other.tools.contains(name)).count(), 1, "{name}");
+                assert!(!ACROSS.contains(name), "{name}");
+            }
+        }
+        let library = library_catalog();
+        let names = |table: &[ToolDef]| table.iter().map(|tool| tool.name).collect::<Vec<_>>();
+        // Nothing named: the tools of no group, in the catalog's order, then `more_tools`.
+        let bare = table(&library, &[], "");
+        assert!(bare.iter().all(|tool| tool.name == MORE || group_of(tool.name).is_none()) && bare.last().map(|tool| tool.name) == Some(MORE));
+        assert_eq!(names(&bare[..bare.len() - 1]), names(&library).into_iter().filter(|name| group_of(name).is_none()).collect::<Vec<_>>());
+        assert!(compact_tokens(&bare) * 2 < compact_tokens(&library), "{} of {}", compact_tokens(&bare), compact_tokens(&library));
+        // A slash command's template names its tools; a word that only begins like one is not it.
+        let slides = table(&library, &[], &json!([{"role": "user", "content": "调用 make_slides，paperId 填这篇文献（read_slides 读参考）。find_pdfs"}]).to_string());
+        assert_eq!(names(&slides)[bare.len()..], ["make_slides", "read_slides"]);
+        assert_eq!(names(&slides)[..bare.len()], names(&bare)[..]);
+        // What `more_tools` answers names the group's tools, and so brings them in.
+        let brought = bring(&library, &json!({"group": "pdf"})).unwrap();
+        assert_eq!(names(&table(&library, &[], &brought.to_string()))[bare.len()..], ["compress_pdf", "ocr_pdf"]);
+        assert!(bring(&library, &json!({"group": "nothing"})).unwrap_err().contains("writing"));
+        // A group the conversation is for is in from the start, in its place; `more_tools` offers only groups the conversation has tools of.
+        let writing = table(&library, &["writing", "citing"], "");
+        assert!(writing.iter().any(|tool| tool.name == "edit_section") && writing.last().map(|tool| tool.name) == Some(MORE));
+        assert!(!writing.iter().any(|tool| tool.name == "share_folder"));
+        let more = more_tools(&library);
+        assert!(more.description.contains("slides（幻灯片）") && more.description.contains("make_slides") && !more.description.contains("share_folder"));
+        assert!(std::ptr::eq(more.description, more_tools(&library).description), "the description is kept once");
+        // On the home page `more_tools` also offers what only it has.
+        assert!(more_tools(&draft_catalog()).description.contains("share_folder"));
+    }
+
+    fn compact_tokens(table: &[ToolDef]) -> usize {
+        table.iter().map(|tool| crate::compact::tokens(&json!({"name": tool.name, "description": tool.description, "parameters": tool.input_schema}))).sum()
     }
 
     #[test]

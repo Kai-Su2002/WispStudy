@@ -156,12 +156,16 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
     println!("{:>3} {:>3} {:>8} {:>8} {:>7} {:>9} {:>9}  calls", "#", "ask", "input", "cached", "output", "est.wire", "est.think");
     let (mut wire, mut sent, mut input, mut right) = (vec![], 0, 0, 0);
     let (mut most, mut held) = (0, 0);
+    // The window's table: the tools of no group, and those of a group once the conversation names them, added at the end (`tools::table`).
+    let mut table = ai::Table::default();
     for (at, (ask, wants)) in ASKS.iter().enumerate() {
         wire.push(ai::user_message_with(protocol, ask, &[]));
         let mut answer = String::new();
-        for _ in 0..options.steps {
+        for step in 0..options.steps {
             sent += 1;
-            let request = ai::chat_request_with(profile, &ctx, &wire, &catalog, &[])?;
+            let offered = tools::table(&catalog, &[], &serde_json::to_string(&wire).unwrap_or_default());
+            if step == 0 { table.offer(&offered, &[]) } else { table.add(&offered) }
+            let request = ai::chat_request_with(profile, &ctx, &wire, &[], table.tools())?;
             let (events, heard) = async_channel::unbounded();
             wisp_net::stream_chat(request, protocol, events);
             let (mut turn, mut used, mut text) = (None, None, String::new());
@@ -191,6 +195,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
                 let ended = call.args.clone().and_then(|mut args| {
                     // As the window does: a paper may be named by its label, and a result says each paper's.
                     ai::resolve_labels(&mut args, &ctx.sources);
+                    if call.name == tools::MORE { return tools::bring(&catalog, &args) }
                     let mut value = tools::call_in_with(&mut store, &info, &call.name, &args, &offline, &nothing, tools::Reach::default())?;
                     ai::add_labels(&mut value, &ctx.sources);
                     Ok(value)
@@ -215,6 +220,7 @@ fn probe(options: &Options, root: &Path) -> Result<(), String> {
         right += usize::from(found);
         println!("    {} {}", if found { "答对" } else { "没答出" }, answer.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(110).collect::<String>());
     }
+    println!("tools sent at the end: {}", table.tools().len());
     println!("\n{right} of {} answered; {sent} requests read {input} tokens in all; the longest held {most}, of the {} a conversation may hold before it is compacted; the conversation came to {} by this project's estimate, {} of it the model's thinking; {held} results said what was held already", ASKS.len(), compact::limit(profile), compact::wire_tokens(&wire), thinking(&wire));
     Ok(())
 }
