@@ -8,6 +8,9 @@
 //! overlaps or, when that does not hold, around the matched points only (lanes pasted into another blot). The
 //! second panel is tried as it is, mirrored, inverted and both.
 //!
+//! A panel too small to have points of its own is read again out of its file, finer (`seen_finer`); one that is words and
+//! not a picture is no find (`printed`, `lettered`).
+//!
 //! Inside one panel repeats are ordinary (lanes, wells, leaves), so a copy there (`within`) is asked more of:
 //! the two places apart, and the grain agreeing as well as the picture.
 //!
@@ -36,6 +39,10 @@ const MAX_SIDE: f32 = 2048.0;
 /// A blot squeezed into its lane is stretched up to this much along one axis; more is a bad fit.
 const MAX_STRETCH: f32 = 2.0;
 const MOST_POINTS: usize = 2000;
+/// A panel with fewer points than this has too few to be told by, and is read finer where its file holds more of it; and how
+/// many are taken then. The strips of a spot assay had three to four hundred, small micrographs five and more.
+const FEW_POINTS: usize = 450;
+const MOST_FINER: usize = 800;
 /// How far, in pixels, a point may land from where a placing puts it.
 const REACH: f32 = 3.0;
 /// Too small to be a panel: a letter, an arrow, a journal's mark.
@@ -50,9 +57,10 @@ const MIN_COPY_AREA: f32 = 16.0 * 16.0;
 /// times this many bytes.
 const AT_ONCE: usize = 4_000_000;
 
-/// Whether a picture is worth keeping as a panel.
+/// Whether a picture is worth keeping as a panel: as large as a small one, or a strip as long as one (a row of a spot
+/// assay, a blot cut to its band).
 pub fn big_enough(w: usize, h: usize) -> bool {
-    w.min(h) >= MIN_PANEL_SIDE && w * h >= MIN_PANEL_AREA
+    w.min(h) >= MIN_PANEL_SIDE && (w * h >= MIN_PANEL_AREA || w.max(h) >= 64 && w * h >= super::panels::MIN_TILE_AREA)
 }
 
 /// A placing of one picture on another: `[a, b, tx, c, d, ty]` takes (x, y) to (a x + b y + tx, c x + d y + ty).
@@ -161,13 +169,32 @@ pub struct Seen {
 
 /// Make a panel ready. `gray` is the panel in its own pixels, the strongest of its three colours.
 pub fn seen(gray: &Gray) -> Seen {
+    seen_finer(gray, None)
+}
+
+/// The same, `finer` being the same panel with more pixels, where there is one. A strip of a spot assay is enlarged four
+/// times to be compared, and has few points in what that makes of it: they are then taken of what its file holds. One that
+/// has enough keeps its own: the strongest points of a finer picture are its finest grain, which two channels of a field,
+/// or two copies each compressed by itself, do not share. For the same reason the picture that is laid on another stays the
+/// one made of the panel's own pixels. The size is the same either way, so places are told as before.
+fn seen_finer(gray: &Gray, finer: Option<&Gray>) -> Seen {
     if gray.w == 0 || gray.h == 0 { return Seen::default() }
-    let (short, long) = (gray.w.min(gray.h) as f32, gray.w.max(gray.h) as f32);
-    let factor = (MIN_SIDE / short).max(1.0).min(MAX_SIDE / long);
-    let sized = if factor == 1.0 { gray.clone() } else { gray.resized(((gray.w as f32 * factor).round() as usize).max(1), ((gray.h as f32 * factor).round() as usize).max(1)) };
-    let gray = sized.stretched();
-    let found = sift::features(&gray, MOST_POINTS);
-    Seen { gray, factor, found }
+    let factor = enlarged(gray.w, gray.h);
+    let (w, h) = (((gray.w as f32 * factor).round() as usize).max(1), ((gray.h as f32 * factor).round() as usize).max(1));
+    let sized = |from: &Gray| (if (from.w, from.h) == (w, h) { from.clone() } else { from.resized(w, h) }).stretched();
+    let own = sized(gray);
+    let mut found = sift::features(&own, MOST_POINTS);
+    if let Some(finer) = finer.filter(|finer| found.len() < FEW_POINTS && finer.w > gray.w && finer.h > gray.h) {
+        let more = sift::features(&sized(finer), MOST_FINER);
+        if more.len() > found.len() { found = more }
+    }
+    Seen { gray: own, factor, found }
+}
+
+/// How much larger than its own pixels a panel of this size is compared.
+pub fn enlarged(w: usize, h: usize) -> f32 {
+    let (short, long) = (w.min(h).max(1) as f32, w.max(h).max(1) as f32);
+    (MIN_SIDE / short).max(1.0).min(MAX_SIDE / long)
 }
 
 /// How one panel shows up in another, or twice in itself.
@@ -438,6 +465,7 @@ fn verify(a: &Gray, b: &Gray, map: &Map, outline: &[[f32; 2]]) -> (f32, f32) {
 /// ink, and print is ink that all but vanishes when two pixels of the panel's own size are taken off its rim
 /// (the stems of bold lane names are three pixels wide where a figure is cut at two and a half to the point).
 fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
+    const LABEL: f32 = 0.08;
     const INK: f32 = 30.0;
     const LEFT: f32 = 0.15;
     if outline.len() < 3 { return false }
@@ -453,12 +481,15 @@ fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
     if tones.len() < 200 { return false }
     tones.sort_by(f32::total_cmp);
     let usual = quantile(&tones, 0.5);
-    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return false }
+    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return lettered(&part, &within, factor, area(outline) < LABEL * (gray.w * gray.h) as f32) }
     let ink: Vec<bool> = (0..w * h).map(|at| within[at] && (part.px[at] - usual).abs() > INK).collect();
     let inked = ink.iter().filter(|ink| **ink).count();
     if inked < 50 { return false }
-    // Ink that has ink all around it, `reach` pixels each way: along the rows, then down the columns.
-    let reach = ((2.0 * factor).round() as usize).max(1);
+    (inner(&ink, w, h, ((2.0 * factor).round() as usize).max(1)) as f32) < LEFT * inked as f32
+}
+
+/// How many pixels of `ink` have ink all around them, `reach` pixels each way: along the rows, then down the columns.
+fn inner(ink: &[bool], w: usize, h: usize, reach: usize) -> usize {
     let mut along = vec![false; w * h];
     for y in 0..h {
         let mut run = 0;
@@ -475,7 +506,45 @@ fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
             if run > 2 * reach { kept += 1 }
         }
     }
-    (kept as f32) < LEFT * inked as f32
+    kept
+}
+
+/// Print whose letters stand so close, or are so bold, that less than half of the region is ground, or whose ground a
+/// JPEG has made uneven: every lane name of a figure that is one picture. The ground is the light end of the region
+/// and a good part of it, and the ink, taken where it is half way to the darkest, is gone with two pixels off its rim.
+///
+/// On a dark ground only where the region is a small part of its panel (`label`): the filaments of a fluorescence picture
+/// are as thin, on black, but two that agree do so over more than a word's room. And not where the ink lies in
+/// long level stretches: those are the thin bands of a blot whose ground was pushed to white. On the 480 finds of 39
+/// papers (December 2026) this took words and drawn charts only; every photograph among them had more than a tenth of
+/// its ink left, a dark ground, or no even one.
+fn lettered(part: &Gray, within: &[bool], factor: f32, label: bool) -> bool {
+    const LIGHT: f32 = 200.0;
+    const DARK: f32 = 60.0;
+    const CONTRAST: f32 = 40.0;
+    const EVEN: f32 = 8.0;
+    const EVEN_SHARE: f32 = 0.38;
+    const LEFT: f32 = 0.05;
+    const LONG: f32 = 12.0;
+    const LONG_SHARE: f32 = 0.3;
+    let (w, h) = (part.w, part.h);
+    // Two pixels around the region: it was drawn tight around the letters.
+    let reach = ((2.0 * factor).round() as usize).max(1);
+    let mut near = within.to_vec();
+    for y in 0..h { for x in 0..w { near[y * w + x] = within[y * w + x.saturating_sub(reach)..y * w + (x + reach + 1).min(w)].contains(&true) } }
+    let wide = near.clone();
+    for y in 0..h { for x in 0..w { near[y * w + x] = (y.saturating_sub(reach)..(y + reach + 1).min(h)).any(|y| wide[y * w + x]) } }
+    let mut tones: Vec<f32> = (0..w * h).filter(|at| near[*at]).map(|at| part.px[at]).collect();
+    tones.sort_by(f32::total_cmp);
+    let (light, dark) = (quantile(&tones, 0.95), quantile(&tones, 0.05));
+    if light - dark < CONTRAST { return false }
+    let on = |ground: f32| tones.iter().filter(|tone| (**tone - ground).abs() <= EVEN).count() as f32 >= EVEN_SHARE * tones.len() as f32;
+    let ground = if light >= LIGHT && on(light) { light } else if label && dark <= DARK && on(dark) { dark } else { return false };
+    let ink: Vec<bool> = (0..w * h).map(|at| near[at] && (ground - part.px[at]).abs() > 0.5 * (light - dark)).collect();
+    let inked = ink.iter().filter(|ink| **ink).count();
+    if inked < 50 || inner(&ink, w, h, reach) as f32 > LEFT * inked as f32 { return false }
+    let long: usize = ink.chunks(w).flat_map(|row| row.chunk_by(|a, b| a == b)).filter(|run| run[0] && run.len() as f32 >= LONG * factor).map(|run| run.len()).sum();
+    (long as f32) < LONG_SHARE * inked as f32
 }
 
 fn rounded(value: f32, places: i32) -> f32 {
@@ -630,18 +699,16 @@ fn spread<T: Send>(count: usize, limit: usize, cost: &(dyn Fn(usize) -> usize + 
     });
 }
 
-/// Make every panel ready, several at once. `each` is told as each is done: how many so far. Once `stop` says so no
+/// Make every panel ready, several at once, each from its own pixels and, where there are, finer ones. `each` is told as each is done: how many so far. Once `stop` says so no
 /// more are begun: what comes is then not whole.
-pub fn seen_all(grays: &[&Gray], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut(usize)) -> Vec<Seen> {
+pub fn seen_all(grays: &[(&Gray, Option<&Gray>)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut(usize)) -> Vec<Seen> {
     let mut all: Vec<Seen> = vec![Seen::default(); grays.len()];
     let mut done = 0;
     let sized = |at: usize| {
-        let gray = grays[at];
-        if gray.w == 0 || gray.h == 0 { return 0 }
-        let factor = (MIN_SIDE / gray.w.min(gray.h) as f32).max(1.0).min(MAX_SIDE / gray.w.max(gray.h) as f32);
-        ((gray.w * gray.h) as f32 * factor * factor) as usize
+        let gray = grays[at].0;
+        ((gray.w * gray.h) as f32 * enlarged(gray.w, gray.h).powi(2)) as usize
     };
-    spread(grays.len(), AT_ONCE, &sized, &|at| if stop() { Seen::default() } else { seen(grays[at]) }, &mut |at, ready| {
+    spread(grays.len(), AT_ONCE, &sized, &|at| if stop() { Seen::default() } else { seen_finer(grays[at].0, grays[at].1) }, &mut |at, ready| {
         all[at] = ready;
         done += 1;
         each(done);
@@ -694,6 +761,8 @@ mod tests {
         let (more, less) = axes(&[3.0, 0.0, 0.0, 0.0, 1.5, 0.0]);
         assert!((more - 3.0).abs() < 1e-5 && (less - 1.5).abs() < 1e-5);
         assert!(big_enough(300, 20) && !big_enough(300, 12) && !big_enough(40, 40));
+        // A strip of a row of them, and a square of its area.
+        assert!(big_enough(80, 29) && !big_enough(48, 48) && !big_enough(80, 16));
     }
 
     /// `nearest` with the distance by its definition.
@@ -846,11 +915,54 @@ mod tests {
     }
 
     #[test]
+    fn bold_words_are_print_and_thin_bands_are_not() {
+        // Letters four pixels wide, close together: less than half of the region is ground, and that is not even.
+        let mut ground = textured(160, 60, 9);
+        for v in ground.px.iter_mut() { *v = 246.0 + (*v % 7.0) }
+        let region = [[6.0, 14.0], [154.0, 14.0], [154.0, 46.0], [6.0, 46.0]];
+        let mut words = ground.clone();
+        for n in 0..14usize {
+            for y in 16..44 { for x in 8 + n * 10..12 + n * 10 { words.px[y * 160 + x] = 10.0 } }
+            for x in 8 + n * 10..15 + n * 10 { for y in [16 + n % 3 * 8, 17 + n % 3 * 8, 18 + n % 3 * 8, 19 + n % 3 * 8] { words.px[y * 160 + x] = 10.0 } }
+        }
+        assert!(printed(&words, &region, 1.0));
+        // Bands as thin, each as wide as its lane, on a ground pushed to white.
+        let mut bands = ground.clone();
+        for lane in 0..5 { for band in 0..3 { for y in 18 + band * 9..22 + band * 9 { for x in 10 + lane * 29..34 + lane * 29 { bands.px[y * 160 + x] = 30.0 } } } }
+        assert!(!printed(&bands, &region, 1.0));
+        // Light words on black are print where they are a small part of their panel, a label; as much of a panel may be a
+        // fluorescence picture.
+        let black = |gray: &Gray| Gray { px: gray.px.iter().map(|v| 255.0 - v).collect(), ..gray.clone() };
+        assert!(!printed(&black(&words), &region, 1.0));
+        let mut large = Gray { w: 400, h: 300, px: vec![4.0; 400 * 300] };
+        for (at, v) in black(&words).px.iter().enumerate() { large.px[at / 160 * 400 + at % 160] = *v }
+        assert!(printed(&large, &region, 1.0));
+    }
+
+    #[test]
+    fn a_small_panel_is_compared_by_what_its_file_holds() {
+        // Two copies of a picture, cut small: as they are drawn, and with three times the pixels the file has.
+        let whole = textured(330, 120, 51);
+        let (first, second) = (whole.cut([0, 0, 300, 105]), whole.cut([12, 6, 312, 111]));
+        let small = |gray: &Gray| gray.resized(100, 35);
+        let (own, finer) = (|gray: &Gray| seen(&small(gray)), |gray: &Gray| seen_finer(&small(gray), Some(gray)));
+        let (a, b) = (finer(&first), finer(&second));
+        // As large as without, so places are told in the panel's own pixels still.
+        assert_eq!((a.factor, a.gray.w, a.gray.h, &a.gray), (own(&first).factor, own(&first).gray.w, own(&first).gray.h, &own(&first).gray));
+        let (found, before) = (between(&a, &b).expect("a copy"), between(&own(&first), &own(&second)));
+        assert!(before.is_none_or(|before| found.inliers > before.inliers), "{found:?}");
+        let (x, y) = (found.outline_1.iter().map(|point| point[0]).fold(f32::MAX, f32::min), found.outline_1.iter().map(|point| point[1]).fold(f32::MAX, f32::min));
+        assert!((x - 4.0).abs() <= 2.0 && (y - 2.0).abs() <= 2.0, "{x} {y}");
+        // Fewer pixels than the panel has are no help.
+        assert_eq!(seen_finer(&first, Some(&small(&first))).found, seen(&first).found);
+    }
+
+    #[test]
     fn every_pair_is_compared_until_it_is_told_to_stop() {
         let whole = textured(260, 200, 31);
         let grays = [whole.clone(), textured(260, 200, 32), whole.cut([30, 20, 230, 180]), textured(200, 200, 33)];
         let mut readied = 0;
-        let refs: Vec<&Gray> = grays.iter().collect();
+        let refs: Vec<(&Gray, Option<&Gray>)> = grays.iter().map(|gray| (gray, None)).collect();
         let panels = seen_all(&refs, &|| false, &mut |done| readied = done);
         assert_eq!((readied, panels.len()), (4, 4));
         assert_eq!(every_pair(3), vec![(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]);

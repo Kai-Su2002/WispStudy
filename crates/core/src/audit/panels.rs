@@ -6,6 +6,11 @@
 //! ground, bands of content between them, the largest piece of each cell). What differs: the reference cuts once,
 //! rows by columns; here each cell is cut again by itself until it has no gutter left, so a figure whose rows do
 //! not share their columns comes apart too.
+//!
+//! A piece without gutters may still be many pictures: rows of small ones set close together, with words beside them
+//! that reach over the gaps (the strips of a spot assay, each with its genotypes; a plate of micrographs a few pixels
+//! apart). They are seen by their own shape (`tiles`): solid rectangles that something is photographed in. Left
+//! together they are one panel, in which the words repeat before a strip does.
 
 use super::gray::{groups, median, Gray};
 
@@ -18,6 +23,13 @@ const TOLERANCE: f32 = 14.0;
 const DEPTH: usize = 4;
 /// A panel with less content than this is all but empty: it matches every other empty panel.
 pub const MIN_CONTENT: f32 = 0.03;
+
+/// The least a picture set in rows is across and high, and in area; how much of its box it fills; and from how many on
+/// a piece is taken for a set of them.
+const MIN_TILE: usize = 16;
+pub const MIN_TILE_AREA: usize = 1600;
+const SOLID: f32 = 0.92;
+const A_SET: usize = 3;
 
 /// A box in a picture's pixels: left, top, right, bottom, the last two outside it.
 pub type Box4 = [usize; 4];
@@ -86,6 +98,49 @@ fn largest(gray: &Gray, cell: Box4, ground: f32) -> Box4 {
     [x0 + left, y0 + top, x0 + right, y0 + bottom]
 }
 
+/// Whether a box holds a photograph and nothing drawn: few of its small blocks are of one tone to the pixel, as the cells
+/// of a heat map, a key or a word on a coloured ground are, and some have a spread. Black is let pass: that is the ground
+/// of a fluorescence picture.
+fn photographed(gray: &Gray, [x0, y0, x1, y1]: Box4) -> bool {
+    const BLOCK: usize = 4;
+    const BLACK: f32 = 12.0;
+    let (mut blocks, mut even, mut spread) = (0, 0, 0);
+    for top in (y0..(y1 + 1).saturating_sub(BLOCK)).step_by(BLOCK) {
+        for left in (x0..(x1 + 1).saturating_sub(BLOCK)).step_by(BLOCK) {
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for y in top..top + BLOCK { for x in left..left + BLOCK { (low, high) = (low.min(gray.at(x, y)), high.max(gray.at(x, y))) } }
+            blocks += 1;
+            if high - low <= 1.0 && high > BLACK { even += 1 }
+            if high - low > 2.0 { spread += 1 }
+        }
+    }
+    even * 10 < blocks * 3 && spread * 5 > blocks
+}
+
+/// The pictures of a piece that is a set of them, each a solid rectangle on the ground, without its rim, which is half
+/// ground; with them whatever else of it is large enough to be a panel. None when it is no set.
+fn tiles(gray: &Gray, area: Box4, ground: f32) -> Vec<Box4> {
+    let [x0, y0, x1, y1] = area;
+    let (w, h) = (x1 - x0, y1 - y0);
+    let mask: Vec<bool> = (0..w * h).map(|at| (gray.at(x0 + at % w, y0 + at / w) - ground).abs() > TOLERANCE).collect();
+    let (labels, sizes) = groups(&mask, w, h);
+    let mut held = vec![(usize::MAX, usize::MAX, 0, 0); sizes.len()];
+    for at in (0..w * h).filter(|at| labels[*at] > 0) {
+        let (x, y, box_) = (at % w, at / w, &mut held[labels[at] as usize - 1]);
+        *box_ = (box_.0.min(x), box_.1.min(y), box_.2.max(x + 1), box_.3.max(y + 1));
+    }
+    let (mut found, mut rest) = (vec![], vec![]);
+    for ((left, top, right, bottom), size) in held.into_iter().zip(sizes) {
+        let (across, high) = (right - left, bottom - top);
+        let place = [x0 + left, y0 + top, x0 + right, y0 + bottom];
+        if across >= MIN_TILE && high >= MIN_TILE && across * high >= MIN_TILE_AREA && size as f32 >= SOLID * (across * high) as f32 && photographed(gray, place) { found.push([place[0] + 1, place[1] + 1, place[2] - 1, place[3] - 1]) }
+        else if across >= MIN_PANEL && high >= MIN_PANEL && size >= MIN_PANEL * MIN_PANEL / 4 { rest.push(place) }
+    }
+    if found.len() < A_SET { return vec![] }
+    found.extend(rest);
+    found
+}
+
 fn blank(gray: &Gray, [x0, y0, x1, y1]: Box4, ground: f32) -> bool {
     let n = ((x1 - x0) * (y1 - y0)) as f64;
     let (mut off, mut sum, mut squares) = (0.0f64, 0.0f64, 0.0f64);
@@ -109,7 +164,9 @@ fn cut(gray: &Gray, area: Box4, ground: f32, depth: usize, out: &mut Vec<Box4>) 
         let (top, bottom) = rows[0];
         let (left, right) = cols[0];
         let whole = [x0 + left, y0 + top, x0 + right, y0 + bottom];
-        if right - left >= MIN_PANEL && bottom - top >= MIN_PANEL && !blank(gray, whole, ground) { out.push(if depth > 0 || whole != area { largest(gray, whole, ground) } else { whole }) }
+        if right - left < MIN_PANEL || bottom - top < MIN_PANEL || blank(gray, whole, ground) { return }
+        let set = tiles(gray, whole, ground);
+        if !set.is_empty() { out.extend(set) } else { out.push(if depth > 0 || whole != area { largest(gray, whole, ground) } else { whole }) }
         return;
     }
     for (top, bottom) in &rows {
@@ -117,7 +174,10 @@ fn cut(gray: &Gray, area: Box4, ground: f32, depth: usize, out: &mut Vec<Box4>) 
             if right - left < MIN_PANEL || bottom - top < MIN_PANEL { continue }
             let cell = [x0 + left, y0 + top, x0 + right, y0 + bottom];
             if blank(gray, cell, ground) { continue }
-            if depth + 1 < DEPTH { cut(gray, cell, ground, depth + 1, out) } else { out.push(largest(gray, cell, ground)) }
+            if depth + 1 < DEPTH { cut(gray, cell, ground, depth + 1, out) } else {
+                let set = tiles(gray, cell, ground);
+                if set.is_empty() { out.push(largest(gray, cell, ground)) } else { out.extend(set) }
+            }
         }
     }
 }
@@ -176,6 +236,23 @@ mod tests {
         let mut gray = figure(400, 300, &[[20, 20, 380, 200]]);
         for x in 40..200 { for y in 204..207 { gray.px[y * 400 + x] = 0.0 } }
         assert_eq!(boxes(&gray), vec![[20, 20, 380, 200]]);
+    }
+
+    #[test]
+    fn rows_of_small_pictures_beside_words_are_each_a_panel() {
+        // Strips a few pixels apart, with words beside them that reach over the gaps.
+        let strips: Vec<Box4> = (0..6).map(|n| [200, 20 + n * 33, 282, 49 + n * 33]).collect();
+        let mut gray = figure(300, 230, &strips);
+        for n in 0..14 { for y in 24 + n * 14..31 + n * 14 { for x in 130..196 { if x % 9 < 6 { gray.px[y * 300 + x] = 0.0 } } } }
+        let inside: Vec<Box4> = strips.iter().map(|[x0, y0, x1, y1]| [x0 + 1, y0 + 1, x1 - 1, y1 - 1]).collect();
+        let mut found = boxes(&gray);
+        found.sort();
+        assert_eq!(found, inside);
+        // The bars of a chart and the cells of a heat map are as solid, and drawn: one tone each.
+        for (n, [x0, y0, x1, y1]) in strips.iter().enumerate() { for y in *y0..*y1 { for x in *x0..*x1 { gray.px[y * 300 + x] = 90.0 + n as f32 * 20.0 } } }
+        assert!(boxes(&gray).iter().all(|found| found[3] - found[1] > 60));
+        // Two are no set: the piece stays as it was.
+        assert!(tiles(&figure(300, 90, &strips[..2]), [0, 0, 300, 90], 255.0).is_empty());
     }
 
     #[test]

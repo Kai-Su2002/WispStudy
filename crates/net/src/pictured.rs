@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use wisp_core::audit::gray::{Gray, Tones};
 use wisp_core::audit::pictures::{self, Compared, Embedded, Figure, Finds, Kept, Lead, Picturing, Progress, Proposed, Source, MOST_FIGURES};
+use wisp_core::audit::reuse;
 use wisp_core::figfind::{self, Sheet};
 use wisp_core::figref;
 use wisp_core::pdftext::{self, Ink};
@@ -335,6 +336,49 @@ pub fn panel_pixels(run: &Picturing, folder: &Path) -> Vec<(usize, Gray)> {
     pixels
 }
 
+/// The most a page is drawn finer than its figures' pictures, and the longest it is then; and from how much enlarging on
+/// it is done.
+const FINER: f32 = 3.;
+const LONGEST_FINER: f32 = 7000.;
+const FINER_FROM: f32 = 1.25;
+
+/// The panels that are compared enlarged, with the pixels the PDF holds of them: a figure's picture has two and a half to the
+/// point, and what a page embeds often eight. Their pages are drawn again for it, out of the file as it was handed in. A
+/// file that is gone, or a page that cannot be drawn, leaves its panels to be enlarged from what there is.
+pub fn finer_pixels(run: &Picturing, pixels: &[(usize, Gray)], stop: &dyn Fn() -> bool) -> std::collections::BTreeMap<usize, Gray> {
+    let mut finer = std::collections::BTreeMap::new();
+    let wanted: Vec<(&Figure, [usize; 4], usize, f32)> = pixels.iter().filter_map(|(id, gray)| {
+        let (by, panel) = (reuse::enlarged(gray.w, gray.h), run.panel(*id)?);
+        let figure = run.figure(panel.figure)?;
+        (by >= FINER_FROM && figure.page > 0 && reuse::big_enough(gray.w, gray.h)).then_some((figure, panel.rect, *id, by))
+    }).collect();
+    for (at, source) in run.sources.iter().enumerate() {
+        let of = |page: usize| wanted.iter().filter(move |(figure, ..)| figure.source == at && figure.page == page + 1);
+        if !is_pdf(Path::new(&source.from)) || wanted.iter().all(|(figure, ..)| figure.source != at) { continue }
+        let Ok(data) = std::fs::read(&source.from) else { continue };
+        let most = wanted.iter().filter(|(figure, ..)| figure.source == at).map(|(.., by)| *by).fold(1., f32::max).min(FINER);
+        let _ = pages::draw(data, |index| of(index).next().is_some(), PAGES, |w, h| (scale_of(w, h) * most).min(LONGEST_FINER / w.max(h).max(1.)), &mut |index, drawn| {
+            if stop() { return Err(String::new()) }
+            let fine = drawn.width as f32 / drawn.size.0.max(1.);
+            let Some(page) = image::RgbaImage::from_raw(drawn.width, drawn.height, drawn.rgba) else { return Ok(()) };
+            for (figure, [x0, y0, x1, y1], id, _) in of(index) {
+                // A figure's picture was cut out of the page at whole pixels of its own scale.
+                let scale = scale_of(drawn.size.0, drawn.size.1);
+                let by = fine / scale;
+                let place = |v: usize, from: f32| ((v as f32 + (from * scale).round().max(0.)) * by).round() as u32;
+                let (left, top) = (place(*x0, figure.rect[0]), place(*y0, figure.rect[1]));
+                let (right, bottom) = (place(*x1, figure.rect[0]).min(page.width()), place(*y1, figure.rect[1]).min(page.height()));
+                if right <= left || bottom <= top { continue }
+                let part = image::DynamicImage::ImageRgba8(image::imageops::crop_imm(&page, left, top, right - left, bottom - top).to_image()).to_rgb8();
+                finer.insert(*id, tones(&part).strongest);
+            }
+            Ok(())
+        });
+        if stop() { break }
+    }
+    finer
+}
+
 /// A panel cut out of its figure, made no larger than it is shown, and by how much it was made smaller.
 fn shown(run: &Picturing, folder: &Path, panel: usize) -> Option<(RgbImage, f32)> {
     let panel = run.panel(panel)?;
@@ -440,7 +484,10 @@ pub fn compare(run: &Picturing, folder: &Path, tag: &str, stop: &(dyn Fn() -> bo
     let pixels = panel_pixels(run, folder);
     let mut kept = kept(run, folder);
     let mut last = Instant::now();
-    let came = pictures::compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, &mut |progress, finds| {
+    // Only for what is still to be compared.
+    let (through, of) = kept.through(run);
+    let finer = if through < of { finer_pixels(run, &pixels, stop) } else { Default::default() };
+    let came = pictures::compare(&pixels, &finer, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, stop, &mut |progress, finds| {
         if last.elapsed() >= KEEP_EVERY {
             let _ = put(finds.kept(), folder);
             last = Instant::now();

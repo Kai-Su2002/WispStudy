@@ -37,7 +37,7 @@ fn main() {
         at += 1;
     }
     if files.is_empty() { return eprintln!("ria_probe FILE.pdf [PICTURE.png …] --out DIR [--find]") }
-    let named: Vec<(PathBuf, Source)> = files.iter().map(|path| (path.clone(), Source { name: path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), ..Default::default() })).collect();
+    let named: Vec<(PathBuf, Source)> = files.iter().map(|path| (path.clone(), Source { name: path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(), from: path.display().to_string(), ..Default::default() })).collect();
     let started = Instant::now();
     let (sources, figures) = match pictured::find(&named, &out, "", &mut |at, of, name| eprintln!("读 {name}（{} / {of}）", at + 1)) {
         Ok(found) => found,

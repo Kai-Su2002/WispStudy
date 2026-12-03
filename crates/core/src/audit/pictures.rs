@@ -600,12 +600,13 @@ fn sooner(pairs: Vec<(usize, usize)>, pages: &[(usize, usize)], gists: &[Vec<Vec
 }
 
 /// Hold the panels against each other and read each for traces. `pixels` are the panels to compare, each by its
-/// id with its own pixels (the strongest of the three colours); `name` says what a panel is called, and `page` which
+/// id with its own pixels (the strongest of the three colours); `finer` has the same of small ones as their file holds them,
+/// with more pixels, as far as that could be read; `name` says what a panel is called, and `page` which
 /// page it is on, by which it is settled what is compared first (`sooner`); `kept` is what was compared before, which
 /// is not done again, and holds what is done here. `report` is told how far it is, and can ask what was found by then.
 /// What comes are the leads, numbered, without their pictures, and what is to be said of the comparing; nothing when
 /// `stop` ended it, with what was compared by then in `kept` (`Kept::result`).
-pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Option<Compared> {
+pub fn compare(pixels: &[(usize, Gray)], finer: &BTreeMap<usize, Gray>, name: &dyn Fn(usize) -> String, page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, stop: &(dyn Fn() -> bool + Sync), report: &mut dyn FnMut(Progress, &Finds)) -> Option<Compared> {
     let (small, taken): (Vec<&(usize, Gray)>, Vec<&(usize, Gray)>) = pixels.iter().partition(|(_, gray)| !reuse::big_enough(gray.w, gray.h) || panels::content(gray) < panels::MIN_CONTENT);
     kept.small = small.iter().map(|(id, _)| *id).collect();
     let total = taken.len();
@@ -624,7 +625,7 @@ pub fn compare(pixels: &[(usize, Gray)], name: &dyn Fn(usize) -> String, page: &
     let mut wanted = vec![false; total];
     for (a, b) in &left { (wanted[*a], wanted[*b]) = (true, true) }
     let needed: Vec<usize> = (0..total).filter(|at| wanted[*at]).collect();
-    let grays: Vec<&Gray> = needed.iter().map(|at| &taken[*at].1).collect();
+    let grays: Vec<(&Gray, Option<&Gray>)> = needed.iter().map(|at| (&taken[*at].1, finer.get(&id(*at)))).collect();
     let seen = reuse::seen_all(&grays, stop, &mut |done| report(Progress::Ready(done, needed.len()), &Finds { kept, order: &order, steps, worked: 0.0, name }));
     if stop() { return None }
     let mut place = vec![0; total];
@@ -1079,7 +1080,7 @@ mod tests {
         let mut said = vec![];
         let mut kept = Kept::default();
         kept.fit(&run);
-        let came = compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap();
+        let came = compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap();
         let Compared { leads, checks, .. } = came.clone();
         assert_eq!(leads.iter().map(|lead| (lead.id, lead.kind.as_str(), lead.first, lead.second)).collect::<Vec<_>>(), vec![(1, "reuse", 2, 5)]);
         assert!(leads[0].detail.starts_with("第 5 页图 1 子图 1是Fig. 1 子图 1的局部"), "{}", leads[0].detail);
@@ -1090,7 +1091,7 @@ mod tests {
         assert!((steps.whole(Progress::Compared(4950, 4950)) - 1.0).abs() < 1e-4 && steps.whole(Progress::Traced(0, 100)) < 0.3 && steps.shares().iter().sum::<f32>() > 0.999);
         // Compared again, nothing is done that was done before, and the same comes of it.
         let mut said = vec![];
-        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap(), came);
+        assert_eq!(compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |progress, _| said.push(progress)).unwrap(), came);
         assert!(!said.iter().any(|progress| matches!(progress, Progress::Ready(..) | Progress::Compared(..))), "{said:?}");
         run.finish(came.clone());
         assert_eq!((run.stage, run.open()), (Stage::Done, 1));
@@ -1129,15 +1130,15 @@ mod tests {
         // Stopped once a pair is through; those begun by then are done, and where that was all it is at its end.
         let through = std::sync::atomic::AtomicUsize::new(0);
         let stop = || through.load(std::sync::atomic::Ordering::Relaxed) >= 1;
-        let came = compare(&pixels, &name, &|_| (0, 0), &mut kept, &stop, &mut |progress, _| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) });
+        let came = compare(&pixels, &BTreeMap::new(), &name, &|_| (0, 0), &mut kept, &stop, &mut |progress, _| if let Progress::Compared(done, _) = progress { through.store(done, std::sync::atomic::Ordering::Relaxed) });
         assert!(came.is_none_or(|came| came.partial.is_none() && kept.done.len() == 6));
         assert!(!kept.done.is_empty() && kept.done.len() <= 6);
         // Written and read back, it goes on, and comes to what one that was never stopped comes to.
         let mut kept: Kept = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
         let (before, mut first) = (kept.through(&run).0, None);
-        let on = compare(&pixels, &name, &|_| (0, 0), &mut kept, &|| false, &mut |progress, _| if let Progress::Compared(done, of) = progress { first.get_or_insert((done, of)); }).unwrap();
+        let on = compare(&pixels, &BTreeMap::new(), &name, &|_| (0, 0), &mut kept, &|| false, &mut |progress, _| if let Progress::Compared(done, of) = progress { first.get_or_insert((done, of)); }).unwrap();
         assert!(first.is_none_or(|(done, of)| of == 3 && done >= before), "{first:?} {before}");
-        assert_eq!(Some(on), compare(&pixels, &name, &|_| (0, 0), &mut Kept::default(), &|| false, &mut |_, _| {}));
+        assert_eq!(Some(on), compare(&pixels, &BTreeMap::new(), &name, &|_| (0, 0), &mut Kept::default(), &|| false, &mut |_, _| {}));
         // What is known of a panel goes with its box.
         run.reshape(5, [0, 0, 300, 400]);
         kept.fit(&run);
@@ -1172,7 +1173,7 @@ mod tests {
         let name = |id: usize| format!("子图 {id}");
         let run = |page: &dyn Fn(usize) -> (usize, usize), kept: &mut Kept, most: usize| {
             let (pairs, mut seen, mut words) = (std::sync::atomic::AtomicUsize::new(0), Vec::<Vec<Lead>>::new(), vec![]);
-            let came = compare(&pixels, &name, page, kept, &|| pairs.load(std::sync::atomic::Ordering::Relaxed) >= most, &mut |progress, finds| {
+            let came = compare(&pixels, &BTreeMap::new(), &name, page, kept, &|| pairs.load(std::sync::atomic::Ordering::Relaxed) >= most, &mut |progress, finds| {
                 if matches!(progress, Progress::Paged(..) | Progress::Compared(..)) { pairs.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
                 let leads = finds.leads();
                 if seen.last() != Some(&leads) { seen.push(leads) }
@@ -1238,7 +1239,7 @@ mod tests {
         // As a comparing left it that ended with four hundred of them: what is in it is not done again.
         let mut kept = Kept { done: reuse::every_pair(400).into_iter().map(|(a, b)| (a + 1, b + 1)).collect(), traced: (1..=400).map(|id| (id, (false, vec![]))).collect(), ..Default::default() };
         let (mut pairs, mut ready) = (0, 0);
-        let came = compare(&pixels, &name, &page, &mut kept, &|| false, &mut |progress, _| match progress {
+        let came = compare(&pixels, &BTreeMap::new(), &name, &page, &mut kept, &|| false, &mut |progress, _| match progress {
             Progress::Ready(_, of) => ready = of,
             Progress::Paged(..) | Progress::Compared(..) => pairs += 1,
             Progress::Traced(..) => {}
@@ -1255,7 +1256,7 @@ mod tests {
         let whole = textured(260, 200, 41);
         run.leave(3, false);
         let pixels = vec![(2, whole.clone()), (3, textured(260, 200, 42)), (5, whole.cut([20, 20, 240, 180]))];
-        let full = compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut Kept::default(), &|| false, &mut |_, _| {}).unwrap();
+        let full = compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut Kept::default(), &|| false, &mut |_, _| {}).unwrap();
         // The program ended in it, before anything was written down and after: all of one page was through by then.
         run.begin();
         let mut run = run.resumed();
@@ -1264,14 +1265,14 @@ mod tests {
         kept.fit(&run);
         assert_eq!(kept.result(&run), None);
         let stop = std::sync::atomic::AtomicBool::new(false);
-        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| stop.load(std::sync::atomic::Ordering::Relaxed), &mut |progress, _| if matches!(progress, Progress::Traced(2, _)) { stop.store(true, std::sync::atomic::Ordering::Relaxed) }), None);
+        assert_eq!(compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| stop.load(std::sync::atomic::Ordering::Relaxed), &mut |progress, _| if matches!(progress, Progress::Traced(2, _)) { stop.store(true, std::sync::atomic::Ordering::Relaxed) }), None);
         let part = kept.result(&run).unwrap();
         assert_eq!((part.partial, part.leads.len(), kept.through(&run), kept.traced.len()), (Some((1, 3)), 0, (1, 3), 2));
         assert!(part.checks[1] == "1 个子图还没有查单图痕迹。", "{:?}", part.checks);
         // Stopped as the pairs of different pages begin, every panel was read for traces.
         let (last, asked) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicUsize::new(0));
         let stop = || last.load(std::sync::atomic::Ordering::Relaxed) && asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
-        assert_eq!(compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &stop, &mut |progress, _| if progress == Progress::Traced(2, 3) { last.store(true, std::sync::atomic::Ordering::Relaxed) }), None);
+        assert_eq!(compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &stop, &mut |progress, _| if progress == Progress::Traced(2, 3) { last.store(true, std::sync::atomic::Ordering::Relaxed) }), None);
         let part = kept.result(&run).unwrap();
         assert!((part.partial, kept.traced.len()) == (Some((1, 3)), 3) && part.checks.iter().all(|check| !check.contains("还没有查")), "{:?}", part.checks);
         run.finish(part);
@@ -1288,7 +1289,7 @@ mod tests {
         run.choose_again();
         assert!(run.settled());
         run.begin();
-        let mut came = compare(&pixels, &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |_, _| {}).unwrap();
+        let mut came = compare(&pixels, &BTreeMap::new(), &|id| run.panel_name(id), &|id| run.page_of(id), &mut kept, &|| false, &mut |_, _| {}).unwrap();
         assert_eq!(came, full);
         came.leads.push(lead("within", 3, 3));
         run.finish(came);
