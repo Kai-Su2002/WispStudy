@@ -13,7 +13,8 @@
 //! together they are one panel, in which the words repeat before a strip does.
 //!
 //! And cutting leaves pictures out: a strip lower than a panel between two gutters, whatever is not the largest piece of its
-//! cell. So what stands on the ground by itself and is a picture gets its frame whatever the cutting made of it
+//! cell. So what stands on the ground by itself and is a picture gets its frame whatever the cutting made of it (a strip of a blot
+//! that is hardly there but for its bands, `blots`)
 //! (`with_standing`). Of the 50 pairs that notices of PLOS ONE name in 16 papers, that let six more be found.
 //!
 //! How finely a figure is cut. A panel is one exposure: one photograph, one plate, one strip of a blot. It is cut where there
@@ -30,7 +31,8 @@
 //! that differ everywhere by a step of one pixel), it cut some 270 panels, nearly all of them heat maps, charts
 //! and blots along the edge of a band; the two montages of spots among them came apart in part only.
 
-use super::gray::{groups, median, quantile, Gray};
+use super::drawn::Signs;
+use super::gray::{groups, median, quantile, Gray, Tones};
 use super::reuse::inner;
 
 /// The least a panel is across, and the least a gutter, in pixels.
@@ -184,18 +186,23 @@ fn solid(mask: &[bool], w: usize, [x0, y0, x1, y1]: Box4) -> bool {
     sides[0] >= 0.95 && inner(&within, across - 2 * REACH, high - 2 * REACH, 2) as f32 >= BLOTS * within.len() as f32
 }
 
+/// The pieces of a mask that touch, each with its box and how many pixels it has.
+fn pieces(mask: &[bool], w: usize, h: usize) -> Vec<(Box4, usize)> {
+    let (labels, sizes) = groups(mask, w, h);
+    let mut held = vec![[usize::MAX, usize::MAX, 0, 0]; sizes.len()];
+    for at in (0..w * h).filter(|at| labels[*at] > 0) {
+        let (x, y, [x0, y0, x1, y1]) = (at % w, at / w, &mut held[labels[at] as usize - 1]);
+        (*x0, *y0, *x1, *y1) = ((*x0).min(x), (*y0).min(y), (*x1).max(x + 1), (*y1).max(y + 1));
+    }
+    held.into_iter().zip(sizes).collect()
+}
+
 fn standing(gray: &Gray, area: Box4, ground: f32) -> Standing {
     let [x0, y0, x1, y1] = area;
     let (w, h) = (x1 - x0, y1 - y0);
     let mask: Vec<bool> = (0..w * h).map(|at| (gray.at(x0 + at % w, y0 + at / w) - ground).abs() > TOLERANCE).collect();
-    let (labels, sizes) = groups(&mask, w, h);
-    let mut held = vec![(usize::MAX, usize::MAX, 0, 0); sizes.len()];
-    for at in (0..w * h).filter(|at| labels[*at] > 0) {
-        let (x, y, box_) = (at % w, at / w, &mut held[labels[at] as usize - 1]);
-        *box_ = (box_.0.min(x), box_.1.min(y), box_.2.max(x + 1), box_.3.max(y + 1));
-    }
     let mut found = Standing { pictures: vec![], rest: vec![] };
-    for ((left, top, right, bottom), size) in held.into_iter().zip(sizes) {
+    for ([left, top, right, bottom], size) in pieces(&mask, w, h) {
         let (across, high) = (right - left, bottom - top);
         let place = [x0 + left, y0 + top, x0 + right, y0 + bottom];
         if across >= MIN_TILE && high >= MIN_TILE && across * high >= MIN_TILE_AREA && solid(&mask, w, [left, top, right, bottom]) && photographed(gray, place) { found.pictures.push([place[0] + 1, place[1] + 1, place[2] - 1, place[3] - 1]) }
@@ -240,6 +247,71 @@ fn with_standing(gray: &Gray, cut: Vec<Box4>, ground: f32) -> Vec<Box4> {
     let more: Vec<Box4> = pictures.into_iter().filter(|picture| !found.iter().any(|panel| same(*picture, *panel))).collect();
     found.extend(more);
     found
+}
+
+/// The box a piece has drawn around it, when what is joined to that (a tick, the weight beside it, the words above) makes the piece
+/// larger: from the first row to the last that has a line along it, and as far as those lines go.
+fn lined(mask: &[bool], w: usize, [x0, y0, x1, y1]: Box4) -> Option<Box4> {
+    const LONG: f32 = 0.6;
+    const APART: usize = 3;
+    let run = |y: usize| {
+        let (mut at, mut best) = (x0, (0, 0));
+        for run in mask[y * w + x0..y * w + x1].chunk_by(|a, b| a == b) {
+            if run[0] && run.len() > best.1 - best.0 { best = (at, at + run.len()) }
+            at += run.len();
+        }
+        Some(best).filter(|(from, to)| (to - from) as f32 >= LONG * (x1 - x0) as f32)
+    };
+    let (top, (left, right)) = (y0..y1).find_map(|y| Some((y, run(y)?)))?;
+    let bottom = (top..y1).rev().find(|y| run(*y).is_some_and(|(from, to)| from.abs_diff(left) <= APART && to.abs_diff(right) <= APART))? + 1;
+    let side = |from: usize| (from..from + APART).any(|x| (top..bottom).filter(|y| mask[y * w + x]).count() * 20 >= (bottom - top) * 19);
+    (bottom - top >= MIN_TILE && right - left >= MIN_PANEL && side(left) && side(right - APART)).then_some([left, top, right, bottom])
+}
+
+/// The strips of blots that stand by themselves and are no solid rectangle, or one of an even tone: those whose ground is all but
+/// the paper's, so that only the bands and what is around them differ from it, and those with words joined to the line around
+/// them. They are gray, thick and soft at their edges, as words, bars and arrows are not (`drawn`), and have more than one band: a band by
+/// itself is no strip. In 55 papers (December 2026) 34 strips had no
+/// frame for this, and nothing else got one; a pair that a notice names was among them.
+pub fn blots(tones: &Tones) -> Vec<Box4> {
+    const HIGHEST: usize = 140;
+    const HELD: f32 = 0.6;
+    const RIM: usize = 4;
+    let gray = &tones.luma;
+    let (w, h) = (gray.w, gray.h);
+    if w == 0 || h == 0 { return vec![] }
+    let tone = ground(gray, [0, 0, w, h]);
+    let mask: Vec<bool> = gray.px.iter().map(|v| (v - tone).abs() > TOLERANCE).collect();
+    let mut found = vec![];
+    for (piece, held) in pieces(&mask, w, h) {
+        let strip = |[x0, y0, x1, y1]: Box4| x1 - x0 >= MIN_PANEL && (MIN_TILE..=HIGHEST).contains(&(y1 - y0)) && x1 - x0 >= 2 * (y1 - y0);
+        if piece[2] - piece[0] < MIN_PANEL || piece[3] - piece[1] < MIN_TILE { continue }
+        let line = lined(&mask, w, piece).filter(|line| strip(*line));
+        let Some(place) = line.or(Some(piece).filter(|piece| strip(*piece) && held as f32 >= HELD * size(*piece) as f32)) else { continue };
+        // Without the line around it, which is as hard as any.
+        let [x0, y0, x1, y1] = place;
+        let inset = if line.is_some() { RIM } else { 0 };
+        let part = tones.cut([x0 + inset, y0 + inset, x1 - inset, y1 - inset]);
+        let signs = Signs::of(&part);
+        // On a ground of its own thin bands are enough, and harder ones: what else is so and gray has no ink but that of words.
+        let (thick, hard) = if solid(&mask, w, place) { (0.1, 0.7) } else { (0.24, 0.55) };
+        if signs.coloured < 0.02 && signs.thick > thick && signs.hard < hard && signs.steps < 0.1 && bands_of(&part.luma) > 1 {
+            // A piece without a line around it ends where its ink does, and has no rim to leave out.
+            let rim = usize::from(line.is_some());
+            found.push([x0 + rim, y0 + rim, x1 - rim, y1 - rim]);
+        }
+    }
+    found
+}
+
+/// How many bands a strip has: pieces nearer to its darkest than to its ground, each a two hundredth of it and more. Twelve lanes
+/// of thin ones are a little more than that.
+fn bands_of(gray: &Gray) -> usize {
+    let mut tones = gray.px.clone();
+    tones.sort_by(f32::total_cmp);
+    let middle = (quantile(&tones, 0.02) + quantile(&tones, 0.95)) / 2.0;
+    let mask: Vec<bool> = gray.px.iter().map(|v| *v < middle).collect();
+    groups(&mask, gray.w, gray.h).1.into_iter().filter(|size| size * 200 >= gray.px.len()).count()
 }
 
 /// The lines across a picture that part its rows: from which row to which. Light ones; and dark ones, where what they part is
@@ -376,8 +448,8 @@ fn cut(gray: &Gray, area: Box4, ground: f32, depth: usize, out: &mut Vec<Box4>) 
 }
 
 /// The panels a figure proposes, in reading order; the whole figure when it has no gutters. `gray` is how light
-/// each pixel looks.
-pub fn boxes(gray: &Gray) -> Vec<Box4> {
+/// each pixel looks; `blots` are strips found in another way, which are panels where there is none.
+pub fn boxes(gray: &Gray, blots: &[Box4]) -> Vec<Box4> {
     if gray.w == 0 || gray.h == 0 { return vec![] }
     let whole = [0, 0, gray.w, gray.h];
     let mut found = vec![];
@@ -385,6 +457,8 @@ pub fn boxes(gray: &Gray) -> Vec<Box4> {
     let tone = ground(gray, whole);
     cut(gray, whole, tone, 0, &mut found);
     found = with_standing(gray, found, tone);
+    let bare: Vec<Box4> = blots.iter().copied().filter(|blot| !found.iter().any(|panel| shared(*blot, *panel) * 2 > size(*blot).min(size(*panel)))).collect();
+    found.extend(bare);
     if found.is_empty() { return vec![whole] }
     // Rows first: panels whose tops are within a third of a panel's least height of each other are one row.
     found.sort_by_key(|b| (b[1] / MIN_PANEL, b[0]));
@@ -415,22 +489,22 @@ mod tests {
     #[test]
     fn a_grid_comes_apart_along_its_gutters() {
         let panels = [[10, 10, 190, 130], [210, 10, 390, 130], [10, 150, 190, 290], [210, 150, 390, 290]];
-        assert_eq!(boxes(&figure(400, 300, &panels)), panels.to_vec());
+        assert_eq!(boxes(&figure(400, 300, &panels), &[]), panels.to_vec());
         // No gutter: the figure itself.
-        assert_eq!(boxes(&figure(300, 200, &[[0, 0, 300, 200]])), vec![[0, 0, 300, 200]]);
-        assert_eq!(boxes(&figure(60, 60, &[[0, 0, 60, 60]])), vec![[0, 0, 60, 60]]);
-        assert_eq!(boxes(&Gray::default()), Vec::<Box4>::new());
+        assert_eq!(boxes(&figure(300, 200, &[[0, 0, 300, 200]]), &[]), vec![[0, 0, 300, 200]]);
+        assert_eq!(boxes(&figure(60, 60, &[[0, 0, 60, 60]]), &[]), vec![[0, 0, 60, 60]]);
+        assert_eq!(boxes(&Gray::default(), &[]), Vec::<Box4>::new());
     }
 
     #[test]
     fn rows_that_do_not_share_their_columns_are_cut_each_by_itself() {
         // One wide panel over three narrow ones.
         let panels = [[10, 10, 590, 150], [10, 180, 190, 330], [210, 180, 390, 330], [410, 180, 590, 330]];
-        assert_eq!(boxes(&figure(600, 340, &panels)), panels.to_vec());
+        assert_eq!(boxes(&figure(600, 340, &panels), &[]), panels.to_vec());
         // A legend under a panel is not the panel: the largest piece of the cell is.
         let mut gray = figure(400, 300, &[[20, 20, 380, 200]]);
         for x in 40..200 { for y in 204..207 { gray.px[y * 400 + x] = 0.0 } }
-        assert_eq!(boxes(&gray), vec![[20, 20, 380, 200]]);
+        assert_eq!(boxes(&gray, &[]), vec![[20, 20, 380, 200]]);
     }
 
     #[test]
@@ -440,12 +514,12 @@ mod tests {
         let mut gray = figure(300, 230, &strips);
         for n in 0..14 { for y in 24 + n * 14..31 + n * 14 { for x in 130..196 { if x % 9 < 6 { gray.px[y * 300 + x] = 0.0 } } } }
         let inside: Vec<Box4> = strips.iter().map(|[x0, y0, x1, y1]| [x0 + 1, y0 + 1, x1 - 1, y1 - 1]).collect();
-        let mut found = boxes(&gray);
+        let mut found = boxes(&gray, &[]);
         found.sort();
         assert_eq!(found, inside);
         // The bars of a chart and the cells of a heat map are as solid, and drawn: one tone each.
         for (n, [x0, y0, x1, y1]) in strips.iter().enumerate() { for y in *y0..*y1 { for x in *x0..*x1 { gray.px[y * 300 + x] = 90.0 + n as f32 * 20.0 } } }
-        assert!(boxes(&gray).iter().all(|found| found[3] - found[1] > 60));
+        assert!(boxes(&gray, &[]).iter().all(|found| found[3] - found[1] > 60));
         // Two are no set: the piece stays as it was.
         assert!(tiles(&figure(300, 90, &strips[..2]), [0, 0, 300, 90], 255.0).is_empty());
     }
@@ -454,13 +528,13 @@ mod tests {
     fn a_strip_that_stands_by_itself_has_its_frame() {
         // Lower than a panel, between two gutters: cutting leaves it out.
         let (panel, strip) = ([20, 20, 380, 200], [60, 230, 260, 262]);
-        assert_eq!(boxes(&figure(400, 300, &[panel, strip])), vec![panel, [61, 231, 259, 261]]);
+        assert_eq!(boxes(&figure(400, 300, &[panel, strip]), &[]), vec![panel, [61, 231, 259, 261]]);
         // A line around the figure is not its ground.
         let mut gray = figure(400, 300, &[panel, strip]);
         for x in 0..400 { for y in [0, 1, 298, 299] { gray.px[y * 400 + x] = 0.0 } }
         for y in 0..300 { for x in [0, 1, 398, 399] { gray.px[y * 400 + x] = 0.0 } }
         assert_eq!(ground(&gray, [0, 0, 400, 300]), 255.0);
-        let found = boxes(&gray);
+        let found = boxes(&gray, &[]);
         assert!(found.iter().any(|found| shared(*found, strip) * 10 > size(strip) * 8 && size(*found) < 2 * size(strip)), "{found:?}");
     }
 
@@ -527,5 +601,40 @@ mod tests {
         assert!(content(&figure(100, 100, &[[10, 10, 90, 90]])) > 0.3);
         assert_eq!(clamped([120.4, 80.0, -5.0, 20.2], 100, 60), Some([0, 20, 100, 60]));
         assert_eq!(clamped([10.0, 10.0, 12.0, 50.0], 100, 60), None);
+    }
+
+    #[test]
+    fn a_strip_of_a_blot_has_its_frame_though_its_ground_is_nearly_the_papers() {
+        // Four bands with soft edges, as dark as `ink` on a ground of `ground`; the figure beside them has a photograph.
+        let band = |x: f32, y: f32, every: f32, (wide, high): (f32, f32)| (-((x.rem_euclid(every) - every / 2.0) / wide).powi(4) - (y / high).powi(4)).exp();
+        let with = |draw: &dyn Fn(usize, usize) -> Option<f32>| {
+            let mut gray = figure(500, 290, &[[20, 20, 480, 180]]);
+            for y in 200..290 { for x in 0..500 { if let Some(v) = draw(x, y) { gray.px[y * 500 + x] = v } } }
+            gray
+        };
+        let framed = |gray: &Gray| -> Vec<Box4> { boxes(gray, &blots(&Tones::gray(gray))).into_iter().filter(|b| b[1] >= 200).collect() };
+        let near = |found: &[Box4], want: Box4| found.len() == 1 && found[0].iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 6);
+        let at = |x: usize, y: usize, [x0, y0, x1, y1]: Box4| (x0..x1).contains(&x) && (y0..y1).contains(&y);
+        // A ground of one pale tone, and twelve thin bands.
+        let place = [60, 230, 300, 280];
+        let even = with(&|x, y| at(x, y, place).then(|| 234.0 - 200.0 * (-(((x - 60) % 20) as f32 - 10.0).powi(2) / 40.0 - (y as f32 - 252.0).powi(2) / 14.0).exp()));
+        assert!(near(&framed(&even), place), "{:?}", framed(&even));
+        // No ground to speak of: the bands and the haze that joins them.
+        let haze = with(&|x, y| at(x, y, place).then(|| 246.0 - 200.0 * band(x as f32 - 60.0, y as f32 - 255.0, 60.0, (24.0, 8.0)) - 40.0 * (-((y as f32 - 255.0) / 14.0).powi(4)).exp()));
+        assert!(near(&framed(&haze), [60, 240, 300, 270]), "{:?}", framed(&haze));
+        // A line around it, a tick that touches it and a word at the end of that: the frame is the line's.
+        let lined = with(&|x, y| {
+            if at(x, y, place) { return Some(if at(x, y, [62, 232, 298, 278]) { 250.0 - 210.0 * band(x as f32 - 60.0, y as f32 - 255.0, 60.0, (22.0, 8.0)) } else { 10.0 }) }
+            (at(x, y, [300, 254, 312, 257]) || at(x, y, [312, 244, 360, 268]) && (x / 3 + y / 5) % 2 == 0).then_some(0.0)
+        });
+        assert!(near(&framed(&lined), place), "{:?}", framed(&lined));
+        let none = |gray: &Gray| blots(&Tones::gray(gray)).is_empty();
+        // One band by itself, an arrow, a line of letters and a bar in colour are none.
+        assert!(none(&with(&|x, y| at(x, y, [60, 230, 140, 265]).then(|| 255.0 - 215.0 * band(x as f32 - 60.0, y as f32 - 247.0, 80.0, (33.0, 12.0))))));
+        assert!(none(&with(&|x, y| (at(x, y, [60, 252, 260, 258]) || x >= 260 && y.abs_diff(255) + (x - 260) < 16).then_some(0.0))));
+        assert!(none(&with(&|x, y| (at(x, y, place) && (y == 254 || (x / 4) % 3 == 0)).then_some(20.0))));
+        let bar = with(&|x, y| at(x, y, place).then(|| 246.0 - 200.0 * band(x as f32 - 60.0, y as f32 - 255.0, 60.0, (24.0, 8.0)) - 40.0 * (-((y as f32 - 255.0) / 14.0).powi(4)).exp()));
+        let coloured = Tones { chroma: Gray { px: bar.px.iter().map(|v| 255.0 - v).collect(), ..bar.clone() }, ..Tones::gray(&bar) };
+        assert!(!blots(&Tones::gray(&bar)).is_empty() && blots(&coloured).is_empty());
     }
 }

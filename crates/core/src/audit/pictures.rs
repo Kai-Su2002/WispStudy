@@ -335,8 +335,9 @@ pub fn proposal(tones: &Tones, rect: Box4) -> Proposed {
 pub fn propose(tones: &Tones, within: Option<Box4>) -> Vec<Proposed> {
     let luma = &tones.luma;
     let [x0, y0, _, _] = within.unwrap_or([0, 0, luma.w, luma.h]);
-    let part = within.map(|within| luma.cut(within));
-    let mut found: Vec<Proposed> = panels::boxes(part.as_ref().unwrap_or(luma)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| proposal(tones, [left + x0, top + y0, right + x0, bottom + y0])).collect();
+    let part = within.map(|within| tones.cut(within));
+    let part = part.as_ref().unwrap_or(tones);
+    let mut found: Vec<Proposed> = panels::boxes(&part.luma, &panels::blots(part)).into_iter().filter(|[left, top, right, bottom]| reuse::big_enough(right - left, bottom - top)).map(|[left, top, right, bottom]| proposal(tones, [left + x0, top + y0, right + x0, bottom + y0])).collect();
     // What stands by itself in a panel and is a unit of it is there once.
     let units: Vec<Box4> = found.iter().flat_map(|one| one.units.iter().map(|unit| unit.rect)).collect();
     found.retain(|one| !one.units.is_empty() || !units.iter().any(|unit| panels::same(*unit, one.rect)));
