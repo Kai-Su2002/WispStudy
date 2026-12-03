@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use serde_json::Value;
-use wisp_core::ai::{self, ChatEvent, Scope, ToolCall};
+use wisp_core::ai::{self, ChatEvent, Protocol, Scope, ToolCall};
 use wisp_core::libraries::LibraryInfo;
 use wisp_core::model::*;
 use wisp_core::settings::Task;
@@ -1127,7 +1127,11 @@ impl Workspace {
             // The service said too long where the estimate says it fits: the estimate is no guide, every layer is tried.
             let over = |wire: &[Value]| forced || ((fixed + compact::wire_tokens(wire)) as f32 * scale) as usize > limit;
             let before = compact::wire_tokens(&chat.wire);
-            match compact::make_room(protocol, &mut chat.wire, (limit as f32 / scale) as usize / 10, over) {
+            // Claude's thinking is signed with all before it: what a layer changes takes the thinking after it out (`compact::unbind_thinking`).
+            let was = if protocol == Protocol::Anthropic { chat.wire.clone() } else { vec![] };
+            let room = compact::make_room(protocol, &mut chat.wire, (limit as f32 / scale) as usize / 10, over);
+            compact::unbind_thinking(protocol, &was, &mut chat.wire);
+            match room {
                 compact::Room::Summarise if !chat.no_summary => {
                     chat.overflow = overflow;
                     self.compact_chat(talk, false, cx);
@@ -1140,6 +1144,7 @@ impl Workspace {
                         chat.compacted = Some(compact::Compaction { at: chat.question_at(from, dropped), summary, before, after: compact::wire_tokens(&chat.wire), dropped: earlier + dropped });
                     }
                     compact::tighten(protocol, &mut chat.wire, over);
+                    compact::unbind_thinking(protocol, &was, &mut chat.wire);
                 }
                 compact::Room::Done => {}
             }
@@ -1664,7 +1669,10 @@ impl Workspace {
                     if let Some(held) = chat.held.as_mut() { (held.conversation, held.answer, held.counted) = ((after as f32 * chat.calibration) as usize, 0, false) }
                 } else {
                     let current = compact::turn_starts(&chat.wire).last().copied().unwrap_or(0);
+                    let was = chat.wire.clone();
                     chat.wire.splice(..current, pair);
+                    // The question being answered keeps its calls and results; Claude's thinking in it was signed with what the summary replaced.
+                    if let Some(protocol) = chat.protocol { compact::unbind_thinking(protocol, &was, &mut chat.wire); }
                 }
                 chat.compacted = Some(compact::Compaction { at, summary, before, after, dropped: 0 });
                 chat.compacted_open = false;
