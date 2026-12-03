@@ -81,7 +81,8 @@ wisp search_fulltext --help             # 一个工具的参数
 
 | 工具 | 用途 |
 |---|---|
-| `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null） |
+| `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null），`openPaper` 和 `openConversation` 是在其中打开着的文献和正显示着的对话（没有时为 null） |
+| `read_conversation` | 按 ID 读一次保存下来的对话（只读），见[接着窗口里的讨论](#接着窗口里的讨论)；可用 `--questions '[3,4]'` 只读几个问题，`--max-chars` 定篇幅（默认 20000 字，最大 100000） |
 | `find_paper` | 按 `--doi`、`--pmid` 或 `--title` 找一篇文献，文献列表、「筛选」里等待判断的（`inInbox`）和回收站里的（`inTrash`）都算，附带它已有的附件；没有时 `paper` 为 null（只读） |
 | `add_paper` | 按 DOI / PMID 建一条文献，可带页面上的题录（`--title`、`--authors`、`--journal`、`--year`、`--abstract`、`--url`）：联网查到的优先，页面题录只填空白，离线时用页面题录；已有时原样返回，回收站里的只报告；新条目直接进文献列表（会改动文献库） |
 | `add_files` | 把本机的一个或多个文件挂到一篇文献上：`--paper-id`，`--files` 是 JSON 数组（`path`、`kind`，可选 `name`、`note`、`url`、`source`），一次写完；同内容的文件跳过，所有 PDF 抽逐页文字，不改变筛选状态（会改动文献库） |
@@ -176,6 +177,27 @@ wisp search_fulltext --help             # 一个工具的参数
   }
 }
 ```
+
+### 接着窗口里的讨论
+
+在 Wisp Study 里和助手谈到一半，想换到另一个程序里接着做（跑一段分析、看配套代码），把 `wisp mcp` 配置给那个程序，然后直接对它说「接着 Study 里刚才那段讨论」就行，不用在 Wisp Study 里导出什么。它自己取：
+
+1. `list_libraries`：`openLibrary`、`openPaper`、`openConversation` 是窗口正开着的文献库、文献和对话。
+2. `read_conversation`：用这两个 ID 读那次对话。`openConversation` 为 null（已经从对话切到了 PDF 或别的页面），或者要的不是正开着的那次时，先用 `list_note_sources` 列出一篇文献（`--paper-id` 填 `openPaper`）或文献库的对话和问题，最近的在最前。
+3. 按对话里的出处（文献 ID、页码、原句）用 `get_paper`、`read_fulltext`、`list_figures` 去读原文。
+
+```sh
+wisp list_libraries
+wisp read_conversation -l L-实际ID C-实际ID
+wisp read_conversation -l L-实际ID C-实际ID --questions '[1,2]'
+```
+
+`messages` 按说的先后给出问题（`user`）、回答（`assistant`）和助手当时的工具调用（`tool`，只是一行记录，不会重新执行），`question` 是第几个问题，和 `list_note_sources` 的序号相同。回答里的出处逐条列在 `citations`：`paperId`、`page`（没写页码时没有这一项）、原句 `quote`、附件 `file`（`S1`）和它的 `resourceId`；`sources` 是标签（`P3`）对应的文献。对话太长时给出最近的几个问题，其余的序号列在 `omitted`，填进 `--questions` 就能接着读。
+
+- 图片存在数据库里，没有文件路径：`images` 只给出 ID、类型和大小，要图片本身用 `export_note`（它会写文件）。随问题附上的文件在 `files` 里，`inLibrary` 为 true 时 `path` 相对文献库文件夹，别的是原来的路径；都不复制。
+- 不返回发给模型的提示词，也没有工具结果的全文：对话里只保存了每次调用的一行说明和一句结果。
+- 首页上还没有建成文献库的对话不在 `openConversation` 里。「设置 › 通用 › 启动」的「回到上次的界面」关着时，三个 `open…` 都是 null。
+- `wisp mcp --read-only` 里也有这个工具。窗口里的助手没有它。
 
 ## 定时同步
 

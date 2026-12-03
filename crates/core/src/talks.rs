@@ -3,11 +3,21 @@
 //! with the place (`SaidAt`): the thing asked or answered that holds the words, and the words about them on one
 //! line, so the list can show them and the conversation can be opened there. A library is read from its folder on
 //! a connection of its own; nothing is written.
+//!
+//! And one conversation as it was said (`read`, the tool `read_conversation`), for an agent outside the window that is
+//! to go on from it: it reads the papers and their texts through the other tools, and only what was said about them is
+//! nowhere else.
 
+use crate::ai::{self, Said, Source};
 use crate::libraries::LibraryInfo;
+use crate::mention::{self, Named};
 use crate::store::{ConversationInfo, Store};
-use anyhow::Result;
+use anyhow::{Result, bail};
+use rusqlite::OptionalExtension;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::path::Path;
 
 /// How far before the first word found an excerpt begins, and how long it is at most, in columns (a Chinese
 /// letter is two): a line of a list, which cuts what its width does not hold.
@@ -143,6 +153,230 @@ pub fn merged(lists: Vec<Vec<Talk>>, most: usize) -> Vec<Talk> {
     all
 }
 
+/// How much of a conversation `read` gives when not told, and the least and most it can be told: characters of what was
+/// said (questions, answers, the lines of the tools), which is what a caller's model then has to read.
+pub const READ_CHARS: usize = 20_000;
+pub const READ_MIN: usize = 1_000;
+pub const READ_MAX: usize = 100_000;
+
+fn length(said: &Said) -> usize {
+    match said {
+        Said::User { text, .. } | Said::Answer { text } => text.chars().count(),
+        Said::Tool { call, result, .. } => call.chars().count() + result.chars().count(),
+    }
+}
+
+/// What a library knows of the things a conversation names, looked up once for all it says.
+struct Names<'a> {
+    store: &'a Store,
+    dir: &'a Path,
+    sources: &'a [Source],
+    /// The paper of every citation key, made when the first mention is met.
+    keys: Option<mention::Keys>,
+    /// The attachments `S1`, `S2`, … of the papers cited so far, by their ids.
+    attachments: HashMap<String, Vec<String>>,
+}
+
+impl Names<'_> {
+    /// What `text` cites: the paper, the page and the sentence, each only where the citation says it.
+    fn cited(&mut self, text: &str) -> Result<Vec<Value>> {
+        let mut out = vec![];
+        for citation in ai::citations(text) {
+            let mut row = json!({"label": citation.label});
+            let source = self.sources.iter().find(|source| source.label.eq_ignore_ascii_case(&citation.label));
+            if let Some(source) = source {
+                row["paperId"] = json!(source.paper_id);
+                if !source.library.is_empty() { row["library"] = json!(source.library) }
+            }
+            if let Some(n) = citation.file {
+                row["file"] = json!(format!("S{n}"));
+                if let Some(id) = source.filter(|source| source.library.is_empty()).map(|source| source.paper_id.clone()) && let Some(file) = self.attachment(&id, n)? { row["resourceId"] = json!(file) }
+            }
+            // No page is no page: never 0.
+            if let Some(page) = citation.page.filter(|page| *page > 0) { row["page"] = json!(page) }
+            if !citation.quote.is_empty() { row["quote"] = json!(citation.quote) }
+            out.push(row);
+        }
+        Ok(out)
+    }
+
+    /// The attachment a paper's `S<n>` is, as the window counts them now.
+    fn attachment(&mut self, paper: &str, n: usize) -> Result<Option<String>> {
+        if !self.attachments.contains_key(paper) {
+            let files = self.store.paper_files(paper)?.into_iter().filter(|f| f.kind != "fulltext" && f.format == "pdf").map(|f| f.id).collect();
+            self.attachments.insert(paper.to_string(), files);
+        }
+        Ok(self.attachments[paper].get(n.wrapping_sub(1)).cloned())
+    }
+
+    /// What `text` names with @, each as `mention::readable` writes it there, with the ids it stands for.
+    fn mentioned(&mut self, text: &str) -> Result<Vec<Value>> {
+        let tokens = mention::tokens(text);
+        if tokens.is_empty() { return Ok(vec![]) }
+        if self.keys.is_none() {
+            let (papers, trash) = (self.store.list_papers()?, self.store.list_trash()?);
+            let index = crate::cite::Index::new(&papers, trash.iter().map(|entry| &entry.paper), &self.store.cite_keys()?);
+            self.keys = Some(mention::Keys::new(&index, &papers));
+        }
+        let mut out: Vec<Value> = vec![];
+        for token in tokens {
+            let mut row = json!({"text": mention::readable(&text[token.range.clone()])});
+            match token.named {
+                Named::Other { kind: mention::FIGURE, value } => {
+                    let Some(figure) = mention::figure_named(&mention::decode(value)) else { continue };
+                    row["kind"] = json!("figure");
+                    row["paperId"] = json!(figure.paper);
+                    row["resourceId"] = json!(figure.file);
+                }
+                Named::Other { kind, value } if mention::KINDS.contains(&kind) => {
+                    row["kind"] = json!(kind);
+                    row["id"] = json!(mention::decode(value));
+                }
+                named => {
+                    row["kind"] = json!("paper");
+                    if let Some(id) = self.keys.as_ref().and_then(|keys| keys.paper(&named)) { row["paperId"] = json!(id) }
+                }
+            }
+            if !out.contains(&row) { out.push(row) }
+        }
+        Ok(out)
+    }
+
+    /// A file that went with a question: by its path in the library's folder when it is there (a long text pasted,
+    /// which `read_text_file` reads by it), else by the path it was handed in from.
+    fn file(&self, entry: &str) -> Value {
+        let path = crate::pasted::resolve(self.dir, entry);
+        let inside = path.strip_prefix(self.dir).ok().map(|rest| rest.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/"));
+        let mut row = json!({"path": inside.clone().unwrap_or_else(|| entry.to_string()), "inLibrary": inside.is_some()});
+        if !path.is_file() { row["missing"] = json!(true) }
+        row
+    }
+
+    /// The thing said as a row, with at most `room` characters of its text.
+    fn row(&mut self, conversation: &str, question: usize, said: &Said, room: usize) -> Result<Value> {
+        let cut = |text: &str| -> (String, usize) {
+            let count = text.chars().count();
+            if count <= room { (text.to_string(), 0) } else { (text.chars().take(room).collect(), count - room) }
+        };
+        let mut row = match said {
+            Said::User { text, images, files, .. } => {
+                let (kept, left) = cut(text);
+                let mut row = json!({"role": "user", "text": mention::readable(&kept)});
+                if left > 0 { row["cutChars"] = json!(left) }
+                let (cited, named) = (self.cited(&kept)?, self.mentioned(&kept)?);
+                if !cited.is_empty() { row["citations"] = json!(cited) }
+                if !named.is_empty() { row["mentions"] = json!(named) }
+                if !images.is_empty() {
+                    row["images"] = images.iter().map(|id| Ok(match self.store.conversation_image_info(conversation, id)? {
+                        Some((media_type, bytes)) => json!({"id": id, "mediaType": media_type, "bytes": bytes}),
+                        None => json!({"id": id, "missing": true}),
+                    })).collect::<Result<Vec<Value>>>()?.into();
+                }
+                if !files.is_empty() { row["files"] = files.iter().map(|entry| self.file(entry)).collect::<Vec<_>>().into() }
+                row
+            }
+            Said::Answer { text } => {
+                let (kept, left) = cut(text);
+                let mut row = json!({"role": "assistant", "text": kept});
+                if left > 0 { row["cutChars"] = json!(left) }
+                let cited = self.cited(&kept)?;
+                if !cited.is_empty() { row["citations"] = json!(cited) }
+                row
+            }
+            // What the window wrote of it: which tool, on what, and a line of what came back. One stopped has no result.
+            Said::Tool { call, result, failed } => {
+                let mut row = json!({"role": "tool", "call": call});
+                if !result.is_empty() { row["result"] = json!(result) }
+                if *failed { row["failed"] = json!(true) }
+                row
+            }
+        };
+        row["question"] = json!(question);
+        Ok(row)
+    }
+}
+
+/// What a conversation is about, as it is kept under: nothing is the library, a manuscript's id that manuscript, else the
+/// paper, or several read side by side (their ids with `+` between).
+fn about(store: &Store, kept: &str) -> Result<Value> {
+    if kept.is_empty() { return Ok(json!({"kind": "library"})) }
+    if let Some((title, removed)) = store.db.query_row("SELECT title, removed_at <> '' FROM manuscripts WHERE id = ?1", [kept], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional()? {
+        let mut row = json!({"kind": "manuscript", "manuscriptId": kept, "title": title});
+        if removed { row["missing"] = json!(true) }
+        return Ok(row);
+    }
+    let papers: Vec<Value> = kept.split('+').map(|id| match store.get_paper(id) {
+        Ok(paper) => json!({"paperId": paper.id, "title": paper.title}),
+        Err(_) => json!({"paperId": id, "missing": true}),
+    }).collect();
+    Ok(json!({"kind": "paper", "papers": papers}))
+}
+
+/// The conversation `id` of the library `info` as it was said: the questions `wanted` (one-based, as
+/// `notes::sources` counts them; none is all of them) with their answers, at most `most` characters of them. What does
+/// not fit is named in `omitted`, never left out in silence: of a conversation asked for whole the latest questions are
+/// kept, since going on from it begins there, and of questions asked for by number the first. A question is given with
+/// the whole of its answer; one longer than `most` by itself loses the lines of its tools, then the end of its text.
+pub fn read(store: &Store, info: &LibraryInfo, id: &str, wanted: &[usize], most: usize) -> Result<Value> {
+    let (Some(listed), Some(conversation)) = (store.conversation_info(id)?, store.conversation(id)?) else {
+        bail!("文献库「{}」里没有这次对话：{id}。对话只在它所在的文献库里，换一个文献库时用 library 指定；list_note_sources 列出一个文献库或一篇文献的对话 ID。", info.name)
+    };
+    let transcript = &conversation.transcript;
+    if transcript.items.is_empty() && listed.questions > 0 { bail!("这次对话的内容读不出来，可能是更新版本的 Wisp Study 保存的。") }
+    // A question and what came after it, until the next.
+    let mut turns: Vec<Vec<&Said>> = vec![];
+    for item in &transcript.items {
+        // Counted by the questions, as `notes::sources` does: something said before the first is the first's.
+        let begun = turns.last().is_some_and(|turn| turn.iter().any(|said| matches!(said, Said::User { .. })));
+        if turns.is_empty() || (begun && matches!(item, Said::User { .. })) { turns.push(vec![]) }
+        if let Some(turn) = turns.last_mut() { turn.push(item) }
+    }
+    let count = turns.len();
+    if let Some(out) = wanted.iter().find(|n| **n == 0 || **n > count) { bail!("这次对话有 {count} 个问题，没有第 {out} 个。") }
+    let asked: Vec<usize> = (1..=count).filter(|n| wanted.is_empty() || wanted.contains(n)).collect();
+    let (mut given, mut used): (Vec<usize>, usize) = (vec![], 0);
+    let order: Vec<usize> = if wanted.is_empty() { asked.iter().rev().copied().collect() } else { asked.clone() };
+    for n in order {
+        let long: usize = turns[n - 1].iter().map(|said| length(said)).sum();
+        if !given.is_empty() && used + long > most { break }
+        used += long;
+        given.push(n);
+    }
+    given.sort_unstable();
+    let omitted: Vec<usize> = asked.iter().copied().filter(|n| !given.contains(n)).collect();
+
+    let mut names = Names { store, dir: &info.dir, sources: &transcript.sources, keys: None, attachments: HashMap::new() };
+    let (mut messages, mut left, mut tools_omitted) = (vec![], if used > most { most } else { usize::MAX }, 0);
+    let mut labels: HashSet<String> = HashSet::new();
+    for &n in &given {
+        for said in &turns[n - 1] {
+            // Only a question too long by itself is cut, and it is then the only one given.
+            if used > most && matches!(said, Said::Tool { .. }) {
+                tools_omitted += 1;
+                continue;
+            }
+            let row = names.row(&conversation.id, n, said, left)?;
+            if left != usize::MAX { left = left.saturating_sub(length(said)) }
+            for key in ["text", "call"] { labels.extend(row[key].as_str().map(ai::labels_in).unwrap_or_default()) }
+            messages.push(row);
+        }
+    }
+    let cut: usize = messages.iter().filter_map(|row| row["cutChars"].as_u64()).sum::<u64>() as usize;
+    // The papers the labels of these messages stand for, and no others.
+    let sources: Vec<&Source> = transcript.sources.iter().filter(|source| labels.contains(&source.label.to_ascii_uppercase())).collect();
+    let mut out = json!({
+        "id": conversation.id, "title": listed.title, "library": {"id": info.id, "name": info.name}, "about": about(store, &conversation.paper_id)?,
+        "createdAt": conversation.created_at, "updatedAt": conversation.updated_at,
+        "questions": count, "messages": messages, "sources": sources, "omitted": omitted,
+    });
+    let mut notes = vec![];
+    if !omitted.is_empty() { notes.push(format!("篇幅所限，没有返回 omitted 里的 {} 个问题和它们的回答；要读时把序号填进 questions，或调大 maxChars。", omitted.len())) }
+    if tools_omitted > 0 { notes.push(format!("这个问题的问答超过了 maxChars，省去了 {tools_omitted} 条工具调用记录。")) }
+    if cut > 0 { notes.push(format!("文字截去了末尾共 {cut} 字（见各条的 cutChars）；调大 maxChars（最大 {READ_MAX}）可以读全。")) }
+    if !notes.is_empty() { out["note"] = json!(notes.concat()) }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +483,120 @@ mod tests {
         assert_eq!(saying(&draft, "cytokinin").unwrap().len(), 1);
         assert!(saying(&draft, "stomata").unwrap().is_empty() && saying(&roots, "  ").unwrap().is_empty());
         for info in [roots, leaves, draft] { std::fs::remove_dir_all(info.dir).ok(); }
+    }
+
+    fn asked(text: &str) -> Said {
+        Said::User { text: text.into(), images: vec![], files: vec![], prompt: String::new() }
+    }
+
+    fn kept(store: &mut Store, about: &str, items: Vec<Said>, sources: Vec<Source>) -> String {
+        let mut conversation = Conversation { paper_id: about.into(), transcript: Transcript { items, sources, compacted: None }, ..Default::default() };
+        store.save_conversation(&mut conversation).unwrap();
+        conversation.id
+    }
+
+    #[test]
+    fn a_conversation_is_read_as_it_was_said() {
+        let info = library("read", false);
+        let mut store = Store::in_memory(&info.dir).unwrap();
+        let paper = store.add_paper(Paper { title: "Root hairs".into(), authors: "Zhang, Wei".into(), year: Some(2024), ..Default::default() }).unwrap();
+        let supplement = info.dir.join("s1.pdf");
+        std::fs::write(&supplement, "%PDF-1.4").unwrap();
+        let supplement = store.import_file(&paper.id, &supplement, "supplement").unwrap();
+        let pasted = crate::pasted::save(&info.dir, "a long log").unwrap();
+        let sources = vec![
+            Source { label: "P1".into(), paper_id: paper.id.clone(), title: "Root hairs".into(), ..Default::default() },
+            Source { label: "P2".into(), paper_id: "P-there".into(), title: "Leaves".into(), library: "L-other".into(), library_name: "叶".into() },
+            Source { label: "P3".into(), paper_id: "P-unnamed".into(), title: "Not named".into(), library: "L-other".into(), library_name: "叶".into() },
+        ];
+        let id = kept(&mut store, &paper.id, vec![
+            Said::User { text: "[P1 p.2 \"Hairs grow.\"]\n[@Zhang2024] 的这句怎么看？".into(), images: vec!["I1".into(), "I2".into()], files: vec![pasted.relative.clone(), "/elsewhere/draft.docx".into()], prompt: "发给模型的话".into() },
+            Said::Tool { call: "检索全文：root hair".into(), result: "3 条结果".into(), failed: false },
+            Said::Tool { call: "阅读全文：P2".into(), result: "没有保存全文".into(), failed: true },
+            Said::Answer { text: "它们会长 [P1 p.5 \"They elongate.\"]，补充材料也说 [P1 S1 p.4]，另见 [P2] 和 [P1 p.0]、[P9]。".into() },
+            asked("那叶子呢？"),
+            Said::Answer { text: "没有提到。".into() },
+        ], sources);
+        store.save_conversation_image(&id, "I1", "image/png", &[1, 2, 3]).unwrap();
+        let got = read(&store, &info, &id, &[], READ_CHARS).unwrap();
+        assert_eq!((got["id"].as_str(), got["library"]["id"].as_str(), got["questions"].as_u64()), (Some(id.as_str()), Some("L-read"), Some(2)));
+        assert_eq!(got["about"], json!({"kind": "paper", "papers": [{"paperId": paper.id, "title": "Root hairs"}]}));
+        assert!(got["title"].as_str().unwrap().contains("怎么看"));
+        let messages = got["messages"].as_array().unwrap();
+        assert_eq!(messages.iter().map(|m| (m["role"].as_str().unwrap(), m["question"].as_u64().unwrap())).collect::<Vec<_>>(), [("user", 1), ("tool", 1), ("tool", 1), ("assistant", 1), ("user", 2), ("assistant", 2)]);
+        // The question: as it reads, the passage it was about, the paper it names, and what went with it, by where it is.
+        let question = &messages[0];
+        assert!(question["text"].as_str().unwrap().ends_with("@Zhang2024 的这句怎么看？"), "{question}");
+        assert_eq!(question["citations"], json!([{"label": "P1", "paperId": paper.id, "page": 2, "quote": "Hairs grow."}]));
+        assert_eq!(question["mentions"], json!([{"text": "@Zhang2024", "kind": "paper", "paperId": paper.id}]));
+        assert_eq!(question["images"], json!([{"id": "I1", "mediaType": "image/png", "bytes": 3}, {"id": "I2", "missing": true}]));
+        assert_eq!(question["files"], json!([{"path": pasted.relative, "inLibrary": true}, {"path": "/elsewhere/draft.docx", "inLibrary": false, "missing": true}]));
+        assert!(!got.to_string().contains("发给模型的话"));
+        // What the tools did is a record.
+        assert_eq!(messages[1], json!({"role": "tool", "question": 1, "call": "检索全文：root hair", "result": "3 条结果"}));
+        assert_eq!(messages[2]["failed"], true);
+        // The answer's citations, each with what it says and nothing it does not.
+        assert_eq!(messages[3]["citations"], json!([
+            {"label": "P1", "paperId": paper.id, "page": 5, "quote": "They elongate."},
+            {"label": "P1", "paperId": paper.id, "file": "S1", "resourceId": supplement.id, "page": 4},
+            {"label": "P2", "paperId": "P-there", "library": "L-other"},
+            {"label": "P1", "paperId": paper.id},
+            {"label": "P9"},
+        ]));
+        assert!(messages[5].get("citations").is_none() && messages[4].get("images").is_none());
+        // The papers it names, not every one the conversation knew.
+        assert_eq!(got["sources"].as_array().unwrap().iter().map(|s| (s["label"].as_str().unwrap(), s["libraryName"].as_str())).collect::<Vec<_>>(), [("P1", None), ("P2", Some("叶"))]);
+        assert!(got["omitted"] == json!([]) && got.get("note").is_none());
+        // What went with it was not copied anywhere, and the conversation is as it was.
+        assert_eq!(std::fs::read_dir(info.dir.join(crate::pasted::FOLDER)).unwrap().count(), 1);
+        assert_eq!(store.conversation(&id).unwrap().unwrap().transcript.items.len(), 6);
+        std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    #[test]
+    fn a_long_conversation_is_given_in_part_and_says_so() {
+        let info = library("long", false);
+        let mut store = Store::in_memory(&info.dir).unwrap();
+        let long = |c: &str| c.repeat(600);
+        let items = (1..=4).flat_map(|n| [asked(&format!("第 {n} 问")), Said::Answer { text: long("答") }]).collect();
+        let id = kept(&mut store, "", items, vec![]);
+        let numbers = |got: &Value| got["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").map(|m| m["question"].as_u64().unwrap()).collect::<Vec<_>>();
+        // Whole, it is the latest questions that stay, in the order they were asked, and the rest are named.
+        let got = read(&store, &info, &id, &[], 1300).unwrap();
+        assert_eq!((numbers(&got), got["omitted"].clone(), got["questions"].as_u64(), got["about"]["kind"].as_str()), (vec![3, 4], json!([1, 2]), Some(4), Some("library")));
+        assert!(got["note"].as_str().unwrap().contains("omitted"));
+        // The numbers of `omitted`, as they are, read the rest; of those asked for, the first stay.
+        let rest = read(&store, &info, &id, &[1, 2], 1300).unwrap();
+        assert!(numbers(&rest) == [1, 2] && rest["omitted"] == json!([]) && rest.get("note").is_none());
+        assert_eq!((numbers(&read(&store, &info, &id, &[4, 1, 3], 1300).unwrap()), read(&store, &info, &id, &[4, 1, 3], 1300).unwrap()["omitted"].clone()), (vec![1, 3], json!([4])));
+        // One question longer than that by itself: its tools' lines go, then the end of its text, and both are counted.
+        let one = kept(&mut store, "", vec![asked("问"), Said::Tool { call: "检索全文".into(), result: String::new(), failed: false }, Said::Answer { text: long("甲") }, Said::Answer { text: long("乙") }], vec![]);
+        let cut = read(&store, &info, &one, &[], 1000).unwrap();
+        let messages = cut["messages"].as_array().unwrap();
+        assert_eq!(messages.iter().map(|m| m["text"].as_str().unwrap().chars().count()).collect::<Vec<_>>(), [1, 600, 399]);
+        assert_eq!((messages[1].get("cutChars"), messages[2]["cutChars"].as_u64()), (None, Some(201)));
+        assert!(cut["note"].as_str().unwrap().contains("1 条工具调用") && cut["note"].as_str().unwrap().contains("201"));
+        assert_eq!(read(&store, &info, &one, &[], 2000).unwrap()["messages"].as_array().unwrap().len(), 4);
+        // A number the conversation does not have.
+        for out in [0, 5] { assert!(read(&store, &info, &id, &[out], 1300).unwrap_err().to_string().contains("4 个问题")) }
+        std::fs::remove_dir_all(info.dir).ok();
+    }
+
+    #[test]
+    fn what_a_conversation_is_about_and_one_that_cannot_be_read() {
+        let info = library("about", false);
+        let mut store = Store::in_memory(&info.dir).unwrap();
+        let first = store.add_paper(Paper { title: "One".into(), ..Default::default() }).unwrap();
+        // Several papers side by side, one of them gone since.
+        let beside = kept(&mut store, &format!("{}+P-gone", first.id), vec![asked("比较这两篇")], vec![]);
+        assert_eq!(read(&store, &info, &beside, &[], READ_CHARS).unwrap()["about"], json!({"kind": "paper", "papers": [{"paperId": first.id, "title": "One"}, {"paperId": "P-gone", "missing": true}]}));
+        let manuscript = store.create_manuscript("稿件", "zh").unwrap();
+        let writing = kept(&mut store, &manuscript.id, vec![asked("写引言")], vec![]);
+        assert_eq!(read(&store, &info, &writing, &[], READ_CHARS).unwrap()["about"], json!({"kind": "manuscript", "manuscriptId": manuscript.id, "title": "稿件"}));
+        // One no build here can read is said, not given as empty.
+        store.db.execute("UPDATE conversations SET body = '{\"items\":[{\"kind\":\"later\"}]}' WHERE id = ?1", [&writing]).unwrap();
+        assert!(read(&store, &info, &writing, &[], READ_CHARS).unwrap_err().to_string().contains("读不出来"));
+        assert!(read(&store, &info, "C-none", &[], READ_CHARS).unwrap_err().to_string().contains("没有这次对话"));
+        std::fs::remove_dir_all(info.dir).ok();
     }
 }

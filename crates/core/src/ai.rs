@@ -1888,6 +1888,11 @@ impl Transcript {
     }
 }
 
+/// Every label a text names a paper by, cited or bare, upper-cased.
+pub(crate) fn labels_in(text: &str) -> Vec<String> {
+    citations(text).into_iter().map(|citation| citation.label.to_ascii_uppercase()).chain(bare_labels(text)).collect()
+}
+
 /// The labels written without brackets in a text, upper-cased: `P` and digits standing as a word of their own
 /// (「P70 里」, `**P32**`, 「P2（葡萄糖）」), not part of a longer one (`MP3`, `P2X7`).
 fn bare_labels(text: &str) -> Vec<String> {
