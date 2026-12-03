@@ -15,12 +15,13 @@
 //!
 //! Only what the model is sent changes: the conversation the person sees
 //! keeps every word, with a line where the summary stands for what is above
-//! it (`Compaction`). The model's own turns are never edited (their thinking
-//! is signed); they are kept whole or left out whole.
+//! it (`Compaction`). The model's own turns are kept whole or left out whole,
+//! but for Claude's thinking after a layer changed what stood before it
+//! (`unbind_thinking`): a thinking block is signed with everything before it.
 
 use crate::ai::{self, LAST_STEP_NOTE, Profile, Protocol, Said};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The window assumed for a model nothing is known of.
 pub const DEFAULT_WINDOW: usize = 128_000;
@@ -265,6 +266,52 @@ pub fn drop_turns(wire: &mut Vec<Value>, over: impl Fn(&[Value]) -> bool) -> usi
         dropped += 1;
     }
     dropped
+}
+
+/// What stands for a turn of Claude's that was nothing but thinking, once its thinking is out: the API refuses an empty one.
+const THOUGHT_ONLY: &str = "……";
+
+/// Whether a Claude model checks a thinking block against what came before it (preserved thinking: Fable and Mythos
+/// from 5.1, Opus, Sonnet and Haiku from 5.5, and so every later one). The others take what was edited before a block:
+/// Opus 4.5 to Opus 5, Sonnet 4.6 and Sonnet 5 keep earlier turns' thinking without that check, the models before them
+/// leave it out by themselves. A name that is not Claude's, a model behind the same protocol at a relay, is not known to.
+fn checks_history(model: &str) -> bool {
+    let model = model.rsplit('/').next().unwrap_or(model).to_lowercase();
+    for (family, from) in [("fable", (5, 1)), ("mythos", (5, 1)), ("opus", (5, 5)), ("sonnet", (5, 5)), ("haiku", (5, 5))] {
+        let Some((_, rest)) = model.split_once(&format!("claude-{family}-")) else { continue };
+        let mut parts = rest.split(['-', '.', '[']);
+        let Some(major) = parts.next().and_then(|part| part.parse::<u32>().ok()) else { return false };
+        // A date after the version is no minor version.
+        let minor = parts.next().filter(|part| part.len() <= 2).and_then(|part| part.parse::<u32>().ok()).unwrap_or(0);
+        return (major, minor) >= from;
+    }
+    false
+}
+
+/// Claude's thinking once a layer changed the wire. A thinking block is signed with the instructions, the tools and
+/// every message before it, and a model that checks that (`checks_history`) refuses every block after a change: a
+/// result cut, a turn left out or a summary in place of what was said (HTTP 400, "bound to a different conversation";
+/// enforced for accounts made on or after 2026-08-31, and for every account on Fable 5.2). So from the first message
+/// that differs from `was`, the wire as it stood before the compaction, every thinking block is taken out, the turn
+/// being answered among them, as Anthropic's documentation says to; its text and its calls stay. The blocks before that
+/// message were signed with what still stands before them and stay. A model that does not check keeps them all: the
+/// thinking of a tool call still being answered is to go back with it, and before adaptive thinking the last turn of
+/// Claude's is to begin with it. The other protocols' thinking is left as it is: DeepSeek refuses a request with tools
+/// whose earlier turns lack theirs, Kimi and GLM ask for theirs back, and the Responses protocol drops by itself a
+/// reasoning item whose history changed. Returns how many blocks went.
+pub fn unbind_thinking(profile: &Profile, was: &[Value], wire: &mut [Value]) -> usize {
+    if profile.protocol != Protocol::Anthropic || !checks_history(&profile.model) { return 0 }
+    let Some(from) = (0..wire.len()).find(|&i| was.get(i) != Some(&wire[i])) else { return 0 };
+    let mut gone = 0;
+    for message in &mut wire[from..] {
+        if message["role"] != "assistant" { continue }
+        let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else { continue };
+        let before = blocks.len();
+        blocks.retain(|block| !matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking")));
+        gone += before - blocks.len();
+        if blocks.is_empty() { blocks.push(json!({"type": "text", "text": THOUGHT_ONLY})) }
+    }
+    gone
 }
 
 /// A compaction as a conversation keeps it: the model is given the summary
@@ -568,6 +615,92 @@ mod tests {
             let mut wire: Vec<Value> = summary_messages("摘要").into_iter().chain((1..=3).flat_map(|n| turn(protocol, n, "页面"))).collect();
             assert_eq!(drop_turns(&mut wire, |_| true), 2);
             assert_eq!(wire, summary_messages("摘要").into_iter().chain(turn(protocol, 3, "页面")).collect::<Vec<_>>());
+        }
+    }
+
+    /// The thinking blocks of a wire, by the message they are in.
+    fn thoughts(wire: &[Value]) -> Vec<usize> {
+        wire.iter().enumerate().flat_map(|(i, message)| message["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "thinking").map(move |_| i)).collect()
+    }
+
+    fn claude(model: &str) -> Profile {
+        Profile { protocol: Protocol::Anthropic, model: model.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn which_claude_checks_its_history() {
+        for model in ["claude-opus-5-5", "claude/claude-haiku-5-5", "claude-sonnet-5-5-20261101", "claude-sonnet-5.5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-opus-6", "claude-opus-5-5[1m]"] {
+            assert!(checks_history(model), "{model}");
+        }
+        for model in ["claude-fable-5", "claude-opus-5", "claude-opus-5-20260101", "claude-sonnet-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-3-7-sonnet", "deepseek-v4-pro", "mock"] {
+            assert!(!checks_history(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn claude_thinking_goes_from_the_first_change_on() {
+        let protocol = Protocol::Anthropic;
+        let profile = claude("claude-opus-5-5");
+        let page = long("页");
+        let mut wire: Vec<Value> = (1..=5).flat_map(|n| turn(protocol, n, &page)).collect();
+        // The turn being answered is calling a tool: its thinking is signed like the rest.
+        wire.push(ai::user_message("问题 6"));
+        wire.push(json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "sig6"}, {"type": "tool_use", "id": "call_6", "name": "read_fulltext", "input": {}}]}));
+        wire.extend(ai::tool_results(protocol, &[("call_6".into(), page.clone(), false)]));
+        let was = wire.clone();
+        // Nothing changed, nothing goes.
+        assert_eq!(unbind_thinking(&profile, &was, &mut wire), 0);
+        assert_eq!(wire, was);
+        // The two oldest results cut: the first turn's thinking was signed before its result and stays; every block after the cut goes.
+        let old = turn_starts(&wire)[2];
+        assert_eq!(trim_results(protocol, &mut wire[..old]), 2);
+        assert_eq!(unbind_thinking(&profile, &was, &mut wire), 5);
+        assert_eq!(thoughts(&wire), vec![1]);
+        // The calls and the text are as they were, the open call among them, and every result is answered by its call.
+        let calls = |wire: &[Value]| wire.iter().flat_map(|message| message["content"].as_array().into_iter().flatten().filter(|block| block["type"] != "thinking").cloned()).filter(|block| block["type"] != "tool_result").collect::<Vec<_>>();
+        assert_eq!(calls(&wire), calls(&was));
+        assert_eq!(wire.len(), was.len());
+        // Done again it finds nothing more.
+        let now = wire.clone();
+        assert_eq!(unbind_thinking(&profile, &now, &mut wire), 0);
+        // A summary in place of what was said: the turn being answered keeps no thinking either.
+        let mut summed = was.clone();
+        let current = *turn_starts(&summed).last().unwrap();
+        summed.splice(..current, summary_messages("1. 用户想了解根系。"));
+        assert_eq!(unbind_thinking(&profile, &was, &mut summed), 1);
+        assert!(thoughts(&summed).is_empty() && summed[3]["content"][0]["type"] == "tool_use");
+        // The oldest turns left out: every block of what is left goes.
+        let mut dropped = was.clone();
+        assert_eq!(drop_turns(&mut dropped, |wire| wire.len() > 8), 4);
+        assert_eq!(unbind_thinking(&profile, &was, &mut dropped), 2);
+        assert!(thoughts(&dropped).is_empty());
+        // A turn that was only thinking still says something.
+        let mut only = vec![ai::user_message("问题"), json!({"role": "assistant", "content": [{"type": "redacted_thinking", "data": "x"}]})];
+        assert_eq!(unbind_thinking(&profile, &[], &mut only), 1);
+        assert_eq!(only[1]["content"], json!([{"type": "text", "text": THOUGHT_ONLY}]));
+        // A Claude that does not check keeps every block: the call still being answered is to go back with its thinking.
+        let mut cut = was.clone();
+        trim_results(protocol, &mut cut[..old]);
+        let kept = cut.clone();
+        for model in ["claude-opus-5", "claude-haiku-4-5", "deepseek-v4-pro"] {
+            assert_eq!(unbind_thinking(&claude(model), &was, &mut cut), 0, "{model}");
+            assert_eq!(cut, kept);
+        }
+    }
+
+    #[test]
+    fn other_thinking_is_left_as_it_is() {
+        for protocol in [Protocol::OpenAI, Protocol::Responses] {
+            let mut wire: Vec<Value> = (1..=5).flat_map(|n| turn(protocol, n, &long("页"))).collect();
+            if protocol == Protocol::OpenAI {
+                for message in wire.iter_mut().filter(|message| message["role"] == "assistant") { message["reasoning_content"] = json!("先看全文。") }
+            }
+            let was = wire.clone();
+            let old = turn_starts(&wire)[3];
+            trim_results(protocol, &mut wire[..old]);
+            let cut = wire.clone();
+            assert_eq!(unbind_thinking(&Profile { protocol, model: "claude-opus-5-5".into(), ..Default::default() }, &was, &mut wire), 0, "{protocol:?}");
+            assert_eq!(wire, cut);
         }
     }
 
