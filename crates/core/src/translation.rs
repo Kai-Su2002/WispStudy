@@ -153,6 +153,61 @@ pub fn fit(text: &str, width: f32, height: f32, size: f32) -> f32 {
 /// The smallest size a translation is set in, in points.
 pub const SMALLEST: f32 = 4.5;
 
+/// A paragraph or a heading of a translation written out (`written`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Written {
+    pub heading: bool,
+    pub text: String,
+}
+
+/// Whether a paragraph goes on in the next one: cut where its column or its page ends, it has no end of a sentence,
+/// and the next, set in the same size, begins in the middle of one.
+fn goes_on(passage: &Passage, next: &Passage) -> bool {
+    !passage.heading && !next.heading && (passage.size - next.size).abs() < 0.6
+        && !passage.text.trim_end().ends_with(['.', '!', '?', ':', ';', '。', '！', '？', '：', '；', ')', '）', '”', '"'])
+        && next.text.trim_start().starts_with(|c: char| c.is_lowercase())
+}
+
+/// A file's translation as a text of its own, to be kept outside the app (#554): its paragraphs in the order they
+/// are read, one broken over a column or a page whole again. `translated` is a paragraph's translation by its
+/// place; one that has none yet stands in its own words, and how many do is the second.
+pub fn written<'a>(passages: &'a [Passage], translated: impl Fn(usize) -> Option<&'a str>) -> (Vec<Written>, usize) {
+    let (mut out, mut left) = (Vec::<Written>::new(), 0);
+    for (at, passage) in passages.iter().enumerate() {
+        let text = translated(at).map(str::trim).filter(|text| !text.is_empty()).unwrap_or_else(|| {
+            left += 1;
+            passage.text.trim()
+        });
+        match out.last_mut().filter(|_| at > 0 && goes_on(&passages[at - 1], passage)) {
+            Some(before) => {
+                let spaced = !before.text.ends_with(|c| structure::is_cjk(c) || structure::cjk_mark(c)) && !text.starts_with(structure::is_cjk);
+                if spaced { before.text.push(' ') }
+                before.text.push_str(text);
+            }
+            None => out.push(Written { heading: passage.heading, text: text.to_string() }),
+        }
+    }
+    (out, left)
+}
+
+/// That text as Markdown under the paper's title; `source` is the line that says which paper it is (empty for none).
+/// What a translation has of Markdown's signs is its own characters, and stays so.
+pub fn markdown(title: &str, source: &str, written: &[Written]) -> String {
+    let lines = |text: &str| text.lines().map(|line| crate::manuscript::escape_markdown(line.trim())).filter(|line| !line.is_empty()).collect::<Vec<_>>();
+    let mut out = format!("# {}\n", lines(title).join(" "));
+    if !source.is_empty() { out.push_str(&format!("\n{}\n", lines(source).join(" "))) }
+    for one in written {
+        if one.heading { out.push_str(&format!("\n## {}\n", lines(&one.text).join(" "))) } else { out.push_str(&format!("\n{}\n", lines(&one.text).join("\\\n"))) }
+    }
+    out
+}
+
+/// That text as a Word file, the same way.
+pub fn docx(title: &str, source: &str, written: &[Written]) -> Vec<u8> {
+    let source = (!source.is_empty()).then_some((0, source));
+    crate::manuscript::plain_docx(title, "zh", source.into_iter().chain(written.iter().map(|one| (one.heading as u8, one.text.as_str()))))
+}
+
 #[derive(Clone)]
 pub struct Job {
     pub key: String,
@@ -300,6 +355,24 @@ mod tests {
         assert_eq!(job.key, translation_key("A study of roots in compacted soil", ai::TRANSLATION_PROMPT));
         batch.finish(&job.key, Ok(()), true);
         assert_eq!((batch.done(), batch.cached), (2, 1));
+    }
+
+    #[test]
+    fn a_translation_is_written_out_as_a_text_of_its_own() {
+        let passage = |page: usize, text: &str, heading: bool, size: f32| Passage { page, rect: [0.; 4], size, text: text.into(), heading };
+        let passages = [
+            passage(1, "Introduction", true, 12.), passage(1, "Roots grow more slowly in soil that", false, 10.), passage(2, "is compacted.", false, 10.),
+            passage(2, "Not translated yet.", false, 10.), passage(2, "it begins small but the one before it ended.", false, 10.), passage(2, "Figure 1 shows", false, 8.), passage(2, "a root.", false, 10.),
+        ];
+        let said = ["引言", "在紧实的土壤中，", "根长得更慢。", "", "*星号*\n第二行", "图 1 显示", "一条根。"];
+        let (written, left) = written(&passages, |at| (!said[at].is_empty()).then_some(said[at]));
+        // The paragraph broken over the page is one; a caption (another size) is not run into the text after it.
+        assert_eq!(written.iter().map(|one| one.text.as_str()).collect::<Vec<_>>(), ["引言", "在紧实的土壤中，根长得更慢。", "Not translated yet.", "*星号*\n第二行", "图 1 显示", "一条根。"]);
+        assert_eq!((left, written.iter().filter(|one| one.heading).count()), (1, 1));
+        let text = markdown("Roots", "Wang · 2020", &written[..4]);
+        assert_eq!(text, "# Roots\n\nWang · 2020\n\n## 引言\n\n在紧实的土壤中，根长得更慢。\n\nNot translated yet.\n\n\\*星号\\*\\\n第二行\n");
+        let word = crate::docx::Zip::read(&docx("Roots", "", &written)).unwrap().text("word/document.xml").unwrap();
+        assert!(word.contains("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">引言</w:t>") && word.contains("*星号*</w:t><w:br/><w:t xml:space=\"preserve\">第二行</w:t>"), "{word}");
     }
 
     #[test]

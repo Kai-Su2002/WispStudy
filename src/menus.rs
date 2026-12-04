@@ -62,6 +62,8 @@ pub enum MenuKind {
     PdfSplit,
     /// The tools the PDF's bar had no room for on its one line (`Workspace::more_items`).
     PdfMore,
+    /// What the translation of a file (its resource id) can be saved as.
+    FacingSave(String),
     /// The papers kept beside that the window has no room for (`+N` on the last pane's bar): one chosen is shown there.
     Panes,
     /// 版面: how the papers on show are read (#194).
@@ -266,6 +268,11 @@ impl Workspace {
         }
     }
 
+    /// The translation of a file as a file of its own (#554).
+    fn facing_save_items(file: &str) -> [MenuItem; 2] {
+        [(t("保存译文（Word）…"), true), (t("保存译文（Markdown）…"), false)].map(|(label, word)| MenuItem { label: label.into(), checked: false, note: None, cmd: Cmd::SaveFacing(file.to_string(), word) })
+    }
+
     /// What the PDF's bar had no room for (`Library::bar_level`, a level of `detail::BAR_NO_TOOLS` …), under its ⋯:
     /// the same things by the same names, the ones in use ticked.
     fn more_items(&self, items: &mut Vec<MenuItem>, breaks: &mut Vec<usize>, cx: &App) {
@@ -280,6 +287,7 @@ impl Workspace {
         if level >= crate::detail::BAR_NO_KEEP {
             if lib.pins.len() < MAX_PINS && !lib.pins.iter().any(|pin| pin.paper == paper) { items.push(ticked(t("留在旁边"), lib.keep, Cmd::KeepPane)) }
             if let Some((label, cmd)) = self.facing_next() { items.push(plain(&label, cmd)) }
+            if let Some(file) = self.facing_kept() { items.extend(Self::facing_save_items(&file)) }
         }
         if level >= crate::detail::BAR_NO_ZOOM {
             part(items, breaks);
@@ -453,6 +461,7 @@ impl Workspace {
             MenuKind::Layout => self.layout_items(&mut items, &mut breaks, cx),
             MenuKind::PdfSplit => self.split_items(&mut items, &mut breaks, cx),
             MenuKind::PdfMore => self.more_items(&mut items, &mut breaks, cx),
+            MenuKind::FacingSave(file) => items.extend(Self::facing_save_items(&file)),
             MenuKind::Panes => {
                 let Some(lib) = &self.lib else { return };
                 for paper in lib.panes_behind().into_iter().filter_map(|id| lib.paper(&id)) {

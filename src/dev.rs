@@ -1121,6 +1121,11 @@ impl Workspace {
                     if let Some(Modal::FileNote { text, .. }) = &self.modal && !words.is_empty() { text.update(cx, |input, cx| input.set_text(words, cx)) }
                     return;
                 }
+                // `facingsave:<path>` writes the translation of the file on show there without the save dialog, as Word when the path ends in .docx, else as Markdown.
+                "facingsave" => {
+                    let Some(file) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|view| view.read(cx).resource_id().to_string()) else { return };
+                    return self.save_facing(&file, arg.ends_with(".docx"), Some(PathBuf::from(arg)), cx);
+                }
                 // The file on show with its marks, written to a path without the save dialog.
                 "exportpdf" => {
                     let Some(file) = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).map(|view| view.read(cx).resource_id().to_string()) else { return };
