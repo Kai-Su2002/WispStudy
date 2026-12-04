@@ -6,12 +6,12 @@
 <link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/">
 <link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/">
 <title>教程 · Wisp Study</title>
-<meta name="description" content="二十四篇按科研场景写的 Wisp Study 教程：从一个课题建库、检索结果太多时用归纳筛、先和助手聊再建库、从一个方向出发的探索画布、迁移 Zotero、只读一个 PDF、精读、把文献理成思维导图、几篇对照着读、听论文、做组会幻灯片、向文献库提问、按影响因子和分区挑文献、把文献读成一张表、写综述、写论文、直接写和在 Wisp Study 里写的对比、改稿、和合作者合写、把中文稿译成英文稿、审一份稿件，跟进新文献、几个课题一起推进，到几个人合用一个文献库。">
+<meta name="description" content="二十五篇按科研场景写的 Wisp Study 教程：从一个课题建库、检索结果太多时用归纳筛、先和助手聊再建库、从一个方向出发的探索画布、迁移 Zotero、只读一个 PDF、合并和拆分 PDF、精读、把文献理成思维导图、几篇对照着读、听论文、做组会幻灯片、向文献库提问、按影响因子和分区挑文献、把文献读成一张表、写综述、写论文、直接写和在 Wisp Study 里写的对比、改稿、和合作者合写、把中文稿译成英文稿、审一份稿件，跟进新文献、几个课题一起推进，到几个人合用一个文献库。">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Wisp Study 教程：二十四个科研场景">
+<meta property="og:title" content="Wisp Study 教程：二十五个科研场景">
 <meta property="og:description" content="每一篇从一件具体的事开始：一个新课题，一篇要读透的文章，一份要发回去的稿件。">
 <meta property="og:url" content="https://xuzhougeng.github.io/WispStudy/tutorials/">
 <meta property="og:image" content="https://xuzhougeng.github.io/WispStudy/img/library.png">
@@ -39,13 +39,13 @@
 
 <main id="main" class="wrap doc-wrap">
   <header class="doc-head">
-    <p class="kicker">教程　·　二十四个科研场景</p>
+    <p class="kicker">教程　·　二十五个科研场景</p>
     <h1>从一件具体的事开始</h1>
     <p class="lead">每一篇教程是一次真实的操作：一个刚接手的课题，一篇要读透的文章，一份导师批过、要发回去的稿件。除了从空白开始的 03 和 04，它们用的是同一个文献库「植物单细胞转录组」，可以从头读到尾，也可以只读手头正要做的那一篇。</p>
     <dl class="facts">
-      <div><dt>先读哪一篇</dt><dd>手里没有文献，从 01 开始，检索带回的太多时看 02；还说不清课题、只有一个想法或一份稿件，从 03 开始；只有一个方向、想先找到题目，看 04；文献已经在 Zotero 或一个文件夹里，从 05 开始；手里只有一个 PDF、只想先读，看 06。之后各篇互不依赖。</dd></div>
-      <div><dt>需要模型的</dt><dd>除了 05、06 和 24，其余各篇都用到助手（02 只在最后两步，13 只在最后一步，19 只在其中一步），要先在「设置 › AI」里配置一个你自己的模型服务，01 的第一步讲怎么配。10 的声音另外需要 DeepSeek 的 API Key；05 的文字识别和 12 的网页搜索用的也是它。</dd></div>
-      <div><dt>版本</dt><dd>按 v0.10.0 到 v0.26.0 写成，macOS 上操作；Windows 上把 ⌘ 换成 Ctrl，其余相同。</dd></div>
+      <div><dt>先读哪一篇</dt><dd>手里没有文献，从 01 开始，检索带回的太多时看 02；还说不清课题、只有一个想法或一份稿件，从 03 开始；只有一个方向、想先找到题目，看 04；文献已经在 Zotero 或一个文件夹里，从 05 开始；手里只有一个 PDF、只想先读，看 06；几个 PDF 要合并、拆开或变小，看 07。之后各篇互不依赖。</dd></div>
+      <div><dt>需要模型的</dt><dd>除了 05、06、07 和 25，其余各篇都用到助手（02 只在最后两步，14 只在最后一步，20 只在其中一步），要先在「设置 › AI」里配置一个你自己的模型服务，01 的第一步讲怎么配。11 的声音另外需要 DeepSeek 的 API Key；05 的文字识别和 13 的网页搜索用的也是它。</dd></div>
+      <div><dt>版本</dt><dd>按 v0.10.0 到 v0.27.0 写成，macOS 上操作；Windows 上把 ⌘ 换成 Ctrl，其余相同。</dd></div>
     </dl>
   </header>
 
@@ -107,8 +107,16 @@
           </div>
           <dl><div><dt>需要</dt><dd>一个 PDF，不需要模型</dd></div><div><dt>用时</dt><dd>约 5 分钟</dd></div></dl>
         </a>
-        <a class="entry" href="read.html">
+        <a class="entry" href="pages.html">
           <span class="num">07</span>
+          <div>
+            <h3>整理手头的 PDF：合并、拆分、删页、压缩</h3>
+            <p>几篇文章要拼成一份发出去，参考文献那几页不用带，有一份扫描件是横着的，合起来又太大。在首页的「PDF」页把所有页面排成一张网格，删页、转正、换顺序，再导出；也能把一份拆成几份，或者一次压缩几个文件。</p>
+          </div>
+          <dl><div><dt>需要</dt><dd>几个 PDF，不需要模型</dd></div><div><dt>用时</dt><dd>约 5 分钟</dd></div></dl>
+        </a>
+        <a class="entry" href="read.html">
+          <span class="num">08</span>
           <div>
             <h3>精读一篇文献：读、标、问、记</h3>
             <p>一篇要读透的文章。对照译文读，高亮和划线，就读不懂的那一段问助手，把回答存成笔记，把要紧的图和表截下来收进图片库；点正文里的图号看图，在页面上写文本框；分屏可以拖宽一边，原文、译文、原文三栏并排；长文用滚动条、页面总览和两页并排来回走。</p>
@@ -116,7 +124,7 @@
           <dl><div><dt>需要</dt><dd>一篇带 PDF 的文献，一个模型服务</dd></div><div><dt>用时</dt><dd>约 15 分钟</dd></div></dl>
         </a>
         <a class="entry" href="mindmap.html">
-          <span class="num">08</span>
+          <span class="num">09</span>
           <div>
             <h3>把一篇文献理成思维导图</h3>
             <p>读完一篇长文，结构还是散的。在 PDF 旁边开一栏导图，让模型读全文起草，点节点上的页码回到原文那一句，把读到的句子加成节点，写下组会要问的，最后复制成 Markdown 大纲。</p>
@@ -124,7 +132,7 @@
           <dl><div><dt>需要</dt><dd>一篇带 PDF 的文献；起草时要一个模型服务</dd></div><div><dt>用时</dt><dd>约 10 分钟</dd></div></dl>
         </a>
         <a class="entry" href="compare.html">
-          <span class="num">09</span>
+          <span class="num">10</span>
           <div>
             <h3>对照着读几篇文献</h3>
             <p>研究同一件事、方法不同的两三篇文章并排读。各带各的译文，一起向助手提问，出处跳回各自的原文；单开一个窗口读，用后退和前进来回，事后在历史里找回这段对话。</p>
@@ -132,7 +140,7 @@
           <dl><div><dt>需要</dt><dd>两三篇带 PDF 的文献，一个模型服务</dd></div><div><dt>用时</dt><dd>约 15 分钟</dd></div></dl>
         </a>
         <a class="entry" href="listen.html">
-          <span class="num">10</span>
+          <span class="num">11</span>
           <div>
             <h3>把一篇论文听一遍：朗读与播客</h3>
             <p>眼睛腾不出来的时候用耳朵读。从当前页朗读到参考文献，读到哪句标出哪句；或者让两位主持人把整篇聊成一档播客，离开这篇也接着播，存下的音频和稿子随时再听。</p>
@@ -140,7 +148,7 @@
           <dl><div><dt>需要</dt><dd>一篇带 PDF 的文献，DeepSeek 的 API Key，一个模型服务</dd></div><div><dt>用时</dt><dd>约 10 分钟，加上听的时间</dd></div></dl>
         </a>
         <a class="entry" href="slides.html">
-          <span class="num">11</span>
+          <span class="num">12</span>
           <div>
             <h3>把一篇文献讲成组会幻灯片</h3>
             <p>下周组会要讲这篇。从 PDF 上截下要讲的图收进图片库，再用 <code>/slides</code> 让助手读完全文，写出带图、带出处页码、讲稿在备注里的 PowerPoint 文件，也可以照课题组自己的模板做。</p>
@@ -148,7 +156,7 @@
           <dl><div><dt>需要</dt><dd>带 PDF 的文献，一个模型服务</dd></div><div><dt>用时</dt><dd>约 10 分钟</dd></div></dl>
         </a>
         <a class="entry" href="ask.html">
-          <span class="num">12</span>
+          <span class="num">13</span>
           <div>
             <h3>向整个文献库提问，并核对回答</h3>
             <p>「这个方向都用过哪些制样方法，各有什么利弊？」让助手读整个库来回答，每个结论带出处；再逐条核对它引的话在不在原文里。库里没有的，让它搜网页；要一张图，它画在回答里。问之前先在全文和标注里查原词，用 / 调用自己的技能。</p>
@@ -162,7 +170,7 @@
       <h2><small>三</small>整理</h2>
       <div>
         <a class="entry" href="rank.html">
-          <span class="num">13</span>
+          <span class="num">14</span>
           <div>
             <h3>先读哪几篇：影响因子、分区与预警</h3>
             <p>按列表的「影响因子」「分区」两列排出先读的几篇，按年份、影响因子和分区的区间筛选，在详情里看一种期刊的全部指标，换成 JCR 或新锐分区，认出预警名单上的期刊；数据随应用附带，不联网。</p>
@@ -170,7 +178,7 @@
           <dl><div><dt>需要</dt><dd>一个文献库；问助手时要一个模型服务</dd></div><div><dt>用时</dt><dd>约 5 分钟</dd></div></dl>
         </a>
         <a class="entry" href="extract.html">
-          <span class="num">14</span>
+          <span class="num">15</span>
           <div>
             <h3>把一批文献读成一张表</h3>
             <p>物种、器官、原生质体还是细胞核、测序平台：定义自己的词条，让助手逐篇从原文里找出取值，附上依据的原句；你确认之后写入，再导出成表格。</p>
@@ -184,7 +192,7 @@
       <h2><small>四</small>写作</h2>
       <div>
         <a class="entry" href="review.html">
-          <span class="num">15</span>
+          <span class="num">16</span>
           <div>
             <h3>分阶段写一篇综述</h3>
             <p>用 <code>/review</code> 开始：写作要求、初步框架、大纲、分节写作，四步各自由你确认。每一处引用留下一条证据，来源是否支持论断，等你判断。</p>
@@ -192,7 +200,7 @@
           <dl><div><dt>需要</dt><dd>一个筛选过的文献库，最好有全文；一个模型服务</dd></div><div><dt>用时</dt><dd>约 40 分钟</dd></div></dl>
         </a>
         <a class="entry" href="write.html">
-          <span class="num">16</span>
+          <span class="num">17</span>
           <div>
             <h3>写论文：候选句、配引用与出处</h3>
             <p>写引言的时候，文献库就在右手边：找句子，给写好的段落配引用，核对每条引用依据的是哪句原文；或者交代一句，让助手直接写进稿件。图从「资料库」放进稿件，随稿件导出；稿件里的表格导出到 Word 是真正的表格。</p>
@@ -200,7 +208,7 @@
           <dl><div><dt>需要</dt><dd>几篇带全文的文献，一个模型服务</dd></div><div><dt>用时</dt><dd>约 20 分钟</dd></div></dl>
         </a>
         <a class="entry" href="compare-writing.html">
-          <span class="num">17</span>
+          <span class="num">18</span>
           <div>
             <h3>直接写，还是在 Wisp Study 里写</h3>
             <p>同一段引言写两遍：一遍直接问聊天模型，一遍在写作页让助手照文献库写。逐条去 Crossref 查参考文献、读摘要核对，看两种写法各给了你什么，还要你自己查什么。</p>
@@ -208,7 +216,7 @@
           <dl><div><dt>需要</dt><dd>一个文献库，一个模型服务</dd></div><div><dt>用时</dt><dd>约 20 分钟</dd></div></dl>
         </a>
         <a class="entry" href="revise.html">
-          <span class="num">18</span>
+          <span class="num">19</span>
           <div>
             <h3>和合作者改稿：Word 批注与修订</h3>
             <p>导师在 Word 里留了一串批注，还开着修订改了几处。导入这份稿件，在修订模式里逐处接受或拒绝导师的修订，逐条处理批注，让助手再审一遍，最后导出成带修订的 Word 发回去，版式原样不动。</p>
@@ -216,7 +224,7 @@
           <dl><div><dt>需要</dt><dd>一份 .docx 稿件，一个模型服务</dd></div><div><dt>用时</dt><dd>约 15 分钟</dd></div></dl>
         </a>
         <a class="entry" href="coauthor.html">
-          <span class="num">19</span>
+          <span class="num">20</span>
           <div>
             <h3>和合作者合写一份稿件：署名、往返包与贡献声明</h3>
             <p>两个人写同一份稿件。各自署名，把稿件存成往返包发给合作者，对方用自己的名字改完发回，每处改动是署名的建议，你逐条采纳或忽略；页边标出每段是谁写的，「署名与贡献」写出作者贡献声明和 AI 使用声明。对方只用 Word 时，走修订。</p>
@@ -224,7 +232,7 @@
           <dl><div><dt>需要</dt><dd>两个人各有 Wisp Study，或一个用 Word 的合作者</dd></div><div><dt>用时</dt><dd>约 15 分钟</dd></div></dl>
         </a>
         <a class="entry" href="translate.html">
-          <span class="num">20</span>
+          <span class="num">21</span>
           <div>
             <h3>把中文稿译成英文稿：译稿、术语表与讨论本句</h3>
             <p>用中文写，留一份跟着它的英文译稿：术语表让专有名词处处译法一致，一句一句地改，拿不准的句子先和模型商量；中文稿改了，译稿只动改了的地方；也可以让助手改英文。最后导出英文稿或中英对照稿。</p>
@@ -232,7 +240,7 @@
           <dl><div><dt>需要</dt><dd>写作页上的一份稿件，一个模型服务</dd></div><div><dt>用时</dt><dd>约 25 分钟</dd></div></dl>
         </a>
         <a class="entry" href="referee.html">
-          <span class="num">21</span>
+          <span class="num">22</span>
           <div>
             <h3>审一份稿件：几位审稿人各自来看</h3>
             <p>受邀审稿，或者自己的稿子投出去之前。选一份 PDF，填上要投的期刊，三位专长不同的审稿人各自写报告，按这本期刊近三年的同类文章来衡量；每条意见指着原文里的一句话，由你取舍。挑刺模式只请一位严格的审稿人细读，并逐条核对参考文献和引用。</p>
@@ -246,7 +254,7 @@
       <h2><small>五</small>跟进</h2>
       <div>
         <a class="entry" href="follow.html">
-          <span class="num">22</span>
+          <span class="num">23</span>
           <div>
             <h3>跟进新文献，把文献库交给别的工具</h3>
             <p>让保存的检索式每周自己运行，新文献进来先由助手过一遍。再用 <code>wisp</code> 和 MCP，把同一个文献库交给终端里的脚本和外部的 AI 客户端；要用 EndNote 的人，导出一份 EndNote XML。</p>
@@ -254,7 +262,7 @@
           <dl><div><dt>需要</dt><dd>一个有检索式的文献库；会用终端</dd></div><div><dt>用时</dt><dd>约 15 分钟</dd></div></dl>
                 </a>
         <a class="entry" href="libraries.html">
-          <span class="num">23</span>
+          <span class="num">24</span>
           <div>
             <h3>几个课题一起推进：后台运行与跨库提问</h3>
             <p>两个课题、两个文献库：一个库让助手在后台筛选，你去另一个库做别的，做完窗口上方提示一句；再在首页问一个横跨两个库的问题，出处写明来自哪个库；两边都用得上的一篇，复制一份过去。</p>
@@ -262,7 +270,7 @@
           <dl><div><dt>需要</dt><dd>两个文献库，一个模型服务</dd></div><div><dt>用时</dt><dd>约 15 分钟</dd></div></dl>
         </a>
         <a class="entry" href="share.html">
-          <span class="num">24</span>
+          <span class="num">25</span>
           <div>
             <h3>几个人合用一个文献库：共享文件夹与小组的服务器</h3>
             <p>课题组合用一个文献库：先用坚果云、OneDrive 或 NAS 同步的文件夹，一边加的文献和标签另一边就有，两人改了同一段谁的都不丢；再换成组里自己的服务器 <code>wisp serve</code>，发令牌、分角色，看见谁在写哪一节。筛选、对话和设置始终是各人自己的。</p>

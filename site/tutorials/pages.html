@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/pages.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/pages.html">
+<title>整理手头的 PDF · Wisp Study 教程</title>
+<meta name="description" content="把几个 PDF 拖到首页的「PDF」页，删页、转正、换顺序，合并成一个或拆成几个，导出时压缩图片；原文件不动，不用先放进文献库，也不用模型。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/pages.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>阅读</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 07　·　阅读</p>
+    <h1>整理手头的 PDF：合并、拆分、删页、压缩</h1>
+    <p class="lead">要发给大家的几篇文章想拼成一份，后面几页参考文献不用带，有一份扫描件是横着的，合起来又太大，发不出去。首页的「PDF」页把这几件事放在一起做：把文件拖进去，所有页面排成一张网格，删页、转正、换顺序，再导出成新文件。不用先放进文献库，也不用另外的软件；全在本机完成，原文件不动。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>下周组会前，把三篇论文和一份扫描件做成一份阅读材料发到群里。</dd></div>
+      <div><dt>需要</dt><dd>几个 PDF。不需要文献库，也不需要模型。</dd></div>
+      <div><dt>用时</dt><dd>约 5 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">把几个 PDF 放进来</a></li>
+        <li><a href="#s2">把横着的扫描件转正</a></li>
+        <li><a href="#s3">拿掉不要的页</a></li>
+        <li><a href="#s4">换顺序</a></li>
+        <li><a href="#s5">导出成一个，顺便压缩</a></li>
+        <li><a href="#s6">反过来：拆开，或只要几页</a></li>
+        <li><a href="#s7">一次压缩几个文件</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>把几个 PDF 放进来</h2>
+        <p>首页右上角有一排图标，铅笔右边叠着的两张纸就是「PDF」（鼠标停上去会写出名字）。点它：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-01-home.jpg" width="1372" height="870" loading="lazy" alt="Wisp Study 首页：标题下一行说明；右上角一排图标，依次是书本（教程）、星形（收藏）、铅笔（写作）、叠着的两张纸（PDF）、卡片和列表两种排法、导入文献库、数据目录、设置；下面是文献库卡片「植物单细胞转录组」，29 篇文献，旁边是新建文献库的虚线卡片；右下角是蓝色的助手按钮。">
+          <figcaption><b>图 1</b>　首页。右上角铅笔右边的两张纸是「PDF」。</figcaption>
+        </figure>
+
+        <p>打开的是一张空白页，写着「把 PDF 拖到这里」。把要用的文件一起拖进去，或者点「添加文件」来选；拖一个文件夹，放进来的是里面的 PDF。本例放了四个：两篇 Nature Communications 和一篇 Frontiers 的论文，加上一份三页的扫描件。</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-02-grid.jpg" width="1372" height="870" loading="lazy" alt="「PDF」页：左上角「← 返回」，右上角「添加文件」和蓝色的「导出…」。下面一行是四个文件：蓝点 Wang 2026 maize ligule.pdf 17 页 11.3 MB，绿点 Zha 2023 rice leaf sheath.pdf 13 页 13.8 MB，棕点 Chau 2025 marker groups.pdf 11 页 2.1 MB，红点 scan 2022.pdf 3 页 6.2 MB，每个后面有 ×；右边是「选页」输入框，写着例如 3-5, 9。中间是页面的网格，一排八页，每页下面一个小圆点和页号。底部写着「共 44 页 · 原文件 33.4 MB」，右边是没有勾上的「导出时压缩图片」。">
+          <figcaption><b>图 2</b>　四个文件的 44 页，按顺序排成一张网格。这就是要导出的内容。</figcaption>
+        </figure>
+
+        <p>每一页下面的小圆点和文件名前的圆点同色，看得出它来自哪个文件；数字是它现在排第几。鼠标停在一页上，写着文件名和它原来的页码。底部写着一共多少页、原文件多大。</p>
+        <aside class="note"><b>提示</b>带密码或者限制了权限的 PDF 放不进来，因为另存一份会去掉它的保护。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>把横着的扫描件转正</h2>
+        <p>滚到最后，扫描件的三页是第 42 到 44 页，都躺着。点第 42 页，按住 <kbd>Shift</kbd> 点第 44 页，三页一起选中；也可以在右上的「选页」里输入 <code>42-44</code>。选中以后底部多出一行「已选 3 页」和「旋转」「只导出这几页…」「移出」。点一下「旋转」，选中的页顺时针转 90°，本例转一次就正了：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-03-turned.jpg" width="1372" height="870" loading="lazy" alt="网格滚到底部，第 42、43、44 页是选中的蓝色底，页面已经转正，能认出首页的标题 Single-cell transcriptome of Nepeta tenuifolia leaves；底部一行写着「已选 3 页」，后面是「旋转」「只导出这几页…」和红色的「移出」，右端是「⌘Z 撤销」。">
+          <figcaption><b>图 3</b>　选中扫描件的三页，点一次「旋转」，就都转正了。</figcaption>
+        </figure>
+
+        <p>转过头了就接着点，转满一圈回到原样。在这一页上做的每一步，都能用 <kbd>⌘</kbd> + <kbd>Z</kbd>（Windows 上是 <kbd>Ctrl</kbd> + <kbd>Z</kbd>）撤销，<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd>（<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd>）重做。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>拿掉不要的页</h2>
+        <p>三篇论文的最后一两页几乎都是参考文献和作者信息，组会用不上：第 16、17 页是第一篇的，第 30 页是第二篇的，第 41 页是第三篇的。它们不挨着，在「选页」里一次写完最快：</p>
+        <blockquote><cite>选页</cite><p>16-17, 30, 41</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/pages-04-picked.jpg" width="1372" height="870" loading="lazy" alt="网格的下半部分：第 30 页和第 41 页是选中的蓝色底，第 16、17 页在上面没有露出来；底部写着「已选 4 页」，后面是「旋转」「只导出这几页…」「移出」。">
+          <figcaption><b>图 4</b>　按页号选中四页。<code>8-</code> 这样只写开头，是从第 8 页一直到最后。</figcaption>
+        </figure>
+
+        <p>点「移出」，或者按 <kbd>Delete</kbd>。剩下 40 页，后面的页号往前补上，文件名后面的页数也变了，比如「15 / 17 页」，意思是这个文件的 17 页里还留着 15 页。移出的只是这次要导出的内容，原来的 PDF 没有变。整个文件都不要了，点它名字后面的 ×。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>换顺序</h2>
+        <p>现在扫描件排在最后，想让它排在第三篇论文的前面。选中第 38 到 40 页，按住其中一页往上拖。拖的时候，光标旁边跟着这几页，角上的数字是一共拖了几页；一条蓝色的竖线标出松手后它们落在哪里：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-05-drag.jpg" width="1372" height="870" loading="lazy" alt="正在拖动：第 38 到 40 页变淡，光标旁浮着一张页面的缩略图，右上角一个蓝色圆圈写着 3；第 27 页和第 28 页之间有一条蓝色竖线。第 28 页是第三篇论文的首页 Orthologous marker groups reveal broad cell identity conservation across plant single-cell transcriptomes。文件那一行写着 15 / 17 页、12 / 13 页、10 / 11 页、3 页。">
+          <figcaption><b>图 5</b>　拖着三页，蓝色竖线在第 27 页和第 28 页之间：松手就落在第三篇论文的首页前面。</figcaption>
+        </figure>
+
+        <p>松手以后，它们是第 28 到 30 页，第三篇从第 31 页开始。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>导出成一个，顺便压缩</h2>
+        <p>这四个文件合起来 33.4 MB，发到群里太大了，所以先勾上右下角的「导出时压缩图片」：长边超过 2400 像素的图片会缩小，照片存成 JPEG，文字和版面不变。这个勾会记住，下次打开还是勾着的。</p>
+        <p>再点右上角的「导出…」，有三种存法：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-06-export.jpg" width="1372" height="870" loading="lazy" alt="点开「导出…」的菜单：存成一个 PDF…、每 N 页拆成一个文件…、每份来源文件各存一份…。网格里第 28 到 30 页是刚拖过来的扫描件，第 31 页是第三篇论文的首页；右下角的「导出时压缩图片」已经勾上。">
+          <figcaption><b>图 6</b>　三种存法。右下角的「导出时压缩图片」勾上了。</figcaption>
+        </figure>
+
+        <p>选「存成一个 PDF…」，选好位置，起名 <code>组会阅读材料.pdf</code>。几秒钟后，顶上提示从多大变成了多大：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-07-saved.jpg" width="1372" height="870" loading="lazy" alt="页面顶部的提示：已存为「组会阅读材料.pdf」：32.5 MB → 12.4 MB，后面是「打开阅读」和「在访达中显示」。">
+          <figcaption><b>图 7</b>　32.5 MB 变成 12.4 MB。「打开阅读」直接进入阅读模式，「在访达中显示」找到这个文件。</figcaption>
+        </figure>
+
+        <p>拿独立的 PDF 库 PyMuPDF 打开核对：正好 40 页，扫描件是正的；拿掉的那几页不只是看不见，在新文件里搜第 41 页的文字，搜不到；论文里的链接还有 455 个能点。四个原文件的校验和与开始前一样，一个字节都没动。</p>
+        <aside class="note warn"><b>注意</b>书签（阅读器左边的目录）带不过来：本例第三篇原来有 27 条书签，新文件里没有。表单里填好的内容看得到，但不能再改。</aside>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>反过来：拆开，或只要几页</h2>
+        <p>导出之后离开这一页，再点进来是空的，可以做下一件事。没有导出就离开的话，排好的内容还在，接着做就行；退出应用就没有了。</p>
+        <p>这次只放刚才那份 <code>组会阅读材料.pdf</code>，四个人一人讲十页，要拆成四份。点「导出…」里的「每 N 页拆成一个文件…」，框里写 <code>10</code>，下面写着会拆成几个、叫什么名字：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-08-split.jpg" width="1372" height="870" loading="lazy" alt="对话框「拆成几个文件」：每 [10] 页存成一个文件；下面一行灰字「40 页存成 4 个文件：「组会阅读材料_1.pdf」…」；按钮「取消」和「选择文件夹…」。">
+          <figcaption><b>图 8</b>　40 页，每 10 页一个，存成 4 个文件。</figcaption>
+        </figure>
+
+        <p>点「选择文件夹…」选好放在哪里，得到 <code>组会阅读材料_1.pdf</code> 到 <code>组会阅读材料_4.pdf</code>，各 10 页。文件夹里已经有同名文件时，不会覆盖它。</p>
+        <p>只想抽出其中几页，就选中它们，点底部的「只导出这几页…」。本例选了第 1 到 3 页，存成一份三页的 PDF，网格里其余的页不受影响。</p>
+      </section>
+
+      <section id="s7">
+        <h2><i>7</i>一次压缩几个文件</h2>
+        <p>有时不想合并，只是几个 PDF 都太大。把它们一起放进来，什么都不改，勾着「导出时压缩图片」，选「每份来源文件各存一份…」，再选一个文件夹：</p>
+
+        <figure class="shot">
+          <img src="../img/t/pages-09-each.jpg" width="1372" height="870" loading="lazy" alt="四个原文件又放进来，44 页；顶部的提示：已在「压缩后」里存为 4 个文件：32.6 MB → 12.5 MB，后面是「在访达中显示」。">
+          <figcaption><b>图 9</b>　四个文件各存一份压缩过的，一共从 32.6 MB 变成 12.5 MB。</figcaption>
+        </figure>
+
+        <p>文件名后面加了 <code>_压缩</code>。图多的省得多：Zha 2023 从 13.8 MB 变成 4.2 MB，扫描件从 6.2 MB 变成 1.8 MB；Chau 2025 本来就不大，从 2.1 MB 变成 1.9 MB。</p>
+        <aside class="note"><b>提示</b>已经在文献库里的 PDF，不用拿到这里来压缩：在文献库里直接压缩它，条目、标注都还在，见<a href="migrate.html#s7">把已有的文献搬进来</a>的第 7 节。</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>首页右上角的「PDF」：把文件拖进来，所有页面排成一张网格，这就是要导出的内容。</li>
+          <li>点选、<kbd>Shift</kbd> 选一段，或者在「选页」里写页号；选中的页可以旋转、移出、拖到别处，每一步都能撤销。</li>
+          <li>「导出…」可以存成一个，每 N 页拆一个，或者每份来源各存一份；只要几页，用「只导出这几页…」。</li>
+          <li>勾上「导出时压缩图片」，图多的 PDF 会小很多，文字和版面不变。</li>
+          <li>结果总是新文件，原文件不动；移出的页真的不在新文件里。书签带不过来。</li>
+          <li>下一步：只想读其中一篇，见<a href="pdf.html">只想读一个 PDF</a>；在文献库里读，见<a href="read.html">精读一篇文献</a>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="pdf.html"><small>上一篇 · 06</small><strong>只想读一个 PDF</strong></a>
+    <a class="next" href="read.html"><small>下一篇 · 08</small><strong>精读一篇文献</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md#pdf合并拆分删页压缩">功能详解：PDF 的合并、拆分、删页和压缩</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 2 日在 macOS 上用 v0.27.0 的一次实际操作，没有用到模型。三篇论文是真实的开放获取文章；扫描件是为演示做的，把另一篇论文的前三页画成图片，再放倒。这次操作由脚本完成，把文件放进来和选保存位置时，没有经过系统的选文件窗口。</p>
+      <p><b>核对一眼再发</b>　导出的文件发出去之前，打开看一遍页数和顺序。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

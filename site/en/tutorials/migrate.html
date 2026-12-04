@@ -38,7 +38,7 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 05 · Collect</p>
     <h1>Bring in the papers you already have: Zotero, PDFs and records</h1>
-    <p class="lead">The worst part of switching tools is that everything is scattered. Some of it is in Zotero, some is PDFs you saved over the years, and some is a .bib from your advisor and a few DOIs noted in a report. This tutorial moves all of it into one library, keeps one copy of each duplicate, completes the records that were not recognized and finds the missing full texts. Then it shrinks a 90 MB PDF, gets the text out of a scan and files a supplement that took a row of its own under its paper. Last, it puts the tags in order: a tag the library has, added to several papers at once, and an import made with a tag chosen, so that what comes in is under that tag. The last section takes another road in: from EndNote, the <code>.enl</code> library first and then a Word manuscript with EndNote citations in it.</p>
+    <p class="lead">The worst part of switching tools is that everything is scattered. Some of it is in Zotero, some is PDFs you saved over the years, and some is a .bib from your advisor and a few DOIs noted in a report. This tutorial moves all of it into one library, keeps one copy of each duplicate, completes the records that were not recognized and finds the missing full texts. Then it shrinks a 90 MB PDF, gets the text out of a scan and files a supplement that took a row of its own under its paper. Then it puts the tags in order: tags added to and taken off several papers at once, and an import made with a tag chosen, so that what comes in is under that tag. Section 12 takes another road in: from EndNote, the <code>.enl</code> library first and then a Word manuscript with EndNote citations in it. When you start another library later, the PDFs this one already holds come over with one click; see section 13.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>The project has been running for a while. The papers are spread over Zotero, a PDF folder with subfolders by species, a .bib and a few DOIs.</dd></div>
       <div><dt>Needs</dt><dd>A library (it can be empty) and a computer that is online. No model is needed: apart from the text recognition in step 8 (DeepSeek OCR in this example; with the system's own text recognition that step goes through no service either), no step here goes through a model provider.</dd></div>
@@ -59,9 +59,10 @@
         <li><a href="#s7">A PDF that is too big: compress it</a></li>
         <li><a href="#s8">A scan with no text: text recognition</a></li>
         <li><a href="#s9">A supplement on a row of its own: file it under its paper</a></li>
-        <li><a href="#s10">Tag several papers at once</a></li>
+        <li><a href="#s10">Put the tags of several papers in order</a></li>
         <li><a href="#s11">Import with a tag chosen</a></li>
         <li><a href="#s12">Move over from EndNote</a></li>
+        <li><a href="#s13">Use the PDFs another library already has</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -205,7 +206,7 @@
 
         <p>The 8 saved are the three Frontiers in Plant Science papers, the Nature Communications paper, the two BMC Plant Biology papers, the Genome Biology paper and the Plant Cell paper. Their PDFs were attached to the existing entries. Of the other 4, two are open access articles whose addresses were found but not served to a program: one from MDPI returned HTTP 403, and the other returned a sign-in or verification page, which was not stored as a PDF. For the last two, the New Phytologist and Plant Physiology papers, no download address was found. “Missing PDF” still holds 4 papers.</p>
         <p>For the rest, click “Open web page” in the details, download the PDF in your browser, then drag the file into the Wisp Study window. It reads the DOI, recognizes that the library already has this paper and attaches the PDF to the existing entry. The details say “Paper already in library; PDF attached to existing record”, and no extra record appears. The “PDF” tab of a single paper also has two buttons, “Find open full text” and “Add PDF”.</p>
-        <aside class="note"><b>Tip</b>A failed download does not mean the paper has no open full text. It only means it could not be fetched for you this time. Try again later in “Missing PDF”: the button only looks for papers that still have no PDF.</aside>
+        <aside class="note"><b>Tip</b>A failed download does not mean the paper has no open full text. It only means it could not be fetched for you this time. Try again later in “Missing PDF”: the button only looks for papers that still have no PDF. A PDF that another of your libraries already has does not need to be looked for online; see <a href="#s13">section 13</a>.</aside>
       </section>
 
       <section id="s7">
@@ -298,30 +299,36 @@
       </section>
 
       <section id="s10">
-        <h2><i>10</i>Tag several papers at once</h2>
-        <p>With everything moved in, put the tags in order. The subfolders of step 3 tagged only the PDFs inside them with “rice”; the rice papers that came from Zotero, the .bib and the DOIs are not under that tag yet. Type <code>rice</code> in the search box above the list. In this run 8 papers remain (those whose abstract mentions rice included), and 3 of them have <code>#rice</code>.</p>
-        <p>Click the first row, NRTPredictor, to choose it, then hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows) and click the last row, the rice callus atlas. Both rows take the color of a selection, the details on the right fold away, and the foot of the list reads “2 selected · Right-click for batch actions · Esc to cancel”. <kbd>⌘</kbd>-click a row again to drop it, <kbd>Shift</kbd>-click to choose a range, and <kbd>⌘</kbd> + <kbd>A</kbd> (<kbd>Ctrl</kbd> + <kbd>A</kbd>) chooses every paper the list shows. Right-click one of the rows, and every item of the menu is for these 2 papers:</p>
+        <h2><i>10</i>Put the tags of several papers in order</h2>
+        <p>With everything moved in, put the tags in order. Since v0.27.0, tags are added and removed in one dialog, opened with “Manage tags…”. Type <code>rice</code> in the search box above the list. In this run 8 papers remain (those whose abstract mentions rice included). The first two are to be read closely: NRTPredictor, on rice roots, and a review of root cells.</p>
+        <p>Click the first row to choose it, then hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows) and click the second. Both rows take the color of a selection, and the foot of the list reads “2 selected · Right-click for batch actions · Esc to cancel”. <kbd>⌘</kbd>-click a row again to drop it, <kbd>Shift</kbd>-click to choose a range, and <kbd>⌘</kbd> + <kbd>A</kbd> (<kbd>Ctrl</kbd> + <kbd>A</kbd>) chooses every paper the list shows. Right-click one of the rows, and every item of the menu is for these 2 papers:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/migrate-21-marked.jpg" width="1372" height="870" loading="lazy" alt="After a search for rice the list has 8 papers; the first row, NRTPredictor, and the last, the rice callus atlas, are in the color of a selection. The menu opened on the last row: Ask about these 2 papers, Favorites, Mark as Unread (ticked), Mark as Skimmed, Mark as Read closely, Add tags…, File under another paper…, Batch translate titles, Batch translate abstracts, Fill fields with assistant…, Copy title, Copy BibTeX, Move 2 papers to trash…. The foot of the list reads 2 selected · Right-click for batch actions · Esc to cancel.">
+          <img src="../../img/en/t/migrate-21-chosen.jpg" width="1372" height="870" loading="lazy" alt="After a search for rice the list has 8 papers; the first two, NRTPredictor and Integrated single cell transcriptomics analysis for unraveling heterogeneity, are in the color of a selection. The menu opened on the second row: Ask about these 2 papers, Explore from these 2 papers…, Favorites, Mark as Unread (ticked), Mark as Skimmed, Mark as Read closely, Manage tags…, File under another paper…, Batch translate titles, Batch translate abstracts, Fill fields with assistant…, Copy title, Copy BibTeX, Move 2 papers to trash…. The foot of the list reads 2 selected · Right-click for batch actions · Esc to cancel.">
           <figcaption><b>Figure 21.</b> Click one row, <kbd>⌘</kbd>-click another, and the right-click menu is for those 2 papers.</figcaption>
         </figure>
 
-        <p>When some of the chosen papers have tags, “Remove tags…” follows “Add tags…” in the menu. Click “Add tags…” and “Add tags to 2 papers” opens. Under the box is a row of the tags the library has, the most used first; a tag all of these papers already have is not offered:</p>
+        <p>Click “Manage tags…”. The dialog has three parts. At the top is what will be added. “Tags now” are the tags these 2 papers have, each with how many of them have it. “Other tags of the library” come most used first. Three things were changed here:</p>
+        <ul>
+          <li>Click “+ close reading”, and it goes to the top in green.</li>
+          <li>Type <code>protoplasts</code> in the box and press Enter. The library does not have this tag yet, so it is marked “new”, and you can tell it from a tag that exists.</li>
+          <li>NRTPredictor should no longer have “methods”. Click “methods” among the tags now, and it is struck out in red; click it again and it stays.</li>
+        </ul>
 
         <figure class="shot">
-          <img src="../../img/en/t/migrate-22-tag-dialog.jpg" width="1372" height="870" loading="lazy" alt="The dialog Add tags to 2 papers: Click a tag the library has, or type a new one; separate several with commas or semicolons. Tags a paper already has are kept; only missing ones are added. An empty box reading For example, Review or Methods, and under it the tags + Maize, + arabidopsis, + rice, + methods, + Close reading, + Databases; the buttons Cancel and Add.">
-          <figcaption><b>Figure 22.</b> “Add tags” picks from the tags the library has, so you do not type them each time, and one topic does not end up written two ways.</figcaption>
+          <img src="../../img/en/t/migrate-22-manage-tags.jpg" width="1372" height="870" loading="lazy" alt="The dialog Tags of 2 papers: a box that says Type a tag, Enter to add; under it, in green, close reading × and protoplasts new ×; Tags now · 2 with methods 1 struck out in red and rice 1 as it was, and a red Remove all at the right; Other tags of the library: + Arabidopsis, + rice, + maize, + reviews, + databases; at the bottom left Adds 2, removes 1, at the right Cancel and OK.">
+          <figcaption><b>Figure 22.</b> What will be added is at the top; what will go is struck out where it stands. The bottom left says how many of each.</figcaption>
         </figure>
 
-        <p>Click “+ rice” and it goes into the box, followed by a comma, so you can click another or type a new one. When the box holds a name the library does not have yet, a line under it says so, for example “「review」 will be a new tag.”, before you press Enter. With many tags, type a few letters and only the tags whose names hold them stay, the first marked <kbd>Tab</kbd>: press <kbd>Tab</kbd> to take it. Here “rice” is all that is needed; click “Add”:</p>
+        <p>Nothing is written before you click “OK”. With many tags, type a few letters and both lists keep only the tags whose names hold them. “Remove all” then becomes “Remove these N” and means only the ones found, which helps when a batch of unwanted tags came over from Zotero. Click “OK”:</p>
 
         <figure class="shot">
-          <img src="../../img/en/t/migrate-23-tagged.jpg" width="1372" height="870" loading="lazy" alt="At the top of the window: Added 「rice」 to 2 papers. with a green Undo. In the list, NRTPredictor and the rice callus atlas now have #rice after their authors; in the sidebar, rice has moved to the top of the tags with 5.">
-          <figcaption><b>Figure 23.</b> “Added 「rice」 to 2 papers.” Both rows have <code>#rice</code> now; “Undo” puts things back while the message is up.</figcaption>
+          <img src="../../img/en/t/migrate-23-changed.jpg" width="1372" height="870" loading="lazy" alt="At the top of the window: Changed the tags of 2 papers: added 「close reading」「protoplasts」; removed 「methods」. with a green Undo. In the list NRTPredictor has #rice #close reading +1 and the second paper #close reading #protoplasts; the sidebar now has protoplasts 2, close reading is 3 and methods 0.">
+          <figcaption><b>Figure 23.</b> Written in one go and undone in one go: “Undo” puts the tags of both papers back while the message is up.</figcaption>
         </figure>
 
-        <p>For one paper, click the “+” after its tags in the “Tags” field on the “Info” page of the details (“Add tags” when it has none yet), which opens the same dialog; “Tag these N papers…” at the right end of the filter bar tags every paper the list shows. Click a tag in the details and its menu has “Filter by this tag” and “Remove from this paper”.</p>
+        <p>For one paper, click the “+” after its tags in the “Tags” field on the “Info” page of the details (“Add tags” when it has none yet), which opens the same dialog; “Tag these N papers…” at the right end of the filter bar is for every paper the list shows. Click a tag in the details and its menu has “Filter by this tag” and “Remove from this paper”.</p>
+        <p>The tags in the sidebar are sorted by name. Right-click one to keep it at the top (“Keep at the top”) or to give it a color, which the list and the details then use as well. Rest the pointer on a tag and the dot before it becomes a box. Tick it to add this tag to those already chosen, and the list keeps only papers that have all of them.</p>
       </section>
 
       <section id="s11">
@@ -360,6 +367,26 @@
         <aside class="note"><b>Note</b>The machine used here has no EndNote: <code>crop-atlases.enl</code> and <code>crop-atlases.docx</code> were exported with that same entry from a small manuscript citing 5 papers in another library, written the way EndNote 20 and X7 write real files. How EndNote itself opens these two files and takes them over was not tried.</aside>
       </section>
 
+      <section id="s13">
+        <h2><i>13</i>A new library: use the PDFs another one already has</h2>
+        <p>Some time later a smaller topic branches off, with a new library, “Rice single-cell”. A <code>.bib</code> is imported into it: 7 papers, all of them records without a PDF. But the first library has the PDFs of several of them. Since v0.27.0 the app notices this by itself and says so above the list:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-27-held.jpg" width="1372" height="870" loading="lazy" alt="The new library Rice single-cell with 7 papers, all Linked under Full text. Above the list a blue note: Other libraries already have the PDFs of 5 papers here: “Plant single-cell…”. Put them here too? On the same disk they take no extra space. At the right Leave it and a blue button, Put 5 here.">
+          <figcaption><b>Figure 27.</b> “Plant single-cell transcriptomics” already has the PDFs of 5 of the 7 papers.</figcaption>
+        </figure>
+
+        <p>Click “Put 5 here” and the 5 papers become “PDF saved” at once, together with the text already read from them. Nothing is downloaded again and nothing is read again:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/migrate-28-here.jpg" width="1372" height="870" loading="lazy" alt="The same library: the note is gone, 5 papers say PDF saved in green and 2 still say Linked; Missing PDF in the sidebar went from 7 to 2.">
+          <figcaption><b>Figure 28.</b> The 5 PDFs are here, and “Missing PDF” went from 7 to 2. For the last 2, use section 6.</figcaption>
+        </figure>
+
+        <p>Each library has files of its own, and deleting one library does not touch the other. On the same disk they share the same data and take no extra space. Only the paper's main PDF comes over: annotations, notes and tags stay in the first library. To bring those along too, use “Copy to library” over there; see <a href="libraries.html#s7">Several topics at once</a>.</p>
+        <aside class="note"><b>Tip</b>Two records are taken for the same paper by DOI or PMID, or by title and year where there is no identifier. The comparison is made on this computer, without the network. Nothing comes over until you click. “Leave it” stops the note for these papers; papers that come later are still offered.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -370,8 +397,9 @@
           <li>Ticking three collections moved 10 items from Zotero. The 90.9 MB Nature PDF that came with them was compressed to 12.6 MB, and the original is in <code>removed/</code>.</li>
           <li>DeepSeek OCR read the text of 27 of the 35 pages of a scan, which can now be used to ask questions.</li>
           <li>A supplement on a row of its own became attachment S1 of the maize ligular region paper with “File under another paper…”. Its old row is in the trash, and restoring it takes the file back. Unfold the paper in the list and a click opens the supplement.</li>
-          <li>Click one row, <kbd>⌘</kbd>-click another, right-click and choose “Add tags…”, then click “rice” among the tags the library has: both papers have it at once. With “rice” chosen in the sidebar, a .bib was imported, and the paper it brought in and the one the library already had both have “rice” now.</li>
+          <li>Click one row, <kbd>⌘</kbd>-click another, right-click and choose “Manage tags…”: two tags added to both papers and one taken off, written only when you click “OK”. With “rice” chosen in the sidebar, a .bib was imported, and the paper it brought in and the one the library already had both have “rice” now.</li>
           <li>The EndNote <code>.enl</code> library was dragged straight in, 5 records becoming 5 papers; a Word manuscript with EndNote citations, imported on the Writing page, had its 6 citations become the manuscript’s own, tied to those 5.</li>
+          <li>In a new library, the missing PDFs that another library has are offered: one click brought 5 of them over.</li>
           <li>Apart from text recognition, no model was used anywhere. Next you can <a href="read.html">read one of these papers closely</a>, or go back to <a href="start.html">start from a topic</a> and fill out the library with a search.</li>
         </ul>
       </section>
@@ -396,7 +424,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface; Figures 2 and 3 still show the Chinese interface and the earlier run (Figure 2 comes from a small database made for the demo). Figures 4, 5 and 12–16 come from another run with v0.18.0, also with the English interface, on a library of 40 papers: the Zotero database was made for the demo (its items are real papers), the scan was made by drawing a preprint page by page into pictures, and text recognition used DeepSeek OCR (straight to DeepSeek, not through a model provider). Figures 17–20 come from a run on November 24, 2026 with v0.19.0, with the English interface, on the same library of 40 papers (renamed “Plant single-cell transcriptomics” for the English run); no model was used. The numbers in the text come from those runs and will differ with your own papers, but the steps are the same. The text uses the labels of the English interface (Settings › General › Interface language). Figure 15 shows “Settings › AI › Tasks” of v0.22.0: text recognition has been there since v0.20.0, and system text recognition came with v0.22.0. Figures 1 and 7 were retaken on November 29, 2026 with v0.24.0 and the English interface, in a new, empty library, with the identifier only typed into the dialog, not looked up. Figures 21–24 come from yet another run, on November 29, 2026 with v0.24.0 and the English interface, on another library of the same name with 29 papers in the list, the tags rice, arabidopsis, methods and the others set beforehand as the earlier steps would have left them; the two entries of <code>rice-stress.bib</code> are real papers. No model was used. Figures 25 and 26 were taken on December 2, 2026 with v0.26.0 and the English interface, in a new, empty library; the <code>.enl</code> and the Word file came from exporting a manuscript of another library for EndNote (there is no EndNote here). No model was used.</p>
+      <p><b>About this tutorial.</b> Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface; Figures 2 and 3 still show the Chinese interface and the earlier run (Figure 2 comes from a small database made for the demo). Figures 4, 5 and 12–16 come from another run with v0.18.0, also with the English interface, on a library of 40 papers: the Zotero database was made for the demo (its items are real papers), the scan was made by drawing a preprint page by page into pictures, and text recognition used DeepSeek OCR (straight to DeepSeek, not through a model provider). Figures 17–20 come from a run on November 24, 2026 with v0.19.0, with the English interface, on the same library of 40 papers (renamed “Plant single-cell transcriptomics” for the English run); no model was used. The numbers in the text come from those runs and will differ with your own papers, but the steps are the same. The text uses the labels of the English interface (Settings › General › Interface language). Figure 15 shows “Settings › AI › Tasks” of v0.22.0: text recognition has been there since v0.20.0, and system text recognition came with v0.22.0. Figures 1 and 7 were retaken on November 29, 2026 with v0.24.0 and the English interface, in a new, empty library, with the identifier only typed into the dialog, not looked up. Figure 24 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, on another library of the same name with 29 papers in the list, the tags rice, arabidopsis, methods and the others set beforehand as the earlier steps would have left them; the two entries of <code>rice-stress.bib</code> are real papers. No model was used. Figures 25 and 26 were taken on December 2, 2026 with v0.26.0 and the English interface, in a new, empty library; the <code>.enl</code> and the Word file came from exporting a manuscript of another library for EndNote (there is no EndNote here). No model was used. Figures 21–23, 27 and 28 were taken the same day with v0.27.0 and the English interface: 28 papers in the list of “Plant single-cell transcriptomics”, with the tags set beforehand, and a new library “Rice single-cell” from a <code>.bib</code> of 7 real papers. No model was used.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>
