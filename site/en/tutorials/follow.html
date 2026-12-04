@@ -223,6 +223,7 @@
 
       <section id="s6">
         <h2><i>6</i>Hand it to an outside AI client: MCP</h2>
+        <p>There are two ways to connect. Since v0.28.0 the app itself can serve MCP: click “Start” and then “Copy config” under “Settings › General › MCP server”. No program path is needed, but it can change the library, and the app has to be open (or left in the background); <a href="mcp.html">Go on in another AI client</a> shows how to use it to pick up a discussion from the window. This section uses the other way: the client starts the server by itself, the window need not be open, and it can be read-only.</p>
         <p><code>wisp mcp</code> serves MCP on standard input and output. Claude Code, Claude Desktop or any other client that supports MCP starts it and can then use the same set of tools as the command line. Add this to the client's configuration:</p>
         <figure class="code">
           <figcaption>MCP configuration</figcaption>
@@ -240,14 +241,14 @@
           <figcaption>Command line</figcaption>
 <pre><code><span class="p">$</span> claude mcp add wisp-study -- "/Applications/Wisp Study.app/Contents/MacOS/wisp" mcp --read-only</code></pre>
         </figure>
-        <p>First make sure the server answers: send it the two requests <code>initialize</code> and <code>tools/list</code>. In this example <code>wisp mcp</code> lists 74 tools and <code>wisp mcp --read-only</code> lists 38:</p>
+        <p>First make sure the server answers: send it the two requests <code>initialize</code> and <code>tools/list</code>. In this example <code>wisp mcp</code> lists 79 tools and <code>wisp mcp --read-only</code> lists 41:</p>
         <figure class="code">
           <figcaption>Command line · check the MCP server</figcaption>
 <pre><code><span class="p">$</span> printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | wisp mcp --read-only
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18", … "serverInfo":{"name":"wisp-study","title":"Wisp Study","version":"0.24.0"}, …}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18", … "serverInfo":{"name":"wisp-study","title":"Wisp Study","version":"0.28.0", …}, …}}
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_note_sources", … }, …]}}</code></pre>
         </figure>
         <p>Once it is connected, you can ask in the client:</p>
@@ -255,7 +256,7 @@
         <p>Check the client's answer yourself: take the paper ID and page number it gives, open the PDF in the window and look at the original sentence.</p>
 
         <h3>Where writing stops</h3>
-        <p>Without <code>--read-only</code> there are 36 more tools, and all of them change data or write files: creating a library; importing and exporting a whole library; importing PDFs, web addresses, BibTeX, Zotero and the references of a Word file; saving, running, syncing and deleting search queries; undoing an import; finding and compressing PDFs and text recognition; organizing tags and reading status; saving a citation style, restyling the citations of a Word file and making slides; importing a manuscript, writing one (its outline, a section, comments, a translation) and its round-trip packages; sharing through a folder; exporting and saving notes; and also <code>suggest_screening</code> and <code>suggest_field</code>.</p>
+        <p>Without <code>--read-only</code> there are 38 more tools, and all of them change data or write files: creating a library; importing and exporting a whole library; importing PDFs, web addresses, BibTeX, Zotero and the references of a Word file; saving, running, syncing and deleting search queries; undoing an import; finding and compressing PDFs and text recognition; organizing tags and reading status; saving a citation style, restyling the citations of a Word file and making slides; importing a manuscript, writing one (its outline, a section, comments, a translation) and its round-trip packages; sharing through a folder; exporting and saving notes; the two a browser extension uses to register a paper and hand over files; and also <code>suggest_screening</code> and <code>suggest_field</code>.</p>
         <ul>
           <li>For the screening decision and custom fields, an outside client can at most make suggestions (these two tools are offered only without <code>--read-only</code>): <code>suggest_screening</code> proposes a screening suggestion and <code>suggest_field</code> proposes a field value, both with a verbatim quotation. They show up on the “Screening” and “Extract” pages waiting for you to confirm, and no tool can set a screening decision or a field directly.</li>
           <li>The assistant in the window asks you first before it imports, runs or deletes search queries, undoes an import, finds PDFs, runs text recognition, organizes papers, restyles a Word file, makes slides or revises a manuscript or its translation; an outside client calling <code>wisp mcp</code> has no such step, and once it calls, the thing is done.</li>
@@ -302,7 +303,7 @@
           <li>You added a search query for single-nucleus papers, previewed it and ran it, which added 14 papers that waited in “Screening”; running it again added 0, and the run history can undo a whole batch.</li>
           <li>Automatic updates are set to weekly; while the window is closed, cron runs <code>wisp sync_searches</code>, which runs only the queries that are due.</li>
           <li>“Title pass” from the run history showed only the 14 new papers; the assistant suggested Included for 13 and Uncertain for 1, and after you looked at that one one by one, you wrote everything at once on the “Confirm suggestions” page: the 13 Included joined the paper list (30 → 43), and the uncertain paper stays in “Screening” for the next round.</li>
-          <li>The same library is queried with <code>wisp</code> in a terminal, read with <code>wisp mcp --read-only</code> in an outside client, and exported as EndNote XML for those who use EndNote; the screening decision is always yours, made in the window.</li>
+          <li>The same library is queried with <code>wisp</code> in a terminal, read with <code>wisp mcp --read-only</code> in an outside client (the app can start the MCP server too), and exported as EndNote XML for those who use EndNote; the screening decision is always yours, made in the window.</li>
           <li>Once new papers are in, go back to <a href="ask.html">Ask the whole library, and check the answers</a> or <a href="extract.html">Read a batch of papers into one table</a>.</li>
           <li>To hand the library to the people in your group as well, through a shared folder or <code>wisp serve</code>, see <a href="share.html">Share one library with a group</a>.</li>
         </ul>
@@ -312,7 +313,7 @@
 
   <nav class="pager" aria-label="Previous and next">
     <a class="prev" href="referee.html"><small>Previous · 22</small><strong>Referee a manuscript</strong></a>
-    <a class="next" href="libraries.html"><small>Next · 24</small><strong>Several topics at once</strong></a>
+    <a class="next" href="mcp.html"><small>Next · 24</small><strong>Go on in another AI client</strong></a>
   </nav>
 </main>
 
@@ -328,7 +329,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots and numbers are from a run on November 30, 2026 on macOS with a development build after v0.24.0 and the English interface, against the real PubMed and Europe PMC. The service in the figures points at a stand-in model on this machine that answers by fixed rules (claude-standin): it reads only titles and abstracts and gives its suggestions and reasons by rule; it is not a real model. The starting library is the one made that day for the Chinese page: “植物单细胞转录组” was created, the first two queries were saved and run from the command line (the latest 23 from PubMed; up to 15 from Europe PMC, which matched 8, after a first request that Europe PMC answered with 503), the stand-in screened those 31 papers in the window and its suggestions were written (29 included, 1 excluded), the one without an abstract, which it left uncertain and unchecked, was included by its title in “Title pass”, and <code>wisp find_pdf</code> fetched open-access full text for 10 of them. A copy of that library was renamed “Plant single-cell transcriptomics”, its two queries renamed and its criteria rewritten in English, and the steps of this page were then run on it in the English interface, with the stand-in writing its reasons in English. Figure 5 is from a second run of the same steps on another copy (the first shot caught the suggestion tags still fading in); its numbers are the same. The <code>run_search</code> output in section 4 is from a copy made before the run. The export in section 7 was checked as a file (43 records, well-formed XML, 42 with a DOI and 41 with a PMID, the 4 tags), not imported into EndNote. A real model would word its suggestions and reasons differently and its confidences and counts would differ; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The tool counts and the output of the MCP check in section 6 were taken again on December 3, 2026 with v0.28.0; the rest is as follows. The screenshots and numbers are from a run on November 30, 2026 on macOS with a development build after v0.24.0 and the English interface, against the real PubMed and Europe PMC. The service in the figures points at a stand-in model on this machine that answers by fixed rules (claude-standin): it reads only titles and abstracts and gives its suggestions and reasons by rule; it is not a real model. The starting library is the one made that day for the Chinese page: “植物单细胞转录组” was created, the first two queries were saved and run from the command line (the latest 23 from PubMed; up to 15 from Europe PMC, which matched 8, after a first request that Europe PMC answered with 503), the stand-in screened those 31 papers in the window and its suggestions were written (29 included, 1 excluded), the one without an abstract, which it left uncertain and unchecked, was included by its title in “Title pass”, and <code>wisp find_pdf</code> fetched open-access full text for 10 of them. A copy of that library was renamed “Plant single-cell transcriptomics”, its two queries renamed and its criteria rewritten in English, and the steps of this page were then run on it in the English interface, with the stand-in writing its reasons in English. Figure 5 is from a second run of the same steps on another copy (the first shot caught the suggestion tags still fading in); its numbers are the same. The <code>run_search</code> output in section 4 is from a copy made before the run. The export in section 7 was checked as a file (43 records, well-formed XML, 42 with a DOI and 41 with a PMID, the 4 tags), not imported into EndNote. A real model would word its suggestions and reasons differently and its confidences and counts would differ; the steps are the same.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
     </div>
   </div>

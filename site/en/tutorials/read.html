@@ -62,6 +62,7 @@
         <li><a href="#s10">Get around a long paper, and take marks back</a></li>
         <li><a href="#s11">All of a paper's figures: the Figures column</a></li>
         <li><a href="#s12">Over a page break, and up to 800%</a></li>
+        <li><a href="#s13">Formulas in an answer</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -421,7 +422,6 @@
         </figure>
 
         <p>“Add to chat” takes the whole sentence as well. Its card gives pages 9–10, and “pre-” and “paration”, split at the end of a line, are joined to “preparation”.</p>
-        <aside class="note warn"><b>Note</b>Look at the text you took before you use it. In this paper's PDF file the running head (“Article” and the web address) comes after the text, and v0.27.0 counted the head of page 9 as part of the selection: it was in the quote, and it got a yellow mark at the top of page 9 as well. On pages 4 and 5, a figure's caption came along.</aside>
 
         <h3>Cut out a table over a page break</h3>
         <p>Next, a review of root cells (Frontiers in Plant Science, 2026). Its Table 2 lists single-cell studies by species; it does not fit on page 6, and the last rows are on page 7. Click “Screenshot”, press at the top left of the table on page 6, drag past the foot of the page, and let go at the bottom right of the table on page 7:</p>
@@ -459,6 +459,23 @@
         <aside class="note"><b>Tip</b>There is a quicker way to zoom: hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows) and turn the wheel, and the page zooms around the pointer, a tenth at each notch. Pinching on a trackpad does the same. You can also drag with the middle mouse button without switching to “Move” (this one follows the feature notes and was not tried here).</aside>
       </section>
 
+      <section id="s13">
+        <h2><i>13</i>Formulas in an answer</h2>
+        <p>When a paper's methods have formulas, you can have the assistant write them out and explain them. Since v0.28.0 the formulas in an answer are typeset and no longer a string of LaTeX source. Still with the paper on marker genes across species, ask under “Ask”: “How does this paper decide whether cell clusters of two species are the same cell type? Which numbers does its test compare? Write the formulas and give the page and the exact sentence.”</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-37-formula.jpg" width="1372" height="870" loading="lazy" alt="The paper's conversation: the answer has two typeset formulas, the definitions of X, Y, Z and W, and the fisher.test line with its two by two table; the pointer is on the second one and a copy icon stands at its right. The paragraph below says that the extracted text for W is garbled, that it was read as the grand total minus X, Y and Z, and to check this against the PDF.">
+          <figcaption><b>Figure 37.</b> A formula on a line of its own is centered; with the pointer on it, “Copy LaTeX” appears at its top right.</figcaption>
+        </figure>
+
+        <ul>
+          <li>“Copy LaTeX” copies the source with its <code>$$</code>, which can be pasted into a manuscript or another editor that takes LaTeX. The preview in “Writing” typesets a manuscript's formulas too.</li>
+          <li>A short formula inside a sentence is set as text in the sentence, with its superscripts, subscripts and Greek letters.</li>
+          <li>A formula that cannot be set shows its source and the reason. The typesetting is done on your computer, without the network.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>Neatly set does not mean correct. Formulas often lose symbols when text is extracted from a PDF: here the minus signs of W were lost, and the assistant put them in by sense, as it says. Go to the page and compare a formula term by term; how this one was checked is in <a href="mcp.html#s5">Go on in another AI client</a>.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -472,6 +489,7 @@
           <li>Dragging the scrollbar shows the page beside it, the page number jumps to a page, and “All pages” shows every page at once; “Two pages across” with “Fit page” reads like an open book; <kbd>⌘</kbd> + <kbd>Z</kbd> undoes a change to an annotation, bringing a removed highlight back as it was, and highlights have red and orange too; a page with a table printed sideways turns 90° to be read.</li>
           <li>The “Figures” column lists every figure of the paper and a click goes to it; “Figures only” shows them on one screen; “Keep all” keeps them in Figures at once, kept ones with a green tick; the “Figures” layout opens another paper on its figures too.</li>
           <li>For a sentence or a table cut in two by a page break, drag on past the foot of the page. The zoom goes up to 1000%, and “Move” drags the page.</li>
+          <li>Formulas in an answer are typeset, and “Copy LaTeX” takes their source; whether the symbols are right is for the page of the paper to say.</li>
           <li>Next: widen the questions to the whole library, see <a href="ask.html">Ask the whole library, and check the answers</a>. To read the key information of a batch of papers into a table, see <a href="extract.html">Read a batch of papers into one table</a>.</li>
         </ul>
       </section>
@@ -496,7 +514,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> A model answers differently each time, so wording and numbers will differ when you follow along, but the steps are the same. Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 15 still shows the Chinese interface and the earlier run. Figures 18 to 21 are from a separate v0.18.0 run with the English interface, on the maize ligular region paper, with a real model (codex/gpt-6-luna, called through a local gateway) for the translation. Figures 22 to 26 were taken in November 2026 with v0.19.0 and the English interface, on the same maize paper; that section used no model. The folding of long abstracts (section 1) and the conversation that stays with its paper (section 4) were checked on November 29, 2026 with v0.24.0, in the run for the Chinese version of this page; Figures 1 and 6 here are from before. Figures 27 to 30 were taken on December 2, 2026 with v0.26.0 and the English interface, on the same maize paper in a library of 43 papers; that section used no model. Figures 31 to 36 were taken on December 2, 2026 with v0.27.0 and the English interface, on three papers of the library; no model was used, and the frames of Figure 33 were drawn by a script from coordinates on the page.</p>
+      <p><b>About this tutorial.</b> A model answers differently each time, so wording and numbers will differ when you follow along, but the steps are the same. Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 15 still shows the Chinese interface and the earlier run. Figures 18 to 21 are from a separate v0.18.0 run with the English interface, on the maize ligular region paper, with a real model (codex/gpt-6-luna, called through a local gateway) for the translation. Figures 22 to 26 were taken in November 2026 with v0.19.0 and the English interface, on the same maize paper; that section used no model. The folding of long abstracts (section 1) and the conversation that stays with its paper (section 4) were checked on November 29, 2026 with v0.24.0, in the run for the Chinese version of this page; Figures 1 and 6 here are from before. Figures 27 to 30 were taken on December 2, 2026 with v0.26.0 and the English interface, on the same maize paper in a library of 43 papers; that section used no model. Figures 33 to 36 were taken on December 2, 2026 with v0.27.0 and the English interface, and Figures 31 and 32 again on December 3 with v0.28.0, on three papers of the library; no model was used, and the frames of Figure 33 were drawn by a script from coordinates on the page. Figure 37 was taken on December 3 with v0.28.0; its answer is from claude/claude-sonnet-5-5 through a local gateway, and the copied source was not actually pasted into another editor.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>

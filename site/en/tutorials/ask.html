@@ -61,6 +61,7 @@
         <li><a href="#s9">Find the words first: search the whole library</a></li>
         <li><a href="#s10">Call your own skill with /</a></li>
         <li><a href="#s11">Paste a long piece of text</a></li>
+        <li><a href="#s12">The small ring: how long the conversation is, and how to save</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -355,6 +356,40 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
         <aside class="note"><b>Tip</b>Something less long (more than 300 characters or 6 lines, but under the lengths above) still goes to the model as text; in the conversation it is folded to its first lines, and a click on it, or on “Show full text (… chars · … lines)” under it, shows all of it. Copying copies the whole text. <code>pasted/</code> lies in the library's folder, so it goes along when the library is copied elsewhere or exported as an archive.</aside>
       </section>
 
+      <section id="s12">
+        <h2><i>12</i>The small ring: how long the conversation is, and how to save</h2>
+        <p>Every question sends the whole conversation to the model again, with the records of the papers. The longer the conversation, the more tokens each question takes. The small ring under the question box, left of the model's name, shows how far this conversation is from being compacted: at a full circle it is compacted, and the ring turns yellow when that is near and red when it is past.</p>
+        <p>Here two questions were asked over all 28 papers: the strengths and weaknesses of protoplasts and nuclei, and how many genes each detected in the maize paper that compares the two directly. Then rest the pointer on the ring:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/ask-24-ring.jpg" width="1372" height="870" loading="lazy" alt="The Assistant page after two questions. The pointer rests on the small ring left of the model's name, and a card shows: Context 101.0K / 256.0K · 39%, with a bar in several colors; Instructions &amp; papers 75.1K, Tools 11.8K, Conversation 12.9K, Answer 1.1K; At 256.0K, the earlier conversation is compacted; /compact does it now; The model takes in 1.00M (automatic). Click the ring to change it; This conversation, 5 requests: input 469.7K (cached 458.4K), output 5.5K.">
+          <figcaption><b>Figure 24.</b> After two questions the conversation holds 101.0K, well short of the 256K at which it is compacted.</figcaption>
+        </figure>
+
+        <ul>
+          <li><b>Instructions &amp; papers</b> is what the model is given when a conversation starts: the records of the 28 papers and, here, 18 pages of full text that bear on the question. It is there with every question.</li>
+          <li><b>Tools</b> is the description of the tools the assistant can use, about the same size every time; <b>Conversation</b> is the earlier questions and answers and the pages it read, and it grows; <b>Answer</b> is the latest one.</li>
+          <li><b>The last line</b> is what the conversation has used in all. Two questions took 5 requests, because the assistant went to look things up in between. Of the input of 469.7K, 458.4K was cached: what the service had read before, which most services bill at a much lower price.</li>
+        </ul>
+
+        <p>Compacting removes nothing from the conversation you see: the model gets a summary in place of the earlier part, and looks the original words up again when it needs them. Click the ring to change how long a context this model is given:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/ask-25-context.jpg" width="1372" height="870" loading="lazy" alt="The menu of the small ring: Context · Auto (1M) is ticked, and below it are 16K, 32K, 64K, 128K, 200K, 400K and 1M.">
+          <figcaption><b>Figure 25.</b> Click the ring to change the context length. The 1M after “Context · Auto” is what this model can really take in.</figcaption>
+        </figure>
+
+        <p>Usually leave it at “Auto”. It knows the length of the common models, and it compacts at about 256K however large the model is, so that not every question carries a very long conversation. To hand many papers at once to a model with a large context, choose “Context · 1M”; to use less, choose a smaller one. The point of compacting moves at once; the papers given to the model follow the new length from the next new conversation on.</p>
+        <p>To save tokens:</p>
+        <ol>
+          <li>Narrow the list before you start a conversation, to the papers the question is about (step 1). Their records go along with every question, so a paper less is a paper less each time.</li>
+          <li>When the subject changes, click “New chat” and do not go on in the old one.</li>
+          <li>If you want to go on but no longer need what was read before, type <code>/compact</code> first.</li>
+          <li>If it is still too much, choose a smaller context length.</li>
+        </ol>
+        <aside class="note"><b>Tip</b>Since v0.28.0 a model with a large context is given the records of more papers at “Auto”, so the first question in a large library takes more. Measured before the release on a test library of 700 papers, the first question went from about 35K to about 63K with GPT-6.1, and from about 62K to about 119K with Haiku 5.5. If that is not worth it to you, narrow the list or choose a smaller length as above. For an open model running on this computer, “Auto” counts on 128K; if you started it with another length, choose the right one here.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -368,6 +403,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
           <li>To find where some words occur in the library, type them in the list's search box and press Enter (or click “Full text &amp; marks”): full texts, attachments, marks and notes are searched word for word, the places are grouped by paper with page and sentence, and clicking one goes back to that page of the PDF. Text that was never read cannot be searched; the footer says how many full texts were.</li>
           <li>A method you use again and again can be a skill (a folder with a SKILL.md, under “Settings › Custom › SKILL”); call it with <code>/name</code> and what to do. It is words only, and its sources are checked as usual.</li>
           <li>Paste a long text (over 4,000 characters or 120 lines) straight into the question box: it becomes a text file that the model reads or searches as it needs, without filling the conversation. Click its tag in the conversation to see all of it.</li>
+          <li>The small ring is how far the conversation is from being compacted: rest the pointer on it to see where the tokens go, click it to change the context length. To save, narrow the list first, and start a new conversation for a new subject.</li>
           <li>To read the whole library into one table, paper by paper, continue with <a href="extract.html">Read a batch of papers into one table</a>; for a deep read of one paper, go back to <a href="read.html">Read one paper closely</a>.</li>
         </ul>
       </section>
@@ -392,7 +428,7 @@ Write the outline in English. Do not translate the abstract; keep it an outline 
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so your wording and numbers will differ; the steps are the same. Steps 7 and 8 (Figures 8 to 13) come from another run with v0.18.0 on a library of 40 papers, with a real model, Claude Sonnet 5.5 (claude/claude-sonnet-5-5) called through a local gateway, and web search through DeepSeek; their questions were asked in English. Steps 9 and 10 (Figures 14 to 20) come from a run with v0.19.0 in November 2026 on the same 40 papers, of which only the maize ligule atlas has its PDF and its 19 pages of supplementary information (attachment S1); the model of step 10 was again Claude Sonnet 5.5 (claude/claude-sonnet-5-5) through a local gateway, and the skill journal-club was written for this tutorial. Figure 8 shows “Settings › AI › Tasks” of v0.20.0, where web search has been since that version. Figure 5 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, with 29 papers in the list, most of them with their PDF; its model was again Claude Sonnet 5.5 through a local gateway, and the question was asked in English. Figures 21 to 23 come from another run that day on the same library with the same model; the reviewer's report pasted there was written for this tutorial, and the manuscript it reviews does not exist.</p>
+      <p><b>About this tutorial.</b> The screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules, so the numbers in this tutorial are those of that run. A real model answers differently each time, so your wording and numbers will differ; the steps are the same. Steps 7 and 8 (Figures 8 to 13) come from another run with v0.18.0 on a library of 40 papers, with a real model, Claude Sonnet 5.5 (claude/claude-sonnet-5-5) called through a local gateway, and web search through DeepSeek; their questions were asked in English. Steps 9 and 10 (Figures 14 to 20) come from a run with v0.19.0 in November 2026 on the same 40 papers, of which only the maize ligule atlas has its PDF and its 19 pages of supplementary information (attachment S1); the model of step 10 was again Claude Sonnet 5.5 (claude/claude-sonnet-5-5) through a local gateway, and the skill journal-club was written for this tutorial. Figure 8 shows “Settings › AI › Tasks” of v0.20.0, where web search has been since that version. Figure 5 comes from yet another run, on November 29, 2026 with v0.24.0 and the English interface, with 29 papers in the list, most of them with their PDF; its model was again Claude Sonnet 5.5 through a local gateway, and the question was asked in English. Figures 21 to 23 come from another run that day on the same library with the same model; the reviewer's report pasted there was written for this tutorial, and the manuscript it reviews does not exist. Figures 24 and 25 come from a run on December 3, 2026 with v0.28.0 and the English interface: 28 papers in the list, the model claude/claude-sonnet-5-5 through a local gateway. That conversation did not get long enough to be compacted; the ring turning yellow and red and the compacting follow the feature notes, and the numbers for 700 papers are from the release notes of v0.28.0, measured on made-up papers.</p>
       <p><b>The assistant can be wrong.</b> Confirm its suggestions and answers yourself; check key numbers and conclusions against the original.</p>
     </div>
   </div>

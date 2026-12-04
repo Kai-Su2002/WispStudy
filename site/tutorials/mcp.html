@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/mcp.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/mcp.html">
+<title>在别的 AI 客户端里接着谈 · Wisp Study 教程</title>
+<meta name="description" content="在 Wisp Study 里和助手谈完一篇论文，启动应用自带的 MCP 服务，让 Claude Code 把那次讨论连同出处读过去，核对原文，把论文的检验写成代码。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/mcp.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>跟进</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 24　·　跟进</p>
+    <h1>在别的 AI 客户端里接着谈</h1>
+    <p class="lead">一篇论文在 Wisp Study 里谈清楚了，下一步是写代码、跑一段分析，那是 Claude Code 这类程序的活。不用把讨论抄过去：让应用提供 MCP 服务，对客户端说一句「接着 Study 里刚才那段讨论」，它自己把那次对话连同出处读过去，再去读原文。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>在「植物单细胞转录组」里和助手谈一篇跨物种比较的论文，弄懂了它用的检验，想在 Claude Code 里把这个检验写成一个 Python 函数。</dd></div>
+      <div><dt>需要</dt><dd>一篇存了 PDF 的文献，一个模型服务；装好的 Claude Code，或其他支持 MCP（Streamable HTTP）的客户端。</dd></div>
+      <div><dt>用时</dt><dd>约 10 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">先在 Wisp Study 里谈</a></li>
+        <li><a href="#s2">启动 MCP 服务</a></li>
+        <li><a href="#s3">加到 Claude Code</a></li>
+        <li><a href="#s4">接着刚才那段讨论</a></li>
+        <li><a href="#s5">回到窗口，看一眼原文</a></li>
+        <li><a href="#s6">它能读什么，能改什么</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>先在 Wisp Study 里谈</h2>
+        <p>打开 Nature Communications 2025 年那篇 Orthologous marker groups，切到「提问」。它比较两个物种的细胞群，用的是一个统计检验。先把检验问清楚：</p>
+        <blockquote><cite>提问</cite><p>这篇怎么判断两个物种的细胞群是不是同一类细胞？用的检验把哪几个数放在一起比，写出公式，并给出原文的页码和原句。</p></blockquote>
+
+        <figure class="shot">
+          <img src="../img/t/mcp-01-talk.jpg" width="1372" height="870" loading="lazy" alt="左边是这篇文献的提问，右边是它的 PDF。回答里有排版好的公式：X、Y、Z、W 四个数的定义，一张两行两列的表，和 fisher.test 那一行；下面一段写着：原文中 W 的那一行在提取文本里是乱码，我把它理解为全表总和减去 X、Y、Z，这是我的推断，请对照原 PDF 核实。">
+          <figcaption><b>图 1</b>　回答给出了四个数的公式，也说了一处没把握：W 那一行是它推断的。</figcaption>
+        </figure>
+
+        <p>是 Fisher 精确检验：一对细胞群共有多少个标记基因组（X），和它们各自跟其他细胞群共有多少个（Y、Z、W）放在一起比。注意回答的倒数第二段：PDF 里 W 那个式子提取成文字时乱了，减号是它按意思补的，让你对照原文。这一处留到后面核对。</p>
+        <p>再问一句「显著性的阈值是多少？作者怎么确认比出来的相似不是碰巧？」，回答是校正后的 q 值小于 0.01。到这里做法清楚了，接下来想把它写成代码。</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>启动 MCP 服务</h2>
+        <p>打开「设置 › 通用」，往下找到「MCP 服务」，点「启动」。「本机 MCP 服务」下面的字变成绿色的「正在运行：http://127.0.0.1:4878/mcp」，右边多出「复制配置」和「停止」：</p>
+
+        <figure class="shot">
+          <img src="../img/t/mcp-02-server.jpg" width="1372" height="870" loading="lazy" alt="设置 › 通用的下半部分：「回到上次的界面」开着；「MCP 服务」一组里，「本机 MCP 服务」写着正在运行：http://127.0.0.1:4878/mcp，右边是「复制配置」和「停止」；「随 Wisp Study 启动」关着；端口 4878。下面一行小字：只接受这台电脑上带着令牌的请求，令牌在复制的配置里。退出应用后服务随之停止。">
+          <figcaption><b>图 2</b>　服务启动以后。最上面的「回到上次的界面」要开着，客户端才知道你正在看什么。</figcaption>
+        </figure>
+
+        <ul>
+          <li>只有这台电脑上的程序连得上，还要带着令牌。令牌在第一次启动时生成，以后不变。</li>
+          <li>服务默认不启动，退出应用就停止；关掉窗口、应用留在后台时照常提供。天天要用，就打开「随 Wisp Study 启动」。</li>
+          <li>端口 4878 被别的程序占用时，在「端口」里换一个，停止后再启动，客户端那边也要跟着换。</li>
+          <li>同一页的「回到上次的界面」默认开着，别关：客户端靠它知道窗口里正开着哪个文献库、哪篇文献、哪次对话。</li>
+        </ul>
+        <aside class="note warn"><b>注意</b>「复制配置」复制的内容里有令牌，拿到它的程序就能读写你的文献库。不要贴到别处，也不要提交到代码仓库。</aside>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>加到 Claude Code</h2>
+        <p>点「复制配置」，得到的是这样一段，<code>…</code> 处是你的令牌：</p>
+        <figure class="code">
+          <figcaption>复制的配置</figcaption>
+<pre><code>{
+  "mcpServers": {
+    "wisp-study": {
+      "type": "http",
+      "url": "http://127.0.0.1:4878/mcp",
+      "headers": {
+        "Authorization": "Bearer …"
+      }
+    }
+  }
+}</code></pre>
+        </figure>
+        <p>Claude Code 直接认这个写法：在你工作的文件夹里存成 <code>.mcp.json</code> 就行。别的客户端各有自己的配置文件，字段的名字可能不同，看它们的文档。Claude Code 也可以用一条命令加上，令牌从上面那段里抄：</p>
+        <figure class="code">
+          <figcaption>命令行</figcaption>
+<pre><code><span class="p">$</span> claude mcp add --transport http wisp-study http://127.0.0.1:4878/mcp --header "Authorization: Bearer …"</code></pre>
+        </figure>
+        <p>这样加只对当前文件夹有效；想在哪个文件夹里都能用，加上 <code>--scope user</code>。</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>接着刚才那段讨论</h2>
+        <p>在 Wisp Study 里点「返回」，让那次对话留在窗口里。然后到放代码的文件夹打开 Claude Code，直接说要做什么：</p>
+        <blockquote><cite>对 Claude Code 说</cite><p>接着 Study 里刚才那段讨论。按论文的做法把这个检验写成一个 Python 函数，写之前先核对第 9 页的原文，公式一项一项对。再编一个小例子跑一遍。</p></blockquote>
+        <p>没有给它文献的名字，也没有贴任何内容。它依次调用了这几个工具（第一次用到时，Claude Code 会逐个问你同不同意）：</p>
+        <figure class="code">
+          <figcaption>Claude Code 调用的工具，返回的内容有删节</figcaption>
+<pre><code>list_libraries
+  <span class="c"># openLibrary: L-1794919865367-65179074　　植物单细胞转录组</span>
+  <span class="c"># openPaper: P-1794919877582-dc124f18　　　窗口里正开着的文献</span>
+  <span class="c"># openConversation: C-1796354535111-dabfd5fbdd7b82bc</span>
+read_conversation  C-1796354535111-dabfd5fbdd7b82bc
+  <span class="c"># 两个问题、两个回答，每条出处的文献 ID、页码和原句</span>
+read_fulltext  P-1794919877582-dc124f18  page 8, pages 3
+  <span class="c"># 第 8 到 10 页的文字</span>
+get_paper  P-1794919877582-dc124f18
+  <span class="c"># 题录，和 PDF 在这台电脑上的位置</span></code></pre>
+        </figure>
+        <p>读到第 9 页，它也看见了那处乱码：提取的文字是 <code>W = XN, M j, i = 1 OMG½i, j X Y Z</code>，没有减号。于是它按 <code>get_paper</code> 给的位置去看 PDF 文件本身。这台电脑上没有它要用的 PDF 工具，它就从文件里按字体的编码表认符号，认出 W 那一行有三个减号，求和号下面的是 ≠。</p>
+        <p>然后它写了 <code>omg_test.py</code>，编了 3 个细胞群对 4 个细胞群的例子跑了一遍，一共用了不到两分钟：</p>
+        <figure class="code">
+          <figcaption>omg_test.py 的输出，节选</figcaption>
+<pre><code>cluster1  cluster2     X   Y   Z    W          p          q  q&lt;0.01
+A_xylem   B_xylem     30  17   5   63   7.54e-11   9.05e-10  是
+A_cortex  B_cortex    25  19   7   64   7.21e-08   4.32e-07  是
+A_hair    B_hair       6  18   6   85   1.75e-02   7.00e-02
+A_hair    B_broad     12  12  24   67   2.63e-02   7.90e-02</code></pre>
+        </figure>
+        <p>最后的回答里有一张表，把论文的公式和代码逐项对上。更要看的是它列出的「原文没写明、我自己定的地方」：</p>
+        <ul>
+          <li>论文只说做了 FDR 校正，没说用哪种方法，它用的是 Benjamini–Hochberg。</li>
+          <li>校正的范围是这两个物种的全部细胞群对。</li>
+          <li>同一个细胞群里几个基因落在同一个同源组时，只算一次。</li>
+        </ul>
+        <p>它也说了没做到的：本机没有 R，没有和论文用的 <code>fisher.test</code> 直接比过，正式用之前要比一次。</p>
+        <aside class="note"><b>提示</b>要接的不是正开着的那一次，说清楚是哪篇文献、谈的什么就行，它会先用 <code>list_note_sources</code> 列出那篇文献的对话再挑。另一次试的时候窗口重新打开过，那次对话没有显示着，它也是这样找到的。</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>回到窗口，看一眼原文</h2>
+        <p>两边的助手都说了同一件事：W 那一行是从乱掉的文字里认出来的，没有看过版面。这一眼由你来看。在窗口里打开 PDF，跳到第 9 页，放大到 200%：</p>
+
+        <figure class="shot">
+          <img src="../img/t/mcp-03-page.jpg" width="1372" height="870" loading="lazy" alt="阅读模式，第 9 页，200%：左栏是公式 (1) 的 fisher.test 那一行，下面四行是 X、Y、Z、W 的定义，W 等于 OMG[i,j] 的总和减 X 减 Y 减 Z；再下面一段说做了 FDR 校正，阈值是 q 值 0.01。">
+          <figcaption><b>图 3</b>　论文里的 W：总和减 X、减 Y、减 Z。下面一段是 FDR 校正和 0.01 的阈值。</figcaption>
+        </figure>
+
+        <p>三个减号都在，Y 和 Z 的求和号下面是 j ≠ J 和 i ≠ I，和代码一致。紧接着的一段写着 an FDR correction，确实没有说是哪种方法。</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>它能读什么，能改什么</h2>
+        <ul>
+          <li><b>对话只读。</b>客户端能读你的对话，不能往里写；在 Claude Code 里谈的，也不会回到 Wisp Study 的对话里。</li>
+          <li><b>文献库能改。</b>这个服务的工具和 <code>wisp mcp</code> 一样，包括建库、导入、写稿件这些会改动数据的；客户端调用了，事情就做了，Wisp Study 不再问你一次。客户端自己问你时，看清工具的名字再同意。</li>
+          <li><b>只想让它读</b>，不要用窗口启动的服务，改用 <code>wisp mcp --read-only</code>，配法见<a href="follow.html#s6">跟进新文献</a>。它也能读对话。</li>
+          <li><b>读不到的：</b>随问题贴的图片只给编号，不给图；首页上还没有建成文献库的对话，不会作为正开着的对话给出去。</li>
+        </ul>
+        <aside class="note warn"><b>注意</b>客户端读到的对话和全文，会发给它自己用的模型服务，和你在 Wisp Study 里选的是不是同一家无关。</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>在「设置 › 通用 › MCP 服务」点「启动」，再点「复制配置」，粘贴到客户端里；只有这台电脑上带着令牌的程序连得上。</li>
+          <li>对客户端说「接着 Study 里刚才那段讨论」，它从 <code>list_libraries</code> 知道窗口里开着什么，用 <code>read_conversation</code> 把对话和出处读过去，再按页码读原文。</li>
+          <li>这一次它把论文的检验写成了一个函数，并说明了哪几处是论文没写、它自己定的。</li>
+          <li>从 PDF 提取的文字会丢掉公式里的符号；公式要回到窗口里看一眼版面。</li>
+          <li>窗口启动的服务能改文献库；只读用 <code>wisp mcp --read-only</code>。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="follow.html"><small>上一篇 · 23</small><strong>跟进新文献</strong></a>
+    <a class="next" href="libraries.html"><small>下一篇 · 25</small><strong>几个课题一起推进</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和内容来自 2026 年 12 月 3 日在 macOS 上用 v0.28.0 的一次实际操作。Wisp Study 里的模型是经本机网关调用的 claude/claude-sonnet-5-5；Claude Code 是 2.1.330，模型 claude-sonnet-5-5。Claude Code 那一段是用它的命令行方式（<code>claude -p</code>）跑的，配置从文件读入，没有真的执行第 3 节的 <code>claude mcp add</code>；要用的工具事先允许过，所以没有逐个询问，它想另装 Python 包的那一步没有获得允许。图 3 是另开一个窗口截的。别的 MCP 客户端、Windows 和「随 Wisp Study 启动」没有试。模型每次的回答不一样，你照做时措辞和数字会有出入，步骤是一样的。</p>
+      <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

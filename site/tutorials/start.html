@@ -67,7 +67,7 @@
         <p>从<a href="https://github.com/xuzhougeng/WispStudy/releases/latest">发布页</a>下载：macOS 是 <code>.dmg</code>，打开后把 Wisp Study 拖进「应用程序」；Windows 有安装版 <code>-setup.exe</code>（装在当前用户名下，不需要管理员权限）和便携版 <code>.zip</code>。拟检索式和筛选都要调用模型，Wisp Study 不自带模型，先在设置里接上你自己的。</p>
         <p>点首页右上角那排图标里最后一个，齿轮「设置」（<kbd>⌘</kbd> + <kbd>,</kbd>，Windows 上是 <kbd>Ctrl</kbd> + <kbd>,</kbd>），进入「AI」。「模型」一栏左边是模型服务，DeepSeek、Kimi、GLM 已经列着，各标着「缺 API Key」；用其中一家，点开它填上 API Key 即可。用别的服务就点「添加服务」，从列表里选，或选「其他 OpenAI 兼容服务」：</p>
         <ul>
-          <li><b>接口</b>：Claude API、OpenAI 兼容、Responses 三选一。</li>
+          <li><b>接口</b>：Claude API、OpenAI 兼容、Responses 三选一。列表里的服务换接口时，服务地址跟着换到它自己对应的那个（例如 DeepSeek 换成「Claude API」，地址是 <code>https://api.deepseek.com/anthropic</code>）；它没有的接口换不过去，会有一条提示。</li>
           <li><b>服务地址</b>：OpenAI 兼容的服务写到 <code>/v1</code>。</li>
           <li><b>API Key</b>：留空则读对应的环境变量，例如 <code>OPENAI_API_KEY</code>。</li>
           <li><b>模型</b>：在「模型」下的空白框里填服务要求的模型名称，点右边的「测试」。应用给这个模型发一句很短的话：通了，名称旁打勾、写着用了几秒，按钮换成「添加」，再点一下就加上了；没通，标着「失败」，原因写在下面，多半是名称、地址或 Key 不对，改好再测。「测试」左边的菜单是模型的类型，默认按名称认出是对话、生图还是判断模型，本例都是对话模型；生图模型不测，直接「添加」。</li>

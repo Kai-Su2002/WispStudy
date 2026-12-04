@@ -222,6 +222,7 @@
 
       <section id="s6">
         <h2><i>6</i>交给外部的 AI 客户端：MCP</h2>
+        <p>有两种接法。v0.28.0 起应用自己就能提供 MCP 服务，在「设置 › 通用 › MCP 服务」点「启动」、「复制配置」，不用填程序的路径，但它会改动文献库，窗口也要开着（或留在后台）；怎么用它接着窗口里的讨论，见<a href="mcp.html">在别的 AI 客户端里接着谈</a>。这一节用的是另一种，由客户端自己启动，不用开窗口，还可以只读。</p>
         <p><code>wisp mcp</code> 在标准输入输出上提供 MCP 服务，Claude Code、Claude Desktop 或其他支持 MCP 的客户端启动它，就能用和命令行相同的一组工具。在客户端的配置里加上：</p>
         <figure class="code">
           <figcaption>MCP 配置</figcaption>
@@ -239,14 +240,14 @@
           <figcaption>命令行</figcaption>
 <pre><code><span class="p">$</span> claude mcp add wisp-study -- "/Applications/Wisp Study.app/Contents/MacOS/wisp" mcp --read-only</code></pre>
         </figure>
-        <p>先确认服务能回答：把 <code>initialize</code> 和 <code>tools/list</code> 两个请求送进去。本例的 <code>wisp mcp</code> 列出 74 个工具，<code>wisp mcp --read-only</code> 列出 38 个：</p>
+        <p>先确认服务能回答：把 <code>initialize</code> 和 <code>tools/list</code> 两个请求送进去。本例的 <code>wisp mcp</code> 列出 79 个工具，<code>wisp mcp --read-only</code> 列出 41 个：</p>
         <figure class="code">
           <figcaption>命令行 · 检查 MCP 服务</figcaption>
 <pre><code><span class="p">$</span> printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}' \
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | wisp mcp --read-only
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18", … "serverInfo":{"name":"wisp-study","title":"Wisp Study","version":"0.24.0"}, …}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18", … "serverInfo":{"name":"wisp-study","title":"Wisp Study","version":"0.28.0", …}, …}}
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_note_sources", … }, …]}}</code></pre>
         </figure>
         <p>接好之后，在客户端里可以这样问：</p>
@@ -254,7 +255,7 @@
         <p>客户端的回答要自己核对：拿它给的文献 ID 和页码，在窗口里打开 PDF 看原句。</p>
 
         <h3>写入的边界</h3>
-        <p>不带 <code>--read-only</code> 时多出的 36 个工具都会改动数据或往外写文件：建库，导入和导出整个文献库，导入 PDF、网址、BibTeX、Zotero 和 Word 文件里的参考文献，保存、运行、同步、删除检索式，撤销导入，查找、压缩 PDF 和文字识别，整理标签和阅读状态，保存引用格式、给 Word 文件换引用格式、做幻灯片，导入稿件，写稿件（大纲、一节、批注、译稿）和稿件往返包，共享文件夹，导出和保存笔记，还有 <code>suggest_screening</code> 和 <code>suggest_field</code>。</p>
+        <p>不带 <code>--read-only</code> 时多出的 38 个工具都会改动数据或往外写文件：建库，导入和导出整个文献库，导入 PDF、网址、BibTeX、Zotero 和 Word 文件里的参考文献，保存、运行、同步、删除检索式，撤销导入，查找、压缩 PDF 和文字识别，整理标签和阅读状态，保存引用格式、给 Word 文件换引用格式、做幻灯片，导入稿件，写稿件（大纲、一节、批注、译稿）和稿件往返包，共享文件夹，导出和保存笔记，浏览器扩展用来登记文献和送文件的两个，还有 <code>suggest_screening</code> 和 <code>suggest_field</code>。</p>
         <ul>
           <li>收录判断和自定义词条，外部客户端最多能提建议（这两个工具也只在不带 <code>--read-only</code> 时提供）：<code>suggest_screening</code> 提出收录建议，<code>suggest_field</code> 提出词条取值，都附逐字引文。它们出现在「筛选」和「提取」页等你确认，没有工具能直接设定收录判断或词条。</li>
           <li>窗口里的助手在导入、运行或删除检索式、撤销导入、查找 PDF、文字识别、整理文献、给 Word 文件换引用格式、做幻灯片和改稿（含译稿）之前会先问你；外部客户端调用 <code>wisp mcp</code> 时没有这一步，它调用了，事情就做了。</li>
@@ -301,7 +302,7 @@
           <li>加了一条单核转录组的检索式，试检索之后运行，新增 14 篇，先在「筛选」里等着；再运行一次新增 0 篇，运行记录里可以整批撤销。</li>
           <li>自动更新设为每周；窗口关着时由 cron 执行 <code>wisp sync_searches</code>，只运行到期的检索式。</li>
           <li>从运行记录的「过标题」只看这次带来的 14 篇；助手建议已纳入 13 篇、不确定 1 篇，逐篇看过那一篇后，在「确认建议」页一次写入：已纳入的 13 篇进了文献列表（30 → 43），不确定的那篇留在「筛选」里，等「开始下一轮」再看。</li>
-          <li>同一个库在终端里用 <code>wisp</code> 查、在外部客户端里用 <code>wisp mcp --read-only</code> 读，导出成 EndNote XML 交给用 EndNote 的人；收录判断始终在窗口里由你做。</li>
+          <li>同一个库在终端里用 <code>wisp</code> 查、在外部客户端里用 <code>wisp mcp --read-only</code> 读（也可以由应用启动 MCP 服务），导出成 EndNote XML 交给用 EndNote 的人；收录判断始终在窗口里由你做。</li>
           <li>新文献进来之后，回到<a href="ask.html">向整个文献库提问</a>或<a href="extract.html">把一批文献读成一张表</a>。</li>
           <li>不只交给别的工具，还要交给组里的人：共享文件夹和 <code>wisp serve</code> 见<a href="share.html">几个人合用一个文献库</a>。</li>
         </ul>
@@ -311,7 +312,7 @@
 
   <nav class="pager" aria-label="上一篇和下一篇">
     <a class="prev" href="referee.html"><small>上一篇 · 22</small><strong>审一份稿件</strong></a>
-    <a class="next" href="libraries.html"><small>下一篇 · 24</small><strong>几个课题一起推进</strong></a>
+    <a class="next" href="mcp.html"><small>下一篇 · 24</small><strong>在别的 AI 客户端里接着谈</strong></a>
   </nav>
 </main>
 
@@ -327,7 +328,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 11 月 30 日在 macOS 上用 v0.24.0 之后的开发版做的一次实际操作，检索的是真实的 PubMed 和 Europe PMC。图里的服务指向本机一个按固定规则回答的替身模型（claude-standin）：它只读题目和摘要，按规则给出建议和理由，不是真的模型。起始的文献库是当天做的：新建「植物单细胞转录组」，用命令行保存并运行前两条检索式（PubMed 取最新的 23 篇，Europe PMC 取 15 篇，命中 8 篇；第一次请求 Europe PMC 返回 503，重跑成功），在窗口里让替身模型判断这 31 篇、照建议写入（已纳入 29 篇，排除 1 篇），没有摘要、它标为不确定也没有勾选的那一篇，在「过标题」里按题目判为已纳入，再用 <code>wisp find_pdf</code> 为其中 10 篇取到了开放获取的全文。第 4 节 <code>run_search</code> 的输出来自运行之前的一份副本。第 7 节导出的文件检查了它本身（43 条记录，XML 合乎格式，42 条有 DOI、41 条有 PMID，4 个标签都在），没有在 EndNote 里导入过。换成真的模型，建议和理由的措辞、把握和篇数都会有出入，步骤是一样的。</p>
+      <p><b>关于这篇教程</b>　第 6 节的工具个数和检查 MCP 服务的输出是 2026 年 12 月 3 日用 v0.28.0 重新数的，其余如下。截图和数字来自 2026 年 11 月 30 日在 macOS 上用 v0.24.0 之后的开发版做的一次实际操作，检索的是真实的 PubMed 和 Europe PMC。图里的服务指向本机一个按固定规则回答的替身模型（claude-standin）：它只读题目和摘要，按规则给出建议和理由，不是真的模型。起始的文献库是当天做的：新建「植物单细胞转录组」，用命令行保存并运行前两条检索式（PubMed 取最新的 23 篇，Europe PMC 取 15 篇，命中 8 篇；第一次请求 Europe PMC 返回 503，重跑成功），在窗口里让替身模型判断这 31 篇、照建议写入（已纳入 29 篇，排除 1 篇），没有摘要、它标为不确定也没有勾选的那一篇，在「过标题」里按题目判为已纳入，再用 <code>wisp find_pdf</code> 为其中 10 篇取到了开放获取的全文。第 4 节 <code>run_search</code> 的输出来自运行之前的一份副本。第 7 节导出的文件检查了它本身（43 条记录，XML 合乎格式，42 条有 DOI、41 条有 PMID，4 个标签都在），没有在 EndNote 里导入过。换成真的模型，建议和理由的措辞、把握和篇数都会有出入，步骤是一样的。</p>
       <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
     </div>
   </div>
