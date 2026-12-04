@@ -79,6 +79,7 @@ mod manuscripts;
 mod write_figures;
 mod markdown;
 mod mascot;
+mod mcp_server;
 mod memo;
 mod mention;
 mod mindmap;

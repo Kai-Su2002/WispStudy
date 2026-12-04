@@ -22,6 +22,13 @@ impl Nap {
     }
 }
 
+/// Do `work` with App Nap held off: what a thread of its own does for another program (`mcp_server.rs`), which no
+/// `notify` tells of.
+pub(crate) fn awake(work: &mut dyn FnMut()) {
+    let _at_work = imp::Activity::begin();
+    work()
+}
+
 impl Library {
     /// Whether something goes on by itself here that the person may be waiting for with another window in front: a run
     /// (`works.rs`), a conversation that answers (one that waits for a yes does not) or, in the library on show, files

@@ -127,7 +127,7 @@ Asking, the library wizard, screening, translation and the model's sectioning on
 - **PDF tools**: “PDF” on the home page lays out the pages of several PDFs together to merge, split, take out, turn and reorder them, and can compress on export; no library is needed and the originals are never changed.
 - **Figures**: frame a figure or a table on a PDF and save it to Figures, under Favorites; the figure number and caption are read off the page, or a model can look at the picture and write a caption, tags and a reading of it. Find figures by tag and keyword, and go back to the page they came from in one click.
 - **Find open full text**: look up open-access full texts in bulk for papers that have no PDF, and attach the downloads to their records; paywalls are not bypassed.
-- **Command line and MCP**: without opening a window, `wisp` creates libraries, imports local PDFs / folders, reference files and Zotero, and reads and writes the same data folder; `wisp mcp` hands the same set of tools to an outside AI client. See [docs/CLI.md](docs/CLI.md) and [SKILL.md](SKILL.md).
+- **Command line and MCP**: without opening a window, `wisp` creates libraries, imports local PDFs / folders, reference files and Zotero, and reads and writes the same data folder; `wisp mcp` hands the same set of tools to an outside AI client, and so does the MCP server the app itself can run (Settings › General). See [docs/CLI.md](docs/CLI.md) and [SKILL.md](SKILL.md).
 - **Settings**: light / dark, rebindable shortcuts, a global proxy and one per model provider. Changes are saved as you make them.
 
 The detail of each is in [docs/FEATURES.md](docs/FEATURES.md) (in Chinese).

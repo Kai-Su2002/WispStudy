@@ -268,6 +268,8 @@ pub enum Cmd {
     AskRemoveCommand(usize),
     /// 设置 › 自定义: the connectors and the skills (`custom.rs`).
     Custom(crate::custom::Do),
+    /// 设置 › 通用 › MCP 服务 (`mcp_server.rs`).
+    Mcp(crate::mcp_server::Do),
     RemoveCommand(usize),
     // Collect
     AddById,
@@ -1264,6 +1266,7 @@ impl Workspace {
             }
             Cmd::AddCommand => self.add_command(cx),
             Cmd::Custom(what) => self.run_custom(what, window, cx),
+            Cmd::Mcp(what) => self.run_mcp(what, cx),
             Cmd::SelectCommand(index) => self.select_command(index, cx),
             Cmd::AskRemoveCommand(index) => {
                 let Some(command) = self.settings.commands.get(index) else { return };

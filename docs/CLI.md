@@ -178,9 +178,37 @@ wisp search_fulltext --help             # 一个工具的参数
 }
 ```
 
+### 由窗口启动的 MCP 服务
+
+`wisp mcp` 由客户端自己拉起，不需要开着窗口。也可以让 Wisp Study 来提供：在「设置 › 通用 › MCP 服务」点「启动」，再点「复制配置」，粘贴到客户端的 MCP 配置里；打开「随 Wisp Study 启动」，以后打开应用时自动启动。客户端只需要一个地址和一个令牌，不用填 `wisp` 的路径：
+
+```json
+{
+  "mcpServers": {
+    "wisp-study": {
+      "type": "http",
+      "url": "http://127.0.0.1:4878/mcp",
+      "headers": { "Authorization": "Bearer 复制配置里的令牌" }
+    }
+  }
+}
+```
+
+Claude Code 也可以用一条命令加上：
+
+```sh
+claude mcp add --transport http wisp-study http://127.0.0.1:4878/mcp --header "Authorization: Bearer 复制配置里的令牌"
+```
+
+- 工具和 `wisp mcp` 相同，包括会改动文献库的；要只读的，用 `wisp mcp --read-only`。写入同样记在客户端的名下（「MCP · 客户端名」），你在窗口里写的仍是你的。
+- 只在本机的 127.0.0.1 上监听，别的电脑连不上；没有令牌的请求和网页发来的请求都不回答。令牌第一次启动时生成，和 API Key 一样明文存在 `settings.json`（`mcpToken`），以后不变；想换一个，退出应用，删掉这一项再启动，然后重新复制配置。
+- 默认端口 4878，被占用时在同一处换一个，停止后再启动生效，客户端里的配置也要跟着换。
+- 应用退出，服务就停止；关闭窗口后留在后台时照常提供。停止时正在执行的调用会执行完。
+- 传输方式是 Streamable HTTP：一次请求一个 JSON 应答，没有事件流（GET 返回 405），不收分块传送的请求体。
+
 ### 接着窗口里的讨论
 
-在 Wisp Study 里和助手谈到一半，想换到另一个程序里接着做（跑一段分析、看配套代码），把 `wisp mcp` 配置给那个程序，然后直接对它说「接着 Study 里刚才那段讨论」就行，不用在 Wisp Study 里导出什么。它自己取：
+在 Wisp Study 里和助手谈到一半，想换到另一个程序里接着做（跑一段分析、看配套代码），把 `wisp mcp`（或者窗口启动的 MCP 服务）配置给那个程序，然后直接对它说「接着 Study 里刚才那段讨论」就行，不用在 Wisp Study 里导出什么。它自己取：
 
 1. `list_libraries`：`openLibrary`、`openPaper`、`openConversation` 是窗口正开着的文献库、文献和对话。
 2. `read_conversation`：用这两个 ID 读那次对话。`openConversation` 为 null（已经从对话切到了 PDF 或别的页面），或者要的不是正开着的那次时，先用 `list_note_sources` 列出一篇文献（`--paper-id` 填 `openPaper`）或文献库的对话和问题，最近的在最前。

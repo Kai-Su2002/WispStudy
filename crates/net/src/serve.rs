@@ -20,7 +20,7 @@ use wisp_core::serve::{self, Carrier, PROTOCOL, PROTOCOL_HEADER, Request, Respon
 /// The most an answer may carry as a client reads it: a full text of a paper is the largest thing sent.
 const MOST: usize = serve::FILE_BODY;
 /// The longest request line or header line, and the header lines together.
-const LINE_MOST: usize = 8 << 10;
+pub(crate) const LINE_MOST: usize = 8 << 10;
 const HEAD_MOST: usize = 64 << 10;
 /// How long, and how much, the rest of a request refused unread is let go of before its connection closes.
 const LINGER: Duration = Duration::from_secs(2);
@@ -54,7 +54,7 @@ impl Default for Bounds {
 
 /// How long a body or an answer of `length` bytes may take: 30 s, a second more for every `SLOWEST` bytes, at most
 /// `bounds.whole`.
-fn allowance(bounds: Bounds, length: usize) -> Duration {
+pub(crate) fn allowance(bounds: Bounds, length: usize) -> Duration {
     (Duration::from_secs(30) + Duration::from_secs((length / SLOWEST) as u64)).min(bounds.whole)
 }
 
@@ -173,11 +173,11 @@ impl Drop for Place {
 }
 
 /// A connection whose waits at its socket end at `until`, after `idle` without a byte, or when it is let go.
-struct Timed {
-    stream: TcpStream,
-    idle: Duration,
-    until: Instant,
-    gone: Arc<AtomicBool>,
+pub(crate) struct Timed {
+    pub(crate) stream: TcpStream,
+    pub(crate) idle: Duration,
+    pub(crate) until: Instant,
+    pub(crate) gone: Arc<AtomicBool>,
 }
 
 impl Timed {
@@ -272,7 +272,7 @@ struct Head {
 }
 
 /// One line of the head, read no further than `most` bytes: `None` when it goes on past them.
-fn line(reader: &mut impl BufRead, most: usize) -> std::io::Result<Option<String>> {
+pub(crate) fn line(reader: &mut impl BufRead, most: usize) -> std::io::Result<Option<String>> {
     let mut bytes = vec![];
     reader.by_ref().take(most as u64).read_until(b'\n', &mut bytes)?;
     if !bytes.ends_with(b"\n") && bytes.len() >= most { return Ok(None) }
@@ -282,6 +282,16 @@ fn line(reader: &mut impl BufRead, most: usize) -> std::io::Result<Option<String
 /// A letter a header's name may have (RFC 9110's `tchar`).
 fn name_letter(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
+/// The next header, its name in small letters, or `None` at the end of the head; `seen` is how much of it was read.
+pub(crate) fn header(reader: &mut impl BufRead, seen: &mut usize) -> Result<Option<(String, String)>, Response> {
+    let Some(header) = line(reader, LINE_MOST.min(HEAD_MOST - *seen)).map_err(unread)? else { return Err(said(431, "请求头太长。")) };
+    *seen += header.len();
+    if header.trim().is_empty() { return Ok(None) }
+    // A name is letters right up to its colon: no space before it, no line folded onto the one above.
+    let (name, value) = header.split_once(':').filter(|(name, _)| !name.is_empty() && name.bytes().all(name_letter)).ok_or_else(|| said(400, "请求头读不出来。"))?;
+    Ok(Some((name.to_ascii_lowercase(), value.trim().to_string())))
 }
 
 fn read_head(reader: &mut BufReader<Timed>) -> Result<Head, Response> {
@@ -295,13 +305,8 @@ fn read_head(reader: &mut BufReader<Timed>) -> Result<Head, Response> {
     // What a request says once: said twice, which of the two holds would be a guess.
     let mut given: Vec<String> = vec![];
     let mut seen = 0;
-    loop {
-        let Some(header) = line(reader, LINE_MOST.min(HEAD_MOST - seen)).map_err(unread)? else { return Err(said(431, "请求头太长。")) };
-        seen += header.len();
-        if header.trim().is_empty() { break }
-        // A name is letters right up to its colon: no space before it, no line folded onto the one above.
-        let (name, value) = header.split_once(':').filter(|(name, _)| !name.is_empty() && name.bytes().all(name_letter)).ok_or_else(|| said(400, "请求头读不出来。"))?;
-        let (name, value) = (name.to_ascii_lowercase(), value.trim());
+    while let Some((name, value)) = header(reader, &mut seen)? {
+        let value = value.as_str();
         if ["content-length", "authorization", "transfer-encoding", protocol_header.as_str()].contains(&name.as_str()) {
             if given.contains(&name) { return Err(said(400, &format!("请求里的 {name} 给了两次。"))) }
             given.push(name.clone());
@@ -319,7 +324,7 @@ fn read_head(reader: &mut BufReader<Timed>) -> Result<Head, Response> {
     Ok(Head { request: Request { method, path, query, token, protocol, body: vec![] }, length, asks })
 }
 
-fn read_body(reader: &mut BufReader<Timed>, length: usize, asks: bool) -> Result<Vec<u8>, Response> {
+pub(crate) fn read_body(reader: &mut BufReader<Timed>, length: usize, asks: bool) -> Result<Vec<u8>, Response> {
     // A client that asked first sends its body only once told it may.
     if asks && length > 0 { reader.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n").map_err(unread)? }
     let mut body = vec![0; length];
@@ -329,7 +334,7 @@ fn read_body(reader: &mut BufReader<Timed>, length: usize, asks: bool) -> Result
 
 /// Let go of what the client still sends, for a moment and keeping none of it, before the connection closes: one
 /// closed with bytes unread is reset, and a reset can lose the answer on its way to the client.
-fn linger(timed: &mut Timed) {
+pub(crate) fn linger(timed: &mut Timed) {
     let _ = timed.stream.shutdown(Shutdown::Write);
     timed.until = Instant::now() + LINGER.min(timed.idle);
     let mut scratch = [0; 8 << 10];

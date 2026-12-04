@@ -123,6 +123,8 @@ pub struct SettingsView {
     fields: ProviderFields,
     /// The proxy for everything.
     proxy: Entity<TextInput>,
+    /// The port of MCP 服务 (`mcp_server.rs`).
+    pub(crate) mcp_port: Entity<TextInput>,
     /// The address the literature databases may write to, and the key of the person's NCBI account (文献数据库).
     contact_email: Entity<TextInput>,
     ncbi_key: Entity<TextInput>,
@@ -436,7 +438,7 @@ pub(crate) fn row_said(title: impl Into<SharedString>, detail: Option<(SharedStr
 }
 
 /// A text field in a row, `width` wide; one whose text cannot be used wears the colour of that.
-fn field_of(input: &Entity<TextInput>, width: f32, wrong: bool, window: &Window, cx: &App) -> Div {
+pub(crate) fn field_of(input: &Entity<TextInput>, width: f32, wrong: bool, window: &Window, cx: &App) -> Div {
     div().flex_none().w(px(width)).child(ui::field(input, window, cx).when(wrong, |d| d.border_color(Theme::danger())))
 }
 
@@ -553,6 +555,7 @@ impl Workspace {
                 let shown = self.settings.providers.get(index).cloned().unwrap_or_default();
                 let fields = ProviderFields::new(&shown, cx);
                 let proxy = cx.new(|cx| TextInput::new("http://127.0.0.1:7890", cx).with_text(&self.settings.proxy));
+                let mcp_port = cx.new(|cx| TextInput::new(wisp_core::mcp::PORT.to_string(), cx).with_text(&self.settings.mcp_port.to_string()));
                 let contact_email = cx.new(|cx| TextInput::new("name@university.edu", cx).with_text(&self.settings.contact_email));
                 let ncbi_key = cx.new(|cx| TextInput::new(t("可以不填"), cx).with_text(&self.settings.ncbi_api_key));
                 ncbi_key.update(cx, |input, _| input.masked = true);
@@ -600,6 +603,9 @@ impl Workspace {
                     }),
                     cx.subscribe(&proxy, |this, _, event: &InputEvent, cx| {
                         if *event == InputEvent::Changed { this.settle(cx) }
+                    }),
+                    cx.subscribe(&mcp_port, |this, _, event: &InputEvent, cx| {
+                        if *event == InputEvent::Changed { this.mcp_port_typed(cx) }
                     }),
                     cx.subscribe(&contact_email, |this, _, event: &InputEvent, cx| {
                         if *event == InputEvent::Changed { this.settle(cx) }
@@ -662,7 +668,7 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
@@ -834,6 +840,7 @@ impl Workspace {
         // The default folder is stored as "unset", so it follows the user's Documents folder.
         self.settings.data_dir = if root == default { String::new() } else { root.to_string_lossy().to_string() };
         self.root = root;
+        self.mcp.follow(&self.root);
         // The open library belongs to the old folder, and those answering off screen.
         self.lib = None;
         self.parked.clear();
@@ -1591,7 +1598,7 @@ impl Workspace {
         // The setting found by the search is marked by its row as the page is drawn.
         crate::settings_find::marking(self.mark_of());
         let body = match page {
-            SettingsPage::General => self.general_page(cx),
+            SettingsPage::General => self.general_page(window, cx),
             SettingsPage::Appearance => self.appearance_page(window, cx),
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
             SettingsPage::Ai => self.ai_page(window, cx),
@@ -1651,7 +1658,7 @@ impl Workspace {
         (f32::from(window.viewport_size().width) - SIDEBAR_W - 65.).min(if matches!(page, Some(SettingsPage::Ai | SettingsPage::Writing | SettingsPage::Customize)) { AI_COLUMN_W } else { COLUMN_W })
     }
 
-    fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn general_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let custom = !self.settings.data_dir.trim().is_empty();
         let reveal = ui::reveal_label();
         let folder = div()
@@ -1676,6 +1683,7 @@ impl Workspace {
                 let detail = if cfg!(target_os = "macos") { t("关闭窗口后应用留在程序坞中，检索同步、筛选和导入照常进行；点程序坞图标回到窗口，⌘Q 退出。") } else { t("关闭窗口后应用留在通知区域，检索同步、筛选和导入照常进行；点托盘图标回到窗口，在它的菜单里退出。") };
                 d.child(group(Some(t("后台")), vec![row(t("关闭窗口后在后台运行"), Some(detail.into()), switch("keep-running", self.settings.keep_running).on_click(self.on(Cmd::ToggleKeepRunning, cx))).into_any_element()]))
             })
+            .children(self.mcp_group(window, cx))
             .when(crate::default_reader::SUPPORTED, |d| d.child(group(Some("PDF"), vec![self.default_reader_row(cx)])))
             .child(group(
                 Some(t("更新")),

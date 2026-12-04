@@ -5,6 +5,7 @@
 //! pages as pictures (`pages`) and the system's own reading of them (`sight`).
 
 pub mod mcp;
+pub mod mcp_serve;
 pub mod notes;
 pub mod oauth;
 pub mod pages;

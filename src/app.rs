@@ -575,6 +575,8 @@ pub struct Workspace {
     /// PDF 模式: the files put together on its page, while it is open over the home page and under whatever was gone to
     /// from it, and after it was left with something not saved (`pdf_mode.rs`).
     pub(crate) pdf_mode: Option<crate::pdf_mode::PdfMode>,
+    /// The libraries served to other programs over MCP (`mcp_server.rs`).
+    pub(crate) mcp: crate::mcp_server::Served,
     /// What the system opens PDFs with, as it last said (`default_reader.rs`).
     pub(crate) default_reader: Option<crate::default_reader::Reader>,
     /// 设置, shown instead of the home page or the library while it is open.
@@ -1005,7 +1007,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1030,6 +1032,7 @@ impl Workspace {
         this.watch_searches(cx);
         this.load_skills();
         this.connect_all(cx);
+        if this.settings.mcp_autostart { this.mcp_start(cx) }
         this
     }
 
