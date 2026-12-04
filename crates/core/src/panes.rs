@@ -396,9 +396,72 @@ fn share(columns: &[(u32, f32)], room: f32) -> Vec<f32> {
     widths
 }
 
+/// A pane held by its head and carried along the row it stands in: the place it has with the pointer at
+/// `x`, measured from the row's left edge. `widths` are the panes' in the row's order, `gap` what is
+/// between two, `held` the place of the one carried. It changes places with the pane beside it once the
+/// pointer is past that pane's middle, one pane after another. Past the middle, not merely over it: a pane
+/// much wider than the one carried would else be under the pointer again as soon as the two had changed
+/// places, and change back with the pointer at rest.
+pub fn carried(widths: &[f32], gap: f32, held: usize, x: f32) -> usize {
+    if held >= widths.len() { return held }
+    let gap = if gap.is_finite() { gap.max(0.) } else { 0. };
+    let mut order: Vec<usize> = (0..widths.len()).collect();
+    let mut at = held;
+    loop {
+        let left: f32 = order[..at].iter().map(|&i| widths[i] + gap).sum();
+        if at > 0 && x < left - gap - widths[order[at - 1]] / 2. {
+            order.swap(at, at - 1);
+            at -= 1;
+        } else if at + 1 < order.len() && x > left + widths[held] + gap + widths[order[at + 1]] / 2. {
+            order.swap(at, at + 1);
+            at += 1;
+        } else {
+            return at;
+        }
+    }
+}
+
+/// The row once the pane at `held` stands at `to`: the places of the panes as they were, in their new order.
+pub fn moved(count: usize, held: usize, to: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).collect();
+    if held >= count { return order }
+    let pane = order.remove(held);
+    order.insert(to.min(count - 1), pane);
+    order
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_carried_changes_places_past_the_middle_of_the_one_beside_it() {
+        // A conversation 400 wide at the left of a PDF 800 wide: the PDF's middle is at 800.
+        let row = [400., 800.];
+        assert_eq!([0., 399., 601., 800.].map(|x| carried(&row, 0., 0, x)), [0, 0, 0, 0]);
+        assert_eq!(carried(&row, 0., 0, 801.), 1);
+        // Changed, the row is the PDF then the conversation, and the pointer that changed them does not change them back.
+        let row = [800., 400.];
+        assert_eq!([801., 401.].map(|x| carried(&row, 0., 1, x)), [1, 1]);
+        assert_eq!(carried(&row, 0., 1, 399.), 0);
+        // The wide one carried: past the middle of the narrow one.
+        assert_eq!([900., 999., 1001.].map(|x| carried(&row, 0., 0, x)), [0, 0, 1]);
+        // Three papers, a line between two: the one carried goes as far as the pointer is, one place at a time.
+        let row = [300., 300., 300.];
+        assert_eq!([100., 449., 452., 752., 754., 2000.].map(|x| carried(&row, 1., 0, x)), [0, 0, 1, 1, 2, 2]);
+        assert_eq!([800., 451., 449., 151., 149., -50.].map(|x| carried(&row, 1., 2, x)), [2, 2, 1, 1, 0, 0]);
+        // Nothing to carry, nothing beside it.
+        assert_eq!((carried(&[], 0., 0, 10.), carried(&[500.], 0., 0, 900.), carried(&row, 1., 7, 10.)), (0, 0, 7));
+    }
+
+    #[test]
+    fn a_pane_moved_leaves_the_others_in_their_order() {
+        assert_eq!(moved(3, 0, 2), [1, 2, 0]);
+        assert_eq!(moved(3, 2, 0), [2, 0, 1]);
+        assert_eq!(moved(3, 1, 1), [0, 1, 2]);
+        assert_eq!(moved(2, 5, 0), [0, 1]);
+        assert_eq!(moved(0, 0, 0), Vec::<usize>::new());
+    }
 
     fn widths(placements: &[Placement]) -> Vec<f32> {
         placements.iter().filter_map(|p| match p { Placement::Shown { width, .. } => Some(*width), _ => None }).collect()

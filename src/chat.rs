@@ -1124,10 +1124,12 @@ impl Workspace {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
+                            // Beside the papers, the line over the conversation is what it is held by, to carry it to their other side (carry.rs).
+                            .map(|d| if talk == Talk::Paper && lib.row.chat.is_some() { self.held_by(d.h_full().justify_center(), crate::carry::Held::Chat, true, cx) } else { d })
                             .when(talk == Talk::Library, |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if draft { ui::one_line(&lib.info.name) } else if every { t("全部历史对话").to_string() } else if listing { t("助手的历史对话").to_string() } else { t("助手").to_string() })))
                             .when(talk == Talk::Write, |d| d.child(div().truncate().text_size(text_px(ui::HEAD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(if listing { t("这份稿件的历史对话") } else { t("助手写") })))
                             // The paper's panel has its title above; its history says whose it is.
-                            .when(talk == Talk::Paper && listing, |d| d.child(div().font_weight(FontWeight::MEDIUM).child(if every { t("全部历史对话") } else if several > 1 { t("这几篇文献的历史对话") } else { t("这篇文献的历史对话") })))
+                            .when(talk == Talk::Paper && listing, |d| d.child(div().truncate().font_weight(FontWeight::MEDIUM).child(if every { t("全部历史对话") } else if several > 1 { t("这几篇文献的历史对话") } else { t("这篇文献的历史对话") })))
                             .child(div().id(SharedString::from(format!("chat-scope-{side}"))).truncate().text_size(text_px(12.)).line_height(text_px(17.)).text_color(Theme::text_tertiary())
                                 .when(!listing && brief != scope, |d| { let whole = scope.clone(); d.tooltip(move |_, cx| cx.new(|_| crate::write_assist::Tip(whole.clone())).into()) })
                                 .child(match (listing, talk) {
