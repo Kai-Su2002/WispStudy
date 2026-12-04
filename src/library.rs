@@ -527,6 +527,7 @@ impl Workspace {
         self.sat_tend(window);
         let detail_width = self.detail_width(window);
         self.tend_elsewhere(cx);
+        self.tend_references(cx);
         // Reading mode: nothing but the paper.
         if detail_width > 0. && self.lib.as_ref().is_some_and(|l| l.reading) { return div().size_full().child(self.render_detail(detail_width, window, cx)).into_any_element() }
         // Into or out of the layout for asking, the rows change their height: the list finds its paper again.

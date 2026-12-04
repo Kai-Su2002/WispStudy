@@ -178,6 +178,7 @@ impl Workspace {
                 .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
                 .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
                 .child(tab_button("tab-figures", t("图库"), Tab::Figures, self, cx))
+                .child(tab_button("tab-references", t("参考文献"), Tab::References, self, cx))
                 .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
                 .when(tab == Tab::Ask && has_pdf && !(lib.split && width >= SPLIT_MIN), |d| d.child(ui::ghost_button("beside-pdf", Some("file-text"), Some(t("对照 PDF").into())).h(text_px(26.)).text_size(text_px(12.)).occlude().on_click(self.on(Cmd::BesidePdf(true), cx))))
                 .when_some(swap, |d, swap| d.child(swap))
@@ -231,6 +232,7 @@ impl Workspace {
                     .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
                     .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
                     .child(tab_button("tab-figures", t("图库"), Tab::Figures, self, cx))
+                    .child(tab_button("tab-references", t("参考文献"), Tab::References, self, cx))
                     .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
                     .child(div().flex_1())
                     // Asking with the PDF put away, or in a panel too narrow for both: one click brings it beside the conversation.
@@ -258,6 +260,7 @@ impl Workspace {
             }
             Tab::Info => self.render_info(width, window, cx),
             Tab::Pdf | Tab::Figures => self.render_paper_area(width, window, cx),
+            Tab::References => self.render_cited(width, cx),
             Tab::Ask => self.render_chat(Talk::Paper, window, cx),
         };
         let body = self.over_row(body, window);

@@ -5,7 +5,7 @@
 //! page only the PDF it names (`citation_pdf_url`) is followed. A wall is
 //! said, not gone round.
 
-use super::{fetch_pdf_from, file_name, text};
+use super::{fetch_pdf_from, file_name, number, text};
 use crate::lookup::{self, Identifier};
 use crate::model::Paper;
 use crate::openaccess::{self, Candidate};
@@ -13,7 +13,7 @@ use crate::sources::{self, Download, Fetch};
 use crate::store::Store;
 use crate::webpage::{self, PageMeta};
 use crate::fulltext;
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 /// The most one address may take, the record's lookup and the search for an open copy included: a host that
@@ -134,19 +134,24 @@ fn with_pdf(store: &mut Store, paper: &Paper, first: Option<Candidate>, mut row:
 /// with a place 全库查找 found in a reference list (`reflist::entry_at`). A paper the library holds under the title
 /// the entry says is not looked up again; else the record is the one `reflist::find` takes, never the first hit of
 /// a search. The row is `import_url`'s: `outcome` (`added`, `held`, `in_trash`, `not_found`, `failed`), the paper,
-/// and what became of its PDF. Not in the tool table: an assistant adds a paper by its address or its DOI
+/// and what became of its PDF. `doi` is the one Crossref itself gives for the entry (`reflist::deposited`), empty for
+/// an entry read off a page: its record is the work, whatever words the entry has. Not in the tool table: an assistant adds a paper by its address or its DOI
 /// (`import_url`), and a person points at the entry.
-pub fn add_reference(store: &mut Store, entry: &str, fetch: Fetch, download: Download) -> Result<Value> {
+pub fn add_reference(store: &mut Store, entry: &str, doi: &str, fetch: Fetch, download: Download) -> Result<Value> {
     let out_of_time = || format!("{}。", sources::TIME_UP);
     let fetch: Fetch = &|url: &str| if sources::time_up() { Err(out_of_time()) } else { fetch(url) };
     let download: Download = &|url: &str| if sources::time_up() { Err(out_of_time()) } else { download(url) };
     sources::within(TIME_FOR_ADDRESS, || {
         let mut row = json!({"reference": entry});
-        if let Some(held) = crate::reflist::held(entry, &store.list_papers()?) {
+        let cited = crate::reflist::Entry { text: entry.to_string(), doi: doi.to_string(), ..Default::default() };
+        let papers = store.list_papers()?;
+        let held = crate::reflist::holding(std::slice::from_ref(&cited), &papers).pop().flatten().and_then(|id| papers.iter().find(|paper| paper.id == id).cloned()).or_else(|| crate::reflist::held(entry, &papers));
+        if let Some(held) = held {
             row["outcome"] = json!("held");
             return with_pdf(store, &held, None, row, vec![], fetch, download);
         }
-        match crate::reflist::find(entry, fetch) {
+        let known = if doi.is_empty() { None } else { lookup::find(&Identifier::Doi(doi.to_string()), fetch).ok() };
+        match known.map_or_else(|| crate::reflist::find(entry, fetch), |paper| Ok(Some(paper))) {
             Ok(Some(paper)) => take_record(store, paper, None, row, vec![], fetch, download),
             Ok(None) => {
                 row["outcome"] = json!("not_found");
@@ -160,6 +165,48 @@ pub fn add_reference(store: &mut Store, entry: &str, fetch: Fetch, download: Dow
             }
         }
     })
+}
+
+/// The reference list a paper's own full text prints, read as it stands in the library; the inner error says why
+/// there is none to show: no full text, one without words, or no list known for one in it.
+pub fn printed_references(store: &mut Store, paper: &str) -> Result<std::result::Result<Vec<crate::reflist::Entry>, String>> {
+    let paper = store.get_paper(paper)?;
+    Ok(match super::main_pages(store, &paper) {
+        Ok((_, pages)) => Some(crate::reflist::list(&pages)).filter(|entries| !entries.is_empty()).ok_or_else(|| "这篇文献的全文里没有认出参考文献表。".to_string()),
+        Err(error) => Err(format!("{error:#}")),
+    })
+}
+
+/// `list_references`: what a paper cites, by the list its PDF prints, else the one its publisher handed to Crossref,
+/// a stretch at a time, each entry with the paper of the library it is.
+pub fn list_references(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let (entries, source) = match printed_references(store, &paper.id)? {
+        Ok(entries) => (entries, "pdf"),
+        Err(why) => {
+            if paper.doi.is_empty() { bail!("{why}它也没有 DOI，没法到 Crossref 查。") }
+            let entries = crate::reflist::deposited(&paper.doi, fetch).map_err(|error| anyhow!("{why}{error}"))?;
+            if entries.is_empty() { bail!("{why}Crossref 也没有登记它的参考文献。") }
+            (entries, "crossref")
+        }
+    };
+    let from = number(args, "from", 1, usize::MAX)?.max(1);
+    let limit = number(args, "limit", 50, 200)?.max(1);
+    if from > entries.len() { bail!("这篇文献的参考文献只有 {} 条。", entries.len()) }
+    let held = crate::reflist::holding(&entries, &store.list_papers()?);
+    let rows: Vec<Value> = entries.iter().zip(&held).enumerate().skip(from - 1).take(limit).map(|(at, (entry, held))| {
+        let mut row = json!({"at": at + 1, "text": entry.text});
+        if let Some(number) = entry.number { row["number"] = json!(number) }
+        if entry.page > 0 { row["page"] = json!(entry.page) }
+        if !entry.doi.is_empty() { row["doi"] = json!(entry.doi) }
+        if let Some(id) = held { row["paperId"] = json!(id) }
+        row
+    }).collect();
+    let mut out = json!({"paperId": paper.id, "title": paper.title, "source": source, "total": entries.len(), "inLibrary": held.iter().flatten().count(), "references": rows});
+    if from - 1 + limit < entries.len() { out["next"] = json!(from + limit) }
+    let missing = crate::reflist::missing(&entries);
+    if !missing.is_empty() { out["notRead"] = json!(missing) }
+    Ok(out)
 }
 
 /// A PDF fetched from an address, taken in as a dropped one is: the DOI on its first pages looked up, the same file
@@ -286,24 +333,27 @@ mod tests {
         let article = crate::fulltext::text_pdf(&["Root hairs in dry soil\nAbstract\nRoots respond to drought.", "Introduction\nRoot hairs grow."]);
         let open = |url: &str| -> Result<Vec<u8>, String> { if url.contains("repo.example") { Ok(article.clone()) } else { Err(format!("unexpected {url}")) } };
         let mut store = Store::open(&libraries::list(&root)[0].dir).unwrap();
-        let added = crate::tools::add_reference(&mut store, entry, &found, &open).unwrap();
+        let added = crate::tools::add_reference(&mut store, entry, "", &found, &open).unwrap();
         assert_eq!((added["outcome"].as_str(), added["pdf"].as_str(), added["pdfSource"].as_str()), (Some("added"), Some("saved"), Some("OpenAlex")));
         let id = added["paperId"].as_str().unwrap().to_string();
         assert_eq!(store.get_paper(&id).unwrap().doi, "10.1186/s12870-021-03000-1");
         // Asked again, it is the paper the library holds: nothing is looked up, and it has its file.
         let nothing = |url: &str| -> Result<String, String> { Err(format!("unexpected {url}")) };
-        let again = crate::tools::add_reference(&mut store, "12. Paper 10.1186/s12870-021-03000-1. BMC Plant Biol. 2021;21:300.", &nothing, &crate::tools::tests::no_download).unwrap();
+        let again = crate::tools::add_reference(&mut store, "12. Paper 10.1186/s12870-021-03000-1. BMC Plant Biol. 2021;21:300.", "", &nothing, &crate::tools::tests::no_download).unwrap();
         assert_eq!((again["outcome"].as_str(), again["paperId"].as_str(), again["pdf"].as_str()), (Some("held"), Some(id.as_str()), Some("had")));
         // No record says the entry's title: nothing is added, and why is said.
         let other = |url: &str| -> Result<String, String> { if url.contains("query.bibliographic") { Ok(json!({"message": {"items": [{"DOI": "10.1186/other", "title": ["Leaves in wet soil"], "type": "journal-article"}]}}).to_string()) } else { Err(format!("unexpected {url}")) } };
         let count = store.list_papers().unwrap().len();
-        let none = crate::tools::add_reference(&mut store, "Durrett, R. Probability: theory and examples of every kind. Cambridge University Press (2019).", &other, &crate::tools::tests::no_download).unwrap();
+        let none = crate::tools::add_reference(&mut store, "Durrett, R. Probability: theory and examples of every kind. Cambridge University Press (2019).", "", &other, &crate::tools::tests::no_download).unwrap();
         assert_eq!(none["outcome"], "not_found");
         assert!(none["reason"].as_str().unwrap().contains("没有题目和这条参考文献相符的记录"));
         assert_eq!(store.list_papers().unwrap().len(), count);
+        // An entry Crossref knows by its DOI is that record, though its words say no title.
+        let bare = crate::tools::add_reference(&mut store, "Zhu M (2021). BMC Plant Biol 21, 300", "10.1186/s12870-021-03000-1", &nothing, &crate::tools::tests::no_download).unwrap();
+        assert_eq!((bare["outcome"].as_str(), bare["paperId"].as_str()), (Some("held"), Some(id.as_str())));
         // The service cannot be reached: said as it is.
         let down = |_: &str| -> Result<String, String> { Err("api.crossref.org 连接超时。".into()) };
-        let failed = crate::tools::add_reference(&mut store, "Durrett, R. Probability: theory and examples of every kind. Cambridge University Press (2019).", &down, &crate::tools::tests::no_download).unwrap();
+        let failed = crate::tools::add_reference(&mut store, "Durrett, R. Probability: theory and examples of every kind. Cambridge University Press (2019).", "", &down, &crate::tools::tests::no_download).unwrap();
         assert_eq!((failed["outcome"].as_str(), failed["reason"].as_str()), (Some("failed"), Some("查询 Crossref 失败：api.crossref.org 连接超时。")));
         drop(store);
         std::fs::remove_dir_all(root).ok();

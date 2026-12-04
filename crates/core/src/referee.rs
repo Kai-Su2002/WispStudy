@@ -1152,18 +1152,13 @@ fn cut(text: &str, page: usize) -> Vec<(usize, Cut)> {
     }).collect()
 }
 
-fn is_references_heading(line: &str) -> bool {
-    let line = line.trim().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ' ' | '#')).trim_end_matches([':', '：', '.']).trim().to_lowercase();
-    matches!(line.as_str(), "references" | "reference" | "literature cited" | "bibliography" | "references and notes" | "works cited" | "references cited" | "参考文献" | "引用文献")
-}
-
 fn parted(script: &Script) -> Parted {
     let pages = &script.pages;
     let mut body: Vec<String> = pages.clone();
     let mut entries = vec![];
     if !script.names.is_empty() {
         // Sections: the one named as the list is the list, each of its paragraphs an entry.
-        let Some(at) = script.names.iter().rposition(|name| is_references_heading(name)) else { return Parted { body, entries, tail: String::new() } };
+        let Some(at) = script.names.iter().rposition(|name| reflist::is_heading(name)) else { return Parted { body, entries, tail: String::new() } };
         let found = cut(&pages[at], at + 1);
         if found.len() >= 2 {
             entries.extend(found.into_iter().map(|(_, entry)| entry));
@@ -1173,25 +1168,7 @@ fn parted(script: &Script) -> Parted {
         body[at].clear();
         return Parted { body, entries, tail: pages[at].clone() };
     }
-    // Pages: a heading of the list is one after which entries are cut, on its page or the next. The last such, past the
-    // manuscript's first pages: a supplement after the list may have a list of its own, the main text's is the first of them.
-    let mut headings: Vec<(usize, usize)> = vec![];
-    for (at, page) in pages.iter().enumerate().skip(pages.len() / 5) {
-        let mut offset = 0;
-        for line in page.split('\n') {
-            if is_references_heading(line) { headings.push((at, offset)) }
-            offset += line.len() + 1;
-        }
-    }
-    let lists = |&(at, offset): &(usize, usize)| reflist::numbered_entries(&pages[at][offset.min(pages[at].len())..]).len() + pages.get(at + 1).map_or(0, |next| reflist::numbered_entries(next).len()) >= 3;
-    // A list under no heading the page's text has (one set as a picture, or in spaced capitals): from the first
-    // entry of the first page that is mostly entries.
-    let unheaded = || (pages.len() / 5..pages.len()).find_map(|at| {
-        let found = reflist::numbered_entries(&pages[at]);
-        (found.len() >= 5).then(|| (at, found[0].1.start))
-    });
-    let Some((first, offset)) = headings.into_iter().find(lists).or_else(unheaded) else { return Parted { body, entries, tail: String::new() } };
-    let offset = offset.min(pages[first].len());
+    let Some((first, offset)) = reflist::begins(pages) else { return Parted { body, entries, tail: String::new() } };
     let tail = format!("{}\n{}", &pages[first][offset..], pages[first + 1..].join("\n"));
     let (mut last, mut end) = (first, offset);
     for (at, page) in pages.iter().enumerate().skip(first) {

@@ -3431,5 +3431,11 @@
   "它还在回答或处理，结束后再收进文献库。": "It is still answering or at work. Add it to a library once that is done.",
   "文献库还在回答或处理，没有撤销。可以在文献库里把这篇移到回收站。": "The library is still answering or at work, so nothing was undone. You can move the paper to the library's trash.",
   "问问这一篇": "Ask about this paper",
-  "它讲了什么、哪个结论站不住，都可以问；助手也会到 PubMed、Europe PMC 等文献数据库里找相关的文献。想留下这一篇，点上方的「收进文献库」。": "Ask what it says or which conclusion does not hold; the assistant also looks for related papers in PubMed, Europe PMC and other databases. To keep this one, use “Add to library” above."
+  "它讲了什么、哪个结论站不住，都可以问；助手也会到 PubMed、Europe PMC 等文献数据库里找相关的文献。想留下这一篇，点上方的「收进文献库」。": "Ask what it says or which conclusion does not hold; the assistant also looks for related papers in PubMed, Europe PMC and other databases. To keep this one, use “Add to library” above.",
+  "没有可列出的参考文献": "No references to list",
+  "从 Crossref 获取": "Get them from Crossref",
+  "来自 Crossref": "From Crossref",
+  "Crossref 没有登记这篇文献的参考文献。": "Crossref has no reference list registered for this paper.",
+  "这篇文献的全文里没有认出参考文献表。": "No reference list was recognised in this paper's full text.",
+  "一篇文献的参考文献": "A paper's references"
 }

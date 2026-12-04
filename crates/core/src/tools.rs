@@ -10,7 +10,7 @@ mod local;
 mod outside;
 mod web;
 
-pub use web::add_reference;
+pub use web::{add_reference, printed_references};
 
 use crate::complete;
 use crate::extract::{self, Proposal};
@@ -430,6 +430,17 @@ pub fn catalog() -> Vec<ToolDef> {
             "撤销一个导入批次：把它新增的、还没有人处理过的文献移出文献库（不进回收站，所以以后的检索还能再导入）；移出的记录另存为文献库文件夹里的 removed/undone-import-<批次号>.bib（结果里的 setAside），可以用 import_references 再导入。已经做过收录判断、读过、收藏、写过笔记、加过标签或附件、提过问、被稿件引用的文献保留，并在结果里列出。",
             json!({"batchId": {"type": "string", "description": "run_search 或 list_imports 给出的批次号。"}}),
             &["batchId"],
+        ),
+        scoped(
+            "list_references",
+            "一篇文献的参考文献",
+            "列出文献库里一篇文献引用了哪些文献：从它的 PDF 里解析参考文献表，逐条给出；PDF 里没有认出、或没有 PDF 时，用它的 DOI 取出版商登记在 Crossref 的那一份（结果的 source 说明来自哪里）。每条有原文（text），有的带编号（number，正文里引用它的数字）、所在页（page）、DOI；文献库里已有的带 paperId。要知道一篇论文引了什么、正文里的 [12] 是哪一篇、它引的哪些还没收进文献库时用它，不要用 read_fulltext 翻最后几页。没有切分出来的编号列在 notRead 里，不要当作没有这几条。一次给出一段，没列完时 next 是接着列的位置，填进 from。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "from": {"type": "integer", "description": "从第几条列起，默认 1。"},
+                "limit": {"type": "integer", "description": "最多列多少条，默认 50，最多 200。"},
+            }),
+            &["paperId"],
         ),
         scoped(
             "find_pdf",
@@ -957,7 +968,7 @@ pub const GROUPS: [Group; 7] = [
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
-    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
+    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，列出一篇文献引用的文献，导出文献库", tools: &["list_references", "save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
 ];
 
@@ -1404,6 +1415,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "import_references" => local::import_references(store, args),
         "import_zotero" => local::import_zotero(store, args),
         "list_zotero_libraries" => local::zotero_libraries(args),
+        "list_references" => web::list_references(store, args, fetch),
         "find_pdf" => find_pdf(store, args, fetch, download),
         "compress_pdf" => compress_pdf(store, args),
         "import_url" => web::import_url(store, args, fetch, download),
