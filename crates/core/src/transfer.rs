@@ -770,6 +770,8 @@ mod tests {
         assert!(to.list_papers().unwrap().is_empty() && to.list_trash().unwrap().is_empty() && to.list_conversations("").unwrap().is_empty());
         // Nothing is left there in the way of shelving it again.
         assert!(!to.shelve(&mut from, Held::Append).unwrap().joined);
+        // Windows removes no file that is open, a library's database among them.
+        drop((from, to));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -785,6 +787,8 @@ mod tests {
         assert_eq!(to.get_paper(&here.id).unwrap().notes, there.notes);
         // One with two papers, or none, is no PDF read alone.
         assert!(to.shelve(&mut from, Held::Append).is_err());
+        // Windows removes no file that is open, a library's database among them.
+        drop((from, to));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
