@@ -6,7 +6,7 @@ use crate::i18n::t;
 use gpui::*;
 use std::collections::BTreeMap;
 
-actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkLeft, MarkRight, MarkAll, RowMore, RowFewer, ColumnMore, ColumnFewer, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, UntickShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, SwitchWriteMode]);
+actions!(workspace, [ShowPalette, FocusSearch, AddPaper, ImportPdf, AskLibrary, ToggleDetail, ToggleSidebar, ToggleReading, ShowSettings, ShowHome, NewLibrary, ZoomIn, ZoomOut, ZoomFit, CopyPicked, PasteHere, FindCandidates, MoveUp, MoveDown, MoveLeft, MoveRight, MovePageUp, MovePageDown, MoveFirst, MoveLast, OpenSelected, TrashSelected, MarkUp, MarkDown, MarkLeft, MarkRight, MarkAll, RowMore, RowFewer, ColumnMore, ColumnFewer, DecideIncluded, DecideUncertain, DecideIrrelevant, DecidePending, TakeSuggestion, StarScreened, TranslateScreened, UndoDecision, UndoScreening, RedoPages, AskAssistant, TickSuggestion, StrikeOut, RemoveShown, UntickShown, StepDown, StepUp, PaperBack, PaperForward, OpenWriteFigures, ShelvePaper, SwitchWriteMode]);
 
 /// Esc: puts away what is open, one thing a press (`Workspace::dismiss`; a PDF, a mind map and a text field hear it
 /// first). `leave` says the press, with nothing left to put away in a library, goes back to 所有文献库: Esc carries it
@@ -40,7 +40,7 @@ pub const GROUPS: [&str; 3] = ["应用", "文献库", "写作"];
 
 /// What each one does is in `Workspace::shortcut` (commands.rs), but for bold, italic and underline, which the
 /// manuscript's text field does itself (`TextInput::emphasize`, `TextInput::underline`).
-pub const SHORTCUTS: [Shortcut; 23] = [
+pub const SHORTCUTS: [Shortcut; 24] = [
     Shortcut { id: "palette", label: "命令面板", group: 0, default: "secondary-k" },
     Shortcut { id: "settings", label: "打开设置", group: 0, default: "secondary-," },
     Shortcut { id: "home", label: "回到所有文献库", group: 0, default: "secondary-shift-h" },
@@ -49,6 +49,7 @@ pub const SHORTCUTS: [Shortcut; 23] = [
     Shortcut { id: "search", label: "搜索：文献库里搜文献，写作里搜稿件，PDF 里搜原文", group: 1, default: "secondary-f" },
     Shortcut { id: "add", label: "通过 DOI / PMID 添加文献", group: 1, default: "secondary-n" },
     Shortcut { id: "import-pdf", label: "导入 PDF 文件", group: 1, default: "secondary-o" },
+    Shortcut { id: "shelve", label: "把正在读的 PDF 收进文献库", group: 1, default: "secondary-s" },
     Shortcut { id: "ask", label: "打开助手", group: 1, default: "secondary-l" },
     Shortcut { id: "detail", label: "展开 / 收起文献详情", group: 1, default: "secondary-e" },
     Shortcut { id: "sidebar", label: "显示 / 收起侧边栏", group: 1, default: "secondary-b" },
@@ -197,6 +198,7 @@ pub fn rebuild(custom: &BTreeMap<String, String>, cx: &mut App) {
             "search" => KeyBinding::new(&key, FocusSearch, context),
             "add" => KeyBinding::new(&key, AddPaper, context),
             "import-pdf" => KeyBinding::new(&key, ImportPdf, context),
+            "shelve" => KeyBinding::new(&key, ShelvePaper, context),
             "ask" => KeyBinding::new(&key, AskLibrary, context),
             "sidebar" => KeyBinding::new(&key, ToggleSidebar, context),
             "reading" => KeyBinding::new(&key, ToggleReading, context),

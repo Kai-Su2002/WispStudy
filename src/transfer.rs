@@ -8,7 +8,8 @@
 //! keeps the papers as they were, and the window stays where it is, with 打开 on the toast.
 //!
 //! Papers the library chosen holds already are read as it is chosen (`Store::held_papers`): the dialog names them and
-//! asks what becomes of them, 追加 or 覆盖 (`Held`), 覆盖 being its first button.
+//! asks what becomes of them, 追加 or 覆盖 (`Held`), 覆盖 being its first button. For a PDF read from outside the dialog is
+//! 收进文献库 (shelve.rs), and 追加 the first: what is known of it may be its file's name, which is no title to write over one.
 
 use crate::app::{Cmd, Modal, Tab, Talk, Workspace};
 use crate::context::Nav;
@@ -21,7 +22,7 @@ use wisp_core::store::Store;
 use wisp_core::transfer::Held;
 
 /// What the toast says when the one paper taken was held there already.
-fn joined_one(library: &str, held: Held) -> String {
+pub(crate) fn joined_one(library: &str, held: Held) -> String {
     match held {
         Held::Append => tf!("「{}」里已有这篇：文件和标注并到了那一条上。", "“{}” already had this paper: its files and annotations were added to it.", library),
         Held::Overwrite => tf!("「{}」里已有这篇：已用这一篇覆盖。", "“{}” already had this paper: it was overwritten with this one.", library),
@@ -108,6 +109,11 @@ impl Workspace {
 
     pub(crate) fn move_papers(&mut self, papers: Vec<String>, to: String, held: Held, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.libraries.iter().find(|info| info.id == to).cloned() else { return };
+        // The one PDF read in a conversation of its own goes with the whole of it, and is read on there (shelve.rs).
+        if self.shelving(&papers, false) && let Some(from) = self.lib.as_ref().map(|lib| lib.info.id.clone()) {
+            if let Err(why) = self.shelve(&from, &to, held, window, cx) { self.modal_error = why }
+            return;
+        }
         let Some(lib) = self.lib.as_mut() else { return };
         if lib.answering() { return self.modal_error = t("这次回答结束后再移。").into() }
         // Where their PDFs were read to is written first, so that it goes along.
@@ -248,7 +254,9 @@ impl Workspace {
                 .child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(tn!("{n} 篇", "{n}", info.paper_count, "paper")))
                 .on_click(self.on(Cmd::ChooseMoveTarget(info.id.clone()), cx))
         });
+        let shelving = self.shelving(papers, *copy);
         let note = match (papers.len() > 1, draft, *copy) {
+            _ if shelving => t("PDF、标注、读到的位置和提问都一起过去，收好后接着读。"),
             (false, true, false) => t("PDF、标注、读到的位置和关于它的对话都一起过去；这段对话里不再有它。"),
             (false, false, false) => t("PDF、标注、读到的位置和关于它的对话都一起过去，收录状态回到待判断；原来的那条留在本库的回收站里。"),
             (true, true, false) => t("PDF、标注、读到的位置和各自的对话都一起过去；这段对话里不再有它们。"),
@@ -276,10 +284,19 @@ impl Workspace {
                 .child(div().text_color(Theme::text_secondary()).child(t("追加：那边已有的都保留，这边的标签、笔记、PDF 和标注加上去，空着的信息补上。")))
                 .child(div().text_color(Theme::text_secondary()).child(t("覆盖：两边都有的以这边为准，包括题目等信息、笔记、标签、阅读状态和标注；那边独有的保留，收录状态不变。")))
         });
-        let append = to.clone().filter(|_| !held.is_empty()).map(|to| if *copy { Cmd::CopyPapers(papers.clone(), to, Held::Append) } else { Cmd::MovePapers(papers.clone(), to, Held::Append) });
+        // The other way than the first button's.
+        let way = if shelving { Held::Overwrite } else { Held::Append };
+        let second = to.clone().filter(|_| !held.is_empty()).map(|to| if *copy { Cmd::CopyPapers(papers.clone(), to, way) } else { Cmd::MovePapers(papers.clone(), to, way) });
+        let first = match (held.is_empty(), shelving) {
+            (true, true) => "收进去",
+            (true, false) if *copy => "复制过去",
+            (true, false) => "移过去",
+            (false, true) => "追加",
+            (false, false) => "覆盖",
+        };
         Some(
             ui::dialog(460.)
-                .child(ui::dialog_title(t(if *copy { "复制到文献库" } else { "移到文献库" })))
+                .child(ui::dialog_title(t(if *copy { "复制到文献库" } else if shelving { "收进文献库" } else { "移到文献库" })))
                 .child(
                     div().id("modal-body").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().gap(px(10.)).px(px(20.)).py(px(8.))
                         .child(div().font_weight(FontWeight::MEDIUM).line_height(text_px(21.)).child(what))
@@ -291,8 +308,8 @@ impl Workspace {
                 .child(
                     div().flex().flex_none().justify_end().gap(px(8.)).px(px(20.)).py(px(14.))
                         .child(ui::secondary_button("modal-cancel", t("取消")).on_click(self.on(Cmd::CloseModal, cx)))
-                        .when_some(append, |d, cmd| d.child(ui::secondary_button("modal-append", t("追加")).on_click(self.on(cmd, cx))))
-                        .child(ui::primary_button("modal-ok", t(if !held.is_empty() { "覆盖" } else if *copy { "复制过去" } else { "移过去" }).to_string()).when(to.is_none(), |d| d.opacity(0.4)).when(to.is_some(), |d| d.on_click(self.on(Cmd::SubmitModal, cx)))),
+                        .when_some(second, |d, cmd| d.child(ui::secondary_button("modal-second", t(if shelving { "覆盖" } else { "追加" })).on_click(self.on(cmd, cx))))
+                        .child(ui::primary_button("modal-ok", t(first).to_string()).when(to.is_none(), |d| d.opacity(0.4)).when(to.is_some(), |d| d.on_click(self.on(Cmd::SubmitModal, cx)))),
                 ),
         )
     }

@@ -405,6 +405,8 @@ pub enum Cmd {
     ToggleReading,
     /// Reading mode at the PDF: a panel at an edge called or put away, the way through the paper (`immersed.rs`).
     Immersed(crate::immersed::Do),
+    /// 收进文献库, of a PDF read from outside (shelve.rs).
+    Shelve(crate::shelve::Do),
     /// Put the library's sidebar away, or bring it back.
     ToggleSidebar,
     /// Draw the pages of the PDF on show larger, smaller, or at a given size.
@@ -959,6 +961,7 @@ impl Workspace {
                 window.focus(&self.focus);
             }
             Cmd::Draft(what) => self.run_draft(what, window, cx),
+            Cmd::Shelve(what) => self.shelve_do(what, window, cx),
             Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::Referee(what) => self.run_referee(what, window, cx),
             Cmd::Audit(what) => self.run_audit(what, window, cx),
@@ -2930,6 +2933,8 @@ impl Workspace {
                 }
                 return;
             }
+            "shelve" if self.shelvable().is_some() => Cmd::Shelve(crate::shelve::Do::Ask),
+            "shelve" => return,
             "add" => Cmd::AddById,
             // Over the list of papers, what the clipboard holds goes to the dialog that adds papers, when it is of its kind.
             "paste" if self.lib.as_ref().is_some_and(|l| l.page == Page::Papers && !l.reading) => return self.paste_to_add(window, cx),

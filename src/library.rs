@@ -524,6 +524,7 @@ impl Workspace {
         self.layout_tend(cx);
         self.tend_figures_tab(cx);
         self.immersed_tend(window, cx);
+        self.sat_tend(window);
         let detail_width = self.detail_width(window);
         self.tend_elsewhere(cx);
         // Reading mode: nothing but the paper.

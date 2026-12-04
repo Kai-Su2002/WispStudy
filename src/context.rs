@@ -239,7 +239,10 @@ impl Workspace {
                 if let Some(file) = pdf { items.push(item(reveal_label(), Cmd::RevealFile(file.id.clone()))) }
 
                 breaks.push(items.len());
-                if !self.move_targets().is_empty() {
+                // The one PDF read in a conversation of its own goes by the name its button has.
+                if self.shelvable().as_deref() == Some(id.as_str()) {
+                    items.push(item(t("收进文献库…"), Cmd::Shelve(crate::shelve::Do::Ask)));
+                } else if !self.move_targets().is_empty() {
                     items.push(item(t("移到文献库…"), Cmd::AskMovePapers(vec![id.clone()])));
                     items.push(item(t("复制到文献库…"), Cmd::AskCopyPapers(vec![id.clone()])));
                 }
@@ -249,7 +252,10 @@ impl Workspace {
             MenuKind::PaperMore(id) => {
                 if lib.paper(id).is_none() { return (items, breaks) }
                 if self.can_file(std::slice::from_ref(id)) { items.push(item(t("归入已有文献…"), Cmd::AskFileInto(vec![id.clone()]))) }
-                if !self.move_targets().is_empty() {
+                // The one PDF read in a conversation of its own goes by the name its button has.
+                if self.shelvable().as_deref() == Some(id.as_str()) {
+                    items.push(item(t("收进文献库…"), Cmd::Shelve(crate::shelve::Do::Ask)));
+                } else if !self.move_targets().is_empty() {
                     items.push(item(t("移到文献库…"), Cmd::AskMovePapers(vec![id.clone()])));
                     items.push(item(t("复制到文献库…"), Cmd::AskCopyPapers(vec![id.clone()])));
                 }

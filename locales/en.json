@@ -3417,5 +3417,19 @@
   "插件是 Wisp Study 之外的独立程序，由各自的作者编写和维护，通过 wisp 命令读写文献库。点击插件查看怎么安装。": "Plugins are programs of their own, written and maintained by their authors, that read and write libraries through the wisp command. Choose one to see how to set it up.",
   "标题": "Headings",
   "页面": "Pages",
-  "正在读标题…": "Reading the headings…"
+  "正在读标题…": "Reading the headings…",
+  "收进文献库": "Add to library",
+  "收进文献库…": "Add to library…",
+  "收进去": "Add",
+  "收进新的文献库": "Add to a new library",
+  "新建文献库…": "New library…",
+  "把正在读的 PDF 收进文献库": "Add the PDF being read to a library",
+  "这篇文献还没有收进文献库": "This paper is in no library yet",
+  "这篇文献还没有收进文献库。": "This paper is in no library yet.",
+  "这篇和它的标注、提问是其中的第一篇，收好后接着读。文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。": "This paper, with its annotations and questions, is the first in it, and you read on. A library is a folder of its own, with its database, PDFs and custom fields, and can be backed up or copied by itself.",
+  "PDF、标注、读到的位置和提问都一起过去，收好后接着读。": "The PDF, its annotations, your place and your questions go along, and you read on.",
+  "它还在回答或处理，结束后再收进文献库。": "It is still answering or at work. Add it to a library once that is done.",
+  "文献库还在回答或处理，没有撤销。可以在文献库里把这篇移到回收站。": "The library is still answering or at work, so nothing was undone. You can move the paper to the library's trash.",
+  "问问这一篇": "Ask about this paper",
+  "它讲了什么、哪个结论站不住，都可以问；助手也会到 PubMed、Europe PMC 等文献数据库里找相关的文献。想留下这一篇，点上方的「收进文献库」。": "Ask what it says or which conclusion does not hold; the assistant also looks for related papers in PubMed, Europe PMC and other databases. To keep this one, use “Add to library” above."
 }

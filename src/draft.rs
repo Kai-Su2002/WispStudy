@@ -809,6 +809,9 @@ impl Workspace {
         if self.lib.as_ref().is_some_and(|lib| lib.info.writing) {
             return ui::empty_state("pen-line", t("边写边查"), t("在右边直接写，或者告诉助手要写什么：它会到 PubMed、Europe PMC 等文献数据库里找文献，起草和修改稿件。要引用已有文献库里的文献，把稿件绑定到那个文献库（上方的链环）；想把这里收进的文献留成一个新的文献库，点「建成文献库」。")).into_any_element();
         }
+        if self.shelvable().is_some() {
+            return ui::empty_state("sparkle", t("问问这一篇"), t("它讲了什么、哪个结论站不住，都可以问；助手也会到 PubMed、Europe PMC 等文献数据库里找相关的文献。想留下这一篇，点上方的「收进文献库」。")).into_any_element();
+        }
         ui::empty_state("sparkle", t("说说你的想法"), t("还没有文献库也可以：助手会到 PubMed、Europe PMC 等文献数据库里找文献。拖进一份 Word 稿件，它会把审稿意见作为批注留在稿件上。聊出眉目后，点上方的「建成文献库」。")).into_any_element()
     }
 }

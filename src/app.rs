@@ -195,6 +195,8 @@ pub struct Toast {
     pub action: Option<(SharedString, Cmd)>,
     /// A second thing to do next, after the first.
     pub also: Option<(SharedString, Cmd)>,
+    /// Nothing was done: it asks whether something is to be.
+    pub asks: bool,
 }
 
 /// A row of the list of papers: a paper on show (its place in `Library::papers`) or, under a paper unfolded, one
@@ -384,6 +386,11 @@ pub struct Library {
     pub reading: bool,
     /// Reading mode at the PDF: the panels that come over the pages at the window's edges (immersed.rs).
     pub immersed: crate::immersed::Immersed,
+    /// A conversation made just now of a PDF handed over to be read, how long that was in front of the person, and
+    /// whether its DOI is being looked up (shelve.rs).
+    pub(crate) handed: bool,
+    pub(crate) sat: crate::shelve::Sat,
+    pub(crate) naming: bool,
     /// The paper's PDF is wanted to the right of its conversation. While the paper is asked about, the
     /// window is laid out for the two (`Workspace::asking`).
     pub split: bool,
@@ -637,6 +644,10 @@ pub struct Workspace {
     pub star_ask: bool,
     /// 新手引导, while it walks a first window through the app (`tour.rs`).
     pub tour: crate::tour::Tour,
+    /// 收进文献库 (shelve.rs): where its button was last drawn, the last one taken in, and a PDF left without it.
+    pub(crate) shelve_at: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) shelved: Option<crate::shelve::Shelved>,
+    pub(crate) unshelved: Option<String>,
     /// 语音输入, recording and transcribing into a chat box (`voice.rs`).
     pub(crate) voice: crate::voice::Voice,
     /// What the system is told while something goes on, so that a covered window's work is not put to rest (`nap.rs`).
@@ -986,7 +997,7 @@ impl Workspace {
         let settings_path = settings_file();
         let mut toast = None;
         let mut settings = Settings::load(&settings_path).unwrap_or_else(|err| {
-            toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None, also: None });
+            toast = Some(Toast { message: tf!("{err:#}；本次使用默认设置。", "{err:#}; using default settings for this session.").into(), error: true, at: Instant::now(), action: None, also: None, asks: false });
             Settings::default()
         });
         // Who writes here, for the change records of every library (`changes`): made once, kept in the settings,
@@ -1019,7 +1030,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1117,7 +1128,7 @@ impl Workspace {
         let at = Instant::now();
         // Errors stay longer: they usually need reading twice. One with a way back stays until it can be reached.
         let seconds = if action.is_some() { 10 } else if error { 7 } else { 3 };
-        self.toast = Some(Toast { message, error, at, action, also: None });
+        self.toast = Some(Toast { message, error, at, action, also: None, asks: false });
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(seconds)).await;
@@ -1170,6 +1181,7 @@ impl Workspace {
         for open in lib.windows.drain(..) { open.window.update(cx, |_, window, _| window.remove_window()).ok(); }
         if lib.at_work() {
             // Something is going on in it: it stays, whatever comes of that.
+            self.left_unshelved(&lib);
             let _ = wisp_core::glance::keep(&mut lib.info);
             self.parked.push(lib)
         } else {
@@ -1411,6 +1423,9 @@ impl Workspace {
             float_drag: None,
             float_area: (0., 0.),
             immersed: Default::default(),
+            handed: false,
+            sat: Default::default(),
+            naming: false,
             carry: None,
             row: crate::carry::Row::default(),
             motion: crate::carry::Motion::default(),

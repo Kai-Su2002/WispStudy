@@ -176,7 +176,7 @@ impl Workspace {
 
     /// The paper is read in this layout, and so are those opened after it. With papers kept beside, the columns are
     /// each paper's pages and, where the layout has it, its translation.
-    fn set_layout(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_layout(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
         let layout = layout.normal();
         let asked = layout.chat != Chat::Away;
         let Some(lib) = self.lib.as_mut().filter(|lib| lib.selected.is_some()) else { return };
