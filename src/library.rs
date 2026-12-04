@@ -51,6 +51,12 @@ fn ask_list_width(own: f32, viewport: f32) -> f32 {
     (if own > 0. { own } else { ASK_LIST_W }).clamp(ASK_LIST_MIN, ASK_LIST_MAX).min(room)
 }
 
+/// The list's edge dragged to `x`: the list reaches from the window's left to the pointer. None once the
+/// pointer is well inside its narrowest width, as the sidebar's edge puts the sidebar away.
+fn dragged_ask_list(x: f32, viewport: f32) -> Option<f32> {
+    (x >= ASK_LIST_MIN / 2.).then(|| ask_list_width(x.max(ASK_LIST_MIN), viewport))
+}
+
 fn view_label(view: View) -> &'static str {
     VIEWS.iter().find(|(_, _, _, other)| *other == view).map_or(t("文献"), |(_, _, label, _)| t(label))
 }
@@ -327,13 +333,47 @@ impl Workspace {
         !lib.info.draft && lib.selected.is_some() && lib.tab == Tab::Ask && lib.split && !lib.reading && !matches!(lib.page, Page::Trash | Page::Sources | Page::Guide) && f32::from(window.viewport_size().width) >= crate::detail::SPLIT_MIN
     }
 
-    /// The width of the list of papers beside a paper that is asked about: none on a page whose
-    /// list is not the papers', nor in a window too narrow for three columns (the paper then has it all).
+    /// The width of the list of papers beside a paper that is asked about: none while it is put away
+    /// (`Settings::ask_list_hidden`), on a page whose list is not the papers', nor in a window too
+    /// narrow for three columns (the paper then has it all).
     pub fn ask_list_width(&self, window: &Window) -> f32 {
+        if self.settings.ask_list_hidden { 0. } else { self.ask_list_room(window) }
+    }
+
+    /// The width that list has here when it is not put away.
+    fn ask_list_room(&self, window: &Window) -> f32 {
         if !self.asking(window) || self.lib.as_ref().is_none_or(|lib| lib.page != Page::Papers) { return 0. }
         // With papers kept beside, the list is the first to give them its room.
-        if let Some(frame) = self.pane_frame(window) { return frame.list }
+        if let Some(frame) = self.pane_frame_with(false, window) { return frame.list }
         ask_list_width(self.settings.ask_list_width, f32::from(window.viewport_size().width))
+    }
+
+    /// The list is put away where there is room for it: its two top buttons stand in the paper's header instead.
+    pub(crate) fn ask_list_folded(&self, window: &Window) -> bool {
+        self.settings.ask_list_hidden && self.ask_list_room(window) > 0.
+    }
+
+    /// The button at the top left and its shortcut, beside a paper that is asked about: the list is put away
+    /// or brought back, and the asking goes on. False where this window has no list to speak of.
+    pub(crate) fn toggle_ask_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.ask_list_room(window) <= 0. { return false }
+        self.hide_ask_list(!self.settings.ask_list_hidden, window, cx);
+        self.save_settings(cx);
+        true
+    }
+
+    fn hide_ask_list(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.ask_list_hidden = hidden;
+        if let Some(lib) = &self.lib {
+            if hidden {
+                // The search box goes with the list: the keyboard is not left in it.
+                if lib.search.focus_handle(cx).is_focused(window) { window.focus(&self.focus) }
+            } else if let Some(at) = lib.selected.as_ref().and_then(|id| lib.shown.iter().position(|&i| lib.papers[i].id == *id)) {
+                // Another paper may have been gone to meanwhile.
+                lib.table_scroll.scroll_to_item(at, ScrollStrategy::Center);
+            }
+        }
+        cx.notify();
     }
 
     /// With papers kept beside the one on show and the paper's conversation with them (#194): what the
@@ -343,6 +383,11 @@ impl Workspace {
     /// rest, or the width it was dragged to here (`Library::pane_chat`). None with one paper on show, whose
     /// widths are the reader's habit (`Settings::chat_width`, `ask_list_width`).
     pub fn pane_frame(&self, window: &Window) -> Option<wisp_core::panes::Frame> {
+        self.pane_frame_with(self.settings.ask_list_hidden, window)
+    }
+
+    /// The same with the list put away (`folded`) or not, whatever the setting says.
+    fn pane_frame_with(&self, folded: bool, window: &Window) -> Option<wisp_core::panes::Frame> {
         use wisp_core::panes::{self, Mode};
         let lib = self.lib.as_ref().filter(|lib| !lib.pins.is_empty())?;
         let mode = lib.layout_mode().filter(|mode| matches!(mode, Mode::Ask | Mode::Study))?;
@@ -350,7 +395,7 @@ impl Workspace {
         let mode = if self.settings.floating.on { if mode.translates() { Mode::Translate } else { Mode::Read } } else { mode };
         let asking = self.asking(window);
         let width = if asking { f32::from(window.viewport_size().width) } else { self.detail_width(window) };
-        let list = if !asking || lib.page != Page::Papers { 0. } else if self.settings.ask_list_width > 0. { self.settings.ask_list_width.clamp(ASK_LIST_MIN, ASK_LIST_MAX) } else { ASK_LIST_W };
+        let list = if folded || !asking || lib.page != Page::Papers { 0. } else if self.settings.ask_list_width > 0. { self.settings.ask_list_width.clamp(ASK_LIST_MIN, ASK_LIST_MAX) } else { ASK_LIST_W };
         let mut columns = panes::columns(mode, 1 + lib.pins.len());
         // A translation that stands on the pages themselves takes no column.
         if self.settings.facing_in_place { columns.retain(|c| c.pane != panes::Pane::Translation) }
@@ -395,7 +440,10 @@ impl Workspace {
         let viewport = f32::from(window.viewport_size().width);
         // Beside a paper that is asked about, the edge is the narrow list's: it reaches from the window's left to the pointer.
         if self.asking(window) {
-            let width = ask_list_width(f32::from(event.position.x).max(ASK_LIST_MIN), viewport);
+            let width = dragged_ask_list(f32::from(event.position.x), viewport);
+            // Pulled in far enough it is put away; back out, and it is there again.
+            if width.is_none() != self.settings.ask_list_hidden { self.hide_ask_list(width.is_none(), window, cx) }
+            let Some(width) = width else { return };
             if (width - self.settings.ask_list_width).abs() < 0.5 { return }
             self.settings.ask_list_width = width;
             return cx.notify();
@@ -568,13 +616,27 @@ impl Workspace {
     /// It is the only way back in the sidebar, so the topmost
     /// arrow is never the longer jump. A narrow sidebar keeps the arrow and drops its words.
     pub(crate) fn render_corner(&self, roomy: bool, asking: bool, cx: &mut Context<Self>) -> Div {
-        // A conversation not yet made a library is one level under the home page: no sidebar to bring back, one way back.
-        let draft = self.in_draft();
-        let (id, label, cmd) = if draft { ("back-home", if self.written.is_some() { t("写作") } else if self.home.talks.every.is_some() { t("所有对话") } else { t("首页") }, Cmd::GoHome) } else if self.written.is_some() && self.outline_shown() { ("back-home", t("写作"), Cmd::GoHome) } else if self.outline_shown() { ("back-library", t("文献库"), Cmd::LeaveWrite) } else if asking { ("back-library", t("文献库"), Cmd::LeaveAsk) } else if self.home.talks.every.is_some() { ("back-home", t("所有对话"), Cmd::GoHome) } else if self.collected.is_some() { ("back-home", t("收藏"), Cmd::GoHome) } else { ("back-home", t("所有文献库"), Cmd::GoHome) };
         ui::title_strip()
             .when(!ui::custom_titlebar(), |d| d.h(text_px(28.)))
             .pl(px(ui::traffic_lights_width()))
-            .when(!draft, |d| d.child(ui::ghost_button("toggle-sidebar", Some("panel-left"), None).occlude().on_click(self.on(Cmd::ToggleSidebar, cx))))
+            .child(self.corner_buttons(roomy, asking, cx))
+    }
+
+    /// Those two buttons. The first stays where it is whether the column under it is there or put away, so a
+    /// second click undoes the first: at the column's right end it would leave the pointer with every click.
+    pub(crate) fn corner_buttons(&self, roomy: bool, asking: bool, cx: &mut Context<Self>) -> Div {
+        // A conversation not yet made a library is one level under the home page: no sidebar to bring back, one way back.
+        let draft = self.in_draft();
+        let (id, label, cmd) = if draft { ("back-home", if self.written.is_some() { t("写作") } else if self.home.talks.every.is_some() { t("所有对话") } else { t("首页") }, Cmd::GoHome) } else if self.written.is_some() && self.outline_shown() { ("back-home", t("写作"), Cmd::GoHome) } else if self.outline_shown() { ("back-library", t("文献库"), Cmd::LeaveWrite) } else if asking { ("back-library", t("文献库"), Cmd::LeaveAsk) } else if self.home.talks.every.is_some() { ("back-home", t("所有对话"), Cmd::GoHome) } else if self.collected.is_some() { ("back-home", t("收藏"), Cmd::GoHome) } else { ("back-home", t("所有文献库"), Cmd::GoHome) };
+        // An id of each state: the tooltip under the pointer is made anew after the click, saying what the next click does.
+        let hidden = if asking { self.settings.ask_list_hidden } else { self.settings.sidebar_hidden };
+        let key = crate::shortcuts::pretty(&crate::shortcuts::key_of("sidebar", &self.settings.shortcuts));
+        let (toggle, tip) = if hidden { ("show-sidebar", tf!("显示侧边栏 {}", "Show sidebar {}", key)) } else { ("hide-sidebar", tf!("收起侧边栏 {}", "Hide sidebar {}", key)) };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .when(!draft, |d| d.child(ui::ghost_button(toggle, Some("panel-left"), None).occlude().tooltip(ui::tip(tip.trim_end().to_string())).on_click(self.on(Cmd::ToggleSidebar, cx))))
             // The arrow one level up takes this one's place under the pointer: the second click of a double click is not a second step back.
             .child(ui::ghost_button(id, Some("arrow-left"), roomy.then(|| label.into())).occlude().on_click(cx.listener(move |this, event: &ClickEvent, window, cx| if event.click_count() <= 1 { this.run(cmd.clone(), window, cx) })))
     }
@@ -1589,7 +1651,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ASK_LIST_MAX, ASK_LIST_MIN, ASK_LIST_W, COLUMN_MAX, COLUMN_MIN, SPLIT_CHAT_MIN, SPLIT_PDF_MIN, ask_list_width, dragged, sort_in_zone, sortable_width, split_chat_reach, split_chat_width};
+    use super::{ASK_LIST_MAX, ASK_LIST_MIN, ASK_LIST_W, COLUMN_MAX, COLUMN_MIN, SPLIT_CHAT_MIN, SPLIT_PDF_MIN, ask_list_width, dragged, dragged_ask_list, sort_in_zone, sortable_width, split_chat_reach, split_chat_width};
     use crate::app::ColumnDrag;
     use crate::detail::SPLIT_MIN;
 
@@ -1630,6 +1692,8 @@ mod tests {
         assert_eq!(ask_list_width(0., SPLIT_MIN + ASK_LIST_MIN - 1.), 0.);
         // A wish is kept within the list's own bounds.
         assert_eq!((ask_list_width(340., 1360.), ask_list_width(40., 1360.), ask_list_width(900., 1600.)), (340., ASK_LIST_MIN, ASK_LIST_MAX));
+        // Dragged: to the pointer, kept at its narrowest for a while, then put away.
+        assert_eq!((dragged_ask_list(300., 1360.), dragged_ask_list(ASK_LIST_MIN / 2., 1360.), dragged_ask_list(ASK_LIST_MIN / 2. - 1., 1360.)), (Some(300.), Some(ASK_LIST_MIN), None));
     }
 
     #[test]

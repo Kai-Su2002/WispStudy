@@ -1739,7 +1739,9 @@ impl Workspace {
                 }
             }
             Cmd::ToggleSidebar => {
-                // Asking about a paper put the sidebar away for the while: wanting it back is leaving that.
+                // Beside a paper that is asked about, the column at the left is the list of papers: that is put away or brought back.
+                if self.toggle_ask_list(window, cx) { return }
+                // Asked about where there is no such list (a narrow window, another page), the sidebar is away for the while: wanting it back is leaving that.
                 if self.asking(window) {
                     self.run(Cmd::LeaveAsk, window, cx);
                     if !self.settings.sidebar_hidden { return }
@@ -2910,6 +2912,8 @@ impl Workspace {
             "search" => {
                 if let Some(lib) = self.lib.as_mut() { lib.reading = false }
                 self.turn_page(Page::Papers, None, window, cx);
+                // The list beside a paper asked about, put away: its search box comes back with it.
+                if self.ask_list_folded(window) { self.toggle_ask_list(window, cx); }
                 // A window too narrow for the list beside a paper asked about: the search box is with the full list.
                 if self.asking(window) && self.ask_list_width(window) <= 0. { self.run(Cmd::LeaveAsk, window, cx) }
                 if let Some(lib) = self.lib.as_ref() {
