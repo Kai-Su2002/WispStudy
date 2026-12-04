@@ -810,6 +810,7 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { lib.focus_box = Some(talk) }
                 if *to_library { self.say(t("截图已加到文献库对话的输入框上方。"), cx) } else { self.show_paper_chat(cx) }
             }
+            PdfEvent::CheckCites { page, selected, entries } => self.cite_check_begin(&view, *page, selected.clone(), entries.clone(), cx),
             // The conversation beside several papers is about all of them: a passage of any goes to it, under its own paper.
             PdfEvent::Quote(page, last, text, to_library) => {
                 let Some(lib) = self.lib.as_mut() else { return };

@@ -758,6 +758,7 @@ impl Store {
         db.execute_batch(crate::serve::SCHEMA)?;
         db.execute_batch(crate::citekeys::SCHEMA)?;
         db.execute_batch(crate::retraction::SCHEMA)?;
+        db.execute_batch(crate::citecheck::SCHEMA)?;
         add_columns(&db)?;
         // 「相关」 (`excluded`) is no decision any more: neither a clear yes nor a clear no, it is 不确定 now, a paper's
         // status and a suggestion alike. Looked for first, so opening writes nothing as a rule.

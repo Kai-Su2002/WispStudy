@@ -62,6 +62,108 @@ impl Cited {
     }
 }
 
+/// The citations in a stretch of text selected (`Cited::selected`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Selected {
+    /// The text as it reads, the numbers in square brackets wherever they are raised.
+    pub text: String,
+    /// What it cites, each once, in the order met: the number, and the place of its entry in the list; a number without
+    /// one could not be cut out of the list, and an entry without a number is cited by its author and year.
+    pub cited: Vec<(Option<u32>, Option<usize>)>,
+}
+
+impl Cited {
+    /// What a selection cites: each page it covers (0-based) with its glyphs and the runs of them taken. A number the
+    /// selection stops just before is taken with it: a sentence is dragged over by its words. `None` without any.
+    pub fn selected(&self, pages: &[(usize, &[Mark], Vec<std::ops::Range<usize>>)]) -> Option<Selected> {
+        let mut taken: Vec<(Vec<Mark>, Vec<std::ops::Range<usize>>)> = vec![];
+        let mut cited: Vec<(Option<u32>, Option<usize>)> = vec![];
+        for (n, (page, marks, runs)) in pages.iter().enumerate() {
+            let (mut marks, mut runs) = (marks.to_vec(), runs.clone());
+            let places: Vec<(std::ops::Range<usize>, &Place)> = self.places.iter().filter(|place| place.page == *page).filter_map(|place| Some((glyphs(&marks, place)?, place))).collect();
+            // A word the pointer began or stopped in the middle of is whole.
+            let in_word = |at: usize| at > 0 && at < marks.len() && marks[at].text.chars().all(char::is_alphabetic) && marks[at - 1].text.ends_with(char::is_alphabetic) && !pdftext::starts_line(&marks[at - 1], &marks[at]) && !pdftext::spaced(&marks[at - 1], &marks[at]);
+            if n == 0 && let Some(run) = runs.first_mut() { while in_word(run.start) { run.start -= 1 } }
+            if n + 1 == pages.len() && let Some(run) = runs.last_mut() {
+                while in_word(run.end) { run.end += 1 }
+                // The stop before a raised number, and room.
+                let next = (run.end..marks.len()).take(4).find(|at| !marks[*at].text.trim().is_empty() && !matches!(marks[*at].text.trim(), "." | "," | "。" | "，"));
+                if let Some((glyphs, _)) = next.and_then(|next| places.iter().find(|(glyphs, _)| glyphs.start == next)) { run.end = run.end.max(glyphs.end) }
+            }
+            let covered = |at: usize| runs.iter().any(|run| run.contains(&at));
+            let mut here: Vec<&(std::ops::Range<usize>, &Place)> = places.iter().filter(|(glyphs, _)| glyphs.clone().any(covered)).collect();
+            here.sort_by_key(|(glyphs, _)| glyphs.start);
+            for (glyphs, place) in here {
+                for number in &place.numbers { if !cited.iter().any(|(had, _)| had == &Some(*number)) { cited.push((Some(*number), self.entry(*number))) } }
+                // A number the selection begins or ends in the middle of is whole.
+                for run in runs.iter_mut().filter(|run| glyphs.start < run.end && run.start < glyphs.end) { (run.start, run.end) = (run.start.min(glyphs.start), run.end.max(glyphs.end)) }
+                // Brackets of the page's own stand already (`(ref. 6)`, `[6, 7]`, a raised `[6]`).
+                let written: String = marks[glyphs.clone()].iter().map(|mark| mark.text.as_str()).collect();
+                if !written.chars().all(|c| c.is_ascii_digit() || is_dash(c) || is_comma(c) || c.is_whitespace()) || written.trim().is_empty() { continue }
+                let before = glyphs.start.checked_sub(1).map(|at| marks[at].text.clone()).unwrap_or_default();
+                if before.ends_with(['(', '[', '（', '［', '【']) { continue }
+                let kept = written.split_whitespace().collect::<String>();
+                for mark in &mut marks[glyphs.clone()] { mark.text.clear() }
+                marks[glyphs.start].text = format!("[{kept}]");
+            }
+            taken.push((marks, runs));
+        }
+        let text = pdftext::span_text(&taken.iter().map(|(marks, runs)| (marks.as_slice(), runs.clone())).collect::<Vec<_>>());
+        // A paper that cites by author and year has no places of its own.
+        if cited.is_empty() && self.places.is_empty() { cited = named(&text, &self.entries).into_iter().map(|at| (self.entries[at].number, Some(at))).collect() }
+        (!cited.is_empty()).then_some(Selected { text, cited })
+    }
+}
+
+/// The glyphs a place takes on its page, from the first to the last.
+fn glyphs(marks: &[Mark], place: &Place) -> Option<std::ops::Range<usize>> {
+    let inside = |mark: &Mark| {
+        let [x0, y0, x1, y1] = pdftext::mark_box(mark);
+        let (x, y) = ((x0 + x1) / 2., (y0 + y1) / 2.);
+        !mark.text.trim().is_empty() && place.boxes.iter().any(|b| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
+    };
+    Some(marks.iter().position(inside)?..marks.iter().rposition(inside)? + 1)
+}
+
+/// An author and what follows up to a year: `Zhang et al., 2019`, `Smith and Jones (2020a`, `Smith & Jones, 2020`.
+static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    let name = r"(?:(?:van|von|der|den|de|di|da|la|le)\s+)*\p{Lu}[\p{L}'’\-‐–]+";
+    Regex::new(&format!(r"({name})(?:\s+et\s+al\.?(?:['’]s)?|\s*(?:,|and|&|und|et)\s+({name}))?(?:\s*,?\s+(?:and|&)\s+{name})?\s*[,(\[]*\s*((?:19|20)\d\d[a-z]?(?:\s*[,;]\s*(?:(?:19|20)\d\d[a-z]?|[a-z]\b))*)")).unwrap()
+});
+static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"((?:19|20)\d\d)([a-z]?)|\b([a-z])\b").unwrap());
+/// How far into an entry its first authors stand.
+const AUTHORS: usize = 60;
+/// Entries one name and year may mean before it says nothing.
+const ALIKE: usize = 3;
+
+/// The entries a text cites by author and year, by their places in the list: the family name is the entry's first, the
+/// second one (of two) stands behind it, and the entry says the year, with its letter where the text has one.
+pub fn named(text: &str, entries: &[Entry]) -> Vec<usize> {
+    let word = |text: &str| text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ");
+    let heads: Vec<String> = entries.iter().map(|entry| word(&entry.text.chars().take(AUTHORS).collect::<String>())).collect();
+    let mut out: Vec<usize> = vec![];
+    for found in NAMED.captures_iter(text) {
+        let (first, second) = (word(&found[1]), found.get(2).map(|name| word(name.as_str())));
+        // Initials may come before the family name (`A. B. Smith`).
+        let led = |head: &str| head.split(' ').skip_while(|word| word.chars().count() == 1).collect::<Vec<_>>().join(" ").strip_prefix(first.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        let of: Vec<usize> = (0..entries.len()).filter(|at| led(&heads[*at]) && second.as_ref().is_none_or(|second| format!(" {} ", heads[*at]).contains(&format!(" {second} ")))).collect();
+        let mut year = String::new();
+        for said in YEAR.captures_iter(&found[3]) {
+            let letter = match (said.get(1), said.get(3)) {
+                (Some(of), _) => { year = of.as_str().to_string(); said.get(2).map_or("", |letter| letter.as_str()) }
+                (None, letter) => letter.map_or("", |letter| letter.as_str()),
+            };
+            let says = |at: &usize, written: &str| entries[*at].text.match_indices(written).any(|(from, _)| !entries[*at].text[from + written.len()..].starts_with(|c: char| c.is_ascii_alphanumeric()));
+            let lettered: Vec<usize> = of.iter().copied().filter(|at| says(at, &format!("{year}{letter}"))).collect();
+            // A list without letters (one cut short, or the journal's own) still says the year.
+            let meant = if lettered.is_empty() && !letter.is_empty() { of.iter().copied().filter(|at| says(at, &year)).collect() } else { lettered };
+            if meant.len() > ALIKE { continue }
+            for at in meant { if !out.contains(&at) { out.push(at) } }
+        }
+    }
+    out
+}
+
 /// The most entries one run names (`12–40`): past that the two numbers are something else.
 const RUN: u32 = 60;
 /// The least part of a list a form has to cite to be the paper's: round brackets hold much else, so more of them is asked.
@@ -453,6 +555,50 @@ mod tests {
         // Round ones, set apart or close, not an issue's number nor a function's.
         let cited = read(&["Roots grow toward water (1, 2), as was seen in humans(3) and in", "mice (4-6). It says so in 35(4), and f(2) is its value."], 6);
         assert_eq!(meant(&cited), [vec![1, 2], vec![3], vec![4, 5, 6]]);
+    }
+
+    #[test]
+    fn a_selection_is_read_with_what_it_cites() {
+        let lines = ["Roots grow toward water^1,3^, as was seen. They branch in soil^5^.", "Nobody knows why they do, and that is all that is said of it here."];
+        let cited = read(&lines, 5);
+        let marks = page(&lines.iter().enumerate().map(|(n, line)| (60. + 12. * n as f32, *line)).collect::<Vec<_>>());
+        let of = |from: &str, to: usize| {
+            let text: String = marks.iter().map(|mark| mark.text.as_str()).collect();
+            let start = text.find(from).unwrap();
+            cited.selected(&[(2, &marks, std::iter::once(start..start + to).collect())])
+        };
+        let whole = of("Roots grow", "Roots grow toward water1,3, as was seen.".len()).unwrap();
+        assert_eq!(whole.text, "Roots grow toward water[1,3], as was seen.");
+        assert_eq!(whole.cited, [(Some(1), Some(0)), (Some(3), Some(2))]);
+        // Stopped just before the number, or in the middle of it: the number is the sentence's.
+        assert_eq!(of("They branch", "They branch in soil".len()).unwrap().text, "They branch in soil[5]");
+        assert_eq!(of("ey branch", "ey branch in so".len()).unwrap().text, "They branch in soil[5]");
+        assert_eq!(of("They branch", "They branch in".len()), None);
+        assert_eq!(of("grow toward", "grow toward water1".len()).unwrap().text, "grow toward water[1,3]");
+        // Nothing cited, nothing to check.
+        assert_eq!(of("Nobody knows", 20), None);
+        assert_eq!(of("as was seen", 11), None);
+        // Brackets of the page's own stay as they are.
+        let lines = ["Roots grow toward water [1, 2], as was seen [3]–[5] again."];
+        let (cited, marks) = (read(&lines, 5), page(&[(60., lines[0])]));
+        let read = cited.selected(&[(2, &marks, std::iter::once(0..marks.len()).collect())]).unwrap();
+        assert_eq!((read.text.as_str(), read.cited.len()), (lines[0], 5));
+    }
+
+    #[test]
+    fn names_and_years_lead_to_their_entries() {
+        let entry = |text: &str| Entry { text: text.into(), ..Default::default() };
+        let entries = [
+            entry("Smith J, Jones K (2020) Roots and their growth. Plant J 1: 2–3"),
+            entry("Smith J, Li W, Wu H (2020a) Roots in soil. Plant J 1: 4–5"),
+            entry("Smith J, Li W, Wu H (2020b) Roots in sand. Plant J 1: 6–7"),
+            entry("van der Berg, A. 2018. Roots of old. New Phytologist 4: 1–20"),
+            entry("Zhang, T.-Q., Chen, Y., and Wang, J.-W. (2021). A root atlas. Dev. Cell 56, 1056–1074."),
+        ];
+        assert_eq!(named("Roots grow (Smith and Jones, 2020; Zhang et al., 2021).", &entries), [0, 4]);
+        assert_eq!(named("As Zhang et al. (2021) saw, and van der Berg (2018) before.", &entries), [4, 3]);
+        assert_eq!(named("They do (Smith et al., 2020a, b).", &entries), [1, 2]);
+        assert!(named("In 2020 Smith was here; see Table 2021 and Li et al., 2020.", &entries).is_empty());
     }
 
     #[test]

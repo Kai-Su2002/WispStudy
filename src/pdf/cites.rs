@@ -6,7 +6,7 @@
 
 use super::links::lines_in;
 use super::*;
-use wisp_core::citeref::Place;
+use wisp_core::citeref::{Place, Selected};
 use wisp_core::reflist::Entry;
 
 /// What the library has of an entry.
@@ -70,6 +70,36 @@ impl PdfView {
         let (place, anchor) = self.cite_under(page, x, y)?;
         let cited: Vec<(u32, Option<usize>)> = place.numbers.iter().map(|number| (*number, self.cited.entry(*number))).collect();
         Some(CiteCard { page, anchor, on: place.nearest(x, y), held: vec![None; cited.len()], cited, scroll: ScrollHandle::new() })
+    }
+
+    /// What the selected text cites, and the 1-based page it begins on; `None` when it cites nothing, the file is not read
+    /// through yet, or the glyphs of a page of it are not at hand.
+    fn selected_cites(&self) -> Option<(usize, Selected)> {
+        let selection = self.selection?;
+        if self.cited.entries.is_empty() { return None }
+        let runs = self.selection_runs(selection);
+        if runs.len() != selection.pages().count() { return None }
+        let pages: Vec<(usize, &[Mark], Vec<std::ops::Range<usize>>)> = runs.into_iter().map(|(page, runs)| Some((page, self.marks.get(&page)?.as_slice(), runs))).collect::<Option<_>>()?;
+        Some((selection.ends().0.0 + 1, self.cited.selected(&pages)?))
+    }
+
+    /// Whether the selection cites something, worked out when either changed: the bar over it is drawn in every frame.
+    pub(super) fn selection_cites(&self) -> bool {
+        let Some(selection) = self.selection else { return false };
+        let of = (selection, self.cited.places.len(), self.cited.entries.len());
+        if let Some((known, cites)) = self.cites_picked.get() && known == of { return cites }
+        let cites = self.selected_cites().is_some();
+        self.cites_picked.set(Some((of, cites)));
+        cites
+    }
+
+    /// 引文核查: what is selected is handed to the owner with the entries it cites, and let go of.
+    pub fn check_cites(&mut self, cx: &mut Context<Self>) {
+        let Some((page, selected)) = self.selected_cites() else { return };
+        let entries = selected.cited.iter().map(|(_, at)| at.and_then(|at| self.cited.entries.get(at).cloned())).collect();
+        self.selection = None;
+        cx.emit(PdfEvent::CheckCites { page, selected, entries });
+        cx.notify();
     }
 
     /// Show the card, and ask the owner what the library has of what it lists.

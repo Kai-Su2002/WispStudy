@@ -1456,6 +1456,13 @@ impl Workspace {
                     }
                     return;
                 }
+                // `pdfcheck` is 引文核查 on what `pdfpick:` selected. `citecheck:ask|now|drop` is the button or the cross of the card over 助手's box,
+                // `citecheck:drop;<n>` / `again;<n>` those of its n-th work, `citecheck:show;<n>` unfolds the n-th that waits, `citecheck:fold` folds it, `citecheck:go` goes to the sentence.
+                "pdfcheck" => {
+                    let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) else { return };
+                    return pdf.update(cx, |pdf, cx| pdf.check_cites(cx));
+                }
+                "citecheck" => return self.cite_check_step(arg, window, cx),
                 // `pdfview:<n>;pages|theirs|map|figures|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
                 // it shows the pages / their translation, changes places with the view before / after it, is closed, or opens its menu.
                 // `pdfmap`: 导图 on the PDF's bar. `pdfmap:add` makes what is selected a node (after `pdfpick:`), `pdfmap:draft`

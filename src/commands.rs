@@ -875,6 +875,8 @@ pub enum Cmd {
     Read(crate::write_read::Do),
     /// Looking for words through the whole library: full texts, marks, notes (`library_find.rs`).
     LibraryFind(crate::library_find::Do),
+    /// 引文核查: the checks over the box of 助手 (cite_check.rs).
+    CiteCheck(crate::cite_check::Do),
     /// 参考文献 of the paper on show (references.rs).
     References(crate::references::Do),
     // The figure library (`src/figures.rs`)
@@ -1518,6 +1520,7 @@ impl Workspace {
             Cmd::Track(what) => self.run_track(what, cx),
             Cmd::Seek(what) => self.run_seek(what, window, cx),
             Cmd::LibraryFind(what) => self.run_find(what, window, cx),
+            Cmd::CiteCheck(what) => self.run_cite_check(what, window, cx),
             Cmd::References(what) => self.run_references(what, window, cx),
             Cmd::Agent(what) => self.run_agent(what, window, cx),
             Cmd::WriteFigures(what) => self.run_write_figures(what, window, cx),

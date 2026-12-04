@@ -110,6 +110,9 @@ pub enum PdfEvent {
     /// 返回刚才位置 to a place in another PDF of the paper: show that file again and `PdfView::restore` it
     /// there, with the places left before it.
     FigureReturn { back: Return, trail: Vec<Return> },
+    /// 引文核查 of the selected text: the 1-based page it begins on, how it reads with what it cites, and the entry of the
+    /// reference list under each, as far as the list could be cut up.
+    CheckCites { page: usize, selected: citeref::Selected, entries: Vec<Option<wisp_core::reflist::Entry>> },
     /// A citation's card opened (`cites.rs`): the owner says what the library has of what it lists (`PdfView::hold_cited`).
     Cites,
     /// The entry of the reference list in these words: the paper it is opened, when the library has it, else taken in.
@@ -1731,6 +1734,8 @@ pub struct PdfView {
     pressed_cite: Option<(CiteCard, Point<Pixels>)>,
     /// The citation clicked: what it cites, shown by its number.
     cite_card: Option<CiteCard>,
+    /// Whether the selection it names cites something (`selection_cites`), with how much was read of the file then.
+    cites_picked: std::cell::Cell<Option<((Selection, usize, usize), bool)>>,
     /// Each page's links to addresses, with what a reader is told of each: kept as `marks` is.
     links: HashMap<usize, Arc<Vec<(Link, Verdict)>>>,
     /// The link the pointer went down on, and where in the window: a release close by is a click on it.
@@ -1919,6 +1924,7 @@ impl PdfView {
             cited: Arc::default(),
             pressed_cite: None,
             cite_card: None,
+            cites_picked: Default::default(),
             returns: vec![],
             label: String::new(),
             main: true,
@@ -5165,6 +5171,8 @@ impl PdfView {
                 .when(!piece, |d| d.child(button("pdf-underline", t("下划线")).on_click(cx.listener(|this, _, _, cx| this.annotate(Kind::Underline, cx)))).child(button("pdf-highlight", t("高亮")).on_click(cx.listener(|this, _, _, cx| this.annotate(Kind::Highlight, cx)))))
                 .when(!piece && self.library_chat, |d| d.child(button("pdf-quote-library", t("加到文献库对话")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| this.quote(true, cx)))).child(button("pdf-quote-paper", t("加到这篇的对话")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| this.quote(false, cx)))))
                 .when(!piece && !self.library_chat, |d| d.child(button("pdf-quote-paper", t("添加到对话")).text_color(Theme::accent()).on_click(cx.listener(|this, _, _, cx| this.quote(false, cx)))))
+                // Only where the selection cites something (`cites.rs`).
+                .when(!piece && self.selection_cites(), |d| d.child(button("pdf-check-cites", t("引文核查")).text_color(Theme::accent()).tooltip(ui::tip(t("看这句话引用的文献有没有说过它：引用的文献加进文献库，由助手对照全文核对"))).on_click(cx.listener(|this, _, _, cx| this.check_cites(cx)))))
                 .when(!piece, |d| d.child(button("pdf-translate", t("翻译")).on_click(cx.listener(|this, _, _, cx| this.translate(None, cx)))))
                 .when(!piece && self.maps, |d| d.child(button("pdf-to-map", t("加到导图")).on_click(cx.listener(|this, _, _, cx| this.map_selection(cx)))))
                 .when(!piece, |d| d.child(button("pdf-to-method", t("收藏为方法")).on_click(cx.listener(|this, _, _, cx| this.excerpt_selection(wisp_core::excerpt::METHOD, cx)))).child(button("pdf-to-intro", t("收藏为导言")).on_click(cx.listener(|this, _, _, cx| this.excerpt_selection(wisp_core::excerpt::INTRO, cx)))))

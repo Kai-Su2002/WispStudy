@@ -598,7 +598,7 @@ impl Workspace {
     /// (its words, pictures and files), leaving the box alone; or, with `waited`, the words of a question that
     /// waited its turn (`send_queued`, which has put what came with it where the box's stands: the box's text is not
     /// read nor emptied, and may be another conversation's, `in_chat`). True when it was sent.
-    fn send_question(&mut self, talk: Talk, again: Option<(String, Vec<ChatImage>, Vec<String>)>, waited: Option<String>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn send_question(&mut self, talk: Talk, again: Option<(String, Vec<ChatImage>, Vec<String>)>, waited: Option<String>, cx: &mut Context<Self>) -> bool {
         let profile = self.settings.profile_for_or_default(Task::Chat);
         // The conversation that writes says of its manuscript what it is and where it stands.
         // Whether passages of the manuscript are quoted before its words: over the box, or in a question asked again.
@@ -734,6 +734,8 @@ impl Workspace {
                 (Talk::Paper, [one]) => Scope::Paper(one.clone()),
                 // Several papers side by side are read together (#194).
                 (Talk::Paper, several) => Scope::Papers(several.to_vec()),
+                // The works a sentence cites, read whole to say whether they bear it out.
+                (Talk::Library, _) if !chat.whole.is_empty() => Scope::Cited(chat.whole.clone()),
                 _ => Scope::Library,
             };
             let fulltext = match lib.store.all_fulltext() {
@@ -746,7 +748,7 @@ impl Workspace {
             };
             // A question about one paper reads that paper; one about the library reads the current list.
             let papers: Vec<&Paper> = match &scope {
-                Scope::Paper(_) | Scope::Papers(_) => lib.papers.iter().collect(),
+                Scope::Paper(_) | Scope::Papers(_) | Scope::Cited(_) => lib.papers.iter().collect(),
                 // The assistant that writes draws on the whole library, whatever the list shows; so does a conversation not yet made a library, which has no list.
                 Scope::Library if talk == Talk::Write || draft => lib.papers.iter().collect(),
                 // As `Library::scope_papers`, field by field: the conversation is held meanwhile.
@@ -765,7 +767,7 @@ impl Workspace {
             // A paper is read with its attachments: supplementary figures, tables and methods are part of it.
             let attachments = match &scope {
                 Scope::Paper(id) => lib.store.attachment_pages(id).unwrap_or_default(),
-                Scope::Papers(_) | Scope::Library => vec![],
+                Scope::Papers(_) | Scope::Cited(_) | Scope::Library => vec![],
             };
             // The papers named with @ are among those given their whole record when room is short: their titles count as the question's words.
             let named: Vec<&str> = wisp_core::mention::tokens(&prompt).iter().filter_map(|token| lib.keys.paper(&token.named)).filter_map(|id| lib.papers.iter().find(|paper| paper.id == id)).map(|paper| paper.title.as_str()).collect();

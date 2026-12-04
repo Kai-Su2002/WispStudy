@@ -212,6 +212,8 @@ pub struct Chat {
     pub(crate) wire: Vec<Value>,
     /// The protocol `wire` is written in.
     pub(crate) protocol: Option<Protocol>,
+    /// The papers the conversation was begun about, each handed over whole: the works a sentence cites (引文核查).
+    pub(crate) whole: Vec<String>,
     /// Requests made for the question being answered.
     pub steps: usize,
     /// What the model was given, built with the first question.
@@ -489,6 +491,7 @@ impl Chat {
             requests: 0,
             effort: None,
             about: None,
+            whole: vec![],
         }
     }
 
@@ -660,6 +663,7 @@ impl Chat {
         (self.held, self.used, self.requests) = (None, Default::default(), 0);
         self.effort = None;
         self.about = None;
+        self.whole.clear();
         self.input.update(cx, |input, cx| {
             input.choosing = false;
             input.set_text("", cx);
