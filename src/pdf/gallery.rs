@@ -17,7 +17,8 @@
 //!
 //! 只看图片 (the expand mark at the end of the column's head) shows the same figures over the whole viewer, several
 //! to a row, as 页面总览 shows the pages: a click on one brings the pages back at that figure, and the shrink mark in
-//! the same place, or Esc, brings them back as they were.
+//! the same place, or Esc, brings them back as they were. In the library's window that is the tab 图库 of the paper
+//! (`Tab::Figures`, `figures_tab`), between PDF and 提问; beside the conversation it is the viewer's own.
 //!
 //! 反馈, for figures that came out wrong: each picture has a quiet mark to say what is wrong with it (`Wrong`: a box
 //! too wide, one that cuts the figure short, no figure, the wrong number or legend), one reason a figure, kept as
@@ -57,6 +58,8 @@ pub(super) struct Gallery {
     scroll: UniformListScrollHandle,
     /// 只看图片: the figures over the whole viewer in place of the pages, and the rows they stand in there.
     only: bool,
+    /// The owner shows them so on a tab of their own (图库): the other tabs are the way back, not a mark or Esc.
+    tabbed: bool,
     grid: UniformListScrollHandle,
     /// What the person marked wrong, by place in `found`, and the figure whose menu of reasons is open.
     wrong: HashMap<usize, Wrong>,
@@ -74,7 +77,7 @@ pub(crate) struct ReportFrom {
 
 impl Gallery {
     pub(super) fn new() -> Self {
-        Gallery { found: None, pictures: HashMap::new(), drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None }
+        Gallery { found: None, pictures: HashMap::new(), drawing: false, run: 0, keeping: HashSet::new(), scroll: UniformListScrollHandle::new(), only: false, tabbed: false, grid: UniformListScrollHandle::new(), wrong: HashMap::new(), wrong_menu: None }
     }
 
     /// Every picture, to be let go of.
@@ -239,6 +242,22 @@ impl PdfView {
         cx.notify();
     }
 
+    /// The same by a click in the viewer: the owner hears of it.
+    pub fn choose_figures_only(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.figures_only(on, cx);
+        cx.emit(PdfEvent::FiguresOnly(on));
+    }
+
+    /// The owner's tab 图库 is on show, or no longer.
+    pub fn figures_tab(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.gallery.tabbed = on;
+        self.figures_only(on, cx);
+    }
+
+    pub fn figures_tabbed(&self) -> bool {
+        self.gallery.tabbed
+    }
+
     pub fn figures_only_open(&self) -> bool {
         self.gallery.only
     }
@@ -277,7 +296,8 @@ impl PdfView {
         });
         // 只看图片 and back are one pair in one place (design.md, 操作直觉 24): the figures over the whole viewer, the pages again.
         let (id, icon, tip) = if only { ("pdf-gallery-pages", "shrink", t("回到页面（Esc）")) } else { ("pdf-gallery-only", "expand", t("只看图片：图片铺满阅读区，点一张回到页面上的它")) };
-        head.child(div().flex_1()).children(report).child(ui::ghost_button(id, None, None).flex_none().size(px(24.)).child(ui::icon(icon, 14., Theme::text_secondary())).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.figures_only(!only, cx))))
+        let way = (!(only && self.gallery.tabbed)).then(|| ui::ghost_button(id, None, None).flex_none().size(px(24.)).child(ui::icon(icon, 14., Theme::text_secondary())).tooltip(ui::tip(tip)).on_click(cx.listener(move |this, _, _, cx| this.choose_figures_only(!only, cx))));
+        head.child(div().flex_1()).children(report).children(way)
     }
 
     /// What stands under the head when there is no list: a file with no figures says so.
@@ -307,7 +327,8 @@ impl PdfView {
         if !self.gallery.only { return None }
         let head = self.gallery_head(true, 0., cx);
         let count = self.gallery.found.as_ref().map_or(0, |found| found.len());
-        let body = if count == 0 { self.gallery_empty() } else {
+        // The first frame of a viewer does not know its height yet: figures sized by it would be small, and jump.
+        let body = if count == 0 { self.gallery_empty() } else if self.height <= 0. { None } else {
             let room = (self.width - 2. * GAP - crate::scrollbar::STRIP).max(40.);
             let columns = (((room + GAP) / (CARD_MIN + GAP)).floor() as usize).clamp(1, count);
             let cell = (room - GAP * (columns - 1) as f32) / columns as f32;
@@ -392,7 +413,7 @@ impl PdfView {
                         .hover(|s| s.bg(Theme::hover()))
                         .tooltip(ui::tip(tf!("前往第 {page} 页的这张图", "Go to this figure on page {page}")))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if only { this.figures_only(false, cx) }
+                            if only { this.choose_figures_only(false, cx) }
                             this.go_to_gallery(at, cx);
                             cx.emit(PdfEvent::Worked);
                         }))

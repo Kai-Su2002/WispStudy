@@ -166,6 +166,8 @@ macro_rules! chat_of {
 pub enum Tab {
     Info,
     Pdf,
+    /// 图库: the figures of the paper's PDF, found by themselves (`pdf/gallery.rs`).
+    Figures,
     Ask,
 }
 
@@ -175,12 +177,13 @@ impl Tab {
         match self {
             Tab::Info => "info",
             Tab::Pdf => "pdf",
+            Tab::Figures => "figures",
             Tab::Ask => "ask",
         }
     }
 
     pub fn from_key(key: &str) -> Tab {
-        [Tab::Pdf, Tab::Ask].into_iter().find(|tab| tab.key() == key).unwrap_or(Tab::Info)
+        [Tab::Pdf, Tab::Figures, Tab::Ask].into_iter().find(|tab| tab.key() == key).unwrap_or(Tab::Info)
     }
 }
 
@@ -432,10 +435,11 @@ pub struct Library {
     pub panes_shown: usize,
     /// The paper on show is to stay in a pane beside when another is chosen (留在旁边, `Cmd::KeepPane`): `select` pins it then.
     pub keep: bool,
-    /// 版面 图库: every paper is opened on its figures (只看图片), not its pages, so choosing papers one after another
-    /// previews each one's figures. It holds while the PDF tab is on show without 译文 (`layout_mode`); a click on a
-    /// figure, or Esc, shows that paper's pages, and the next paper chosen opens on its figures again.
-    pub figure_layout: bool,
+    /// Reading mode with the header and the tools always there (版面 阅读 from 极简阅读, `layouts.rs`): else the PDF
+    /// alone has the window and they wait past its edges (`immersed.rs`).
+    pub bars: bool,
+    /// The columns papers are opened in: those of the layout chosen that a viewer does not come to by itself.
+    pub opens_as: Option<crate::layouts::OpensAs>,
     /// The conversation's width dragged while papers are kept beside (`Workspace::pane_frame`); 0 is its share.
     /// It goes with this arrangement: the width beside one paper is the reader's habit (`Settings::chat_width`).
     pub pane_chat: f32,
@@ -1426,7 +1430,8 @@ impl Workspace {
             panes_from: 0,
             panes_shown: 1,
             keep: false,
-            figure_layout: false,
+            bars: false,
+            opens_as: None,
             pane_chat: 0.,
             bar_level: 0,
             focus_box: None,

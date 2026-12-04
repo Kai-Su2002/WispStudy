@@ -1487,11 +1487,11 @@ impl Workspace {
                     if let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) {
                         pdf.update(cx, |pdf, cx| match (what, n) {
                             // As a click does: from 只看图片, the pages come back for it.
-                            ("go", Some(n)) => { pdf.figures_only(false, cx); pdf.go_to_gallery(n, cx) }
+                            ("go", Some(n)) => { pdf.choose_figures_only(false, cx); pdf.go_to_gallery(n, cx) }
                             ("keep", Some(n)) => pdf.keep_from_gallery(Some(n), cx),
                             ("keepall", _) => pdf.keep_from_gallery(None, cx),
-                            ("only", _) => pdf.figures_only(true, cx),
-                            ("pages", _) => pdf.figures_only(false, cx),
+                            ("only", _) => pdf.choose_figures_only(true, cx),
+                            ("pages", _) => pdf.choose_figures_only(false, cx),
                             ("wrong", Some(n)) => pdf.mark_wrong(n, reason, cx),
                             ("menu", Some(n)) => pdf.open_wrong_menu(n, cx),
                             _ => {}
@@ -1534,7 +1534,23 @@ impl Workspace {
                 "pane" if arg.is_empty() => Some(Cmd::KeepPane),
                 "pane" => self.lib.as_ref().and_then(|l| l.shown.get(arg.parse::<usize>().unwrap_or(0)).map(|&i| Cmd::PanePaper(l.papers[i].id.clone()))),
                 "panework" => self.lib.as_ref().and_then(|l| l.pins.get(arg.parse::<usize>().unwrap_or(0)).map(|pin| Cmd::WorkInPane(pin.paper.clone()))),
-                "layout" => wisp_core::panes::Mode::from_key(arg).map(Cmd::Layout),
+                // `layout:zen`, `read` or `translate` is one of 版面; `layout:save` keeps the window as it stands (the
+                // dialog; `layout:name;<name>` fills it in, `submit` saves either), `layout:own;<n>` is the n-th kept,
+                // `layout:manage` the dialog of those and `layout:drop;<n>` takes a row out of it.
+                "layout" => {
+                    use crate::layouts::Do;
+                    match arg.split_once(';').unwrap_or((arg, "")) {
+                        ("save", _) => Some(Do::AskSave),
+                        ("name", typed) => {
+                            if let Some(Modal::KeepLayout { name, .. }) = &self.modal { name.update(cx, |input, cx| input.set_text(typed, cx)) }
+                            return cx.notify();
+                        }
+                        ("manage", _) => Some(Do::Manage),
+                        ("drop", at) => Some(Do::Drop(at.parse().unwrap_or(0))),
+                        ("own", at) => self.settings.layouts.get(at.parse::<usize>().unwrap_or(0)).map(|layout| Do::Own(layout.id.clone())),
+                        (key, _) => wisp_core::layouts::Preset::from_key(key).map(Do::Preset),
+                    }.map(Cmd::Layout)
+                }
                 "paneclose" => self.lib.as_ref().and_then(|l| l.pins.get(arg.parse::<usize>().unwrap_or(0)).map(|pin| Cmd::ClosePane(pin.paper.clone()))),
                 "pdfbeside" => self.lib.as_ref().and_then(|lib| lib.selected.as_deref().and_then(|paper| lib.pdf_choices(paper).into_iter().nth(arg.parse::<usize>().unwrap_or(0)))).map(|(id, _)| Cmd::PdfBeside(id)),
                 // `pdfcut:<page>;<x0>;<y0>;<x1>;<y1>` marks a piece of a 1-based page of the PDF on show as cut out, in the page's

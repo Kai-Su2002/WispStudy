@@ -5,8 +5,8 @@
 //! mark at the right edge says how it stands, until the answer was looked at.
 //!
 //! Nothing is stored for it but which of the two ways was last chosen (`Settings::reading_nav`): it follows from
-//! `Library::reading`, the PDF tab and no papers kept beside (`Workspace::immersed`). 提问 and 信息 in reading mode,
-//! 精读 and papers side by side keep their header and bars. The headings are `wisp_core::pdfnav`.
+//! `Library::reading`, the PDF tab and no papers kept beside (`Workspace::immersed`). 提问 and 信息 in reading mode and
+//! papers side by side keep their header and bars, and so does the PDF where 版面 has them stay (`Library::bars`). The headings are `wisp_core::pdfnav`.
 
 use crate::app::{Cmd, Library, Tab, Talk, Workspace};
 use crate::i18n::t;
@@ -161,7 +161,7 @@ impl Library {
 impl Workspace {
     /// Reading mode holds the pages alone: the PDF of one paper, its conversation not asked to stand beside it.
     pub fn immersed(&self) -> bool {
-        self.lib.as_ref().is_some_and(|lib| lib.reading && lib.tab == Tab::Pdf && lib.selected.is_some() && lib.pins.is_empty() && lib.pdf.is_some())
+        self.lib.as_ref().is_some_and(|lib| lib.reading && !lib.bars && lib.tab == Tab::Pdf && lib.selected.is_some() && lib.pins.is_empty() && lib.pdf.is_some())
     }
 
     /// The strip over the pages: the window is held by it, and the system's own buttons stand there.

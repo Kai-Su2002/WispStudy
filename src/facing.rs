@@ -140,11 +140,12 @@ impl Workspace {
             updates.push((view.clone(), pieces));
         }
         // Beside the pages or on them, as the reader has it (`Settings::facing_in_place`).
-        let in_place = self.settings.facing_in_place;
+        let (in_place, on) = (self.settings.facing_in_place, lib.facing);
         for (view, pieces) in updates {
             view.update(cx, |pdf, cx| {
                 pdf.set_in_place(in_place, cx);
-                pdf.set_facing(pieces, cx);
+                // Only out of sight (another tab): the columns are the same again when the pages are back.
+                if pieces.is_none() && on { pdf.rest_facing(cx) } else { pdf.set_facing(pieces, cx) }
             })
         }
     }
@@ -159,6 +160,7 @@ impl Workspace {
         }
         let Some(lib) = self.lib.as_mut() else { return };
         lib.facing = !lib.facing;
+        if !lib.facing && let Some(pdf) = lib.pdf.clone() { pdf.update(cx, |pdf, _| pdf.forget_wanted()) }
         // The click is the request: this paper is translated as soon as its paragraphs are read.
         lib.facing_start = lib.facing;
         if lib.facing && lib.selected.is_some() && !lib.pdf_on_show() { lib.tab = Tab::Pdf }

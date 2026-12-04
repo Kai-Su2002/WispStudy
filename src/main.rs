@@ -50,6 +50,7 @@ mod facing;
 mod figures;
 mod pdf_figures;
 mod pdf_mode;
+mod layouts;
 mod leafing;
 mod filing;
 mod floating;

@@ -188,6 +188,27 @@ fn context_items(profile: &ai::Profile, cmd: impl Fn(usize) -> Cmd, items: &mut 
 }
 
 impl Workspace {
+    /// 版面: those that come with the window, the person's own, and keeping the window as it stands.
+    fn layout_items(&self, items: &mut Vec<MenuItem>, breaks: &mut Vec<usize>, cx: &App) {
+        use crate::layouts::Do;
+        use wisp_core::layouts::{self, Preset};
+        let Some(lib) = &self.lib else { return };
+        let now = self.layout_now(cx);
+        let own = now.as_ref().and_then(|now| layouts::own(&self.settings.layouts, now)).map(|own| own.id.clone());
+        let preset = now.as_ref().filter(|_| own.is_none()).and_then(Preset::of);
+        for one in Preset::ALL {
+            // The pages alone are one paper's: those kept beside it have their bars.
+            if one == Preset::Zen && !lib.pins.is_empty() { continue }
+            items.push(MenuItem { label: t(one.label()).into(), checked: preset == Some(one), note: None, cmd: Cmd::Layout(Do::Preset(one)) });
+        }
+        if !self.settings.layouts.is_empty() { breaks.push(items.len()) }
+        for layout in &self.settings.layouts { items.push(MenuItem { label: layout.name.clone().into(), checked: own.as_ref() == Some(&layout.id), note: None, cmd: Cmd::Layout(Do::Own(layout.id.clone())) }) }
+        if now.is_none() && self.settings.layouts.is_empty() { return }
+        breaks.push(items.len());
+        if now.is_some() { items.push(MenuItem { label: t("保存当前版面…").into(), checked: false, note: None, cmd: Cmd::Layout(Do::AskSave) }) }
+        if !self.settings.layouts.is_empty() { items.push(MenuItem { label: t("管理我的版面…").into(), checked: false, note: None, cmd: Cmd::Layout(Do::Manage) }) }
+    }
+
     /// 分屏's choices: the viewer whole or in two halves, and what the other half shows.
     fn split_items(&self, items: &mut Vec<MenuItem>, breaks: &mut Vec<usize>, cx: &App) {
         let Some(lib) = &self.lib else { return };
@@ -426,15 +447,7 @@ impl Workspace {
                 // Any size between, typed.
                 items.push(MenuItem { label: t("自定义缩放…").into(), checked: false, note: None, cmd: Cmd::AskPdfZoom });
             }
-            MenuKind::Layout => {
-                let Some(lib) = &self.lib else { return };
-                let (current, papers) = (lib.layout_mode(), 1 + lib.pins.len());
-                for mode in wisp_core::panes::Mode::ALL {
-                    // Its units as the layout is named, with one paper on show (精读 is 3·3·2); beside others each paper has its own share and the layout no such name.
-                    let note = wisp_core::panes::grid(&wisp_core::panes::columns(mode, papers)).map(SharedString::from);
-                    items.push(MenuItem { label: t(mode.label()).into(), checked: current == Some(mode), note, cmd: Cmd::Layout(mode) });
-                }
-            }
+            MenuKind::Layout => self.layout_items(&mut items, &mut breaks, cx),
             MenuKind::PdfSplit => self.split_items(&mut items, &mut breaks, cx),
             MenuKind::PdfMore => self.more_items(&mut items, &mut breaks, cx),
             MenuKind::Panes => {

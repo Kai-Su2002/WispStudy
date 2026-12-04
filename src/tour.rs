@@ -70,7 +70,7 @@ fn places(step: Step, shelf: bool) -> &'static [&'static [&'static str]] {
         Step::Library => &[&["library-new"]],
         Step::Papers => &[&["guide-choice"], &["add-paper"]],
         Step::Open => &[&["paper-row"], &["view-all"]],
-        Step::Read => &[&["tab-info", "tab-pdf", "tab-ask"]],
+        Step::Read => &[&["tab-info", "tab-pdf", "tab-figures", "tab-ask"]],
         Step::Ask => &[&["page-ask"]],
         Step::Path => &[&["page-sources", "page-screen", "page-extract", "page-write"]],
     }
@@ -84,7 +84,7 @@ fn words(step: Step, shelf: bool) -> (&'static str, &'static str) {
         Step::Library => (t("先建一个文献库"), t("一个研究主题一个文献库。在首页点「新建文献库」，起个名字就行，主题可以以后再写。")),
         Step::Papers => (t("往里放几篇文献"), t("选一种方式：手头有 PDF，直接拖进窗口；有 DOI 或 PMID，点「添加文献」粘贴；也可以从 Zotero 导入，或者让助手帮你检索。")),
         Step::Open => (t("点开一篇"), t("在文献列表里点一行，它的信息、PDF 和笔记在右边打开。")),
-        Step::Read => (t("读它，问它"), t("「信息」是摘要、标签和笔记；「PDF」里读原文、划重点、看译文；「提问」就这一篇问助手，回答能点回原文。")),
+        Step::Read => (t("读它，问它"), t("「信息」是摘要、标签和笔记；「PDF」里读原文、划重点、看译文；「图库」是这篇 PDF 里的图；「提问」就这一篇问助手，回答能点回原文。")),
         Step::Ask => (t("向整个文献库提问"), t("侧栏的「助手」读得到库里所有文献：找文献、做比较、起草综述，回答都带出处。")),
         Step::Path => (t("写综述时，顺着往下走"), t("侧栏这四项按做事的先后排：检索、筛选、提取、写作。用到哪一步，再点开哪一步。")),
     }

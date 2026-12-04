@@ -381,6 +381,16 @@ impl Workspace {
                     .child(footer(t("选择文件夹…"), false, self, cx))
             }
 
+            Modal::KeepLayout { now, name } => ui::dialog(420.)
+                .child(ui::dialog_title(t("保存当前版面")))
+                .child(body().child(self.render_keep_layout(now, name, window, cx)).child(error))
+                .child(footer(t("保存"), false, self, cx)),
+
+            Modal::Layouts(rows) => ui::dialog(640.)
+                .child(ui::dialog_title(t("我的版面")))
+                .child(body().child(self.render_own_layouts(rows, window, cx)).child(error))
+                .child(footer(t("保存"), false, self, cx)),
+
             Modal::Range { key, low, high } => {
                 let impact = *key == FilterKey::Impact;
                 let note = if impact { t("只填一格也可以：只填前一格是不低于它，只填后一格是不高于它。影响因子来自随应用附带的 JCR 数据，期刊不在其中的文献不在筛选结果里。") } else { t("只填一格也可以：只填前一格是这一年及以后，只填后一格是这一年及以前。没有年份的文献不在筛选结果里。") };

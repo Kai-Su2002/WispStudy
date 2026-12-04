@@ -111,6 +111,7 @@ pub mod imagegen;
 pub mod import;
 pub mod journals;
 pub mod judge;
+pub mod layouts;
 pub mod learn;
 pub mod libraries;
 pub mod lookup;
