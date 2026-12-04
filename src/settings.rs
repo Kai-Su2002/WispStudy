@@ -2774,7 +2774,7 @@ impl Workspace {
                     .pt(px(8.))
                     .child(img(about_icon()).size(px(88.)))
                     .child(div().pt(px(4.)).text_size(text_px(20.)).line_height(text_px(26.)).font_weight(FontWeight::SEMIBOLD).child("Wisp Study"))
-                    .child(div().text_color(Theme::text_secondary()).child(tf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION"))))
+                    .children(imprint().into_iter().map(|line| div().text_color(Theme::text_secondary()).child(line)))
                     .child(div().text_color(Theme::text_tertiary()).child(t("本地优先的文献库：收集文献、整理、预览 PDF、对文献库提问。"))),
             )
             .child(group(None, vec![self.update_row(cx)]))
@@ -2787,6 +2787,11 @@ impl Workspace {
             ))
             .into_any_element()
     }
+}
+
+/// What 关于 says of the app under its name.
+pub(crate) fn imprint() -> Vec<String> {
+    vec![tf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION"))]
 }
 
 /// One part's share of its library, for the bar beside it.
