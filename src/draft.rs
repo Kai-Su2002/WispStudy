@@ -16,11 +16,12 @@ use crate::theme::{self, Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
 use std::path::{Path, PathBuf};
+use wisp_core::ai::{self, Offer};
 use wisp_core::libraries;
 use wisp_core::settings::Task;
 
 /// What the home page's box says while it is empty.
-pub(crate) const PLACEHOLDER: &str = "有个想法，或者一份稿子？直接说，@ 指文献库";
+pub(crate) const PLACEHOLDER: &str = "有个想法，或者一份稿子？直接说，/ 选择命令，@ 指文献库";
 /// How wide a column of comments beside a manuscript under review is, and the page it needs beside the other two.
 const COMMENTS_W: f32 = 320.;
 const ROOM_FOR_COMMENTS: f32 = 1120.;
@@ -81,6 +82,12 @@ fn greeting_after(last: Option<usize>, seed: u64) -> usize {
     }
 }
 
+/// Of the slash commands, those a conversation can begin with: not the ones the window carries out on one that is there.
+fn first_offers(mut offers: Vec<Offer>) -> Vec<Offer> {
+    offers.retain(|offer| !offer.runs);
+    offers
+}
+
 /// The home page's box: what the first question will be, and the files that go with it.
 pub struct Home {
     pub input: Entity<TextInput>,
@@ -115,6 +122,9 @@ pub struct Home {
     pub later: Option<(String, usize)>,
     /// What the `@` being typed in the box can name (the libraries on the shelf), and how its mentions are drawn (`mention.rs`).
     pub mentions: crate::mention::Mentions,
+    /// Which of the slash commands on offer at the box is picked, and whether Escape closed their list (until the text changes).
+    pub slash: usize,
+    pub slash_closed: bool,
     /// Per-conversation thinking effort override before the draft is created.
     pub effort: Option<String>,
     /// 最近对话 beyond the home side's own conversations: the libraries' latest, and the search over the list (`talks.rs`).
@@ -150,7 +160,7 @@ impl Home {
             InputEvent::Changed => cx.notify(),
             _ => {}
         });
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: None, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: None, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), slash: 0, slash_closed: false, effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -392,6 +402,16 @@ impl Workspace {
         .detach();
     }
 
+    /// The slash commands on offer at the box: the conversation's own list, skills among them, without those that act
+    /// on a conversation (`/new`, `/compact`), which there is none of yet. None while what the box holds is no question
+    /// (探索's keyword, what the referees are to mind).
+    pub(crate) fn home_slash(&self, cx: &App) -> Vec<Offer> {
+        if self.home.slash_closed || self.home.exploring.is_some() || self.home.refereeing.is_some() { return vec![] }
+        let text = self.home.input.read(cx).text();
+        if !text.starts_with('/') { return vec![] }
+        first_offers(ai::slash_matches(text, &self.settings.commands, &self.skills_on()))
+    }
+
     /// The first question: the conversation is made, opened and asked in. Its files are taken in first (a Word
     /// file as the manuscript to review, a PDF as a paper), and the question waits for them.
     pub(crate) fn draft_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -401,7 +421,7 @@ impl Workspace {
         if text.is_empty() && files.is_empty() && !has_pastes { return }
         // The one command this box carries out by itself, and one it never offers: 核查's column, in a conversation
         // made for it (`audit.rs`). The box's files go to it.
-        if !has_pastes && matches!(wisp_core::ai::read_input(&text, &self.settings.commands, &self.skills_on()), Ok(wisp_core::ai::Input::Audit)) {
+        if !has_pastes && matches!(ai::read_input(&text, &self.settings.commands, &self.skills_on()), Ok(ai::Input::Audit)) {
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             self.home.files.clear();
             return self.audit_anew(files, window, cx);
@@ -422,6 +442,12 @@ impl Workspace {
             self.home.exploring = None;
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             return self.explore_begin(text, setup, window, cx);
+        }
+        // A command that cannot be asked is said so here, with the words left in the box: no conversation is made for it.
+        match ai::read_input(&text, &self.settings.commands, &self.skills_on()) {
+            Ok(ai::Input::NewChat | ai::Input::Compact) => return self.fail(t("这个命令要在对话里用：先问第一个问题。"), cx),
+            Err(why) => return self.fail(why, cx),
+            Ok(_) => {}
         }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("提问需要一个模型服务（{}）。在设置 › AI 里配置后再问。", "Asking needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
@@ -591,8 +617,11 @@ impl Workspace {
         let mentioning = self.render_mentions(crate::mention::Place::Home, 0., 4., 0., window, cx);
         let input = &self.home.input;
         let focused = input.focus_handle(cx).is_focused(window);
+        // The slash commands in the same place: one list at the box at a time.
+        let commands = if focused && mentioning.is_none() { self.home_slash(cx) } else { vec![] };
         // With no list at the box, the next one opens at its top.
-        if focused && mentioning.is_none() { self.offer.rest() }
+        if focused && mentioning.is_none() && commands.is_empty() { self.offer.rest() }
+        let listed = if commands.is_empty() { mentioning } else { Some(self.render_slash(crate::mention::Place::Home, &commands, self.home.slash, 0., 4., 0., cx)) };
         let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty();
         let profile = self.chat_profile(crate::mention::Place::Home);
         let model = profile.title();
@@ -669,7 +698,7 @@ impl Workspace {
             .flex_col()
             .gap(px(6.))
             // The list stands by the box itself: near the top of its page it opens under the box, over the lines that follow.
-            .child(div().relative().child(card).children(mentioning))
+            .child(div().relative().child(card).children(listed))
             .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if let Some(setup) = self.home.exploring { explore_line(setup) } else if let Some(setup) = self.home.refereeing { crate::referee::setup_line(setup, self.home.files.iter().any(|path| reviewed(path)), &journal) } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文").to_string() })).child(model_button).child(effort_button))
             // The starts stand where the box's text begins, not at the card's rounded edge.
             .child(div().flex().flex_wrap().items_center().gap(px(2.)).ml(px(-8.)).children(starts))
@@ -786,7 +815,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{GREETINGS, greeting_after, starts_one};
+    use super::{GREETINGS, ai, first_offers, greeting_after, starts_one};
 
     #[test]
     fn the_line_over_the_box_is_never_the_one_before() {
@@ -811,6 +840,15 @@ mod tests {
         for line in [crate::draft::PLACEHOLDER, crate::chat::LIBRARY_PLACEHOLDER, crate::chat::WRITE_PLACEHOLDER, crate::chat::PAPER_PLACEHOLDER, crate::chat::paper_placeholder(2)] {
             assert!(english.contains_key(line) && line.contains('@'), "{line}");
         }
+    }
+
+    #[test]
+    fn the_home_box_offers_what_a_conversation_can_begin_with() {
+        let names = |typed: &str| first_offers(ai::slash_matches(typed, &[], &[])).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify"]);
+        assert!(names("/new").is_empty() && names("/compact").is_empty());
+        // Each is written out for its words to follow, and stands for a request once it has them.
+        assert!(names("/").iter().all(|name| matches!(ai::read_input(&format!("/{name} x"), &[], &[]), Ok(ai::Input::Ask(_)))));
     }
 
     #[test]

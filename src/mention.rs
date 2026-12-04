@@ -194,7 +194,7 @@ enum Target {
 
 impl Workspace {
     /// The box of a place, while that place exists.
-    fn mention_box(&self, place: Place) -> Option<Entity<TextInput>> {
+    pub(crate) fn mention_box(&self, place: Place) -> Option<Entity<TextInput>> {
         match place {
             Place::Chat(talk) => self.lib.as_ref().map(|lib| lib.chat(talk).input.clone()),
             Place::Home => Some(self.home.input.clone()),
@@ -828,12 +828,26 @@ impl Workspace {
     /// A key or a change in the home page's box.
     pub(crate) fn home_input(&mut self, event: InputEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mention_key(Place::Home, event, cx) { return }
-        if event == InputEvent::Submit { return self.draft_send(window, cx) }
-        if event == InputEvent::LongPaste {
-            let texts = self.home.input.update(cx, |input, _| input.take_long_pastes());
-            return self.attach_long_pastes(Place::Home, texts, cx);
+        let (offered, picked) = (self.home_slash(cx).len(), self.home.slash);
+        match event {
+            // As in a conversation's box (`chat_input`): Enter on a command in the list takes it; otherwise the question goes.
+            InputEvent::Submit | InputEvent::Tab if offered > 0 => return self.pick_slash(Place::Home, picked, cx),
+            InputEvent::Submit => return self.draft_send(window, cx),
+            InputEvent::LongPaste => {
+                let texts = self.home.input.update(cx, |input, _| input.take_long_pastes());
+                return self.attach_long_pastes(Place::Home, texts, cx);
+            }
+            InputEvent::Changed => {
+                self.home.slash_closed = false;
+                self.home.slash = 0;
+                self.offer.rest();
+            }
+            InputEvent::Up if offered > 0 => self.home.slash = (picked + offered - 1) % offered,
+            InputEvent::Down if offered > 0 => self.home.slash = (picked + 1) % offered,
+            InputEvent::Cancel => self.home.slash_closed = true,
+            _ => {}
         }
-        let open = self.home.mentions.open(self.home.input.read(cx));
+        let open = self.home.mentions.open(self.home.input.read(cx)) || !self.home_slash(cx).is_empty();
         self.home.input.update(cx, |input, _| input.choosing = open);
         cx.notify();
     }

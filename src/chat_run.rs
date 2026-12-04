@@ -262,9 +262,9 @@ impl Workspace {
         let (offered, picked) = (chat.slash_list(&self.settings.commands, &skills, cx).len(), chat.slash);
         match event {
             // Enter on a command in the list takes it; otherwise the message goes.
-            InputEvent::Submit if offered > 0 => return self.pick_slash(talk, picked, cx),
+            InputEvent::Submit if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
             InputEvent::Submit => return self.ask(talk, cx),
-            InputEvent::Tab if offered > 0 => return self.pick_slash(talk, picked, cx),
+            InputEvent::Tab if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
             InputEvent::Changed => {
                 chat.slash_closed = false;
                 chat.slash = 0;
@@ -302,19 +302,29 @@ impl Workspace {
     /// Take one of the slash commands on offer: one the window carries out
     /// runs, the others are written out for their subject to follow, or
     /// to be sent as they are.
-    pub(crate) fn pick_slash(&mut self, talk: Talk, at: usize, cx: &mut Context<Self>) {
-        let skills = self.skills_on();
-        let Some(lib) = self.lib.as_mut() else { return };
-        let chat = lib.chat_mut(talk);
-        let Some(command) = chat.slash_list(&self.settings.commands, &skills, cx).into_iter().nth(at) else { return };
+    pub(crate) fn pick_slash(&mut self, place: crate::mention::Place, at: usize, cx: &mut Context<Self>) {
+        let Some(command) = self.slash_offers(place, cx).into_iter().nth(at) else { return };
+        let Some(input) = self.mention_box(place) else { return };
         let alone = command.runs;
-        chat.slash = 0;
-        chat.input.update(cx, |input, cx| {
+        match place {
+            crate::mention::Place::Chat(talk) => if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).slash = 0 },
+            crate::mention::Place::Home => self.home.slash = 0,
+        }
+        input.update(cx, |input, cx| {
             input.choosing = false;
             input.set_text(&if alone { format!("/{}", command.name) } else { format!("/{} ", command.name) }, cx);
         });
-        if alone { self.ask(talk, cx) }
+        // The home page's box is offered none of these: there is no conversation yet for them to act on.
+        if alone && let crate::mention::Place::Chat(talk) = place { self.ask(talk, cx) }
         cx.notify();
+    }
+
+    /// The slash commands on offer at a box, for what it holds right now.
+    pub(crate) fn slash_offers(&self, place: crate::mention::Place, cx: &App) -> Vec<ai::Offer> {
+        match place {
+            crate::mention::Place::Chat(talk) => self.lib.as_ref().map_or(vec![], |lib| lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), cx)),
+            crate::mention::Place::Home => self.home_slash(cx),
+        }
     }
 
     /// Word and PowerPoint files to go with the next question of a conversation: kept by their paths, read only when the assistant's tools are.
