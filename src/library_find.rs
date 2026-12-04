@@ -162,6 +162,8 @@ impl Workspace {
             None => {}
         }
         lib.adding.insert(entry.clone(), Adding::Working);
+        self.tell_cited_soon(cx);
+        let Some(lib) = self.lib.as_mut() else { return };
         let (library, dir, tags) = (lib.info.id.clone(), lib.info.dir.clone(), lib.import_tags());
         let asked = entry.clone();
         let work = cx.background_executor().spawn(async move {
@@ -174,6 +176,9 @@ impl Workspace {
                 // The library was left meanwhile: what was added is in it when it is opened again.
                 let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
                 lib.adding.remove(&entry);
+                // A citation's card in the PDF says so too, once what came of it is known below.
+                this.tell_cited_soon(cx);
+                let Some(lib) = this.lib.as_mut() else { return };
                 let row = match result {
                     Ok(row) => row,
                     Err(error) => return this.fail(error, cx),

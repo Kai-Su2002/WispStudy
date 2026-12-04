@@ -490,19 +490,25 @@ pub fn spoken(page: usize, marks: &[Mark], section: &mut String) -> Vec<Spoken> 
 }
 
 /// A file read for its figures: where it shows them (settled), where its text speaks of them, and the
-/// sizes of its pages in points.
+/// sizes of its pages in points. Read off the same glyphs, what it cites (`citeref`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Read {
     pub index: Index,
     pub spoken: Vec<Spoken>,
     pub sizes: Vec<(f32, f32)>,
+    pub cited: std::sync::Arc<crate::citeref::Cited>,
 }
 
 /// A whole file read for its figures; `None` when it cannot be parsed. Of a long file the first `most`
 /// pages are read.
 pub fn file_index(data: Vec<u8>, most: usize) -> Option<Read> {
-    let frame = file_frame(data.clone(), most);
-    let mut read = Read::default();
+    let (mut boxes, mut cites) = (vec![], crate::citeref::Reader::default());
+    pdftext::pages_marks(data.clone(), most, &mut |marks, size| {
+        boxes.push((size, figfind::text_box(marks)));
+        cites.page(marks);
+    })?;
+    let frame = Frame::of(&boxes);
+    let mut read = Read { cited: std::sync::Arc::new(cites.cited()), ..Read::default() };
     let mut section = String::new();
     read.sizes = pdftext::pages_drawn(data, most, &mut |page, marks, drawings, size| {
         let (shown, loose) = seen(marks, drawings, size, frame.as_ref());
