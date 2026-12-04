@@ -1517,6 +1517,21 @@ const HALF_ROLL: usize = 14;
 /// How far a jump along the box goes, in parts, and how high each of its six ticks in the air is, in cells.
 const LEAP: i16 = 36;
 const JUMP: [u8; 6] = [1, 2, 3, 3, 2, 1];
+/// Its blinks once it is home from a roll, from jumping and from a walk, until the round is over. Nobody blinks to a
+/// clock: for how many ticks its eyes are open before each (shorter out of breath from jumping), and shut in it. A
+/// nap has none: it wakes with a blink of its own.
+const OPEN: [[u8; 4]; 3] = [[23, 6, 13, 19], [6, 4, 12, 5], [21, 19, 0, 0]];
+const SHUT: [[u8; 4]; 3] = [[3, 2, 2, 2], [1, 1, 2, 2], [3, 2, 0, 0]];
+/// From its eyes opening to their opening again.
+static APART: [[u8; 4]; 3] = {
+    let mut apart = OPEN;
+    let mut n = 0;
+    while n < 12 {
+        apart[n / 4][n % 4] += SHUT[n / 4][n % 4];
+        n += 1;
+    }
+    apart
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
@@ -1606,6 +1621,15 @@ fn eased(k: usize, n: usize, whole: i16) -> i16 {
     (f32::from(whole) * u * u * (3. - 2. * u)).round() as i16
 }
 
+/// Whether its eyes are shut in a blink, `since` ticks after they opened at the end of what it did.
+fn blinks(act: Act, since: usize) -> bool {
+    let mut opens = 0;
+    APART[act as usize].iter().zip(SHUT[act as usize]).any(|(apart, shut)| {
+        opens += usize::from(*apart);
+        (opens - usize::from(shut)..opens).contains(&since)
+    })
+}
+
 /// Whether a line is on show in this tick, for a face that has one to say.
 fn saying(tick: usize) -> bool {
     SAYING.contains(&(tick % ROUND))
@@ -1623,8 +1647,8 @@ fn idle_stance(tick: usize, calls: bool) -> Stance {
     let rolling = |out: i16| Stance { form: Form::Ball, out, lift: 0, zs: 0 };
     // In the air, `k` ticks into a jump: narrow on its way up and down, itself at the top, where it hangs for two.
     let air = |k: usize, out: i16| Stance { lift: JUMP[k], ..at(out, Glad, if matches!(k, 2 | 3) { Even } else { Stretched }) };
-    // The rest of a round: on its feet at home, and a blink.
-    let rest = |a: usize| up(if matches!(a, 110 | 111) { Shut } else { Out });
+    // The rest of a round: on its feet at home, its eyes open since `opened`, and blinking.
+    let rest = |a: usize, opened: usize| up(if blinks(act, a - opened) { Shut } else { Out });
     // A small jump before it speaks, so the line is seen to be its own: down, up, and down again as the line comes.
     if calls && (SAYING.start - 4..SAYING.start + 2).contains(&t) {
         return match t + 4 - SAYING.start {
@@ -1654,7 +1678,7 @@ fn idle_stance(tick: usize, calls: bool) -> Stance {
             78 | 79 => rolling(if a == 78 { -6 } else { -3 }),
             80 => at(0, Shut, Squashed),
             81 => at(0, Out, Stretched),
-            _ => rest(a),
+            _ => rest(a, 81),
         },
         Act::Hop => match a {
             // Where it stands: down, up, a hang at the top, down, and the landing gives and comes back.
@@ -1671,7 +1695,7 @@ fn idle_stance(tick: usize, calls: bool) -> Stance {
             32..=37 => air(a - 32, LEAP - LEAP * (a as i16 - 31) / 6),
             38 | 39 => at(0, Shut, Squashed),
             40 => at(0, Out, Stretched),
-            _ => rest(a),
+            _ => rest(a, 40),
         },
         Act::Stroll => match a {
             0..=3 => up(At(2, false)),
@@ -1687,7 +1711,7 @@ fn idle_stance(tick: usize, calls: bool) -> Stance {
             75 | 76 => rolling(if a == 75 { -5 } else { -2 }),
             77 => at(0, Shut, Squashed),
             78 => at(0, Out, Stretched),
-            _ => rest(a),
+            _ => rest(a, 78),
         },
         Act::Nap => match a {
             // Its eyes fall shut, open once more, and it sits down.
@@ -1950,6 +1974,10 @@ mod tests {
         // Overlapping action: it has stopped while its eyes still look ahead; then they go up to what was said.
         assert_eq!([36, 37, 38].map(|a| (stroll[a].out, eyes(&stroll[a]))), [(WAY / 2, Some(Eyes::At(2, false))), (WAY / 2, Some(Eyes::At(2, false))), (WAY / 2, Some(Eyes::At(1, true)))]);
         assert_eq!((stroll.iter().map(|s| s.out).max(), stroll.iter().filter(|s| s.form == Form::Ball).count()), (Some(WAY / 2 + 4), HALF_ROLL + 2));
+
+        // Home again it blinks, unevenly, and is done with it before the round is over: the ticks its eyes open in.
+        let opens = |round: &[Stance], from: usize| (from + 1..round.len()).filter(|&a| eyes(&round[a - 1]) == Some(Eyes::Shut) && eyes(&round[a]) == Some(Eyes::Out)).collect::<Vec<_>>();
+        assert_eq!([opens(&roll, 80), opens(&hop, 38), opens(&stroll, 77)], [vec![81, 107, 115, 130, 151], vec![40, 47, 52, 66, 73], vec![78, 102, 123]]);
 
         // Sleeping: sitting with its eyes shut, a breath in two seconds, a z coming and going, and awake with a start.
         let nap = of(Act::Nap);
