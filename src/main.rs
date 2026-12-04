@@ -64,6 +64,7 @@ mod explore;
 mod explore_detail;
 mod explore_library;
 mod referee;
+mod references;
 mod audit;
 mod audit_compare;
 mod audit_desk;

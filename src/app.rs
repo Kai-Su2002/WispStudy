@@ -168,6 +168,8 @@ pub enum Tab {
     Pdf,
     /// 图库: the figures of the paper's PDF, found by themselves (`pdf/gallery.rs`).
     Figures,
+    /// 参考文献: what the paper cites (`references.rs`).
+    References,
     Ask,
 }
 
@@ -178,12 +180,13 @@ impl Tab {
             Tab::Info => "info",
             Tab::Pdf => "pdf",
             Tab::Figures => "figures",
+            Tab::References => "references",
             Tab::Ask => "ask",
         }
     }
 
     pub fn from_key(key: &str) -> Tab {
-        [Tab::Pdf, Tab::Figures, Tab::Ask].into_iter().find(|tab| tab.key() == key).unwrap_or(Tab::Info)
+        [Tab::Pdf, Tab::Figures, Tab::References, Tab::Ask].into_iter().find(|tab| tab.key() == key).unwrap_or(Tab::Info)
     }
 }
 
@@ -354,6 +357,10 @@ pub struct Library {
     pub tag_find: Entity<TextInput>,
     /// What the search box holds looked for through the whole library, on show in the list's place (`library_find.rs`).
     pub finding: crate::library_find::Finding,
+    /// 参考文献 of the paper on show.
+    pub references: crate::references::References,
+    /// The references being taken into the library, by the entry's words (全库查找 and 参考文献).
+    pub(crate) adding: HashMap<String, crate::library_find::Adding>,
     pub page: Page,
     pub selected: Option<String>,
     /// What the pages other than the one on show had open in the detail panel when they were left (`Workspace::turn_page`):
@@ -823,6 +830,7 @@ impl Library {
     /// A full text was read that could not be before: the next question
     /// is given the library as it is now. An answer on its way keeps what it has.
     pub(crate) fn texts_changed(&mut self) {
+        self.references.stale = true;
         for chat in [&mut self.paper_chat, &mut self.library_chat, &mut self.write_chat] {
             if !chat.busy { chat.forget_context() }
         }
@@ -930,6 +938,7 @@ impl Library {
         self.store.own_device()?;
         self.writing.signing.stale = true;
         self.elsewhere.stale = true;
+        self.references.stale = true;
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
         self.inbox = self.store.inbox()?;
@@ -977,6 +986,7 @@ impl Library {
             self.close_pdf();
         }
         let held: HashSet<&str> = self.papers.iter().map(|p| p.id.as_str()).collect();
+        self.adding.retain(|_, adding| !matches!(adding, crate::library_find::Adding::Done(id) if !held.contains(id.as_str())));
         // A round is of papers still in the inbox as often as not: they are the library's as those of the list are.
         let waits: HashSet<&str> = self.inbox.iter().map(|p| p.id.as_str()).collect();
         self.screen.round.keep(|id| held.contains(id) || waits.contains(id));
@@ -1415,6 +1425,8 @@ impl Workspace {
             search,
             tag_find,
             finding: Default::default(),
+            references: Default::default(),
+            adding: Default::default(),
             page: Page::Papers,
             selected: None,
             left_open: vec![],

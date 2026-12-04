@@ -70,7 +70,7 @@ pub(crate) fn furniture(pages: &[String]) -> HashSet<String> {
 /// What a paper's own spelling says about the words broken at a line's
 /// end: the compounds it writes with a hyphen inside a line, and the words
 /// it writes whole (the pieces of broken words left out).
-struct Lexicon {
+pub(crate) struct Lexicon {
     hyphenated: HashSet<String>,
     words: HashSet<String>,
     /// English, where two words of the paper set apart by a hyphen are a compound; German breaks its own compounds anywhere.
@@ -81,7 +81,7 @@ struct Lexicon {
 /// `out`, `bio-` / `technologies`): broken after one, the word is joined.
 const CLOSED_PREFIXES: [&str; 26] = ["bio", "pre", "pro", "proto", "re", "un", "in", "dis", "through", "with", "over", "under", "out", "sub", "super", "inter", "intra", "trans", "micro", "macro", "photo", "phyto", "hydro", "auto", "mis", "counter"];
 
-fn lexicon(pages: &[String]) -> Lexicon {
+pub(crate) fn lexicon(pages: &[String]) -> Lexicon {
     let (mut hyphenated, mut words) = (HashSet::new(), HashSet::new());
     for page in pages {
         let lines: Vec<&str> = page.lines().map(str::trim).collect();
@@ -181,7 +181,7 @@ fn broken_word<'a>(before: &'a str, after: &'a str) -> (&'a str, &'a str) {
 
 /// Text that goes on after `out` at a line's or a page's end: a hyphen
 /// kept or dropped, a space between words, none between Chinese letters.
-fn join_text(out: &mut String, next: &str, lexicon: &Lexicon) {
+pub(crate) fn join_text(out: &mut String, next: &str, lexicon: &Lexicon) {
     let first = next.chars().next();
     if out.ends_with('-') && out.len() > 1 && first.is_some_and(char::is_alphanumeric) && out[..out.len() - 1].chars().last().is_some_and(char::is_alphanumeric) {
         let (head, tail) = broken_word(out, next);

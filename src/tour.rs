@@ -70,7 +70,7 @@ fn places(step: Step, shelf: bool) -> &'static [&'static [&'static str]] {
         Step::Library => &[&["library-new"]],
         Step::Papers => &[&["guide-choice"], &["add-paper"]],
         Step::Open => &[&["paper-row"], &["view-all"]],
-        Step::Read => &[&["tab-info", "tab-pdf", "tab-figures", "tab-ask"]],
+        Step::Read => &[&["tab-info", "tab-pdf", "tab-figures", "tab-references", "tab-ask"]],
         Step::Ask => &[&["page-ask"]],
         Step::Path => &[&["page-sources", "page-screen", "page-extract", "page-write"]],
     }

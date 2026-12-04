@@ -1775,6 +1775,13 @@ impl Workspace {
                     _ if arg.is_empty() => crate::library_find::Do::Open,
                     _ => crate::library_find::Do::Query(arg.to_string()),
                 })),
+                // 参考文献 of the paper on show (the tab itself is `tab:references`): `refs:go;<n>` the n-th entry in the
+                // PDF, `refs:add;<n>` its 「+」 (or the paper it is), `refs:ask` Crossref's list.
+                "refs" => Some(Cmd::References(match arg.split_once(';') {
+                    Some(("go", n)) => crate::references::Do::Go(n.parse().unwrap_or(0)),
+                    Some((_, n)) => crate::references::Do::Add(n.parse().unwrap_or(0)),
+                    None => crate::references::Do::Ask,
+                })),
                 // Ask the library a question (no commas in it: they separate the steps).
                 "ask" => {
                     if let Some(lib) = self.lib.as_ref() { lib.library_chat.input.update(cx, |input, cx| input.set_text(arg, cx)) }

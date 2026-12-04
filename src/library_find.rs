@@ -15,7 +15,6 @@ use crate::i18n::t;
 use crate::theme::{Theme, text_px};
 use crate::ui;
 use gpui::{prelude::FluentBuilder, *};
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,8 +47,8 @@ pub enum Do {
     Add(usize),
 }
 
-/// A reference being taken in from the places, or the paper it became.
-enum Adding {
+/// A reference being taken in, or the paper it became.
+pub(crate) enum Adding {
     Working,
     Done(String),
 }
@@ -77,8 +76,6 @@ pub struct Finding {
     /// Counts the searches asked: one whose number is no longer this stops, and its answer is dropped.
     asks: Arc<AtomicU64>,
     scroll: UniformListScrollHandle,
-    /// The references asked for from these places, by the entry's words: several places may stand in one entry.
-    adding: HashMap<String, Adding>,
 }
 
 impl Finding {
@@ -140,7 +137,7 @@ impl Workspace {
                     Some(Row::Hit(n)) => lib.finding.found.as_ref().and_then(|found| found.hits.get(*n)).map(|hit| hit.reference.clone()).unwrap_or_default(),
                     _ => String::new(),
                 };
-                self.add_reference(entry, window, cx);
+                self.add_reference(entry, String::new(), window, cx);
             }
         }
         cx.notify();
@@ -150,10 +147,13 @@ impl Workspace {
     /// unless the library holds it, its PDF fetched when an open copy is to be had. The entry's rows turn while it
     /// works; what came of it is said in a sentence that opens the paper. Nothing is added when no record says
     /// the entry's title.
-    fn add_reference(&mut self, entry: String, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// Also what the 「+」 of a paper's 参考文献 does (references.rs), where `doi` may be known from Crossref; what is
+    /// under way is kept once for both (`Library::adding`), by the entry's words: several places may stand in one entry.
+    pub(crate) fn add_reference(&mut self, entry: String, doi: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         if entry.is_empty() { return }
-        match lib.finding.adding.get(&entry) {
+        match lib.adding.get(&entry) {
             Some(Adding::Working) => return,
             Some(Adding::Done(id)) => {
                 let id = id.clone();
@@ -161,19 +161,19 @@ impl Workspace {
             }
             None => {}
         }
-        lib.finding.adding.insert(entry.clone(), Adding::Working);
+        lib.adding.insert(entry.clone(), Adding::Working);
         let (library, dir, tags) = (lib.info.id.clone(), lib.info.dir.clone(), lib.import_tags());
         let asked = entry.clone();
         let work = cx.background_executor().spawn(async move {
             let mut store = Store::open(&dir).map_err(|e| format!("{e:#}"))?;
-            wisp_core::tools::add_reference(&mut store, &asked, &wisp_net::get_text, &wisp_net::download).map_err(|e| format!("{e:#}"))
+            wisp_core::tools::add_reference(&mut store, &asked, &doi, &wisp_net::get_text, &wisp_net::download).map_err(|e| format!("{e:#}"))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
                 // The library was left meanwhile: what was added is in it when it is opened again.
                 let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
-                lib.finding.adding.remove(&entry);
+                lib.adding.remove(&entry);
                 let row = match result {
                     Ok(row) => row,
                     Err(error) => return this.fail(error, cx),
@@ -195,7 +195,7 @@ impl Workspace {
                     lib.texts_changed();
                     if lib.selected.as_ref() == Some(&id) { lib.close_pdf() }
                 }
-                lib.finding.adding.insert(entry, Adding::Done(id.clone()));
+                lib.adding.insert(entry, Adding::Done(id.clone()));
                 let message = match (outcome.as_str(), pdf.as_str()) {
                     ("added", "saved") => tf!("已加入文献库，并取到了全文：「{title}」。", "Added with its full text: “{title}”."),
                     ("added", _) => tf!("已加入文献库：「{title}」。没有找到开放获取的全文。", "Added: “{title}”. No open-access full text was found."),
@@ -449,7 +449,7 @@ impl Workspace {
                         row.pl(px(28.))
                             .child(div().flex_none().w(text_px(label_w)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(self.place_label(hit)))
                             .child(div().flex_1().min_w_0().truncate().text_size(text_px(13.)).text_color(Theme::text_secondary()).child(StyledText::new(text).with_highlights([(words, lit)])))
-                            .when(!hit.reference.is_empty(), |d| d.child(self.render_add(i, &hit.reference, finding.adding.get(&hit.reference), cx)))
+                            .when(!hit.reference.is_empty(), |d| d.child(self.render_add(i, &hit.reference, lib.adding.get(&hit.reference), Cmd::LibraryFind(Do::Add(i)), cx)))
                             .into_any_element()
                     }
                 })
@@ -459,7 +459,7 @@ impl Workspace {
 
     /// The end of a row whose place stands in a reference list: 「+」 takes the cited work in, and says which entry
     /// it read; a turning mark while it is looked up; a tick that opens the paper once the library has it.
-    fn render_add(&self, row: usize, entry: &str, state: Option<&Adding>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_add(&self, row: usize, entry: &str, state: Option<&Adding>, add: Cmd, cx: &mut Context<Self>) -> AnyElement {
         // The mark turns under an id of the entry, not of the row: the rows are made anew with every answer.
         let turning = entry.bytes().fold(0usize, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as usize));
         let shown: String = if entry.chars().count() > ENTRY_SHOWN { format!("{}…", entry.chars().take(ENTRY_SHOWN).collect::<String>()) } else { entry.to_string() };
@@ -471,7 +471,7 @@ impl Workspace {
         // The row under it goes to the place: the button takes the click for itself.
         button.occlude().on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
-            this.run(Cmd::LibraryFind(Do::Add(row)), window, cx);
+            this.run(add.clone(), window, cx);
         })).into_any_element()
     }
 
