@@ -1630,6 +1630,11 @@ fn blinks(act: Act, since: usize) -> bool {
     })
 }
 
+/// The blinks read as letters, a word a round.
+pub(crate) fn blinked() -> [String; 3] {
+    APART.map(|round| round.iter().filter(|apart| **apart > 0).map(|apart| char::from(b'`' + apart)).collect())
+}
+
 /// Whether a line is on show in this tick, for a face that has one to say.
 fn saying(tick: usize) -> bool {
     SAYING.contains(&(tick % ROUND))

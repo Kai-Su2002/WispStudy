@@ -2033,6 +2033,9 @@ impl Workspace {
         let had_offer = offered.is_some();
         items.extend(offered);
         if draft && idle && !had_offer && matches!(chat.messages.last(), Some(ChatItem::Answer(_))) { items.extend(self.render_promote_offer(cx)) }
+        if idle && matches!(chat.messages.last(), Some(ChatItem::Answer(_))) {
+            items.extend(crate::reflect::of_itself(&crate::settings::imprint()).map(|line| div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(line).into_any_element()));
+        }
         items
     }
 

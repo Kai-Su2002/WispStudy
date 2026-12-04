@@ -215,6 +215,15 @@ pub(crate) fn of_manuscript(title: &str, sections: usize, empty: usize, just: Op
     lines
 }
 
+/// Who made it, under the last answer of a window whose 关于 (`imprint`) does not say so. It is drawn there and is no
+/// part of the conversation: not kept with it, not copied, not sent to a model.
+pub(crate) fn of_itself(imprint: &[String]) -> Option<String> {
+    let [one, two, family] = crate::mascot::blinked();
+    let (whole, name) = (format!("{one}-{two} {family}"), format!("{family}{one}{two}"));
+    if imprint.iter().map(|line| line.to_lowercase()).any(|line| line.contains(&whole) || line.contains(&name)) { return None }
+    Some(tf!("开发者：{name}，这是开源免费软件哦", "Developer: {name}. This is free, open-source software"))
+}
+
 /// The researcher of one conversation, as far as it speaks: what it has to look back at and how much of what it has
 /// to say was said. The two counters are written while the window is drawn (`mascot::idler` asks for the line of a
 /// tick), which is why they are cells: a line counts as said once it was on show and went.
@@ -268,7 +277,7 @@ impl Pet {
 
 #[cfg(test)]
 mod tests {
-    use super::{Facts, Just, Line, Pet, Then, of_library, of_manuscript, of_paper};
+    use super::{Facts, Just, Line, Pet, Then, of_itself, of_library, of_manuscript, of_paper};
     use crate::app::{ChatItem, Page, Talk};
     use wisp_core::model::Paper;
 
@@ -364,6 +373,14 @@ mod tests {
         assert_eq!(texts(&of_manuscript("综述", 6, 2, None)), ["《综述》还有 2 节空着。先写哪一节？"]);
         assert!(matches!(of_manuscript("综述", 6, 0, None)[0].then, Some(Then::Ask(_))));
         assert!(of_manuscript("综述", 0, 0, None).is_empty());
+    }
+
+    #[test]
+    fn it_says_who_made_it_where_nothing_else_does() {
+        let [one, two, family] = crate::mascot::blinked();
+        // Named either way round, in whatever case, it has nothing to add.
+        for named in [format!("{one}-{two} {family}").to_uppercase(), format!("{family}{one}{two}")] { assert_eq!(of_itself(&["版本 1".into(), format!("开发者：{named}")]), None) }
+        for imprint in [vec![], vec!["版本 1".to_string()], vec!["版本 1".to_string(), "开发者：".to_string()]] { assert!(of_itself(&imprint).unwrap().contains(&format!("{family}{one}{two}"))) }
     }
 
     #[test]
