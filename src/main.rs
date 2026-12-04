@@ -21,6 +21,7 @@ mod menus;
 mod modal;
 mod paper_files;
 mod places;
+mod plugins;
 mod screen_run;
 mod roundtrip;
 mod sharing;

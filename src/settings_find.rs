@@ -59,7 +59,7 @@ impl Entry {
         match self.within {
             Within::Page => self.page.title().to_string(),
             Within::Ai(tab) => format!("AI › {}", tab_title(tab)),
-            Within::Custom(tab) => format!("{} › {}", self.page.title(), match tab { Tab::Connectors => "MCP", Tab::Skills => "SKILL" }),
+            Within::Custom(tab) => format!("{} › {}", self.page.title(), tab.title()),
         }
     }
 
@@ -129,6 +129,7 @@ const ROWS: &[Entry] = &[
     on("写作模板", Writing, "template outline 模板 大纲"),
     Entry { label: "MCP", context: None, page: Customize, within: Within::Custom(Tab::Connectors), words: "connector server 服务器 连接器 Notion OAuth" },
     Entry { label: "SKILL", context: None, page: Customize, within: Within::Custom(Tab::Skills), words: "skills 技能 SKILL.md" },
+    Entry { label: "Wisp Bridge", context: None, page: Customize, within: Within::Custom(Tab::Plugins), words: "browser extension plugin 插件 扩展 浏览器 userscript Tampermonkey 油猴 机构 校园网 全文 下载" },
     on("代理地址", Network, "proxy VPN 代理 翻墙 network 网络"),
     on("连接测试", Network, "test connection reach 测试 连接"),
     on("联系邮箱", Network, "email contact PubMed Crossref 邮箱"),
@@ -348,7 +349,7 @@ mod tests {
     use wisp_core::settings::Language;
 
     /// The files the pages of 设置 are drawn by.
-    const PAGES: [&str; 6] = [include_str!("settings.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
+    const PAGES: [&str; 7] = [include_str!("settings.rs"), include_str!("plugins.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
 
     #[test]
     fn every_entry_names_a_row() {

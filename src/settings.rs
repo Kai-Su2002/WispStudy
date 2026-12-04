@@ -161,6 +161,9 @@ pub struct SettingsView {
     pub(crate) connector: Option<(usize, crate::custom::Fields)>,
     /// The skill whose page 自定义 shows.
     pub(crate) skill: Option<crate::custom::SkillView>,
+    /// Whether the receiver of Wisp Bridge answers (自定义 › 插件, `plugins.rs`), and the plugin whose page is on show.
+    pub(crate) bridge: crate::plugins::Asked,
+    pub(crate) plugin: Option<crate::plugins::Plugin>,
     /// The shortcut waiting for its new key. While it waits, every key
     /// binding is cleared, so the keys pressed reach `record_key`.
     recording: Option<String>,
@@ -659,13 +662,14 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
         }
         // 存储空间 is measured anew each time it is opened: files come and go while it is closed.
         if page == SettingsPage::Storage { self.measure_storage(cx) }
+        self.ask_bridge(cx);
         // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
         if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
         window.focus(&self.focus);
@@ -1019,13 +1023,14 @@ impl Workspace {
         if let Some(view) = &self.settings_view { view.font_search.update(cx, |input, cx| input.set_text(query, cx)) }
     }
 
-    /// Esc in 设置: one level up on the page on show, if it is a level down (design.md rule 54): an opened skill or
+    /// Esc in 设置: one level up on the page on show, if it is a level down (design.md rule 54): an opened skill, plugin or
     /// MCP back to its list, a command's fields or a library's parts folded up again. False on a page's top level.
     pub fn settings_up(&mut self, cx: &mut Context<Self>) -> bool {
         use crate::custom::Tab;
         let Some(view) = self.settings_view.as_mut() else { return false };
         let up = match view.page {
             SettingsPage::Customize if view.custom_tab == Tab::Skills => view.skill.take().is_some(),
+            SettingsPage::Customize if view.custom_tab == Tab::Plugins => view.plugin.take().is_some(),
             SettingsPage::Customize => view.connector.take().is_some(),
             SettingsPage::Ai if view.ai_tab == AiTab::Commands => view.command.take().is_some(),
             SettingsPage::Storage => view.storage_open.take().is_some(),
@@ -1148,6 +1153,7 @@ impl Workspace {
         let Some(view) = self.settings_view.as_mut() else { return };
         if view.custom_tab != tab { view.scroll = ScrollHandle::new() }
         view.custom_tab = tab;
+        self.ask_bridge(cx);
         cx.notify();
     }
 
