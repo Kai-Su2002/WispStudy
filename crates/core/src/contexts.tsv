@@ -86,6 +86,7 @@ glm-5-3-flashx	1000000
 glm-5-3-flashx-legal	1000000
 glm-5-3-prime	1000000
 glm-5-4	1000000
+glm-5-4-261123	1000000
 glm-5-turbo	202752
 glm-5v-turbo	202752
 gpt-4-1	1047576
@@ -152,6 +153,7 @@ minimax-m2-7	204800
 minimax-m2-7-highspeed	204800
 minimax-m3	1000000
 minimax-m3-1-flash	1000000
+minimax-m4	1000000
 ministral-14b-2512	262144
 ministral-14b-latest	262144
 ministral-3b-2512	131072
