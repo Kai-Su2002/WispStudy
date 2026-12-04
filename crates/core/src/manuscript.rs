@@ -778,7 +778,7 @@ fn saying<'a>(paragraphs: &'a mut [docx::Wanted], words: &str) -> Option<(&'a mu
 /// A Word file's paragraphs say what is written in words alone: a line
 /// that `markdown::plain` reads otherwise (`* p < 0.05`, `#3`) gets the
 /// backslashes that keep its characters as they are.
-fn escape_markdown(text: &str) -> String {
+pub(crate) fn escape_markdown(text: &str) -> String {
     if markdown::plain(text) == text { return text.to_string() }
     let mut out = String::with_capacity(text.len() + 8);
     let lead = text.len() - text.trim_start().len();
@@ -859,10 +859,29 @@ fn document(manuscript: &Manuscript, tables: bool) -> Vec<u8> {
     }
     // A document does not end in a table.
     if body.ends_with("</w:tbl>") { body.push_str("<w:p/>") }
+    word_file(&body, &manuscript.language)
+}
+
+/// A Word file of paragraphs as they are, without Markdown read into them: a title, then each text with how deep a
+/// heading it is, 0 for one of the text's own paragraphs.
+pub(crate) fn plain_docx<'a>(title: &str, language: &str, paragraphs: impl Iterator<Item = (u8, &'a str)>) -> Vec<u8> {
+    let paragraph = |style: &str, text: &str| {
+        let style = if style.is_empty() { String::new() } else { format!("<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>") };
+        // A line break within a paragraph is one of its own in Word.
+        let lines: Vec<String> = text.lines().map(|line| format!("<w:t xml:space=\"preserve\">{}</w:t>", xml_escape(line))).collect();
+        format!("<w:p>{style}<w:r>{}</w:r></w:p>", lines.join("<w:br/>"))
+    };
+    let mut body = paragraph("Title", title);
+    for (level, text) in paragraphs { body.push_str(&paragraph(&if level == 0 { String::new() } else { format!("Heading{level}") }, text)) }
+    word_file(&body, language)
+}
+
+/// The Word file around a document's body: its styles and what a package needs.
+fn word_file(body: &str, language: &str) -> Vec<u8> {
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"
     );
-    let lang = match manuscript.language.as_str() {
+    let lang = match language {
         "zh" => "zh-CN",
         "en" | "" => "en-US",
         other => other,

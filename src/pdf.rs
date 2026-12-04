@@ -21,6 +21,7 @@ use wisp_core::pdftext::{self, Mark};
 
 mod gallery;
 mod links;
+mod theirs;
 use links::LinkCard;
 
 actions!(pdf, [CopySelection, FindInPdf, RemoveChosen, UndoMark, RedoMark]);
@@ -1552,6 +1553,10 @@ pub struct PdfView {
     /// 译文: the second half shows the pages with their paragraphs translated in place, and the two halves
     /// scroll as one. By page (0-based), what stands in place of what (`Workspace::sync_facing`).
     facing: Option<HashMap<usize, Vec<FacingPiece>>>,
+    /// What is selected of the translation's words (`theirs.rs`), and its paragraphs as each view last drew them: by
+    /// the view, the 0-based page and the paragraph among the page's.
+    theirs: Option<theirs::Taken>,
+    theirs_laid: HashMap<(usize, usize, usize), TextLayout>,
     /// The translation stands on the pages themselves, each paragraph in its own place (原地替换), instead of on
     /// a second copy of them in the other half: the viewer is not split for it.
     in_place: bool,
@@ -1799,6 +1804,8 @@ impl PdfView {
             panes: [Pane::new(), Pane::new(), Pane::new()],
             split: Split::Off,
             facing: None,
+            theirs: None,
+            theirs_laid: HashMap::new(),
             in_place: false,
             shows: [Shows::Pages; 3],
             map: None,
@@ -1922,6 +1929,7 @@ impl PdfView {
         self.finish_text(false, cx);
         self.tool = if self.tool == tool { Tool::Select } else { tool };
         (self.cutting, self.cut, self.drawing, self.selection, self.selecting, self.translation, self.mark_menu, self.chosen) = (false, None, None, None, false, None, None, None);
+        self.theirs = None;
         self.close_note();
         cx.notify();
     }
@@ -1962,6 +1970,7 @@ impl PdfView {
             input.set_text(&text, cx);
         });
         (self.chosen, self.mark_menu, self.text_palette, self.selection, self.selecting) = (None, None, None, None, false);
+        self.theirs = None;
         self.close_note();
         self.text_edit = Some(edit);
         // Whatever takes the keyboard from the field (a press elsewhere, a button of the bar) ends the writing, and what was written is kept.
@@ -2822,6 +2831,8 @@ impl PdfView {
             }
             (true, false) => {
                 self.facing = None;
+                self.theirs = None;
+                self.theirs_laid.clear();
                 self.drop_translation(cx);
             }
             _ => self.facing = pieces,
@@ -3621,7 +3632,10 @@ impl PdfView {
         // (`translation::fit`). One being asked for is tinted; the rest of the page is as it was.
         if self.shown().get(pane).is_some_and(|view| view.shows == Shows::Theirs) && let Some(facing) = &self.facing {
             let picture = image.as_ref().map(|(image, _)| image.clone());
-            let pieces = facing.get(&index).map(Vec::as_slice).unwrap_or_default().iter().filter_map(|piece| {
+            let (taken, laid) = (self.theirs, &mut self.theirs_laid);
+            // Until the page's picture is there nothing of it is drawn, and words not drawn stand nowhere.
+            if picture.is_none() { laid.retain(|(view, page, _), _| (*view, *page) != (pane, index)) }
+            let pieces: Vec<Div> = facing.get(&index).filter(|_| picture.is_some()).map(Vec::as_slice).unwrap_or_default().iter().enumerate().filter_map(|(n, piece)| {
                 let [x0, y0, x1, y1] = on(piece.rect);
                 // The colour the paragraph stands on (a tinted box, a table's band), read off the page beside it.
                 let (paper, ink) = picture.as_ref().and_then(|image| ground(image, (w, h), [x0, y0, x1, y1])).unwrap_or((gpui::white(), gpui::black()));
@@ -3629,12 +3643,16 @@ impl PdfView {
                 match &piece.text {
                     Some(text) => {
                         let size = wisp_core::translation::fit(text, x1 - x0, y1 - y0, piece.size);
-                        Some(place.min_h(px((y1 - y0 + 1.) * scale)).max_h(px((y1 - y0).max(size * wisp_core::translation::LEADING) * scale + size * scale)).overflow_hidden().bg(paper).text_color(ink).text_size(px(size * scale)).line_height(px(size * wisp_core::translation::LEADING * scale)).child(text.clone()))
+                        // The words can be selected (`theirs.rs`): where they stand is kept, to know which one the pointer is on.
+                        let chosen = taken.and_then(|taken| taken.of(index, n, text)).map(|range| (range, HighlightStyle { background_color: Some(Theme::selection()), ..Default::default() }));
+                        let words = StyledText::new(text.clone()).with_highlights(chosen);
+                        laid.insert((pane, index, n), words.layout().clone());
+                        Some(place.min_h(px((y1 - y0 + 1.) * scale)).max_h(px((y1 - y0).max(size * wisp_core::translation::LEADING) * scale + size * scale)).overflow_hidden().bg(paper).text_color(ink).text_size(px(size * scale)).line_height(px(size * wisp_core::translation::LEADING * scale)).when(free, |d| d.cursor_text()).child(words))
                     }
                     None if piece.busy => Some(place.h(px((y1 - y0 + 1.) * scale)).rounded(px(2.)).bg(Theme::accent().opacity(0.10))),
                     None => None,
                 }
-            });
+            }).collect();
             let sheet = match image {
                 Some((image, _)) => sheet.child(sheet_picture(image, width, height, exact, sharp)).children(pieces),
                 None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(tf!("第 {} 页", "Page {}", index + 1)),
@@ -3711,6 +3729,7 @@ impl PdfView {
         cx.emit(PdfEvent::Pressed);
         (self.selection, self.selecting, self.translation, self.pressed_mark, self.shape_drag, self.frame_drag, self.mark_menu) = (None, false, None, None, None, None, None);
         (self.figure_card, self.pressed_figure, self.link_card, self.pressed_link) = (None, None, None, None);
+        self.theirs = None;
         (self.pressed_at, self.reaching, self.edge_scroll, self.stretched) = (Some(event.position), None, None, false);
         // The half pressed in is the one worked in; a drag stays in it. The line between the two is neither.
         let Some(pane) = self.pane_under(event.position) else {
@@ -3748,6 +3767,12 @@ impl PdfView {
                 return cx.notify();
             }
             Tool::Select | Tool::Hand => {}
+        }
+        // Words of the translation: what is marked on the page is not drawn there, so nothing of it is in the way.
+        if self.press_theirs(pane, (page, x, y), event) {
+            self.chosen = None;
+            if self.note_draft.is_none() && !self.note_editing { self.note_open = None }
+            return cx.notify();
         }
         // The frame of the figure in the dialog: its handles size it, its edge moves it.
         if let Some(grab) = self.frame_at(page, x, y) && let Some(c) = self.collecting.as_ref() {
@@ -3844,7 +3869,7 @@ impl PdfView {
         }
         // A selection or a piece being cut follows the pointer over the pages, onto the next and past the view's
         // edge, where the pages scroll on under it. Off the spot it went down on, it is heard over the whole window.
-        if self.drawing.is_none() && (self.cut.is_some() || self.selection.is_some()) {
+        if self.drawing.is_none() && (self.cut.is_some() || self.selection.is_some() || self.theirs.is_some()) {
             let moved = self.pressed_at.is_some_and(|from| f32::from((event.position.x - from.x).abs()).max(f32::from((event.position.y - from.y).abs())) > 3.);
             if moved || self.reaching.is_some() { self.reaching = Some(event.position) }
             self.reach(event.position, cx);
@@ -3861,6 +3886,7 @@ impl PdfView {
     /// the pointer is, on the page of the view under it or the one nearest it (between two pages, past the view's top
     /// or foot), and no further than `SPAN_PAGES` from where it began: past them it stays at the last one's edge.
     fn reach(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.theirs.is_some() { return self.reach_theirs(position, cx) }
         let Some(under) = self.nearest_page(self.held, position) else { return };
         let begun = match (self.cut, self.selection) { (Some(cut), _) => cut.from.0, (None, Some(selection)) => selection.anchor.0, (None, None) => return };
         let page = under.clamp(begun.saturating_sub(SPAN_PAGES - 1), begun + SPAN_PAGES - 1);
@@ -3911,7 +3937,7 @@ impl PdfView {
     /// at the view's top (up, below 0) or its foot: the further toward the edge or past it, the faster. Nothing
     /// elsewhere, and nothing once the drag has come to the last page it may cover.
     fn edge_step(&self) -> f32 {
-        let Some(at) = self.reaching.filter(|_| self.selecting && !self.stretched && (self.cut.is_some() || self.selection.is_some())) else { return 0. };
+        let Some(at) = self.reaching.filter(|_| self.selecting && !self.stretched && (self.cut.is_some() || self.selection.is_some() || self.theirs.is_some())) else { return 0. };
         let view = self.panes[self.held].list.viewport_bounds();
         let (y, top, foot) = (f32::from(at.y), f32::from(view.top()), f32::from(view.bottom()));
         let depth = if y < top + EDGE_BAND { y - top - EDGE_BAND } else if y > foot - EDGE_BAND { y - foot + EDGE_BAND } else { return 0. };
@@ -4000,6 +4026,7 @@ impl PdfView {
             return cx.notify();
         }
         if self.selection.is_some_and(|selection| selection.anchor == selection.focus) { self.selection = None }
+        if self.theirs.is_some_and(|taken| taken.is_empty()) { self.theirs = None }
         // A piece too small to show anything was a slip of the hand.
         if self.cut.is_some_and(|cut| self.cut_pieces(cut).iter().all(|(_, [x0, y0, x1, y1])| (x1 - x0).abs() < 8. || (y1 - y0).abs() < 8.)) { self.cut = None }
         if let (Some((menu, from)), Some(at)) = (pressed, at) && self.selection.is_none() && self.cut.is_none() && f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) <= 4. {
@@ -4629,6 +4656,7 @@ impl PdfView {
         (self.tool, self.drawing, self.mark_menu, self.chosen) = (Tool::Select, None, None, None);
         self.close_note();
         (self.cut, self.selection, self.selecting, self.translation) = (None, None, false, None);
+        self.theirs = None;
         cx.notify();
     }
 
@@ -4787,6 +4815,7 @@ impl PdfView {
     /// drag from one to the other would: over a page break when the pages differ.
     pub fn set_cut(&mut self, from: (usize, f32, f32), to: (usize, f32, f32), cx: &mut Context<Self>) {
         (self.cutting, self.cut, self.selection, self.selecting, self.translation) = (true, Some(Cut { from, to }), None, false, None);
+        self.theirs = None;
         self.held = self.active;
         cx.notify();
     }
@@ -4840,7 +4869,7 @@ impl PdfView {
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
-        let Some((_, _, text)) = self.selected() else { return };
+        let Some(text) = self.theirs_text().or_else(|| self.selected().map(|(_, _, text)| text)) else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         cx.emit(PdfEvent::Copied);
     }
@@ -4876,6 +4905,7 @@ impl PdfView {
         let (Some(first_last), Some(last_last)) = (last(from.0), last(to.0)) else { return false };
         let selection = Selection { anchor: (from.0, from.1.min(first_last)), focus: (to.0, to.1.min(last_last)) };
         (self.selection, self.selecting, self.translation, self.cut, self.stretched) = (Some(selection), false, None, None, false);
+        self.theirs = None;
         self.held = self.active;
         cx.notify();
         true
@@ -5120,7 +5150,7 @@ impl PdfView {
         let cursor = match self.shape_drag.as_ref().or(self.frame_drag.as_ref()) {
             Some(held) => grab_cursor(held.grab),
             None if self.selecting && self.reaching.is_some() && self.cut.is_some() => CursorStyle::Crosshair,
-            None if self.selecting && self.reaching.is_some() && self.selection.is_some() => CursorStyle::IBeam,
+            None if self.selecting && self.reaching.is_some() && (self.selection.is_some() || self.theirs.is_some()) => CursorStyle::IBeam,
             None => return None,
         };
         let size = window.viewport_size();
@@ -5561,7 +5591,7 @@ impl Render for PdfView {
         };
         // A card for a selection that has since gone goes with it.
         if self.translation.as_ref().is_some_and(|t| Some(t.selection) != self.selection) { self.translation = None }
-        let bar = self.selection_bar(cx);
+        let bar = self.selection_bar(cx).or_else(|| self.theirs_bar(cx));
         let card = self.translation_card(cx);
         let figure_card = self.figure_card(cx);
         let link_card = self.link_card(cx);

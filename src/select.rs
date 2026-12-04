@@ -43,10 +43,16 @@ impl Picked {
 }
 
 /// The byte of `text` under a point of the window; past an end, that end.
-fn index_at(layout: &TextLayout, text: &str, position: Point<Pixels>) -> usize {
+pub(crate) fn index_at(layout: &TextLayout, text: &str, position: Point<Pixels>) -> usize {
     // A text not laid out in this frame has no place to be found in.
     let index = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout.index_for_position(position).unwrap_or_else(|index| index))).unwrap_or(0);
     floor(text, index)
+}
+
+/// Where a byte of a text stands in it: how far right of the text's left edge, and the foot of its line under the
+/// text's top. Nothing of a text not laid out yet.
+pub(crate) fn place_in(layout: &TextLayout, index: usize) -> Option<Point<Pixels>> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| layout.position_for_index(index).map(|at| at - layout.bounds().origin + point(px(0.), layout.line_height())))).ok().flatten()
 }
 
 /// What a selectable text draws over its words: its own styles (bold, code) under all, the stretches marked in

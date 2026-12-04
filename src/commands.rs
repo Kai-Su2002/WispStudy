@@ -505,6 +505,8 @@ pub enum Cmd {
     /// Translate the paper kept beside (its id), as 翻译全文 does the paper on show.
     FacingRunPane(String),
     FacingStop,
+    /// The translation of a file (its resource id) kept as a file of its own: Word, else Markdown.
+    SaveFacing(String, bool),
     // Custom fields
     ManageFields,
     EditField(String),
@@ -1993,6 +1995,7 @@ impl Workspace {
             Cmd::FacingRun => self.run_facing(cx),
             Cmd::FacingRunPane(paper) => self.run_pinned_facing(&paper, cx),
             Cmd::FacingStop => self.stop_facing(cx),
+            Cmd::SaveFacing(file, word) => self.save_facing(&file, word, None, cx),
             Cmd::DismissBatchTranslation => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.translation_run.as_ref().is_some_and(|run| !run.batch.running())) { lib.translation_run = None }
             }
