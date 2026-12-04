@@ -74,7 +74,7 @@ pub(crate) const VIEWS: [(&str, &str, &str, View); 5] = [
 /// The columns of the paper table a right click on their names can put away, by the key they are kept under
 /// (`Settings::columns_hidden`, `Settings::column_widths`) and in the order they stand in. A custom field's
 /// column is `field:<id>`, on show while the field is `in_table`.
-pub const COLUMNS: [(&str, &str); 7] = [("journal", "期刊"), ("impact", "影响因子"), ("zone", "分区"), ("year", "年份"), ("fulltext", "全文"), ("reading", "阅读"), ("screening", "收录")];
+pub const COLUMNS: [(&str, &str); 8] = [("journal", "期刊"), ("impact", "影响因子"), ("zone", "分区"), ("year", "年份"), ("tags", "标签"), ("fulltext", "全文"), ("reading", "阅读"), ("screening", "收录")];
 /// How narrow and how wide a column can be dragged, and what the title keeps.
 const COLUMN_MIN: f32 = 44.;
 const COLUMN_MAX: f32 = 640.;
@@ -102,6 +102,8 @@ enum ColumnKind {
     Impact,
     Zone,
     Year,
+    /// The paper's tags as chips, as many as the width has room for.
+    Tags,
     Field(String),
     Fulltext,
     Reading,
@@ -122,12 +124,24 @@ impl ColumnKind {
             ColumnKind::Impact => "impact".into(),
             ColumnKind::Zone => "zone".into(),
             ColumnKind::Year => "year".into(),
+            ColumnKind::Tags => "tags".into(),
             ColumnKind::Field(id) => format!("field:{id}"),
             ColumnKind::Fulltext => "fulltext".into(),
             ColumnKind::Reading => "reading".into(),
             ColumnKind::Screening => "screening".into(),
         }
     }
+}
+
+/// The padding of a tag's chip in the 标签 column, and the room between two.
+const TAG_PAD: f32 = 7.;
+const TAG_GAP: f32 = 4.;
+
+/// How many of a paper's tags the 标签 column writes out in `room`: the chips are `widths` wide, and `more` says how
+/// wide the `+N` after them is for the N left out. The first is always written, cut when it has to be.
+fn tags_written(widths: &[f32], room: f32, more: impl Fn(usize) -> f32) -> usize {
+    let taken = |n: usize| widths[..n].iter().sum::<f32>() + TAG_GAP * n.saturating_sub(1) as f32 + if n < widths.len() { TAG_GAP + more(widths.len() - n) } else { 0. };
+    (1..=widths.len()).rev().find(|&n| taken(n) <= room).unwrap_or(widths.len().min(1))
 }
 
 /// The widths of the two columns at an edge that was taken at `drag.x` and is now at `x`: what one gains the
@@ -817,6 +831,8 @@ impl Workspace {
         optional.push(column(t("影响因子"), sortable_width(t("影响因子"), 76., scale), Some("impact"), ColumnKind::Impact));
         optional.push(column(t("分区"), sortable_width(t("分区"), 76., scale), Some(zone_sort(settings)), ColumnKind::Zone));
         optional.push(column(t("收录"), if english { 176. } else { 84. }, None, ColumnKind::Screening));
+        // Last: without it the tags stand under the title, so it takes no other column's room.
+        optional.push(column(t("标签"), 120., None, ColumnKind::Tags));
         optional.retain(|c| !settings.columns_hidden.contains(&c.key));
         let mut chosen = vec![];
         let mut left_out = vec![];
@@ -835,10 +851,11 @@ impl Workspace {
             ColumnKind::Impact => 1,
             ColumnKind::Zone => 2,
             ColumnKind::Year => 3,
-            ColumnKind::Field(_) => 4,
-            ColumnKind::Fulltext => 5,
-            ColumnKind::Reading => 6,
-            ColumnKind::Screening => 7,
+            ColumnKind::Tags => 4,
+            ColumnKind::Field(_) => 5,
+            ColumnKind::Fulltext => 6,
+            ColumnKind::Reading => 7,
+            ColumnKind::Screening => 8,
             _ => 0,
         };
         chosen.sort_by_key(rank);
@@ -1227,6 +1244,7 @@ impl Workspace {
         let title_room = Self::title_room(&columns, width);
         // The 文献 cell's second line leaves out what a column on show for this width already says (一事一言).
         let (year_column, journal_column) = (columns.iter().any(|c| matches!(c.kind, ColumnKind::Year)), columns.iter().any(|c| matches!(c.kind, ColumnKind::Journal)));
+        let tags_column = columns.iter().any(|c| matches!(c.kind, ColumnKind::Tags));
         // How wide words come out, to know which a cell cuts: those are said in full under the pointer.
         let style = window.text_style();
         let (base, small) = (style.font_size.to_pixels(window.rem_size()), text_px(12.));
@@ -1316,11 +1334,13 @@ impl Workspace {
                                 let weight = if p.reading == "unread" { FontWeight::MEDIUM } else { FontWeight::NORMAL };
                                 let preprint = p.publication_status == "preprint";
                                 let notice = if wisp_core::retraction::grave(&p.notice) { t(label(&wisp_core::retraction::STANDINGS, &p.notice)) } else { "" };
+                                // With a column of their own the tags are not said here as well.
+                                let tags: &[String] = if tags_column { &[] } else { &p.tags };
                                 // Two tags are written out; how many more there are is said after them, so a tag just given to a paper
                                 // that had two shows in its row as well (the tip names them all).
-                                let more = (p.tags.len() > 2).then(|| format!("+{}", p.tags.len() - 2));
-                                let beside = p.tags.iter().take(2).map(|tag| 6. + wide(&format!("#{tag}"), small, FontWeight::NORMAL)).sum::<f32>() + if preprint { 6. + wide(t("预印本"), small, FontWeight::NORMAL) } else { 0. } + if notice.is_empty() { 0. } else { 6. + wide(notice, small, FontWeight::NORMAL) } + more.as_ref().map_or(0., |more| 6. + wide(more, small, FontWeight::NORMAL));
-                                let cut = p.tags.len() > 2 || wide(title, base, weight) > title_room + 0.5 || wide(&line, small, FontWeight::NORMAL) + beside > title_room + 0.5;
+                                let more = (tags.len() > 2).then(|| format!("+{}", tags.len() - 2));
+                                let beside = tags.iter().take(2).map(|tag| 6. + wide(&format!("#{tag}"), small, FontWeight::NORMAL)).sum::<f32>() + if preprint { 6. + wide(t("预印本"), small, FontWeight::NORMAL) } else { 0. } + if notice.is_empty() { 0. } else { 6. + wide(notice, small, FontWeight::NORMAL) } + more.as_ref().map_or(0., |more| 6. + wide(more, small, FontWeight::NORMAL));
+                                let cut = tags.len() > 2 || wide(title, base, weight) > title_room + 0.5 || wide(&line, small, FontWeight::NORMAL) + beside > title_room + 0.5;
                                 let tip = cut.then(|| {
                                     let (title, meta, tags) = (title.clone(), meta.clone(), p.tags.clone());
                                     move |_: &mut Window, cx: &mut App| AnyView::from(cx.new(|_| PaperTip { title: title.clone(), meta: meta.clone(), tags: tags.clone() }))
@@ -1343,7 +1363,7 @@ impl Workspace {
                                                 .child(div().min_w_0().truncate().child(line))
                                                 .children(crate::retractions::mark(&p.notice))
                                                 .when(preprint, |d| d.child(div().flex_none().text_color(theme::status_colors("preprint").0).child(t("预印本"))))
-                                                .children(p.tags.iter().take(2).map(|t| div().flex_none().text_color(crate::tag_list::ink(&lib.info.tag_look, t).0).child(format!("#{t}"))))
+                                                .children(tags.iter().take(2).map(|t| div().flex_none().text_color(crate::tag_list::ink(&lib.info.tag_look, t).0).child(format!("#{t}"))))
                                                 .children(more.map(|more| div().flex_none().child(more))),
                                         ),
                                 )
@@ -1367,6 +1387,20 @@ impl Workspace {
                                 None => muted("—"),
                             })
                             .into_any_element(),
+                            ColumnKind::Tags if p.tags.is_empty() => cell.child(muted("—")).into_any_element(),
+                            ColumnKind::Tags => {
+                                let widths: Vec<f32> = p.tags.iter().map(|tag| wide(tag, small, FontWeight::NORMAL).ceil() + 2. * TAG_PAD).collect();
+                                let written = tags_written(&widths, room, |n| wide(&format!("+{n}"), small, FontWeight::NORMAL).ceil());
+                                let left = p.tags.len() - written;
+                                // All of them under the pointer when some are left out, or the only one written is cut.
+                                let tip = (left > 0 || widths[0] > room).then(|| p.tags.join(" · "));
+                                tipped(cell.gap(px(TAG_GAP)).children(p.tags.iter().take(written).map(|tag| {
+                                    let (text, fill) = crate::tag_list::ink(&lib.info.tag_look, tag);
+                                    let chip = div().h(text_px(20.)).px(px(TAG_PAD)).rounded(px(10.)).bg(fill).text_color(text).text_size(small).line_height(text_px(20.));
+                                    // One that fits is as wide as its words; one alone and too long gives way and is cut.
+                                    chip.map(|d| if written == 1 { d.min_w_0().truncate() } else { d.flex_none().whitespace_nowrap() }).child(ui::one_line(tag))
+                                })).when(left > 0, |d| d.child(div().flex_none().text_size(small).text_color(Theme::text_tertiary()).child(format!("+{left}")))), tip)
+                            }
                             ColumnKind::Field(id) => {
                                 let said = p.fields.get(id).map(|values| values.join("、"));
                                 let tip = said.clone().filter(|said| wide(said, base, FontWeight::NORMAL) > room + 0.5);
@@ -1660,7 +1694,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that would bring in gpui's own `test` attribute.
-    use super::{ASK_LIST_MAX, ASK_LIST_MIN, ASK_LIST_W, COLUMN_MAX, COLUMN_MIN, SPLIT_CHAT_MIN, SPLIT_PDF_MIN, ask_list_width, dragged, dragged_ask_list, sort_in_zone, sortable_width, split_chat_reach, split_chat_width};
+    use super::{ASK_LIST_MAX, ASK_LIST_MIN, ASK_LIST_W, COLUMN_MAX, COLUMN_MIN, SPLIT_CHAT_MIN, SPLIT_PDF_MIN, ask_list_width, dragged, dragged_ask_list, sort_in_zone, sortable_width, split_chat_reach, split_chat_width, tags_written};
     use crate::app::ColumnDrag;
     use crate::detail::SPLIT_MIN;
 
@@ -1676,6 +1710,19 @@ mod tests {
         assert_eq!(sortable_width("分区", 76., 1.), 76.);
         assert_eq!(sortable_width("Zone", 76., 1.), 76.);
         assert!(sortable_width("影响因子", 76., 1.5) > sortable_width("影响因子", 76., 1.));
+    }
+
+    #[test]
+    fn the_tags_column_writes_the_tags_it_has_room_for() {
+        let more = |_: usize| 16.;
+        // All of them: 40 + 4 + 40 + 4 + 40, with no +N after them.
+        assert_eq!(tags_written(&[40., 40., 40.], 128., more), 3);
+        // A pixel less: two and 「+1」 (84 + 4 + 16).
+        assert_eq!(tags_written(&[40., 40., 40.], 127., more), 2);
+        assert_eq!(tags_written(&[40., 40., 40.], 103., more), 1);
+        // One too long for the column is still written, cut.
+        assert_eq!((tags_written(&[300.], 100., more), tags_written(&[300., 20.], 100., more)), (1, 1));
+        assert_eq!(tags_written(&[], 100., more), 0);
     }
 
     #[test]
