@@ -187,6 +187,9 @@ pub struct Settings {
     pub pdf_split_free: bool,
     /// 译文 replaces the paragraphs on the pages themselves (原地替换) instead of standing beside them as a second copy of the pages (对照).
     pub facing_in_place: bool,
+    /// 版面: the person's own, in the order they were kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<crate::layouts::Layout>,
     /// The paper's conversation over its PDF instead of beside it, and where its window was left.
     pub floating: crate::floating::Floating,
     /// Closing the window keeps the app running in the background (macOS: the Dock, Windows: the tray) instead of quitting.
@@ -281,7 +284,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., ask_list_hidden: false, pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, reading_nav: String::new(), pdf_split_free: false, facing_in_place: false, layouts: vec![], column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -826,6 +829,7 @@ impl Settings {
         if !self.chat_width.is_finite() || self.chat_width < 0. { self.chat_width = 0. }
         if !self.ask_list_width.is_finite() || self.ask_list_width < 0. { self.ask_list_width = 0. }
         self.column_widths.retain(|_, width| width.is_finite() && *width > 0.);
+        crate::layouts::tidy(&mut self.layouts);
     }
 
     /// The first of `m1`, `m2`, … no model has yet.
@@ -1224,6 +1228,13 @@ mod tests {
         assert!(!loaded.facing_in_place);
         let in_place: Settings = serde_json::from_str(&serde_json::to_string(&Settings { facing_in_place: true, ..loaded.clone() }).unwrap()).unwrap();
         assert!(in_place.facing_in_place);
+        // 版面 of the person's own are kept; one no window could show is made good or left out.
+        assert!(loaded.layouts.is_empty());
+        let mut kept = loaded.clone();
+        crate::layouts::keep(&mut kept.layouts, "精读", crate::layouts::Layout { chat: crate::layouts::Chat::Beside, ..Default::default() }).unwrap();
+        let mut back: Settings = serde_json::from_str(&serde_json::to_string(&kept).unwrap()).unwrap();
+        back.tidy();
+        assert_eq!(back.layouts, kept.layouts);
         // 写作's translation beside its paragraph is what old settings mean; under it is kept once chosen.
         assert!(!loaded.write_facing_interleaved);
         let interleaved: Settings = serde_json::from_str(&serde_json::to_string(&Settings { write_facing_interleaved: true, ..loaded.clone() }).unwrap()).unwrap();

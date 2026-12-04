@@ -362,7 +362,7 @@ impl Workspace {
         true
     }
 
-    fn hide_ask_list(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn hide_ask_list(&mut self, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.ask_list_hidden = hidden;
         if let Some(lib) = &self.lib {
             if hidden {
@@ -390,9 +390,9 @@ impl Workspace {
     fn pane_frame_with(&self, folded: bool, window: &Window) -> Option<wisp_core::panes::Frame> {
         use wisp_core::panes::{self, Mode};
         let lib = self.lib.as_ref().filter(|lib| !lib.pins.is_empty())?;
-        let mode = lib.layout_mode().filter(|mode| matches!(mode, Mode::Ask | Mode::Study))?;
+        if lib.selected.is_none() || lib.tab != crate::app::Tab::Ask || !lib.split { return None }
         // A conversation that floats over the papers takes no width of theirs.
-        let mode = if self.settings.floating.on { if mode.translates() { Mode::Translate } else { Mode::Read } } else { mode };
+        let mode = match (self.settings.floating.on, lib.facing) { (true, true) => Mode::Translate, (true, false) => Mode::Read, (false, true) => Mode::Study, (false, false) => Mode::Ask };
         let asking = self.asking(window);
         let width = if asking { f32::from(window.viewport_size().width) } else { self.detail_width(window) };
         let list = if folded || !asking || lib.page != Page::Papers { 0. } else if self.settings.ask_list_width > 0. { self.settings.ask_list_width.clamp(ASK_LIST_MIN, ASK_LIST_MAX) } else { ASK_LIST_W };
@@ -521,6 +521,8 @@ impl Workspace {
     }
 
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.layout_tend(cx);
+        self.tend_figures_tab(cx);
         self.immersed_tend(window, cx);
         let detail_width = self.detail_width(window);
         self.tend_elsewhere(cx);

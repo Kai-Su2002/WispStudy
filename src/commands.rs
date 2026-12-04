@@ -434,8 +434,8 @@ pub enum Cmd {
     WorkInPane(String),
     /// Read this paper in a window of its own (#194).
     PaperWindow(String),
-    /// Read the papers on show in this way (版面).
-    Layout(wisp_core::panes::Mode),
+    /// 版面: one chosen, the window kept as one, those kept looked over (`layouts.rs`).
+    Layout(crate::layouts::Do),
     /// Cut a piece out of a page as a picture for a question, or stop doing so.
     PdfCut,
     /// 图片 on the PDF's bar: the column of the file's figures beside the pages, or away again (`pdf_figures.rs`).
@@ -1728,7 +1728,7 @@ impl Workspace {
             }
             Cmd::ToggleReading => {
                 if let Some(lib) = self.lib.as_mut().filter(|lib| lib.selected.is_some()) {
-                    lib.reading = !lib.reading;
+                    (lib.reading, lib.bars) = (!lib.reading, false);
                     // Reading starts at the paper itself: the PDF, when there is one and the record was on show.
                     if lib.reading && lib.tab == Tab::Info && lib.selected.clone().is_some_and(|id| lib.pdf_file(&id).is_some()) { lib.tab = Tab::Pdf }
                 }
@@ -1885,7 +1885,7 @@ impl Workspace {
                 self.unpin(&paper, cx);
             }
             Cmd::WorkInPane(paper) => self.work_in_pane(&paper, cx),
-            Cmd::Layout(mode) => self.set_layout(mode, window, cx),
+            Cmd::Layout(what) => self.layouts_do(what, window, cx),
             Cmd::BesidePdf(show) => {
                 // Beside the conversation the window is laid out for the two (`asking`); put away, the library is back around it.
                 if let Some(lib) = self.lib.as_mut() { lib.split = show }

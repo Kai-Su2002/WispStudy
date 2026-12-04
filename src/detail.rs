@@ -79,6 +79,8 @@ struct PdfBar {
     paned: bool,
     /// The papers the window has no room for, when this is the last pane drawn (`Workspace::panes_behind`).
     hidden: Vec<String>,
+    /// The tab 图库: no pages on show, so nothing of the bar but which file it is and what is of the pane.
+    figures_tab: bool,
 }
 
 /// The width a row of a bar takes: its parts', the gaps between them and the bar's own padding.
@@ -101,9 +103,9 @@ impl Workspace {
         // The narrow list put away: its two top buttons stand at the head of the paper's line, where they were.
         let folded = asking && self.ask_list_folded(window);
         // Beside the narrow list the one-line header is the title strip itself, level with the list's way back.
-        // So it is over the pages of reading mode, where it comes and goes (immersed.rs).
+        // So it is in reading mode: where it comes over the pages alone (immersed.rs), it stands on the other tabs too.
         let immersed = self.immersed();
-        let in_strip = (asking && (edged || folded) || immersed && !window.is_fullscreen()) && ui::custom_titlebar();
+        let in_strip = (asking && (edged || folded) || reading && !window.is_fullscreen()) && ui::custom_titlebar();
         let has_pdf = lib.pdf_file(&p.id).is_some();
         let title = if lib.show_translation && let Some(Translated::Done(text)) = lib.translations.get(&translation_key(&p.title, ai::translation_prompt(&self.settings.translation_prompt))) { text } else { &p.title };
         // Asking about a paper: the conversation, and the paper's PDF to its right where the panel has room for both
@@ -119,19 +121,6 @@ impl Workspace {
                 .tooltip(ui::tip(if pdf_first { t("把 PDF 移回右边；也可以按住一栏的顶栏拖过去") } else { t("把 PDF 移到左边；也可以按住一栏的顶栏拖过去") }))
                 .on_click(self.on(Cmd::SwapPanes, cx))
         });
-        // 版面: how the papers on show are read. In the header row the panes share, like the swap, so it stays where
-        // it is whatever it changes. A dim 「版面」 names the menu before the layout in force: beside the tabs a bare
-        // 提问 would read as the tab said twice.
-        let layout = {
-            let mode = lib.layout_mode();
-            ui::ghost_button("layout", None, None).h(text_px(26.)).px(px(6.)).text_size(text_px(12.)).occlude()
-                .child(div().flex().items_center().gap(px(4.))
-                    .child(div().when(mode.is_some(), |d| d.text_color(Theme::text_tertiary())).child(t("版面")))
-                    .children(mode.map(|mode| t(mode.label())))
-                    .child(ui::icon("chevron-down", 11., Theme::text_tertiary())))
-                .tooltip(ui::tip(t("版面：阅读、图库、对照译文、提问、精读")))
-                .on_click(self.on_menu(MenuKind::Layout, cx))
-        };
         let tab_button = |id: &'static str, label: &'static str, value: Tab, this: &Self, cx: &mut Context<Self>| {
             let active = tab == value;
             div()
@@ -171,7 +160,7 @@ impl Workspace {
             (if in_strip { ui::title_strip() } else { div().flex().flex_none().items_center().h(text_px(36.)) })
                 .gap(px(16.))
                 .px(px(16.))
-                .when(in_strip && immersed, |d| d.pl(px(16. + ui::traffic_lights_width())))
+                .when(in_strip && reading, |d| d.pl(px(16. + ui::traffic_lights_width())))
                 .when(in_strip && cfg!(target_os = "windows"), |d| d.pr(px(3. * ui::CONTROL_W + 8.)))
                 .border_b_1()
                 .border_color(Theme::line())
@@ -179,9 +168,9 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title.clone()))
                 .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
                 .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
+                .child(tab_button("tab-figures", t("图库"), Tab::Figures, self, cx))
                 .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
                 .when(tab == Tab::Ask && has_pdf && !(lib.split && width >= SPLIT_MIN), |d| d.child(ui::ghost_button("beside-pdf", Some("file-text"), Some(t("对照 PDF").into())).h(text_px(26.)).text_size(text_px(12.)).occlude().on_click(self.on(Cmd::BesidePdf(true), cx))))
-                .child(layout)
                 .when_some(swap, |d, swap| d.child(swap))
                 .child(if reading {
                     corner
@@ -232,11 +221,11 @@ impl Workspace {
                     .bg(Theme::bg_sunken())
                     .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
                     .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
+                    .child(tab_button("tab-figures", t("图库"), Tab::Figures, self, cx))
                     .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
                     .child(div().flex_1())
                     // Asking with the PDF put away, or in a panel too narrow for both: one click brings it beside the conversation.
                     .when(tab == Tab::Ask && has_pdf && !(lib.split && width >= SPLIT_MIN), |d| d.child(ui::ghost_button("beside-pdf", Some("file-text"), Some(t("对照 PDF").into())).h(text_px(26.)).text_size(text_px(12.)).occlude().on_click(self.on(Cmd::BesidePdf(true), cx))))
-                    .child(layout)
                     .when_some(swap, |d, swap| d.child(swap)),
             ) };
         if immersed { return self.render_immersed(header.into_any_element(), width, window, cx) }
@@ -257,7 +246,7 @@ impl Workspace {
                 div().relative().flex().size_full().map(|d| if pdf_first { d.child(pdf).child(chat) } else { d.child(chat).child(pdf) }).children(between).into_any_element()
             }
             Tab::Info => self.render_info(width, window, cx),
-            Tab::Pdf => self.render_paper_area(width, window, cx),
+            Tab::Pdf | Tab::Figures => self.render_paper_area(width, window, cx),
             Tab::Ask => self.render_chat(Talk::Paper, window, cx),
         };
         let body = self.over_row(body, window);
@@ -824,6 +813,7 @@ impl Workspace {
             let near = self.pdf_elsewhere(&p.id);
             let about = match &near {
                 Some((library, _)) => tf!("文献库「{library}」里有这篇的 PDF，可以在这里也放一份：在同一块磁盘上不多占空间，标注和笔记留在那边。", "The library “{library}” has this paper's PDF. You can put it here too: on the same disk it takes no extra space, and the marks and notes stay there."),
+                None if lib.tab == Tab::Figures => t("添加后会自动找出里面的图，列在这里。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。").to_string(),
                 None => t("添加后可以在这里预览，全文也会用于提问。也可以替你找开放获取的版本：只取能免费合法获取的，查找时会把 DOI 或 PMID 发给 OpenAlex、Europe PMC 和出版商。").to_string(),
             };
             let attach = if near.is_some() { ui::secondary_button("pdf-attach", t("添加 PDF")) } else { ui::primary_button("pdf-attach", t("添加 PDF")) }.on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx));
@@ -859,7 +849,9 @@ impl Workspace {
         let library_chat = lib.page == crate::app::Page::Ask;
         // Another file of the paper in the other half: each half is a viewer of its own, drawn in its place
         // whichever is worked in.
-        let pair = lib.beside.as_ref().map(|beside| (beside.view.clone(), beside.split, beside.first));
+        // 图库 is one file's figures: the other half waits with the pages.
+        let figures_tab = lib.tab == Tab::Figures;
+        let pair = lib.beside.as_ref().filter(|_| !figures_tab).map(|beside| (beside.view.clone(), beside.split, beside.first));
         let pdf_height = lib.pdf_area(cx).1;
         // 自由, the halves share the room as the band between them was dragged; 固定, evenly.
         let free = self.settings.pdf_split_free;
@@ -934,7 +926,7 @@ impl Workspace {
         let floating = self.settings.pdf_tools_floating;
         let pdf_map = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).map_shown());
         let pdf_figures = self.lib.as_ref().and_then(|lib| lib.pdf.as_ref()).is_some_and(|pdf| pdf.read(cx).figures_shown());
-        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, figures: pdf_figures, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec() };
+        let bar = PdfBar { width, file_id: file_id.clone(), paper_id, file_title, others, page, count, overview, finding, turned, percent, zoom, fit: lib.zoom, cutting, split, pen, facing, map: pdf_map, figures: pdf_figures, floating, free, can_pin, keep: lib.keep, beside, aloud, paned, hidden: hidden.to_vec(), figures_tab };
         // One line whatever the width: what it has no room for gives way level by level, the last of them under ⋯.
         let mut level = 0;
         let parts = loop {
@@ -945,9 +937,10 @@ impl Workspace {
         if let Some(lib) = self.lib.as_mut() { lib.bar_level = level }
         let bar = div().flex().flex_none().items_center().gap(px(ui::BAR_GAP)).h(text_px(BAR_H)).px(px(12.)).overflow_hidden().border_b_1().border_color(Theme::line()).text_size(text_px(12.)).text_color(Theme::text_tertiary()).children(parts.into_iter().map(|part| part.0));
         // The floating tools go with the bar they were taken from, in the pages alone as well.
-        let tools = (floating && count > 0 && !overview && clear.is_none_or(|clear| clear > 0.)).then(|| self.pdf_tool_column(file_id.clone(), width, pdf_height, clear.unwrap_or(0.), cutting, split, pen, marks_open, cx));
+        let tools = (floating && count > 0 && !overview && !figures_tab && clear.is_none_or(|clear| clear > 0.)).then(|| self.pdf_tool_column(file_id.clone(), width, pdf_height, clear.unwrap_or(0.), cutting, split, pen, marks_open, cx));
         let pages = div().size_full().relative().child(viewer).children(self.player_on_page(&file_id, width, cx)).children(tools);
-        (Some(bar.into_any_element()), pages.into_any_element())
+        // On 图库 the figures have a head of their own: a bar over it only where it says something, which file or which pane.
+        ((!figures_tab || others || paned).then(|| bar.into_any_element()), pages.into_any_element())
     }
 
     /// The bar of the paper on show at a `level` of giving way (`BAR_ICONS` …), each part with the width it
@@ -956,7 +949,7 @@ impl Workspace {
     fn pdf_bar(&self, bar: &PdfBar, level: usize, window: &Window, cx: &mut Context<Self>) -> Vec<(AnyElement, f32)> {
         let wide = |text: &str| ui::text_width(text, text_px(12.), window);
         let (named, tools, zooms, keeps) = (level < BAR_ICONS, level < BAR_NO_TOOLS, level < BAR_NO_ZOOM, level < BAR_NO_KEEP);
-        let has = bar.count > 0;
+        let has = bar.count > 0 && !bar.figures_tab;
         let docked = has && !bar.floating && tools;
         // A thing to click by its name (`icon` before it), or, once names have no room, by `mark` alone with the name in its tooltip.
         let button = |id: &'static str, icon: Option<&'static str>, mark: &'static str, label: &str, lit: bool, tip: Option<String>, named: bool| -> (Stateful<Div>, f32) {
@@ -1028,6 +1021,11 @@ impl Workspace {
             // The file's figures, a column more beside the pages as the map is: a click on one goes to it, and its star keeps it in 图片库.
             let (figures, width) = button("pdf-figures", Some("images"), "images", t("图片"), bar.figures, Some(if bar.figures { t("收起图片") } else { t("图片：在旁边一栏列出这篇 PDF 里的所有图，点一张就跳到它所在的位置，也可以收藏到图片库") }.to_string()), named);
             put((figures.on_click(self.on(Cmd::PdfFigures, cx)), width));
+            // 版面: the three above, the conversation and the tools themselves as one choice. A menu, never lit: its tooltip
+            // names the layout the window is in. It stays on the bar however narrow, as they do, floating tools or not.
+            let tip = match self.layout_name(cx) { Some(name) => tf!("版面：{name}。换一种读法，或把现在的样子存成自己的版面", "Layout: {name}. Read it another way, or keep the window as it stands as a layout of your own"), None => t("版面：换一种读法，或把现在的样子存成自己的版面").to_string() };
+            let (layout, width) = button("pdf-layout", Some("layout-template"), "layout-template", t("版面"), false, Some(tip), named);
+            put((layout.on_click(self.on_menu(MenuKind::Layout, cx)), width));
         }
         drop(put);
         if has && keeps { parts.extend(self.facing_controls(level >= BAR_BRIEF_FACING, window, cx)) }
@@ -1084,7 +1082,7 @@ impl Workspace {
             put((apart.on_click(self.on(Cmd::PaperWindow(bar.paper_id.clone()), cx)), width));
         }
         // Floating, the column has it; a file that could not be read keeps it here, the way to read it elsewhere.
-        if (!bar.floating && tools) || !has {
+        if ((!bar.floating && tools) || !has) && !bar.figures_tab {
             let (open, width) = button("pdf-open", Some("link"), "link", t("用系统应用打开"), false, None, named && bar.width >= 700.);
             put((open.on_click(self.on(Cmd::OpenFile(bar.file_id.clone()), cx)), width));
         }

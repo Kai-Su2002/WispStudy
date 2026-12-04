@@ -3,7 +3,7 @@
 //! map as a column. `pdf_event` is where a viewer's events (a selection, a mark, a figure number followed)
 //! become the window's. The viewer itself is `pdf.rs`.
 
-use crate::app::{Cmd, Library, Page, Tab, Talk, Workspace};
+use crate::app::{Library, Page, Tab, Talk, Workspace};
 use crate::chat_state::{ChatQuote, MAX_QUOTES, Picture};
 use crate::listening::pages_of;
 use crate::i18n::t;
@@ -129,22 +129,6 @@ impl Library {
         for (id, place) in &places { self.file_places.insert(id.clone(), *place); }
         let _ = self.store.save_reading_places(&places);
     }
-
-    /// How the papers on show are read now, when it is one of the layouts offered (版面): the tab, the PDF beside the
-    /// conversation and 译文 say it.
-    pub fn layout_mode(&self) -> Option<wisp_core::panes::Mode> {
-        use wisp_core::panes::Mode;
-        self.selected.as_ref()?;
-        match (self.tab, self.split, self.facing) {
-            (Tab::Pdf, _, false) if self.figure_layout => Some(Mode::Figures),
-            (Tab::Pdf, _, false) => Some(Mode::Read),
-            (Tab::Pdf, _, true) => Some(Mode::Translate),
-            (Tab::Ask, true, false) => Some(Mode::Ask),
-            (Tab::Ask, true, true) => Some(Mode::Study),
-            _ => None,
-        }
-    }
-
     /// Whether the selected paper's PDF is on show: on its tab, or beside (or under) the paper's conversation.
     pub fn pdf_on_show(&self) -> bool {
         self.tab == Tab::Pdf || (self.tab == Tab::Ask && self.split)
@@ -188,6 +172,15 @@ impl Workspace {
         self.load_facing(cx);
     }
 
+    /// Once a frame, before the library is drawn: on the tab 图库 the viewers on show have their figures alone, on the
+    /// others their pages, however the tab came to change.
+    pub(crate) fn tend_figures_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let on = lib.tab == Tab::Figures;
+        let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.pins.iter().map(|pin| &pin.view)).filter(|view| view.read(cx).figures_tabbed() != on).cloned().collect();
+        for view in views { view.update(cx, |pdf, cx| pdf.figures_tab(on, cx)) }
+    }
+
     /// A paper's files changed: one added or taken off, or another put in a file's place (#359). The panel's viewer
     /// is opened anew where it was read, with the paper's files as they are now (another PDF of the paper takes it
     /// when its own went), and so is a pane or a paper's window whose file is no longer there; one whose paper has no
@@ -227,13 +220,12 @@ impl Workspace {
 
     fn open_pdf(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
-        if !lib.pdf_on_show() || lib.pdf.is_some() { return }
+        if !(lib.pdf_on_show() || lib.tab == Tab::Figures) || lib.pdf.is_some() { return }
         let Some(file) = lib.selected.as_deref().and_then(|id| lib.pdf_file(id)).cloned() else { return };
         let Some((pdf, events)) = self.pdf_view(&file, cx) else { return };
         let Some(lib) = self.lib.as_mut() else { return };
-        // 图库: the paper opens on its figures.
-        if lib.layout_mode() == Some(wisp_core::panes::Mode::Figures) { pdf.update(cx, |pdf, cx| pdf.figures_only(true, cx)) }
         (lib.pdf, lib.pdf_events) = (Some(pdf), Some(events));
+        self.open_in_layout(cx);
     }
 
     /// A viewer of a file of the selected paper, with its own marks, at the place it was left, and what it says heard.
@@ -307,55 +299,6 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         lib.beside = Some(Beside { view, _events: events, split, first: false });
         cx.notify();
-    }
-
-    /// The other half's file put away; it keeps its place for when it is shown again.
-    /// Read the papers on show in a layout of 版面 (#194): the tab, the PDF beside the conversation and 译文 as the
-    /// mode says, and the widths of the list and the conversation from its units in this window (they are dragged
-    /// as before afterwards). 提问 has the list at the left and the conversation before the papers; 精读 has the
-    /// window, the papers with their translations, and the conversation at the right. 图库 is 阅读 with every paper on
-    /// show by its figures (`Library::figure_layout`); leaving it for another layout brings the pages back.
-    pub(crate) fn set_layout(&mut self, mode: wisp_core::panes::Mode, window: &mut Window, cx: &mut Context<Self>) {
-        use wisp_core::panes::{self, Mode, Pane, Placement};
-        let Some(lib) = self.lib.as_mut() else { return };
-        if lib.selected.is_none() { return }
-        let mut columns = panes::columns(mode, 1 + lib.pins.len());
-        // A translation that stands on the pages themselves takes no column.
-        if self.settings.facing_in_place { columns.retain(|c| c.pane != Pane::Translation) }
-        let placed = panes::arrange(&columns, f32::from(window.viewport_size().width), 1.);
-        let width_of = |pane: Pane| columns.iter().zip(&placed).find(|(c, _)| c.pane == pane).and_then(|(_, p)| if let Placement::Shown { width, .. } = p { Some(*width) } else { None });
-        let (chat, list) = (width_of(Pane::Chat), width_of(Pane::List));
-        let asking = matches!(mode, Mode::Ask | Mode::Study);
-        if asking {
-            lib.split = true;
-            lib.reading = mode == Mode::Study;
-            self.settings.pdf_first = mode == Mode::Study;
-            // Both layouts say where the conversation stands: one floating over the PDF is beside it again (#446).
-            (self.settings.floating.on, self.settings.floating.folded, lib.float_drag) = (false, false, None);
-            // With papers kept beside, the widths follow from the papers each time the window is drawn (`pane_frame`),
-            // anew from here on; the reader's widths beside one paper stay what they are.
-            if lib.pins.is_empty() {
-                if let Some(chat) = chat { self.settings.chat_width = chat }
-                if let Some(list) = list { self.settings.ask_list_width = list }
-            } else {
-                lib.pane_chat = 0.;
-            }
-            self.save_settings(cx);
-        }
-        self.run(Cmd::SetTab(if asking { Tab::Ask } else { Tab::Pdf }), window, cx);
-        if self.lib.as_ref().is_some_and(|lib| lib.facing != mode.translates()) { self.toggle_facing(cx) }
-        self.show_figures_only(mode == Mode::Figures, cx);
-        cx.notify();
-    }
-
-    /// 图库 on or off: the viewers of the papers on show, and of those kept beside, show their figures alone, or
-    /// their pages again. Chosen again while on, it brings the figures back to a paper whose pages were looked at.
-    fn show_figures_only(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_mut() else { return };
-        if !on && !lib.figure_layout { return }
-        lib.figure_layout = on;
-        let views: Vec<Entity<PdfView>> = lib.pdf.iter().cloned().chain(lib.pins.iter().map(|pin| pin.view.clone())).collect();
-        for view in views { view.update(cx, |pdf, cx| pdf.figures_only(on, cx)) }
     }
 
     /// 留在旁边 on the PDF's bar: the paper on show is marked to stay (`Library::keep`), and the next paper chosen
@@ -467,7 +410,7 @@ impl Workspace {
     pub(crate) fn room_for_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asking = self.asking(window);
         let Some(lib) = self.lib.as_mut() else { return };
-        if lib.pins.is_empty() || lib.selected.is_none() || lib.reading || asking || lib.tab != Tab::Pdf { return }
+        if lib.pins.is_empty() || lib.selected.is_none() || lib.reading || asking || !matches!(lib.tab, Tab::Pdf | Tab::Figures) { return }
         lib.reading = true;
         self.ensure_pdf(cx);
         cx.notify();
@@ -526,6 +469,7 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The other half's file put away; it keeps its place for when it is shown again.
     pub(crate) fn close_beside(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         // The same file in the other half: its place is the half worked in's, which stays.
@@ -740,6 +684,18 @@ impl Workspace {
     fn pdf_event(&mut self, view: Entity<PdfView>, event: &PdfEvent, cx: &mut Context<Self>) {
         match event {
             PdfEvent::Worked => self.work_in(&view, cx),
+            // 只看图片 of the column beside the pages is the tab 图库; a figure clicked there goes to its page on the tab PDF.
+            // Beside the conversation, and in a window of its own, the viewer changes by itself.
+            PdfEvent::FiguresOnly(on) => {
+                let Some(lib) = self.lib.as_mut().filter(|lib| lib.pdf.as_ref() == Some(&view) || lib.pins.iter().any(|pin| pin.view == view)) else { return };
+                match (lib.tab, on) {
+                    (Tab::Pdf, true) => lib.tab = Tab::Figures,
+                    (Tab::Figures, false) => lib.tab = Tab::Pdf,
+                    _ => return,
+                }
+                self.ensure_pdf(cx);
+                cx.notify();
+            }
             PdfEvent::Turned(resource) => self.keep_turns(&view, resource, cx),
             // A view's label asked for a translation, or gave up the last one: what the 译文 switch does.
             PdfEvent::Facing(on) => if self.lib.as_ref().is_some_and(|lib| lib.facing != *on) { self.toggle_facing(cx) },

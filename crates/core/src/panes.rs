@@ -88,66 +88,48 @@ const fn column(pane: Pane, units: u32) -> Column {
     Column { pane, units }
 }
 
-/// A layout offered by name.
+/// A layout known by its key.
 pub struct Preset {
     pub key: &'static str,
-    /// Its name in the window; translated where it is shown.
-    pub name: &'static str,
     pub columns: &'static [Column],
 }
 
-/// The layouts offered, the plainest first. `ask` is the window's layout for a paper asked about.
-pub const PRESETS: [Preset; 7] = [
-    Preset { key: "read", name: "阅读", columns: &[column(Pane::Paper, 8)] },
-    Preset { key: "figures", name: "图库", columns: &[column(Pane::Paper, 8)] },
-    Preset { key: "ask", name: "提问", columns: &[column(Pane::List, 2), column(Pane::Chat, 3), column(Pane::Paper, 3)] },
-    Preset { key: "translate", name: "对照译文", columns: &[column(Pane::Paper, 4), column(Pane::Translation, 4)] },
-    Preset { key: "compare", name: "两篇对照", columns: &[column(Pane::Paper, 4), column(Pane::Paper, 4)] },
-    Preset { key: "study", name: "精读", columns: &[column(Pane::Paper, 3), column(Pane::Translation, 3), column(Pane::Chat, 2)] },
-    Preset { key: "compare-translate", name: "两篇对照带译文", columns: &[column(Pane::Paper, 2), column(Pane::Translation, 2), column(Pane::Paper, 2), column(Pane::Translation, 2)] },
+/// The layouts the window lays its panes out by, the plainest first: `ask` is a paper asked about, `study` the same with its
+/// translation. What the person chooses among is `layouts`.
+pub const PRESETS: [Preset; 6] = [
+    Preset { key: "read", columns: &[column(Pane::Paper, 8)] },
+    Preset { key: "ask", columns: &[column(Pane::List, 2), column(Pane::Chat, 3), column(Pane::Paper, 3)] },
+    Preset { key: "translate", columns: &[column(Pane::Paper, 4), column(Pane::Translation, 4)] },
+    Preset { key: "compare", columns: &[column(Pane::Paper, 4), column(Pane::Paper, 4)] },
+    Preset { key: "study", columns: &[column(Pane::Paper, 3), column(Pane::Translation, 3), column(Pane::Chat, 2)] },
+    Preset { key: "compare-translate", columns: &[column(Pane::Paper, 2), column(Pane::Translation, 2), column(Pane::Paper, 2), column(Pane::Translation, 2)] },
 ];
 
 pub fn preset(key: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|preset| preset.key == key)
 }
 
-/// How the papers on show are read, whatever their number: each paper alone (阅读), each with its translation
-/// (对照译文), the list and the conversation beside them (提问), each with its translation and the conversation
-/// (精读), each by its figures alone (图库: the columns of 阅读, every paper opened on its figures, not its pages). A mode's columns repeat each paper's (`columns`); with one paper they are the `PRESETS` of its key.
+/// How the papers on show stand, whatever their number: each alone, each with its translation, with the list and the
+/// conversation beside them, with their translations and the conversation. A mode's columns repeat each paper's
+/// (`columns`); with one paper they are the `PRESETS` of its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read,
-    Figures,
     Translate,
     Ask,
     Study,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 5] = [Mode::Read, Mode::Figures, Mode::Translate, Mode::Ask, Mode::Study];
+    pub const ALL: [Mode; 4] = [Mode::Read, Mode::Translate, Mode::Ask, Mode::Study];
 
     pub fn key(self) -> &'static str {
         match self {
             Mode::Read => "read",
-            Mode::Figures => "figures",
             Mode::Translate => "translate",
             Mode::Ask => "ask",
             Mode::Study => "study",
         }
-    }
-
-    pub fn from_key(key: &str) -> Option<Mode> {
-        Mode::ALL.into_iter().find(|mode| mode.key() == key)
-    }
-
-    /// Its name in the window; translated where it is shown.
-    pub fn label(self) -> &'static str {
-        preset(self.key()).map_or("", |preset| preset.name)
-    }
-
-    /// Whether each paper has its translation beside it.
-    pub fn translates(self) -> bool {
-        matches!(self, Mode::Translate | Mode::Study)
     }
 }
 
@@ -165,11 +147,6 @@ pub fn columns(mode: Mode, papers: usize) -> Vec<Column> {
     for _ in 0..papers.max(1) { out.extend_from_slice(&one[first..end]) }
     out.extend_from_slice(&one[end..]);
     out
-}
-
-/// The units of columns on the grid of `UNITS`, as the layout's name says them (`2·2·2·2`); none when they are on a finer grid.
-pub fn grid(columns: &[Column]) -> Option<String> {
-    (columns.iter().map(|c| c.units).sum::<u32>() == UNITS).then(|| columns.iter().map(|c| c.units.to_string()).collect::<Vec<_>>().join("·"))
 }
 
 /// Why these columns are no layout, if they are not one: a sentence for the person.
@@ -472,7 +449,7 @@ mod tests {
         for p in &PRESETS {
             assert_eq!(refusal(p.columns), None, "{}", p.key);
             assert_eq!(parse(&write(p.columns)).unwrap(), p.columns, "{}", p.key);
-            assert!(preset(p.key).is_some_and(|found| found.name == p.name));
+            assert!(preset(p.key).is_some());
         }
         let mut keys: Vec<&str> = PRESETS.iter().map(|p| p.key).collect();
         keys.sort();
@@ -570,19 +547,13 @@ mod tests {
         for mode in Mode::ALL {
             assert_eq!(columns(mode, 1), preset(mode.key()).unwrap().columns, "{}", mode.key());
             assert_eq!(refusal(&columns(mode, 1)), None);
-            assert!(!mode.label().is_empty());
-            assert_eq!(Mode::from_key(mode.key()), Some(mode));
         }
-        assert_eq!((grid(&columns(Mode::Study, 1)).as_deref(), grid(&columns(Mode::Ask, 1)).as_deref()), (Some("3·3·2"), Some("2·3·3")));
         // Each further paper has the columns the first has: its share is not split among them.
         let units = |mode: Mode, papers: usize| columns(mode, papers).iter().map(|c| (c.pane, c.units)).collect::<Vec<_>>();
         assert_eq!(units(Mode::Read, 3), vec![(Pane::Paper, 8); 3]);
-        assert_eq!(columns(Mode::Figures, 2), columns(Mode::Read, 2));
         assert_eq!(units(Mode::Translate, 2), vec![(Pane::Paper, 4), (Pane::Translation, 4), (Pane::Paper, 4), (Pane::Translation, 4)]);
         assert_eq!(units(Mode::Ask, 3), vec![(Pane::List, 2), (Pane::Chat, 3), (Pane::Paper, 3), (Pane::Paper, 3), (Pane::Paper, 3)]);
         assert_eq!(units(Mode::Study, 2), vec![(Pane::Paper, 3), (Pane::Translation, 3), (Pane::Paper, 3), (Pane::Translation, 3), (Pane::Chat, 2)]);
-        // On the grid of eight only with one paper.
-        assert_eq!(grid(&columns(Mode::Read, 2)), None);
         // Each translation next to its paper and as wide.
         for papers in 1..=4 { for mode in Mode::ALL { let c = columns(mode, papers); for i in 0..c.len() { if c[i].pane == Pane::Translation { assert_eq!(c[source(&c, i).unwrap()].units, c[i].units) } } } }
         assert_eq!(columns(Mode::Read, 0), columns(Mode::Read, 1));

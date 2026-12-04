@@ -113,6 +113,10 @@ pub enum Modal {
     PdfZoom(Entity<TextInput>),
     /// 每 N 页拆成一个文件… of PDF 模式: the number (`pdf_mode.rs`).
     PdfEvery(Entity<TextInput>),
+    /// 保存当前版面: the window as it stood when asked, and the name it is kept under (`layouts.rs`).
+    KeepLayout { now: Box<wisp_core::layouts::Layout>, name: Entity<TextInput> },
+    /// 管理我的版面: those left, by id, each with its name.
+    Layouts(Vec<(String, Entity<TextInput>)>),
     /// 管理标签: the tags of one paper, of the ones marked in the list, or of all that a search and the filters left (`tag_form.rs`).
     TagPapers(Box<crate::tag_form::TagForm>),
     /// 清空回收站: the papers in the trash deleted from disk, once the phrase is typed.
@@ -700,6 +704,7 @@ impl Workspace {
                 if crate::dialogs::phrase_typed(&text(phrase, cx)) { self.run(Cmd::EmptyTrash, window, cx) }
             }
             Modal::TagPapers(_) => self.submit_tag_form(window, cx),
+            Modal::KeepLayout { .. } | Modal::Layouts(_) => self.submit_layouts(window, cx),
             Modal::FileNote { file, text: input } => {
                 let (file, note) = (file.clone(), text(input, cx));
                 if self.change(cx, |lib| lib.store.set_file_note(&file, &note)) { self.run(Cmd::CloseModal, window, cx) }

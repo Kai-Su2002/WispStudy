@@ -27,6 +27,8 @@ actions!(pdf, [CopySelection, FindInPdf, RemoveChosen, UndoMark, RedoMark]);
 
 /// What the viewer tells whoever shows it.
 pub enum PdfEvent {
+    /// 只看图片 came or went by a click in the viewer: the owner has a tab for it (图库).
+    FiguresOnly(bool),
     /// A view's label asks for 译文 (the first view to show a translation) or gives it up (the last one):
     /// the owner turns it on or off, as its switch does.
     Facing(bool),
@@ -360,10 +362,15 @@ type FileFigures = figref::Read;
 static FILE_FIGURES: std::sync::Mutex<Vec<(PathBuf, Arc<FileFigures>)>> = std::sync::Mutex::new(Vec::new());
 const KEEP_FILE_FIGURES: usize = 12;
 
+/// What was read of a file's figures before, while it is kept.
+fn known_figures(path: &Path) -> Option<Arc<FileFigures>> {
+    FILE_FIGURES.lock().ok()?.iter().find(|(of, _)| of == path).map(|(_, figures)| figures.clone())
+}
+
 /// Where a PDF shows its figures (`figref::file_index`), from what was read before or from the file. Also what
 /// `@` in a paper's conversation offers of its figures (`Workspace::want_figures`).
 pub(crate) fn file_figures(path: &Path) -> Option<Arc<FileFigures>> {
-    if let Some(known) = FILE_FIGURES.lock().ok().and_then(|kept| kept.iter().find(|(of, _)| of == path).map(|(_, figures)| figures.clone())) { return Some(known) }
+    if let Some(known) = known_figures(path) { return Some(known) }
     let figures = Arc::new(figref::file_index(std::fs::read(path).ok()?, FIGURE_PAGES)?);
     if let Ok(mut kept) = FILE_FIGURES.lock() {
         kept.retain(|(of, _)| of != path);
@@ -1560,6 +1567,9 @@ pub struct PdfView {
     /// The view asked to show the translation while there was none (显示译文 of its label): it shows it when
     /// the translation comes, instead of a view more.
     wish: Option<usize>,
+    /// The views a layout asks for (`arrange`) while the translation among them is not there yet, and whether two
+    /// stand one over the other: they come with it. Whatever the person does to the views meanwhile takes its place.
+    wanted: Option<(Vec<Shows>, bool)>,
     /// The view whose label's menu is open.
     view_menu: Option<usize>,
     /// The view whose label is held, and whether it has changed places since: dragged over the view beside
@@ -1795,6 +1805,7 @@ impl PdfView {
             maps: false,
             stood: Split::Side,
             wish: None,
+            wanted: None,
             view_menu: None,
             carrying: None,
             carried: false,
@@ -2529,8 +2540,56 @@ impl PdfView {
         let paper = (0..shown.len()).find(|at| !shown[*at].shows.sheet()).unwrap_or(0);
         let of_paper = |pane: usize| if shown.get(pane).is_some_and(|view| !view.shows.sheet()) { pane } else { paper };
         (self.active, self.held) = (of_paper(self.active), of_paper(self.held));
-        (self.led, self.view_menu) = ([0, 1, 2], None);
+        (self.led, self.view_menu, self.wanted) = ([0, 1, 2], None, None);
         if self.carrying.is_some_and(|(view, _)| view >= shown.len()) { self.carrying = None }
+    }
+
+    /// What the views on show are of, in their order, and whether two of them stand one over the other because the
+    /// person had them so (a translation the viewer put under its pages for want of width does not).
+    /// While a layout's translation is waited for, they are the layout's.
+    pub fn columns(&self) -> (Vec<Shows>, bool) {
+        if let Some(wanted) = &self.wanted { return wanted.clone() }
+        (self.shows[..self.split.views()].to_vec(), self.split == Split::Stacked && !self.facing_auto)
+    }
+
+    /// The views a layout of 版面 has (`layouts::Layout`), all of them at once, each at the place read. A translation
+    /// that is still to come is waited for: until then the others are there, and the pages where it will stand on them.
+    /// The map among them is there already (`set_map`), and whether 译文 is on is the owner's to see to.
+    pub fn arrange(&mut self, shows: &[Shows], stacked: bool, cx: &mut Context<Self>) {
+        let waits = self.facing.is_none() && shows.contains(&Shows::Theirs);
+        if !waits { return self.place_views(shows, stacked, cx) }
+        let mut now: Vec<Shows> = shows.to_vec();
+        if now.contains(&Shows::Pages) { now.retain(|shows| *shows != Shows::Theirs) } else { for view in &mut now { if *view == Shows::Theirs { *view = Shows::Pages } } }
+        self.place_views(&now, stacked, cx);
+        self.wanted = Some((shows.to_vec(), stacked));
+    }
+
+    /// 译文 was put away before it came: a layout waits for it no more.
+    pub fn forget_wanted(&mut self) {
+        self.wanted = None;
+    }
+
+    fn place_views(&mut self, shows: &[Shows], stacked: bool, cx: &mut Context<Self>) {
+        let count = shows.len().clamp(1, 3);
+        let place = self.place();
+        self.stand(match count { 1 => Split::Off, 2 if stacked => Split::Stacked, 2 => Split::Side, _ => Split::Triple }, cx);
+        for pane in 0..count { self.shows[pane] = shows.get(pane).copied().unwrap_or_default() }
+        // The pages and their translation alone stand as the width has it; anything else as it was asked for.
+        self.facing_auto = !stacked && self.shows[..count] == [Shows::Pages, Shows::Theirs];
+        self.stood = if count == 2 { self.split } else { Split::Side };
+        self.active = self.shows[..count].iter().position(|shows| *shows == Shows::Pages).unwrap_or(0);
+        self.settle();
+        // A file not open yet has every view come to its place once it is (`Reply::Opened`).
+        self.resume_all(place);
+        if self.figures_shown() { self.want_gallery(cx) } else if !self.figures_only_open() { self.let_gallery_go(cx) }
+        cx.notify();
+    }
+
+    /// Every view of the paper at one place.
+    fn resume_all(&mut self, (index, down): (usize, f32)) {
+        let Some(last) = self.sizes.len().checked_sub(1) else { return };
+        let at = ListOffset { item_ix: index.min(last), offset_in_item: px(down * self.scale_of(index.min(last))) };
+        for pane in 0..self.split.views() { if !self.shows[pane].sheet() { self.panes[pane].list.scroll_to(at) } }
     }
 
     /// Whether a view shows the next page.
@@ -2755,7 +2814,11 @@ impl PdfView {
         match (self.facing.is_some(), pieces.is_some()) {
             (false, true) => {
                 self.facing = pieces;
-                self.add_translation(cx);
+                // A layout said where it stands, unless the person has since.
+                match self.wanted.take().filter(|_| self.wish.is_none()) {
+                    Some((shows, stacked)) => self.place_views(&shows, stacked, cx),
+                    None => self.add_translation(cx),
+                }
             }
             (true, false) => {
                 self.facing = None;
@@ -2764,6 +2827,14 @@ impl PdfView {
             _ => self.facing = pieces,
         }
         cx.notify();
+    }
+
+    /// The pages are out of sight with 译文 on: its paragraphs go, and the views stand as they do when they come back.
+    pub fn rest_facing(&mut self, cx: &mut Context<Self>) {
+        if self.facing.is_none() { return }
+        let columns = self.columns();
+        self.set_facing(None, cx);
+        self.wanted = Some(columns);
     }
 
     pub fn facing(&self) -> bool {
@@ -3102,7 +3173,17 @@ impl PdfView {
                 for pane in &self.panes { pane.list.reset(self.sizes.len()) }
                 self.resize((0., 0.), |_| {});
                 if let Some(page) = self.goto.take() { self.scroll_to_page(page, cx) }
-                if let Some(place) = self.resume.take() { self.resume(place, cx) }
+                if let Some(place) = self.resume.take() {
+                    self.resume(place, cx);
+                    self.resume_all(place);
+                }
+                // Read for its figures before (the paper was on show a while ago): they are there at once.
+                if let Some(known) = known_figures(&self.path).filter(|known| known.sizes.len() == self.sizes.len()) {
+                    (self.figure_places, self.figure_spoken) = (known.index.clone(), known.spoken.clone());
+                    (self.figures_asked, self.figures_settled) = (true, true);
+                    self.want_gallery(cx);
+                    cx.emit(PdfEvent::FiguresRead);
+                }
             }
             Reply::Failed(error) => self.error = Some(error),
             Reply::Gone(error) => (self.error, self.gone) = (Some(error), true),
@@ -5529,8 +5610,8 @@ impl Render for PdfView {
             // Esc puts a highlight's menu away before it does anything else.
             // Then lets a chosen mark go, then a note's card, then a tool in use.
             .on_action(cx.listener(|this, _: &crate::shortcuts::Dismiss, window, cx| {
-                if this.figures_only_open() {
-                    this.figures_only(false, cx);
+                if this.figures_only_open() && !this.figures_tabbed() {
+                    this.choose_figures_only(false, cx);
                 } else if this.overview {
                     this.overview = false;
                 } else if this.text_edit.is_some() {
