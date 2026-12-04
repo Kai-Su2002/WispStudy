@@ -40,6 +40,10 @@ pub struct Paper {
     pub source: String,
     pub fields: BTreeMap<String, Vec<String>>,
     pub fulltext: String,
+    /// What was published about it since (`retraction::STANDINGS`): retracted, concern, corrected, or empty when nothing
+    /// is known. Worked out when papers are read, as `fulltext` is; not a column of the record.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notice: String,
     pub added_at: String,
     pub updated_at: String,
 }

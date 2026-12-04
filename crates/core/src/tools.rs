@@ -47,7 +47,7 @@ pub struct ToolDef {
 }
 
 /// The tools that change the library.
-const WRITING: [&str; 38] = ["share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
+const WRITING: [&str; 39] = ["check_retractions", "share_folder", "sync_shared_folder", "export_manuscript_package", "take_manuscript_package", "compress_pdf", "ocr_pdf", "create_library", "import_library", "export_library", "import_pdf", "import_references", "import_zotero", "save_search", "remove_search", "run_search", "undo_import", "suggest_screening", "suggest_field", "sync_searches", "find_pdf", "import_url", "organise_papers", "edit_section", "write_section", "set_outline", "edit_translation", "write_translation", "comment_manuscript", "export_note", "save_note_to_notion", "resolve_note_save", "save_cite_style", "restyle_docx", "import_docx_references", "import_manuscript", "make_slides", "add_paper", "add_files"];
 /// Of those, the ones the window's assistant runs only with the person's
 /// consent. Saving a search, suggesting a screening decision or proposing
 /// a field's value changes nothing a person has not yet to act on, so they
@@ -151,7 +151,7 @@ pub fn catalog() -> Vec<ToolDef> {
         ToolDef {
             name: "sync_searches",
             title: "更新检索式",
-            description: "运行到期的检索式并导入新文献，新文献先放在「筛选」里等用户判断。只处理开启了自动更新的文献库，其中已启用、且距上次运行超过设定间隔的检索式（上次失败的最多一小时后重试）。force 为 true 时不看间隔，运行所有已启用的检索式。不指定 library 时处理所有文献库。适合交给系统的计划任务定期执行。",
+            description: "运行到期的检索式并导入新文献，新文献先放在「筛选」里等用户判断。只处理开启了自动更新的文献库，其中已启用、且距上次运行超过设定间隔的检索式（上次失败的最多一小时后重试）。force 为 true 时不看间隔，运行所有已启用的检索式。不指定 library 时处理所有文献库。开启了自动更新的文献库还会到 Crossref 核对文献有没有被撤稿（每篇一个月一次），新发现的列在 retractions。适合交给系统的计划任务定期执行。",
             input_schema: json!({"type": "object", "properties": {
                 "library": {"type": "string", "description": "只更新这一个文献库（ID 或名称）；省略时更新所有文献库。"},
                 "force": {"type": "boolean", "description": "不看更新间隔和是否开启自动更新，运行所有已启用的检索式。"},
@@ -392,6 +392,13 @@ pub fn catalog() -> Vec<ToolDef> {
                 "query": {"type": "string", "description": "按该来源的语法写的检索式。"},
             }),
             &["source", "query"],
+        ),
+        scoped(
+            "check_retractions",
+            "核对撤稿",
+            "按 DOI 到 Crossref 核对文献有没有被撤稿、有没有关注声明或更正（其中有 Retraction Watch 的记录），结果记在文献库里，不改动题录。只发送 DOI。省略 paperIds 时核对整个文献库（「筛选」里的也在内）。返回核对了几篇（checked）、Crossref 里没有的（unknown）、没有 DOI 的（noDoi）、有更正的（corrected），以及已撤稿（notice 为 retracted）和有关注声明（concern）的每一篇（papers）和它的声明（notices：种类、日期、DOI）。没有记录不等于没有问题：Crossref 收到的撤稿并不完整。",
+            json!({"paperIds": {"type": "array", "items": {"type": "string"}, "description": "只核对这些文献；省略时核对整个文献库。"}}),
+            &[],
         ),
         scoped(
             "screening_signals",
@@ -916,8 +923,9 @@ pub fn library_catalog() -> Vec<ToolDef> {
 /// The tools for `wisp` and MCP whose work the window does in a dialog or a menu of its own (署名与贡献, 稿件往返包:
 /// what is sent to a co-author leaves the machine, which is the person's to do): its assistant is not given them,
 /// so its tool table stays as it was.
-/// So are the two of 归纳 (`learn.rs`), which the window shows on 筛选 and beside each search it tries.
-pub const WINDOW_HAS: [&str; 7] = ["manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder", "check_search", "screening_signals"];
+/// So are the two of 归纳 (`learn.rs`), which the window shows on 筛选 and beside each search it tries, and the check for
+/// retractions, which is in the list's menus: what it finds stands in the records an assistant is given.
+pub const WINDOW_HAS: [&str; 8] = ["check_retractions", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder", "check_search", "screening_signals"];
 
 /// The tools for a program outside the window (an extension: `docs/EXTENSIONS.md`, `tools/outside.rs`), which `wisp` and
 /// MCP serve and neither assistant of the window is given: there it has `import_url` and `import_pdf`, and its requests
@@ -968,7 +976,7 @@ pub const GROUPS: [Group; 7] = [
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
-    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，列出一篇文献引用的文献，导出文献库", tools: &["list_references", "save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
+    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，列出一篇文献引用的文献，导出文献库", tools: &["list_references", "save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
 ];
 
@@ -1429,6 +1437,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "search_online" => search_online(store, args, fetch),
         "check_search" => check_search(store, args, fetch),
         "screening_signals" => screening_signals(store),
+        "check_retractions" => check_retractions(store, args, fetch),
         // With how each database wants its queries written, for whoever composes the next one.
         "list_searches" => Ok(json!({"searches": store.list_searches()?, "syntax": sources::KINDS.iter().map(|(key, _)| (key.to_string(), json!(sources::syntax(key)))).collect::<Map<String, Value>>()})),
         "save_search" => save_search(store, args),
@@ -1689,6 +1698,7 @@ fn list_papers(store: &mut Store, info: &LibraryInfo, args: &Value) -> Result<Va
             let mut row = json!({"id": p.id, "title": p.title, "authors": p.short_authors(), "year": p.year, "journal": p.journal, "doi": p.doi, "pmid": p.pmid,
                 "screening": p.screening, "reading": p.reading, "fulltext": p.fulltext, "starred": p.starred, "tags": p.tags, "suggested": suggested.get(p.id.as_str())});
             if inbox.contains(&p.id) { row["inbox"] = json!(true) }
+            if crate::retraction::grave(&p.notice) { row["notice"] = json!(p.notice) }
             row
         })
         .collect();
@@ -2620,14 +2630,42 @@ pub fn due_searches(searches: &[SavedSearch], hours: u32, now_ms: i64) -> Vec<&S
         .collect()
 }
 
+/// Ask Crossref whether papers were retracted since (`retraction`).
+fn check_retractions(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> {
+    let ids: Vec<String> = match &args["paperIds"] {
+        Value::Null => vec![],
+        Value::Array(ids) if ids.is_empty() => bail!("paperIds 是空的：给出文献 ID，或者省略它来核对整个文献库。"),
+        Value::Array(ids) => ids.iter().map(|id| id.as_str().map(str::to_string).ok_or_else(|| anyhow!("参数 paperIds 应为文献 ID 的数组。"))).collect::<Result<_>>()?,
+        _ => bail!("参数 paperIds 应为文献 ID 的数组。"),
+    };
+    let checked = store.check_retractions(&ids, fetch)?;
+    if checked.known + checked.unknown == 0 && let Some(error) = &checked.stopped { bail!("没有核对成：{error}") }
+    let mut out = retractions_found(store, &checked)?;
+    out["unknown"] = json!(checked.unknown);
+    out["noDoi"] = json!(checked.no_doi);
+    out["corrected"] = json!(checked.corrected);
+    if let Some(error) = &checked.stopped { out["stopped"] = json!(error) }
+    Ok(out)
+}
+
+/// How many Crossref knew, and the papers that are retracted or under an expression of concern, each with what was
+/// published about it and whether that is news here.
+fn retractions_found(store: &Store, checked: &crate::retraction::Checked) -> Result<Value> {
+    let mut notices = store.all_notices()?;
+    let papers: Vec<Value> = checked.grave.iter().map(|p| json!({"id": p.id, "title": p.title, "doi": p.doi, "notice": p.notice, "new": checked.fresh.contains(&p.id), "notices": notices.remove(&p.id).unwrap_or_default()})).collect();
+    Ok(json!({"checked": checked.known, "papers": papers}))
+}
+
 /// Run what is due in every library that updates on its own (or in the one
-/// named), or everything enabled when forced.
+/// named), or everything enabled when forced. Such a library also has its papers
+/// checked for retractions, each once a month (`Store::recheck_retractions`).
 fn sync_searches(root: &Path, args: &Value, fetch: Fetch, now_ms: i64) -> Result<Value> {
     let force = truth(args, "force", false)?;
     let wanted = text(args, "library")?;
     let all = if wanted.is_empty() { libraries::shelved(root) } else { vec![find_library(root, wanted).map_err(|e| anyhow!(e))?] };
     let mut runs = vec![];
     let (mut added, mut failed) = (0, 0);
+    let mut retractions = vec![];
     for info in all.iter().filter(|info| force || info.auto_sync_hours > 0) {
         // A library that cannot be opened (written by a newer build, damaged) does not stop the others either.
         let (mut store, searches) = match Store::open(&info.dir).and_then(|store| store.list_searches().map(|searches| (store, searches))) {
@@ -2657,8 +2695,18 @@ fn sync_searches(root: &Path, args: &Value, fetch: Fetch, now_ms: i64) -> Result
                 }
             }
         }
+        // Only of a library set to update on its own: that is what says its DOIs may be asked about unattended.
+        if info.auto_sync_hours > 0 && let Ok(Some(checked)) = store.recheck_retractions(now_ms, fetch) && !checked.fresh.is_empty() {
+            let mut entry = retractions_found(&store, &checked)?;
+            if let Some(papers) = entry["papers"].as_array_mut() { papers.retain(|paper| paper["new"] == true) }
+            entry["library"] = json!(info.name);
+            entry["libraryId"] = json!(info.id);
+            retractions.push(entry);
+        }
     }
-    Ok(json!({"runs": runs, "added": added, "failed": failed}))
+    let mut out = json!({"runs": runs, "added": added, "failed": failed});
+    if !retractions.is_empty() { out["retractions"] = json!(retractions) }
+    Ok(out)
 }
 
 // ---- screening
@@ -3046,6 +3094,38 @@ pub(crate) mod tests {
         let file = store.import_file(&atlas.id, &source, "fulltext").unwrap();
         store.save_fulltext_pages(&file.id, &Ok(vec!["Introduction.\nThe root tip of Arabidopsis.".into(), "Libraries were prepared with\n10x Genomics Chromium. WOX5 marks the quiescent centre.".into()])).unwrap();
         (root, atlas.id)
+    }
+
+    #[test]
+    fn papers_are_checked_for_retractions_when_asked_and_by_a_library_that_updates_on_its_own() {
+        let (root, paper) = sample();
+        let asked = std::cell::Cell::new(0);
+        let crossref = |url: &str| {
+            assert!(url.contains("filter=doi:10.1000/root"), "{url}");
+            asked.set(asked.get() + 1);
+            Ok(json!({"message": {"items": [{"DOI": "10.1000/root", "updated-by": [{"type": "retraction", "DOI": "10.1000/notice", "updated": {"date-parts": [[2025, 7, 24]]}}]}]}}).to_string())
+        };
+        let online = |name: &str, args: Value| super::call(&root, name, &args, &crossref, &no_download);
+        // A library that does not update on its own has nothing asked about it unless someone does.
+        assert_eq!(online("sync_searches", json!({"force": true})).unwrap(), json!({"runs": [], "added": 0, "failed": 0}));
+        assert_eq!(asked.get(), 0);
+        let mut info = find_library(&root, "").unwrap();
+        info.auto_sync_hours = 24;
+        libraries::save(&info).unwrap();
+        let found = online("sync_searches", json!({})).unwrap()["retractions"].clone();
+        assert_eq!((found[0]["library"].as_str(), found[0]["papers"][0]["id"].as_str(), found[0]["papers"][0]["notices"][0]["doi"].as_str()), (Some("根"), Some(paper.as_str()), Some("10.1000/notice")));
+        assert!(online("sync_searches", json!({})).unwrap().get("retractions").is_none());
+        assert_eq!(asked.get(), 1);
+        // Asked for, it is asked anew; what was known before is no news.
+        let checked = online("check_retractions", json!({})).unwrap();
+        assert_eq!((checked["checked"].as_u64(), checked["noDoi"].as_u64(), checked["papers"][0]["notice"].as_str(), checked["papers"][0]["new"].as_bool()), (Some(1), Some(1), Some("retracted"), Some(false)));
+        assert!(online("check_retractions", json!({"paperIds": []})).is_err() && online("check_retractions", json!({"paperIds": ["nobody"]})).is_err());
+        assert!(call(&root, "check_retractions", &json!({})).unwrap_err().contains("没有核对成"));
+        // It is said where papers are listed, and only of those it is true of.
+        let listed = call(&root, "list_papers", &json!({})).unwrap();
+        assert_eq!(listed["papers"].as_array().unwrap().iter().filter(|p| p["notice"] == "retracted").count(), 1);
+        assert_eq!(listed["papers"].as_array().unwrap().iter().filter(|p| p.get("notice").is_some()).count(), 1);
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

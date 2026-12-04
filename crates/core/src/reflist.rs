@@ -15,6 +15,7 @@
 
 use crate::lookup::{self, Identifier};
 use crate::model::{Paper, title_key};
+use crate::retraction::bare_title;
 use crate::sources::Fetch;
 use crate::structure;
 use regex::Regex;
@@ -444,7 +445,7 @@ fn deposit(reference: &Value) -> Option<Entry> {
 
 /// Which of `papers` each entry names (`held`), by its place in the list: the titles are made ready once for a whole list.
 pub fn holding(entries: &[Entry], papers: &[Paper]) -> Vec<Option<String>> {
-    let titles: Vec<(&Paper, String)> = papers.iter().map(|paper| (paper, title_key(&paper.title))).filter(|(_, title)| long_enough(title)).collect();
+    let titles: Vec<(&Paper, String)> = papers.iter().map(|paper| (paper, title_key(bare_title(&paper.title)))).filter(|(_, title)| long_enough(title)).collect();
     let dois: std::collections::HashMap<String, &Paper> = papers.iter().filter(|paper| !paper.doi.is_empty()).map(|paper| (crate::model::normalize_doi(&paper.doi), paper)).collect();
     entries
         .iter()
@@ -482,7 +483,7 @@ fn long_enough(title: &str) -> bool {
 pub fn held(entry: &str, papers: &[Paper]) -> Option<Paper> {
     if let Some(doi) = lookup::find_doi(entry) && let Some(paper) = papers.iter().find(|paper| !paper.doi.is_empty() && crate::model::normalize_doi(&paper.doi) == doi) { return Some(paper.clone()) }
     let key = entry_key(entry);
-    papers.iter().map(|paper| (paper, title_key(&paper.title))).filter(|(_, title)| long_enough(title) && key.contains(title.as_str())).max_by_key(|(_, title)| title.len()).map(|(paper, _)| paper.clone())
+    papers.iter().map(|paper| (paper, title_key(bare_title(&paper.title)))).filter(|(_, title)| long_enough(title) && key.contains(title.as_str())).max_by_key(|(_, title)| title.len()).map(|(paper, _)| paper.clone())
 }
 
 pub fn search_url(entry: &str) -> String {
@@ -514,14 +515,15 @@ fn weight(entry: &str, work: &Value, paper: &Paper) -> Option<(bool, u32)> {
     // What is filed beside a paper under the paper's own title.
     let kind = work["type"].as_str().unwrap_or("");
     if matches!(kind, "dataset" | "component" | "peer-review" | "grant" | "journal-issue") { return None }
-    let (key, title) = (entry_key(entry), title_key(&paper.title));
+    // A paper retracted since has `RETRACTED:` before its title now; the entry says the title it had.
+    let (key, title) = (entry_key(entry), title_key(bare_title(&paper.title)));
     let lower = entry.to_lowercase();
     let year = paper.year.is_some_and(|year| entry.contains(&year.to_string()));
     let family = work["author"][0]["family"].as_str().map(str::to_lowercase).filter(|family| family.chars().count() >= 2);
     let author = family.is_some_and(|family| lower.contains(&family));
     let exact = long_enough(&title) && key.contains(&title);
     if !exact {
-        let title = words(&paper.title);
+        let title = words(bare_title(&paper.title));
         if title.len() < 6 || !year || !author || share(&title, &words(&asked(entry))) < ALIKE { return None }
     }
     let named = |name: &str| {
@@ -556,7 +558,7 @@ pub fn find(entry: &str, fetch: Fetch) -> Result<Option<Paper>, String> {
 pub fn known(entry: &str, fetch: Fetch) -> Result<Option<Paper>, String> {
     let key = entry_key(entry);
     let says = |paper: &Paper| {
-        let title = title_key(&paper.title);
+        let title = title_key(bare_title(&paper.title));
         long_enough(&title) && key.contains(&title)
     };
     // A DOI the page prints in pieces ("10. 1038/ nbt. 3820") reads as another: its record has to be this entry's.
@@ -721,6 +723,9 @@ mod tests {
         assert!(picked(ENTRY, &body).is_some());
         let body = json!({"message": {"items": [work("10.1016/j.ccell.2025.12.003", &near, "journal-article", "Cancer Cell", 2019, "Marteau")]}});
         assert!(picked(ENTRY, &body).is_none());
+        // Retracted since the entry was written: its title now begins with that, and it is still the work meant.
+        let body = json!({"message": {"items": [work("10.1016/j.ccell.2025.12.003", &format!("RETRACTED: {title}"), "journal-article", "Cancer Cell", 2026, "Marteau")]}});
+        assert_eq!(picked(ENTRY, &body).unwrap().notice, "retracted");
     }
 
     #[test]
@@ -735,6 +740,9 @@ mod tests {
         assert_eq!(held(ENTRY, &papers).unwrap().id, "b");
         // By the DOI the entry writes, whatever the title.
         assert_eq!(held("Di Tommaso P, et al. Nextflow enables reproducible computa- tional work. Nat Biotechnol. 2017;35(4):316–9. https://doi.org/10.1038/nbt.3820", &papers).unwrap().id, "c");
+        // One retracted since has that before its title now.
+        let entry = Entry { text: ENTRY.into(), ..Default::default() };
+        assert_eq!(holding(&[entry], &[paper("d", &format!("RETRACTED: {}", papers[1].title), "")]), [Some("d".to_string())]);
         assert!(held("Durrett R. Probability: theory and examples. 5th ed. Cambridge: Cambridge University Press; 2019.", &papers).is_none());
     }
 

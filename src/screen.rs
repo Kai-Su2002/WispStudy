@@ -338,7 +338,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(paper.title.clone())).child(div().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(about.join(" · "))))
+            .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(paper.title.clone())).child(div().flex().items_center().gap(px(6.)).text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(div().min_w_0().truncate().child(about.join(" · "))).children(crate::retractions::mark(&paper.notice))))
             .children(mark);
         let mut row = div()
             .id(id("row"))

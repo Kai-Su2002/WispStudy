@@ -1750,6 +1750,8 @@ impl Workspace {
         let Some((id, code)) = self.resolve_export_target(&lang) else { return };
         self.translate_settled(&id, &code, cx);
         let bilingual = matches!(out, ExportOut::BilingualMarkdown | ExportOut::BilingualDocx);
+        // What the manuscript cites, its versions cite.
+        let retracted = self.lib.as_ref().and_then(|lib| lib.writing.current()).and_then(|manuscript| self.cites_retracted(manuscript)).filter(|_| out != ExportOut::Copy);
         if !bilingual && let Some(version) = self.lib.as_ref().and_then(|lib| lib.writing.translate.kept.get(&(id.clone(), code.clone()))) {
             let unready = follow::export_unready(&version.kept, &version.units, &version.pairs);
             if unready != Unready::default() {
@@ -1758,15 +1760,22 @@ impl Workspace {
                 if unready.untranslated > 0 { said.push(tf!("{} 段未译（导出会保留原语言文字）", "{} untranslated (will keep primary text)", unready.untranslated)) }
                 if unready.changed > 0 { said.push(tf!("{} 段原文改动尚未核对", "{} with unreviewed source changes", unready.changed)) }
                 if unready.cites > 0 { said.push(tf!("{} 段引用标记对不上", "{} with mismatched citations", unready.cites)) }
+                let mut message = tf!("当前译稿中还有：{}。你可以取消后点译稿栏头的「⌄」逐处核对，也可以直接导出当前状态。", "Still pending: {}. Cancel to review them via the header's next button, or export as is.", said.join(t("；")));
+                if let Some((_, papers)) = &retracted { message.push_str(&tf!("稿件还引用了有撤稿或关注声明的文献：{papers}。", " The manuscript also cites papers retracted or under an expression of concern: {papers}.")) }
                 self.modal_error.clear();
                 self.modal = Some(Modal::Confirm {
                     title: tf!("{name}译稿还有待处理的段落，仍要导出？", "Export {name} version with pending paragraphs?"),
-                    message: tf!("当前译稿中还有：{}。你可以取消后点译稿栏头的「⌄」逐处核对，也可以直接导出当前状态。", "Still pending: {}. Cancel to review them via the header's next button, or export as is.", said.join(t("；"))),
+                    message,
                     action: t("仍要导出").into(),
                     cmd: Cmd::Translate(Do::ExportNow(code, out)),
                 });
                 return;
             }
+        }
+        if let Some((title, message)) = retracted {
+            self.modal_error.clear();
+            self.modal = Some(Modal::Confirm { title, message, action: t("仍要导出").into(), cmd: Cmd::Translate(Do::ExportNow(code, out)) });
+            return;
         }
         self.translate_export_now(code, out, cx);
     }

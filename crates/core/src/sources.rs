@@ -417,7 +417,7 @@ fn next_page(kind: &str, query: &str, limit: usize, walk: &mut Walk, fetch: Fetc
             (hits.iter().filter_map(europepmc_hit).collect(), hits.len())
         }
         "crossref" => {
-            let body = json(&format!("https://api.crossref.org/works?rows={ask}&offset={}&select={}&query.bibliographic={}", walk.sent, encode("DOI,title,author,published,published-print,published-online,issued,container-title,abstract,type,URL,publisher"), encode(query)))?;
+            let body = json(&format!("https://api.crossref.org/works?rows={ask}&offset={}&select={}&query.bibliographic={}", walk.sent, encode("DOI,title,author,published,published-print,published-online,issued,container-title,abstract,type,URL,publisher,updated-by"), encode(query)))?;
             let items = body["message"]["items"].as_array().map(Vec::as_slice).unwrap_or_default();
             walk.total = walk.total.or(body["message"]["total-results"].as_u64());
             (items.iter().filter_map(crossref_work).collect(), items.len())

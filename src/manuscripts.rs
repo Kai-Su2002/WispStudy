@@ -723,7 +723,7 @@ impl Workspace {
 
     fn export_manuscript(&mut self, kind: ManuscriptExport, cx: &mut Context<Self>) {
         let Some(manuscript) = self.lib.as_ref().and_then(|l| l.writing.current()).cloned() else { return };
-        self.export_this(manuscript, kind, cx)
+        self.export_asking(manuscript, kind, cx)
     }
 
     /// A manuscript written out: the one being written, or a version of it in another language (`write_translate.rs`).

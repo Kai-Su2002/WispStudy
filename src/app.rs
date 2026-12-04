@@ -419,6 +419,8 @@ pub struct Library {
     pub motion: crate::carry::Motion,
     pub notes: Entity<TextInput>,
     pub note_links: BTreeMap<String, String>,
+    /// What was published about its papers after them: retractions, concerns, corrections (`retractions.rs`).
+    pub retractions: crate::retractions::Known,
     /// The viewer of the file worked in: the toolbar, the keys and a citation followed speak of it.
     pub pdf: Option<Entity<PdfView>>,
     /// 朗读: the file on show read aloud, and how it stood when last drawn. It belongs to the viewer:
@@ -585,6 +587,8 @@ pub struct Workspace {
     /// Libraries left while one of their conversations was still answering: kept off screen until the answer is in
     /// (`close_library`, `in_library`), and taken up again as they are when opened.
     pub parked: Vec<Library>,
+    /// The libraries whose papers are being asked about at Crossref just now (`retractions.rs`).
+    pub retracting: HashSet<String>,
     /// While `in_library` has a library left at work in `lib`'s place for a call: what the call does is not on show.
     pub away: bool,
     /// 铃铛: what those libraries finished while off screen, for the home page (`bell.rs`).
@@ -938,6 +942,7 @@ impl Library {
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
         self.inbox = self.store.inbox()?;
+        self.retractions = crate::retractions::Known::of(self.store.all_notices()?, self.papers.iter().chain(&self.inbox));
         self.inbox_from = self.store.inbox_batches()?;
         self.fields = self.store.list_fields()?;
         self.files = self.store.list_files()?;
@@ -1040,7 +1045,7 @@ impl Workspace {
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, retracting: Default::default(), bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), shelve_at: Default::default(), shelved: None, unshelved: None, voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1519,6 +1524,7 @@ impl Workspace {
             audit_desk: Default::default(),
             origins: BTreeMap::new(),
             note_links: BTreeMap::new(),
+            retractions: Default::default(),
             writing,
             citing,
             glossary,

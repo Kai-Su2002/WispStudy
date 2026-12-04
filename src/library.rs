@@ -871,6 +871,7 @@ impl Workspace {
         }
         filters.push(("f-source".into(), t("来源").into(), crate::i18n::phrase(&f.source), FilterKey::Source));
         filters.push(("f-preprint".into(), t("预印本").into(), match f.preprint.as_str() { "yes" => t("只看").into(), "no" => t("不含").into(), _ => String::new() }, FilterKey::Preprint));
+        filters.push(("f-notice".into(), t("撤稿").into(), match f.notice.as_str() { "yes" => t("只看").into(), "no" => t("不含").into(), _ if self.retracting.contains(&lib.info.id) => t("正在核对…").into(), _ => String::new() }, FilterKey::Notice));
         // A chip says the name alone when unset, "name: value" when set.
         let said = |name: &str, value: &str| if value.is_empty() { name.to_string() } else { tf!("{name}：{value}", "{name}: {value}") };
         let chip = |(id, name, value, key): &(ElementId, String, String, FilterKey), this: &Self, cx: &mut Context<Self>| {
@@ -1314,10 +1315,11 @@ impl Workspace {
                                 let line = if meta.is_empty() { t("作者、年份待补").to_string() } else { line };
                                 let weight = if p.reading == "unread" { FontWeight::MEDIUM } else { FontWeight::NORMAL };
                                 let preprint = p.publication_status == "preprint";
+                                let notice = if wisp_core::retraction::grave(&p.notice) { t(label(&wisp_core::retraction::STANDINGS, &p.notice)) } else { "" };
                                 // Two tags are written out; how many more there are is said after them, so a tag just given to a paper
                                 // that had two shows in its row as well (the tip names them all).
                                 let more = (p.tags.len() > 2).then(|| format!("+{}", p.tags.len() - 2));
-                                let beside = p.tags.iter().take(2).map(|tag| 6. + wide(&format!("#{tag}"), small, FontWeight::NORMAL)).sum::<f32>() + if preprint { 6. + wide(t("预印本"), small, FontWeight::NORMAL) } else { 0. } + more.as_ref().map_or(0., |more| 6. + wide(more, small, FontWeight::NORMAL));
+                                let beside = p.tags.iter().take(2).map(|tag| 6. + wide(&format!("#{tag}"), small, FontWeight::NORMAL)).sum::<f32>() + if preprint { 6. + wide(t("预印本"), small, FontWeight::NORMAL) } else { 0. } + if notice.is_empty() { 0. } else { 6. + wide(notice, small, FontWeight::NORMAL) } + more.as_ref().map_or(0., |more| 6. + wide(more, small, FontWeight::NORMAL));
                                 let cut = p.tags.len() > 2 || wide(title, base, weight) > title_room + 0.5 || wide(&line, small, FontWeight::NORMAL) + beside > title_room + 0.5;
                                 let tip = cut.then(|| {
                                     let (title, meta, tags) = (title.clone(), meta.clone(), p.tags.clone());
@@ -1339,6 +1341,7 @@ impl Workspace {
                                                 .line_height(text_px(18.))
                                                 .text_color(Theme::text_tertiary())
                                                 .child(div().min_w_0().truncate().child(line))
+                                                .children(crate::retractions::mark(&p.notice))
                                                 .when(preprint, |d| d.child(div().flex_none().text_color(theme::status_colors("preprint").0).child(t("预印本"))))
                                                 .children(p.tags.iter().take(2).map(|t| div().flex_none().text_color(crate::tag_list::ink(&lib.info.tag_look, t).0).child(format!("#{t}"))))
                                                 .children(more.map(|more| div().flex_none().child(more))),
