@@ -18,18 +18,20 @@ use crate::filter::{self, Filters, filter_papers};
 use crate::find;
 use crate::fulltext::{self, terms};
 use crate::libraries::{self, LibraryInfo};
-use crate::model::{FULLTEXTS, Paper, PaperFile, READINGS, SCREENINGS, one_of};
+use crate::model::{FULLTEXTS, Paper, PaperFile, READINGS, SCREENINGS, label, one_of};
 use crate::openaccess;
 use crate::organise;
 use crate::pdftext;
 use crate::sources::{self, Download, Fetch};
 use crate::websearch;
 use crate::store::{SavedSearch, Store, Suggestion};
+use crate::structure;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+#[derive(Clone)]
 pub struct ToolDef {
     /// What the window calls it while it runs: 「检索全文」.
     pub title: &'static str,
@@ -239,7 +241,7 @@ pub fn catalog() -> Vec<ToolDef> {
         ),
         scoped("journal_metrics", "查期刊分区与影响因子", "查一种期刊的影响因子和分区：JCR 影响因子与最佳分区（Q1–Q4）、中科院分区表升级版大类分区与是否 Top、新锐期刊分区表分区，以及预警名单。数据随应用附带，不联网。给 journal（刊名，全称或 PubMed 式缩写，或 ISSN），或 paperId（用这篇文献的期刊）。查不到时 found 为 false。", json!({"journal": {"type": "string", "description": "刊名或 ISSN，例如 Nature Communications、Nat Commun、2041-1723。"}, "paperId": {"type": "string", "description": "文献 ID；不给 journal 时用这篇文献的期刊。"}}), &[]),
         scoped("mind_map", "读取思维导图", "读取一篇文献的思维导图：读者自己做的，或让模型起草后改过的。返回大纲（Markdown 嵌套列表），节点后面的方括号是它的出处：页码和原文里的那一小段。还没有导图时 nodes 为 0。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
-        scoped("get_paper", "读取文献", "按 ID 读取一篇文献的完整记录：书目信息、摘要、笔记、标签、自定义词条和附件。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
+        scoped("get_paper", "读取文献", "按 ID 读取一篇文献的完整记录：书目信息、摘要、笔记、标签、自定义词条和附件。存了全文时，sections 是全文认出的各个部分（导言、方法、结果……）各在哪几页、多少字，用 read_fulltext_section 读其中一个。", json!({"id": {"type": "string", "description": "文献 ID，例如 list_papers 返回的 id。"}}), &["id"]),
         scoped(
             "search_fulltext",
             "检索全文",
@@ -279,6 +281,17 @@ pub fn catalog() -> Vec<ToolDef> {
                 "pages": {"type": "integer", "description": "读几页，默认 4，最大 8。"},
             }),
             &["paperId"],
+        ),
+        scoped(
+            "read_fulltext_section",
+            "按节阅读全文",
+            "读一篇文献全文的一个部分：导言、方法、结果、讨论、其他正文或图注，一段一段给出，每段带页码（它开始的那一页）。要了解一篇文献做了什么、怎么做的、得出什么时用它，只读要的部分，不要用 read_fulltext 从头到尾逐页读；只找一个具体的数值或说法时，先用 search_fulltext 定位再读那一页更省。段落的文字取自全文，断行和行末连字符已接好，页眉页脚、参考文献、致谢和作者信息不在其中，可以照着逐字引用。结果里的 sections 是这篇全文认出的各个部分和篇幅（get_paper 的结果里也有）。一次给出的段落有上限，没读完时 next 是接着读的段落号，填进 from。分节是按版面和标题认出来的，可能有出入：认不出要的部分时用 read_fulltext 按页读。摘要在文献记录里。",
+            json!({
+                "paperId": {"type": "string", "description": "文献 ID。"},
+                "section": {"type": "string", "enum": keys(&crate::structure::READ), "description": "读哪个部分：introduction 导言、methods 方法、results 结果、discussion 讨论（含结论）、other 其他正文（如综述的主题章节）、legends 图注和表注。"},
+                "from": {"type": "integer", "description": "从第几段读起，默认 1；接着上一次读时填上一次结果里的 next。"},
+            }),
+            &["paperId", "section"],
         ),
         scoped(
             "read_table",
@@ -817,6 +830,18 @@ pub fn catalog() -> Vec<ToolDef> {
             crate::offer::properties(),
             &["text", "actions"],
         ),
+        // For an agent outside the window; not in the assistant's tables (`TAKING_UP`).
+        scoped(
+            "read_conversation",
+            "读取对话",
+            "按 ID 读一次保存在文献库里的对话，用来接着 Wisp Study 里的讨论往下做。只读，不改动对话，也不重新执行其中的工具调用。ID 来自 list_libraries 的 openConversation（窗口里正开着的那次，文献库用 openLibrary）或 list_note_sources。messages 按说的先后给出：role 为 user（用户的问题）、assistant（回答）或 tool（助手当时调用工具的记录：call 是哪个工具、查了什么，result 是一句结果），question 是它属于第几个问题。问题和回答里的 [P3 p.5 \"原句\"] 是出处，逐条列在 citations：paperId、页码 page（从 1 开始，没有写页码时没有这一项）、原句 quote、附件编号 file；sources 是各个标签对应的文献，library 不为空时那篇在另一个文献库里。回答是助手说的话，不是文献原文，不能当作出处：核对或展开时按 paperId 和页码用 read_fulltext 等工具去读原文。篇幅超过 maxChars 时先保留最近的问题，没有返回的问题序号列在 omitted。不返回：发给模型的提示词、工具结果的全文、图片本身（images 只有 ID、类型和大小，图片存在数据库里，没有文件路径，要取出来用 export_note）。files 是随问题附上的文件，inLibrary 为 true 时 path 相对文献库文件夹，可以交给 read_text_file。",
+            json!({
+                "id": {"type": "string", "description": "对话 ID（C-…）。"},
+                "questions": {"type": "array", "items": {"type": "integer", "minimum": 1}, "description": "只读这几个问题和它们的回答，从 1 开始，与 list_note_sources 的序号相同；省略或空数组表示全部。"},
+                "maxChars": {"type": "integer", "minimum": crate::talks::READ_MIN, "maximum": crate::talks::READ_MAX, "description": "最多返回多少字的问答，默认 20000，最大 100000。"},
+            }),
+            &["id"],
+        ),
         // For a program outside the window (an extension, `docs/EXTENSIONS.md`); not in the assistant's tables (`OUTSIDE`).
         scoped(
             "find_paper",
@@ -870,7 +895,7 @@ pub fn catalog() -> Vec<ToolDef> {
 pub fn library_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
     // The tools that range over every library have no place inside one.
-    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name));
+    tools.retain(|t| !["list_libraries", "create_library", "import_library", "sync_searches"].contains(&t.name) && !WINDOW_HAS.contains(&t.name) && !OUTSIDE.contains(&t.name) && !TAKING_UP.contains(&t.name));
     for tool in &mut tools {
         if let Some(properties) = tool.input_schema["properties"].as_object_mut() { properties.remove("library"); }
     }
@@ -888,16 +913,21 @@ pub const WINDOW_HAS: [&str; 7] = ["manuscript_contributions", "export_manuscrip
 /// stay as they were, byte for byte.
 pub const OUTSIDE: [&str; 3] = ["find_paper", "add_paper", "add_files"];
 
+/// What an agent outside the window takes a discussion up with (`talks::read`). The window's assistants are not given
+/// it: they are in their conversation already, and their requests stay as they were. It is no part of the contract with
+/// extensions, so it is not in `OUTSIDE`.
+pub const TAKING_UP: [&str; 1] = ["read_conversation"];
+
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
-pub const ACROSS: [&str; 11] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
+pub const ACROSS: [&str; 12] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_fulltext_section", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
 
 /// The tools of the home page's assistant, whose conversation is a library of its own that is not on the shelf
 /// yet: those of a library, bound to the conversation's own papers, and beside them `list_libraries` and a
 /// `library` on the tools of `ACROSS`, with which it reads the libraries on the shelf without changing them.
 pub fn draft_catalog() -> Vec<ToolDef> {
     let mut tools = catalog();
-    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name));
+    tools.retain(|t| !["create_library", "import_library", "sync_searches"].contains(&t.name) && !OUTSIDE.contains(&t.name) && !TAKING_UP.contains(&t.name));
     for tool in &mut tools {
         let Some(properties) = tool.input_schema["properties"].as_object_mut() else { continue };
         if ACROSS.contains(&tool.name) {
@@ -907,6 +937,101 @@ pub fn draft_catalog() -> Vec<ToolDef> {
         }
     }
     tools
+}
+
+/// Tools a conversation of the window is not given until it needs them (`table`): those of one kind of work beside
+/// reading and asking, which most conversations never call. The window's table was 64 tools, 36,800 tokens of every
+/// request as Claude counts them; these are three fifths of it. A tool of no group is always there.
+pub struct Group {
+    pub key: &'static str,
+    /// What the window calls it in the line of a `more_tools` call: 「取用工具：幻灯片」.
+    pub title: &'static str,
+    /// What the work is, for the model: the description of `more_tools` lists every group with it.
+    pub about: &'static str,
+    pub tools: &'static [&'static str],
+}
+
+pub const GROUPS: [Group; 7] = [
+    Group { key: "writing", title: "写作", about: "改写作页的稿件：逐处修改、写出一节、调整大纲，改它的译稿，在稿件上留批注，合写稿件的往返与共享", tools: &["comment_manuscript", "edit_section", "write_section", "set_outline", "read_translation", "edit_translation", "write_translation", "manuscript_contributions", "export_manuscript_package", "take_manuscript_package", "share_folder", "sync_shared_folder"] },
+    Group { key: "citing", title: "配引用与仿写", about: "为一段文字逐句找文献库里可以引用的文献和原句，找文献库里同一部分（导言、方法、讨论……）的写法", tools: &["find_citations", "find_sentences"] },
+    Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
+    Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
+    Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
+    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
+    Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
+];
+
+/// The tool that brings a group into a conversation's table.
+pub const MORE: &str = "more_tools";
+
+/// The group a tool is in; None for one that is always in the table.
+pub fn group_of(name: &str) -> Option<&'static Group> {
+    GROUPS.iter().find(|group| group.tools.contains(&name))
+}
+
+/// `more_tools`, for a conversation whose tools are `catalog` (`library_catalog`, `draft_catalog`): every group that
+/// has a tool there, with its tools by name. It is the same for every request of the conversation, whatever came in.
+pub fn more_tools(catalog: &[ToolDef]) -> ToolDef {
+    let groups: Vec<&Group> = GROUPS.iter().filter(|group| group.tools.iter().any(|name| catalog.iter().any(|tool| tool.name == *name))).collect();
+    let mut description = String::from("工具表里只放了阅读和回答常用的工具。下面几组工具要用时先用这个工具取来那一组，下一步起就可以直接调用：\n");
+    for group in &groups {
+        let tools: Vec<&str> = group.tools.iter().copied().filter(|name| catalog.iter().any(|tool| tool.name == *name)).collect();
+        description.push_str(&format!("- {}（{}）：{}。{}\n", group.key, group.title, group.about, tools.join("、")));
+    }
+    description.push_str("用户要做的事用得上其中一组时就取来，不要说做不到；只是读文献、回答问题时不必取。");
+    ToolDef {
+        name: MORE,
+        title: "取用工具",
+        description: kept(description),
+        input_schema: json!({"type": "object", "properties": {"group": {"type": "string", "enum": groups.iter().map(|group| group.key).collect::<Vec<_>>(), "description": "要取来的那一组。"}}, "required": ["group"], "additionalProperties": false}),
+        writes: false,
+        confirm: false,
+    }
+}
+
+/// A text made once and kept for good, as a description is: the same text is kept once, however often it is made.
+fn kept(text: String) -> &'static str {
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = kept.iter().find(|known| **known == text) { return known }
+    let made: &'static str = Box::leak(text.into_boxed_str());
+    kept.push(made);
+    made
+}
+
+/// What `more_tools` answers: the tools of the group asked for that `catalog` has. A tool is in the table once the
+/// conversation names it (`table`), so naming them here is what brings them in.
+pub fn bring(catalog: &[ToolDef], args: &Value) -> Result<Value, String> {
+    let wanted = args["group"].as_str().unwrap_or("").trim();
+    let Some(group) = GROUPS.iter().find(|group| group.key == wanted || group.title == wanted) else {
+        return Err(format!("没有这一组工具：{wanted}。可用：{}", GROUPS.iter().map(|group| group.key).collect::<Vec<_>>().join("、")));
+    };
+    let tools: Vec<Value> = group.tools.iter().filter_map(|name| catalog.iter().find(|tool| tool.name == *name)).map(|tool| json!({"name": tool.name, "title": tool.title})).collect();
+    if tools.is_empty() { return Err(format!("这次对话里没有「{}」这一组工具。", group.title)) }
+    Ok(json!({"group": group.key, "tools": tools, "note": "这些工具已经加入，现在可以直接调用。"}))
+}
+
+/// The table a conversation of the window is given: the tools of `catalog` that are in no group, those of the groups
+/// `open` (what the conversation is for: the one that writes a manuscript has `writing`), those that `said` names
+/// as a word (the conversation as it is on the wire: a question, a slash command's template, a call, a result,
+/// `more_tools`'s answer), and `more_tools` after the first of them. A tool the conversation named stays named, so
+/// the table of one conversation only grows, and what comes in is added at its end (`ai::Table`).
+pub fn table(catalog: &[ToolDef], open: &[&str], said: &str) -> Vec<ToolDef> {
+    let named: std::collections::HashSet<&str> = said.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')).filter(|word| word.contains('_')).collect();
+    let more = more_tools(catalog);
+    let (mut base, mut brought) = (vec![], vec![]);
+    for tool in catalog {
+        let copy = tool.clone();
+        match group_of(tool.name) {
+            None => base.push(copy),
+            Some(group) if open.contains(&group.key) => base.push(copy),
+            Some(_) if named.contains(tool.name) => brought.push(copy),
+            Some(_) => {}
+        }
+    }
+    if more.input_schema["properties"]["group"]["enum"].as_array().is_some_and(|groups| !groups.is_empty()) { base.push(more) }
+    base.extend(brought);
+    base
 }
 
 /// The library a call of the home page's assistant is to read, when it names another than the conversation's
@@ -985,6 +1110,8 @@ pub fn describe_call(name: &str, args: &Value) -> String {
         match (key.as_str(), value) {
             ("page", Value::Number(n)) => numbers.push((key, format!("第 {n} 页起"))),
             ("from", Value::Number(n)) if matches!(name, "read_table" | "read_text_file" | "search_text_file") => numbers.push((key, format!("第 {n} 行起"))),
+            ("from", Value::Number(n)) if name == "read_fulltext_section" => numbers.push((key, format!("第 {n} 段起"))),
+            ("section", Value::String(part)) if name == "read_fulltext_section" && one_of(&crate::structure::READ, part.trim()) => words.push((key, label(&crate::structure::READ, part.trim()).to_string())),
             ("rows", Value::Number(n)) if name == "read_table" => numbers.push((key, format!("最多 {n} 行"))),
             ("lines", Value::Number(n)) if name == "read_text_file" => numbers.push((key, format!("最多 {n} 行"))),
             ("path", Value::String(text)) if matches!(name, "read_text_file" | "search_text_file") && !text.trim().is_empty() => {
@@ -1256,6 +1383,14 @@ fn web_search(args: &Value, reach: Reach) -> Result<Value, String> {
 fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fetch: Fetch, download: Download) -> Result<Value> {
     match name {
         "list_note_sources" => crate::notes::sources(store, text(args, "paperId")?),
+        "read_conversation" => {
+            let questions: Vec<usize> = match &args["questions"] {
+                Value::Null => vec![],
+                value => value.as_array().and_then(|items| items.iter().map(|n| n.as_u64().and_then(|n| usize::try_from(n).ok())).collect()).ok_or_else(|| anyhow!("参数 questions 应是一组从 1 开始的问题序号。"))?,
+            };
+            let most = number(args, "maxChars", crate::talks::READ_CHARS, crate::talks::READ_MAX)?.max(crate::talks::READ_MIN);
+            crate::talks::read(store, info, text(args, "id")?, &questions, most)
+        }
         "prepare_note" => Ok(crate::notes::from_args(store, info, args)?.summary()),
         "export_note" => crate::notes::export(&crate::notes::from_args(store, info, args)?, Path::new(text(args, "path")?)),
         "resolve_note_save" => {
@@ -1355,6 +1490,7 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
         "journal_metrics" => journal_metrics(store, args),
         "search_fulltext" => search_fulltext(store, args),
         "read_fulltext" => read_fulltext(store, args),
+        "read_fulltext_section" => read_fulltext_section(store, args),
         "read_table" => local::read_table(store, args),
         "search_text_file" => crate::pasted::search_file(
             &info.dir,
@@ -1381,14 +1517,18 @@ fn dispatch(store: &mut Store, info: &LibraryInfo, name: &str, args: &Value, fet
 /// The library `wanted` names by id or by name; the only one when it is empty. A conversation of the home
 /// page not yet made a library (`LibraryInfo::draft`) is found only by its id: it is no library to count or
 /// to name, and an agent outside the window has no business there unless it was handed that id.
-/// The libraries on the shelf, and the one the window has open (`openLibrary`, from what it keeps of where it was in
-/// `session`): on the home page, or open on a library of another data folder, none. While the app is closed it is the
-/// one it was left on, which it opens again.
+/// The libraries on the shelf, and where the window is, from what it keeps of that in `session`: the library it has open
+/// (`openLibrary`), the paper on show there (`openPaper`) and the conversation on show (`openConversation`, which
+/// `read_conversation` reads). On the home page, or open on a library of another data folder, none of them. While the
+/// app is closed they are what it was left on.
 fn list_libraries(root: &Path, session: &Path) -> Value {
     let shelved = libraries::shelved(root);
     let all: Vec<Value> = shelved.iter().map(|l| json!({"id": l.id, "name": l.name, "topic": l.topic, "papers": l.paper_count, "autoSyncHours": l.auto_sync_hours})).collect();
-    let open = crate::settings::Session::load(session).library;
-    json!({"libraries": all, "openLibrary": shelved.iter().find(|l| !open.is_empty() && l.id == open).map(|l| &l.id)})
+    let session = crate::settings::Session::load(session);
+    let open = shelved.iter().find(|l| !session.library.is_empty() && l.id == session.library).map(|l| &l.id);
+    // Both are of that library: without it they would lead nowhere.
+    let of_it = |id: &str| open.filter(|_| !id.is_empty()).map(|_| id.to_string());
+    json!({"libraries": all, "openLibrary": open, "openPaper": of_it(&session.paper), "openConversation": of_it(&session.conversation)})
 }
 
 pub fn find_library(root: &Path, wanted: &str) -> Result<LibraryInfo, String> {
@@ -1660,6 +1800,8 @@ fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
     }
     out["fields"] = Value::Object(fields);
     out["fieldProposals"] = json!(proposed);
+    // The parts its full text was sorted into, for `read_fulltext_section`; a paper without a text that reads has none.
+    if let Ok((_, paragraphs)) = parted(store, &paper) { out["sections"] = json!(sections_of(&paragraphs)) }
     out["link"] = json!(paper.link());
     out["journalMetrics"] = json!(crate::journals::find(&paper.journal));
     out["suggestion"] = json!(store.suggestion(&paper.id)?);
@@ -1686,6 +1828,8 @@ fn get_paper(store: &mut Store, args: &Value) -> Result<Value> {
 fn extract_missing(store: &mut Store, paper_id: Option<&str>) -> Result<()> {
     // Most calls find everything read and sorted: one look says so, without going through the files.
     if !store.structure_wanted(paper_id.unwrap_or(""))? { return Ok(()) }
+    // First, since it may leave a file to be read again.
+    store.restructure_outdated()?;
     let files = match paper_id {
         Some(id) => store.paper_files(id)?,
         None => store.list_files()?,
@@ -1695,7 +1839,6 @@ fn extract_missing(store: &mut Store, paper_id: Option<&str>) -> Result<()> {
         let pages = crate::fulltext::reread(&store.file_path(file), store.fulltext_pages(&file.id)?);
         store.save_fulltext_pages(&file.id, &pages)?;
     }
-    store.restructure_outdated()?;
     Ok(())
 }
 
@@ -1917,31 +2060,97 @@ fn search_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
     Ok(found)
 }
 
-fn read_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
-    let paper = store.get_paper(text(args, "paperId")?)?;
+/// The pages of a paper's main text: those of its first full-text file that gave any. The error says, to a model
+/// as much as to a person, what is known of a file that gave none and where the knowledge ends.
+fn main_pages(store: &mut Store, paper: &Paper) -> Result<(PaperFile, Vec<String>)> {
     extract_missing(store, Some(&paper.id))?;
     let mut failure = String::new();
-    let mut found = None;
     for file in store.paper_files(&paper.id)?.into_iter().filter(|f| f.kind == "fulltext") {
         match store.fulltext_pages(&file.id)? {
-            Some(Ok(pages)) => {
-                found = Some(pages);
-                break;
-            }
+            Some(Ok(pages)) => return Ok((file, pages)),
             Some(Err(error)) => failure = error,
             None => {}
         }
     }
-    let Some(pages) = found else {
-        if failure.is_empty() { bail!("「{}」没有保存全文，只有书目信息和摘要。", paper.title) }
-        // Said to a model as much as to a person: what is known, and where the knowledge ends.
-        bail!("「{}」有 PDF，但全文的文字没有读出来：{failure}现在只有它的书目信息和摘要可用；这句话说的是读取的结果，不要据此推测文件的其他情况。", paper.title)
-    };
+    if failure.is_empty() { bail!("「{}」没有保存全文，只有书目信息和摘要。", paper.title) }
+    bail!("「{}」有 PDF，但全文的文字没有读出来：{failure}现在只有它的书目信息和摘要可用；这句话说的是读取的结果，不要据此推测文件的其他情况。", paper.title)
+}
+
+fn read_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let (_, pages) = main_pages(store, &paper)?;
     let from = number(args, "page", 1, usize::MAX)?.max(1);
     let count = number(args, "pages", 4, 8)?.max(1);
     if from > pages.len() { bail!("这篇文献的全文只有 {} 页。", pages.len()) }
     let read: Vec<Value> = pages.iter().enumerate().skip(from - 1).take(count).map(|(n, page)| json!({"page": n + 1, "text": page})).collect();
     Ok(json!({"paperId": paper.id, "title": paper.title, "pageCount": pages.len(), "pages": read}))
+}
+
+/// A paper's main text as the paragraphs of its parts, in reading order, and how many pages it has. The parts are
+/// those its kept sentences are sorted into (`find_sentences`): the rules', or a model's where it sorted the text.
+fn parted(store: &mut Store, paper: &Paper) -> Result<(usize, Vec<structure::Paragraph>)> {
+    let (file, pages) = main_pages(store, paper)?;
+    let blocks = structure::blocks(&pages);
+    let (rules, sure) = structure::assign_sure(&blocks, &paper.abstract_text);
+    let labels = if store.sorted_by_model(&file.id)? {
+        let kept: Vec<structure::Sentence> = store.section_sentences("", &paper.id)?.into_iter().map(|kept| kept.sentence).collect();
+        structure::labels_kept(&blocks, &rules, &sure, &kept)
+    } else {
+        rules
+    };
+    Ok((pages.len(), structure::paragraphs(&blocks, &labels)))
+}
+
+/// The parts a paper's text was sorted into, in the order the paper has them (its methods may come last) and the
+/// legends after them: where each stands and how long it is, for a reader choosing what to read.
+fn sections_of(paragraphs: &[structure::Paragraph]) -> Vec<Value> {
+    let mut order: Vec<&str> = vec![];
+    for paragraph in paragraphs.iter().filter(|p| p.section != structure::LEGENDS) {
+        if !order.contains(&paragraph.section) { order.push(paragraph.section) }
+    }
+    if paragraphs.iter().any(|p| p.section == structure::LEGENDS) { order.push(structure::LEGENDS) }
+    order
+        .into_iter()
+        .map(|section| {
+            let own: Vec<&structure::Paragraph> = paragraphs.iter().filter(|p| p.section == section).collect();
+            json!({"section": section, "firstPage": own.iter().map(|p| p.page).min(), "lastPage": own.iter().map(|p| p.page).max(), "paragraphs": own.len(), "chars": own.iter().map(|p| p.text.chars().count()).sum::<usize>()})
+        })
+        .collect()
+}
+
+/// The most of a part one call reads, in tokens as `compact::text_tokens` counts them: some three pages, so that
+/// a part asked for and not needed costs no more. A longer part is read on from `next`.
+const SECTION_ROOM: usize = 4_000;
+
+fn read_fulltext_section(store: &mut Store, args: &Value) -> Result<Value> {
+    let paper = store.get_paper(text(args, "paperId")?)?;
+    let section = choice(args, "section", &structure::READ)?;
+    if section.is_empty() { bail!("请用 section 指明读哪个部分：{}。", structure::READ.iter().map(|(key, name)| format!("{key}（{name}）")).collect::<Vec<_>>().join("、")) }
+    let from = number(args, "from", 1, usize::MAX)?.max(1);
+    let (page_count, paragraphs) = parted(store, &paper)?;
+    let own: Vec<&structure::Paragraph> = paragraphs.iter().filter(|p| p.section == section).collect();
+    if own.is_empty() {
+        // What the paper has, for a caller that asked for what it has not.
+        let parts: Vec<String> = structure::READ.iter().filter(|(key, _)| paragraphs.iter().any(|p| p.section == *key)).map(|(key, name)| format!("{key}（{name}）")).collect();
+        let has = if parts.is_empty() { "这篇全文没有认出分节，用 read_fulltext 按页读".to_string() } else { format!("认出的部分有：{}；要的内容不在其中时用 read_fulltext 按页读", parts.join("、")) };
+        bail!("「{}」的全文里没有认出「{}」这一部分。{has}。", paper.title, label(&structure::READ, section))
+    }
+    if from > own.len() { bail!("这一部分只有 {} 段。", own.len()) }
+    let (mut given, mut used) = (vec![], 0);
+    for paragraph in own.iter().skip(from - 1) {
+        let weight = crate::compact::text_tokens(&paragraph.text);
+        if !given.is_empty() && used + weight > SECTION_ROOM { break }
+        used += weight;
+        given.push(json!({"page": paragraph.page, "text": paragraph.text}));
+    }
+    let next = from - 1 + given.len();
+    let mut read = json!({"paperId": paper.id, "title": paper.title, "pageCount": page_count, "sections": sections_of(&paragraphs), "section": section, "paragraphCount": own.len(), "from": from});
+    if next < own.len() {
+        read["next"] = json!(next + 1);
+        read["remainingChars"] = json!(own[next..].iter().map(|p| p.text.chars().count()).sum::<usize>());
+    }
+    read["paragraphs"] = json!(given);
+    Ok(read)
 }
 
 /// A name for a fetched file: how the paper is cited, as a file name.
@@ -3260,6 +3469,77 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fulltext_by_section() {
+        const INTRO: &str = "Crops such as rice thrive in arable soils that show natural heterogeneity. However, our understanding of how roots respond to complex soil environments at a cellular level remains limited.";
+        const FOUND: &str = "Protoplasts of rice primary roots were adopted to generate a high-quality reference dataset. Using the 10X Genomics platform, we profiled more than 47,000 root cells across ten sets of seedlings.";
+        const MORE: &str = "Auxin accumulated at the root tip within two hours of the treatment. The gradient was lost in the mutant, which grew shorter roots than the wild type.";
+        const MEANS: &str = "Together these findings show that the niche is kept by a signal from the cells around it. Whether the same holds in other species remains to be tested.";
+        const DONE: &str = "Seeds were surface-sterilised and sown on half-strength medium. Roots were imaged five days after germination with a confocal microscope.";
+        let (root, id) = sample();
+        let info = find_library(&root, "").unwrap();
+        let mut store = Store::open(&info.dir).unwrap();
+        let file = store.paper_files(&id).unwrap().remove(0);
+        let pages = vec![
+            format!("Root stem cell niche\n\nZhang Wei, Li Na\n\nIntroduction\n\n{INTRO}\n\nResults\n\nWOX5 marks the niche\n\n{FOUND}\n\nFig. 1 | WOX5 expression in the root tip. Scale bar, 50 µm."),
+            format!("Seeds were sown. They grew.\n\nAuxin shapes the gradient\n\n{MORE}\n\nDiscussion\n\n{MEANS}\n\nReferences\n\n1. Smith J. A paper about roots that is listed and not read. Journal of Roots 1, 1–10 (2020).\n\nMethods\n\n{DONE}"),
+        ];
+        store.save_fulltext_pages(&file.id, &Ok(pages)).unwrap();
+
+        // The record says which parts the text has, in the paper's order, where each stands and how long it is; no text.
+        let record = call(&root, "get_paper", &json!({"id": id})).unwrap();
+        let sections = record["sections"].as_array().unwrap();
+        assert_eq!(sections.iter().map(|s| s["section"].as_str().unwrap()).collect::<Vec<_>>(), ["introduction", "results", "discussion", "methods", "legends"]);
+        assert_eq!(sections[1], json!({"section": "results", "firstPage": 1, "lastPage": 2, "paragraphs": 5, "chars": FOUND.chars().count() + MORE.chars().count() + 27 + 20 + 25}));
+        assert!(!record["sections"].to_string().contains("Protoplasts"));
+
+        // A part, paragraph by paragraph: whole paragraphs with their pages, nothing of the back matter, and the parts there are.
+        let results = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results"})).unwrap();
+        assert_eq!(results["paragraphs"], json!([{"page": 1, "text": "WOX5 marks the niche"}, {"page": 1, "text": FOUND}, {"page": 2, "text": "Seeds were sown. They grew."}, {"page": 2, "text": "Auxin shapes the gradient"}, {"page": 2, "text": MORE}]));
+        assert_eq!((results["paragraphCount"].as_u64(), results["from"].as_u64(), results.get("next"), &results["sections"]), (Some(5), Some(1), None, &record["sections"]));
+        assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "methods"})).unwrap()["paragraphs"], json!([{"page": 2, "text": DONE}]));
+        assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "legends"})).unwrap()["paragraphs"][0]["text"], "Fig. 1 | WOX5 expression in the root tip. Scale bar, 50 µm.");
+        assert_eq!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": "3"})).unwrap()["paragraphs"].as_array().unwrap().len(), 3);
+        // What is not there is said with what is.
+        let none = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "other"})).unwrap_err();
+        assert!(none.contains("其他正文") && none.contains("introduction（导言）、methods（方法）、results（结果）、discussion（讨论）、legends（图注和表注）") && none.contains("read_fulltext 按页读"), "{none}");
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": 6})).unwrap_err().contains("只有 5 段"));
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "abstract"})).unwrap_err().contains("section"));
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": id})).unwrap_err().contains("section"));
+        let leaf = Store::open(&info.dir).unwrap().list_papers().unwrap().into_iter().find(|p| p.title == "Leaf development").unwrap().id;
+        assert!(call(&root, "read_fulltext_section", &json!({"paperId": leaf, "section": "methods"})).unwrap_err().contains("没有保存全文"));
+        assert!(call(&root, "get_paper", &json!({"id": leaf})).unwrap().get("sections").is_none());
+
+        // A long part comes in pieces of whole paragraphs, each call saying where the next begins.
+        let long: Vec<String> = (0..30).map(|n| format!("Sample {n} was grown in the dark. {}", "It was measured again and again. ".repeat(27))).collect();
+        store.save_fulltext_pages(&file.id, &Ok(vec![format!("Results\n\n{}", long.join("\n\n"))])).unwrap();
+        let first = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results"})).unwrap();
+        let (given, next) = (first["paragraphs"].as_array().unwrap().len(), first["next"].as_u64().unwrap() as usize);
+        assert!((10..30).contains(&given) && next == given + 1 && first["remainingChars"].as_u64().unwrap() > 0, "{given} {next}");
+        assert!(crate::compact::text_tokens(&first["paragraphs"].to_string()) < SECTION_ROOM + 1_000);
+        // Read on from `next` until there is none: every paragraph once, in order.
+        let (mut read, mut from) = (given, Some(next));
+        while let Some(at) = from {
+            let more = call(&root, "read_fulltext_section", &json!({"paperId": id, "section": "results", "from": at})).unwrap();
+            assert!(more["paragraphs"][0]["text"].as_str().unwrap().starts_with(&format!("Sample {read} ")), "{at}");
+            read += more["paragraphs"].as_array().unwrap().len();
+            from = more["next"].as_u64().map(|next| next as usize);
+        }
+        assert_eq!(read, 30);
+
+        // A review a model sorted: the parts are its reading, as the kept sentences have them.
+        store.save_fulltext_pages(&file.id, &Ok(vec![format!("A review of roots\n\nZhang Wei, Li Na\n\n{INTRO} {MEANS}\n\nRoot hairs\n\n{FOUND} {MORE}")])).unwrap();
+        let parts = |root: &Path| call(root, "get_paper", &json!({"id": id})).unwrap()["sections"].as_array().unwrap().iter().map(|s| s["section"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(parts(&root), ["introduction", "other"]);
+        let kept: Vec<structure::Sentence> = store.section_sentences("", &id).unwrap().into_iter().map(|kept| structure::Sentence { section: if kept.sentence.section == "other" { "results".into() } else { kept.sentence.section.clone() }, ..kept.sentence }).collect();
+        store.save_model_structure(&file.id, "m", &kept).unwrap();
+        assert_eq!(parts(&root), ["introduction", "results"]);
+
+        assert_eq!(describe_call("read_fulltext_section", &json!({"paperId": "P-1", "section": "methods", "from": 9})), "按节阅读全文：P-1 · 方法 · 第 9 段起");
+        assert!(catalog().iter().any(|tool| tool.name == "read_fulltext_section" && !tool.writes && !tool.confirm) && ACROSS.contains(&"read_fulltext_section"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn fulltext() {
         let (root, id) = sample();
         // The phrase runs over a line break and differs in case.
@@ -3748,7 +4028,7 @@ pub(crate) mod tests {
         let inside = library_catalog();
         assert!(inside.iter().all(|t| t.name != "list_libraries" && t.input_schema["properties"].get("library").is_none()));
         assert!(inside.iter().all(|t| t.name != "create_library" && t.name != "import_library"));
-        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len());
+        assert_eq!(inside.len(), catalog().len() - 4 - WINDOW_HAS.len() - OUTSIDE.len() - TAKING_UP.len());
         assert!(inside.iter().all(|t| !WINDOW_HAS.contains(&t.name)));
     }
 
@@ -4147,6 +4427,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_window_brings_a_group_of_tools_in_when_the_conversation_names_one() {
+        // Every tool of a group is a tool, in one group only, and none of those that read papers is in one.
+        let all = catalog();
+        for group in GROUPS {
+            for name in group.tools {
+                assert!(all.iter().any(|tool| tool.name == *name), "{name}");
+                assert_eq!(GROUPS.iter().filter(|other| other.tools.contains(name)).count(), 1, "{name}");
+                assert!(!ACROSS.contains(name), "{name}");
+            }
+        }
+        let library = library_catalog();
+        let names = |table: &[ToolDef]| table.iter().map(|tool| tool.name).collect::<Vec<_>>();
+        // Nothing named: the tools of no group, in the catalog's order, then `more_tools`.
+        let bare = table(&library, &[], "");
+        assert!(bare.iter().all(|tool| tool.name == MORE || group_of(tool.name).is_none()) && bare.last().map(|tool| tool.name) == Some(MORE));
+        assert_eq!(names(&bare[..bare.len() - 1]), names(&library).into_iter().filter(|name| group_of(name).is_none()).collect::<Vec<_>>());
+        assert!(compact_tokens(&bare) * 2 < compact_tokens(&library), "{} of {}", compact_tokens(&bare), compact_tokens(&library));
+        // A slash command's template names its tools; a word that only begins like one is not it.
+        let slides = table(&library, &[], &json!([{"role": "user", "content": "调用 make_slides，paperId 填这篇文献（read_slides 读参考）。find_pdfs"}]).to_string());
+        assert_eq!(names(&slides)[bare.len()..], ["make_slides", "read_slides"]);
+        assert_eq!(names(&slides)[..bare.len()], names(&bare)[..]);
+        // What `more_tools` answers names the group's tools, and so brings them in.
+        let brought = bring(&library, &json!({"group": "pdf"})).unwrap();
+        assert_eq!(names(&table(&library, &[], &brought.to_string()))[bare.len()..], ["compress_pdf", "ocr_pdf"]);
+        assert!(bring(&library, &json!({"group": "nothing"})).unwrap_err().contains("writing"));
+        // A group the conversation is for is in from the start, in its place; `more_tools` offers only groups the conversation has tools of.
+        let writing = table(&library, &["writing", "citing"], "");
+        assert!(writing.iter().any(|tool| tool.name == "edit_section") && writing.last().map(|tool| tool.name) == Some(MORE));
+        assert!(!writing.iter().any(|tool| tool.name == "share_folder"));
+        let more = more_tools(&library);
+        assert!(more.description.contains("slides（幻灯片）") && more.description.contains("make_slides") && !more.description.contains("share_folder"));
+        assert!(std::ptr::eq(more.description, more_tools(&library).description), "the description is kept once");
+        // On the home page `more_tools` also offers what only it has.
+        assert!(more_tools(&draft_catalog()).description.contains("share_folder"));
+    }
+
+    fn compact_tokens(table: &[ToolDef]) -> usize {
+        table.iter().map(|tool| crate::compact::tokens(&json!({"name": tool.name, "description": tool.description, "parameters": tool.input_schema}))).sum()
+    }
+
+    #[test]
     fn the_tools_for_extensions_are_not_the_assistants() {
         for name in OUTSIDE {
             let tool = catalog().into_iter().find(|t| t.name == name).unwrap();
@@ -4155,7 +4476,7 @@ pub(crate) mod tests {
             assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name), "{name}");
         }
         // The window's assistant is given exactly the table it had before these came.
-        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len());
+        assert_eq!(draft_catalog().len(), catalog().len() - 3 - OUTSIDE.len() - TAKING_UP.len());
     }
 
     #[test]
@@ -4163,13 +4484,52 @@ pub(crate) mod tests {
         let (root, _) = sample();
         let info = find_library(&root, "").unwrap();
         let session = root.join("session.json");
-        assert_eq!(list_libraries(&root, &session)["openLibrary"], Value::Null);
+        // Always there, and null where nothing is open.
+        let open = |listed: &Value| ["openLibrary", "openPaper", "openConversation"].map(|key| listed.get(key).expect(key).clone());
+        let none = [Value::Null, Value::Null, Value::Null];
+        assert_eq!(open(&list_libraries(&root, &session)), none);
         crate::settings::Session { library: info.id.clone(), ..Default::default() }.save(&session).unwrap();
         let listed = list_libraries(&root, &session);
-        assert_eq!((listed["openLibrary"].as_str(), listed["libraries"][0]["id"].as_str()), (Some(info.id.as_str()), Some(info.id.as_str())));
-        // A conversation of the home page, or a library of another data folder, is none of these.
-        crate::settings::Session { library: "L-elsewhere".into(), ..Default::default() }.save(&session).unwrap();
-        assert_eq!(list_libraries(&root, &session)["openLibrary"], Value::Null);
+        assert_eq!((open(&listed), listed["libraries"][0]["id"].as_str()), ([json!(info.id), Value::Null, Value::Null], Some(info.id.as_str())));
+        crate::settings::Session { library: info.id.clone(), paper: "P-1".into(), conversation: "C-1".into(), ..Default::default() }.save(&session).unwrap();
+        assert_eq!(open(&list_libraries(&root, &session)), [json!(info.id), json!("P-1"), json!("C-1")]);
+        // A conversation of the home page, or a library of another data folder, is none of these, nor is what is open in it.
+        crate::settings::Session { library: "L-elsewhere".into(), paper: "P-1".into(), conversation: "C-1".into(), ..Default::default() }.save(&session).unwrap();
+        assert_eq!(open(&list_libraries(&root, &session)), none);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_discussion_is_taken_up_by_its_id() {
+        use crate::ai::{Said, Transcript};
+        let (root, atlas) = sample();
+        let here = find_library(&root, "").unwrap();
+        let there = libraries::create(&root, "叶", "", "blue").unwrap();
+        let mut conversation = crate::store::Conversation { paper_id: atlas.clone(), transcript: Transcript { items: vec![
+            Said::User { text: "WOX5 在哪里？".into(), images: vec![], files: vec![], prompt: String::new() },
+            Said::Answer { text: "在静止中心。".into() },
+            Said::User { text: "依据呢？".into(), images: vec![], files: vec![], prompt: String::new() },
+            Said::Answer { text: "见全文第 2 页。".into() },
+        ], ..Default::default() }, ..Default::default() };
+        Store::open(&here.dir).unwrap().save_conversation(&mut conversation).unwrap();
+        // The ids and the numbers `list_note_sources` gives are the ones it reads by.
+        let listed = call(&root, "list_note_sources", &json!({"library": here.id, "paperId": atlas})).unwrap();
+        let id = listed["conversations"][0]["id"].as_str().unwrap();
+        let number = listed["conversations"][0]["questions"][1]["number"].clone();
+        let got = call(&root, "read_conversation", &json!({"library": here.id, "id": id, "questions": [number]})).unwrap();
+        assert_eq!(got["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect::<Vec<_>>(), ["依据呢？", "见全文第 2 页。"]);
+        assert_eq!(call(&root, "read_conversation", &json!({"library": here.id, "id": id})).unwrap()["messages"].as_array().unwrap().len(), 4);
+        // Unknown, or another library's: said, with where to look.
+        for (library, id) in [(&here, "C-none"), (&there, id)] {
+            let error = call(&root, "read_conversation", &json!({"library": library.id, "id": id})).unwrap_err();
+            assert!(error.contains(&format!("文献库「{}」里没有这次对话", library.name)) && error.contains("library"), "{error}");
+        }
+        assert!(call(&root, "read_conversation", &json!({"library": here.id, "id": id, "questions": ["一"]})).unwrap_err().contains("questions"));
+        // It reads only, and it is for an agent outside: neither assistant of the window is given it.
+        for name in TAKING_UP {
+            assert!(catalog().iter().any(|t| t.name == name && !t.writes && !t.confirm) && !OUTSIDE.contains(&name));
+            assert!(library_catalog().iter().chain(&draft_catalog()).all(|t| t.name != name));
+        }
         std::fs::remove_dir_all(root).ok();
     }
 

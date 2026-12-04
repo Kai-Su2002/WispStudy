@@ -69,7 +69,7 @@ const STACK_UNDER: f32 = 600.;
 pub(crate) const RAIL_W: f32 = 44.;
 /// The row of files and steps, and the foot, at the type's size.
 const ROW_H: f32 = 44.;
-const FOOT_H: f32 = 52.;
+pub(crate) const FOOT_H: f32 = 52.;
 /// A column narrower than this says the step it is at alone.
 const STEPS_FROM: f32 = 640.;
 
@@ -298,8 +298,12 @@ impl Workspace {
         figures + lib.auditing.as_ref().filter(|_| tables).map_or(0, |ck| ck.run.leads.len())
     }
 
-    /// Files handed to the column, dropped on it or picked. What is none of the column's kinds is said and left.
+    /// Files handed to the column, dropped on it or picked. What is none of the column's kinds is said and left; a check
+    /// another person handed on is opened by itself (`audit_handed.rs`).
     pub(crate) fn audit_take(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let (packed, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && wisp_core::archive::is_archive_name(path));
+        for path in packed { self.audit_hand_in(path, window, cx) }
+        if paths.is_empty() { return }
         let (paths, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::audit::is_table(path) || is_pdf(path) || path.is_file() && pictured::is_picture(path));
         if !rest.is_empty() {
             let named = rest.iter().take(3).map(|path| file_name(path)).collect::<Vec<_>>().join(if crate::i18n::is_english() { ", " } else { "、" });
@@ -415,7 +419,7 @@ impl Workspace {
 
     /// The system's panel for files.
     fn audit_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let formats = wisp_core::table::FORMATS.iter().chain(pictured::PICTURES.iter()).map(|format| SharedString::from(*format)).chain(["pdf".into()]).collect();
+        let formats = wisp_core::table::FORMATS.iter().chain(pictured::PICTURES.iter()).map(|format| SharedString::from(*format)).chain(["pdf".into(), wisp_core::archive::EXTENSION.into()]).collect();
         let picked = self.pick_paths(Pick::ChatFile, Choose::Files, t("选择论文的 PDF、图片和数据表，可以一起选"), Some(formats), cx);
         let Some(library) = self.lib.as_ref().map(|lib| lib.info.id.clone()) else { return };
         cx.spawn_in(window, async move |this, cx| {
@@ -473,6 +477,7 @@ impl Workspace {
             Do::Review(review) => if let Some(lib) = self.lib.as_mut() { lib.audit_desk.review = review },
             Do::Look(at) => if let Some(lib) = self.lib.as_mut() { lib.audit_desk.look = at },
             Do::FoldFile(file) => if let Some(lib) = self.lib.as_mut() && !lib.audit_desk.folded_files.remove(&file) { lib.audit_desk.folded_files.insert(file); },
+            Do::HandOut => self.audit_hand_out(None, cx),
             Do::Picture(act) => self.run_picture(act, window, cx),
             what => return Some(what),
         }
@@ -490,9 +495,15 @@ impl Workspace {
         self.lib.as_ref().and_then(|lib| lib.auditing.as_ref()).is_some_and(|ck| ck.pending.is_none() && ck.error.is_empty() && (ck.run.choosing() || ck.before.is_some()))
     }
 
+    /// J and K: to the next of the list, whatever the arrows do there.
+    pub(crate) fn audit_next(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_none() && self.modal.is_none() { self.picture_unpick(); }
+        self.nav(nav, window, cx);
+    }
+
     /// An arrow, Home, End or a screenful, while the column has the page: among the tables to choose from it goes
     /// from one to the next whatever file it is of, and ← and → fold and unfold the file; among the leads it goes
-    /// to the next and opens it; among the figures to the next figure.
+    /// to the next and opens it; among the figures to the next figure, or with a panel picked it moves that.
     pub(crate) fn audit_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_ref() else { return };
         if lib.audit_desk.module == Module::Pictures { return self.picture_nav(nav, cx) }
@@ -537,7 +548,8 @@ impl Workspace {
             }
             "x" if module == Module::Tables && !self.audit_choosing_tables() => self.audit_strike(cx),
             "x" if module == Module::Pictures => self.picture_strike(cx),
-            "backspace" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Delete, window, cx),
+            "backspace" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Untick, window, cx),
+            "delete" if module == Module::Pictures => self.run_picture(crate::audit_pictures::Act::Delete, window, cx),
             "undo" | "redo" => match module {
                 Module::Pictures => self.run_picture(if key == "undo" { crate::audit_pictures::Act::Undo } else { crate::audit_pictures::Act::Redo }, window, cx),
                 Module::Tables => self.audit_undo(key == "undo", cx),
@@ -606,8 +618,9 @@ impl Workspace {
         let (state, steps, at, back, (body, foot)): (String, [&'static str; 4], usize, Option<(&'static str, &'static str, Cmd)>, (Div, Option<Foot>)) = match module {
             Module::Pictures => {
                 let steps = ["找图", "定子图", "比对", "线索"];
-                let back = || Some(("回到子图", "回去看或改参与比对的子图。没有改动的话，线索都还在", Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Back))));
-                if pictures { (self.picture_state(), steps, self.picture_step(), (self.picture_step() == 3).then(back).flatten(), self.picture_page(width, body_height, cx)) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
+                let (leads, done) = (lib.picturing.as_ref().is_some_and(|lk| lk.on_leads()), self.picture_step() == 3);
+                let back = || Some(("回到子图", if done { "回去看或改参与比对的子图。没有改动的话，线索都还在" } else { "回去看参与比对的子图，已经找到的还在" }, Cmd::Audit(Do::Picture(crate::audit_pictures::Act::Back))));
+                if pictures { (self.picture_state(), steps, self.picture_step(), leads.then(back).flatten(), self.picture_page(width, body_height, cx)) } else { (t("还没有材料").into(), steps, 0, None, (self.audit_start_page(module, &stuff, width, cx), None)) }
             }
             Module::Tables => {
                 let steps = ["读入", "选表", "筛查", "线索"];
@@ -662,12 +675,14 @@ impl Workspace {
             Module::Pictures => (Do::Picture(crate::audit_pictures::Act::Hand(None)), Do::Picture(crate::audit_pictures::Act::Copy), lib.picturing.as_ref().is_some_and(|lk| !lk.run.leads.is_empty())),
             Module::Tables => (Do::Hand(None), Do::Copy, lib.auditing.as_ref().is_some_and(|ck| !ck.run.leads.is_empty())),
         };
+        let frames = module == Module::Pictures && lib.picturing.as_ref().is_some_and(|lk| !lk.run.panels.is_empty());
         ui::column_head()
             .child(switch)
             .child(div().flex_1().min_w_0().pl(px(8.)).truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(SharedString::from(ui::one_line(&state))))
             .when(some, |d| d
                 .child(ui::icon_action("audit-hand", "quote", Theme::text_secondary(), t("把整份核查记录交给对话")).on_click(self.on(Cmd::Audit(hand), cx)))
                 .child(ui::icon_action("audit-copy", "copy", Theme::text_secondary(), t("复制核查记录")).on_click(self.on(Cmd::Audit(copy), cx))))
+            .children(self.audit_export_button(frames, cx))
             .child(ui::icon_action("audit-close", "x", Theme::text_secondary(), t("收起这一栏，只留对话")).on_click(self.on(Cmd::Audit(Do::Beside(false)), cx)))
     }
 

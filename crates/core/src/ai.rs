@@ -60,6 +60,9 @@ pub struct Profile {
     /// How many tokens the model takes in (`provider::Model::context`); 0 leaves it to `compact::window`.
     #[serde(skip_serializing_if = "is_zero")]
     pub context: usize,
+    /// What the service said it takes in when it refused a request (`provider::Model::told`); 0 when it never did.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub told: usize,
 }
 
 pub(crate) fn is_zero(n: &usize) -> bool {
@@ -82,7 +85,7 @@ pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile { id: String::new(), name: "Claude".into(), provider: String::new(), protocol: Protocol::Anthropic, base_url: ANTHROPIC_BASE.into(), api_key: String::new(), key_env: String::new(), model: DEFAULT_MODEL.into(), effort: String::new(), proxy: String::new(), interface: String::new(), kind: String::new(), context: 0 }
+        Profile { id: String::new(), name: "Claude".into(), provider: String::new(), protocol: Protocol::Anthropic, base_url: ANTHROPIC_BASE.into(), api_key: String::new(), key_env: String::new(), model: DEFAULT_MODEL.into(), effort: String::new(), proxy: String::new(), interface: String::new(), kind: String::new(), context: 0, told: 0 }
     }
 }
 
@@ -283,18 +286,19 @@ fn record(label_text: &str, p: &Paper, fields: &[FieldDef]) -> String {
 const RULES: &str = "回答时遵循：\n\
 - 依据提供的文献材料作答。材料里没有的内容，明确说明文献库中没有相关信息，不要凭印象补充文献细节；需要用到常识性背景时，说明它不出自文献库。\n\
 - 引用文献时使用材料中的标签，例如 [P3]。标签要紧跟在它支持的那句话后面。\n\
-- 依据全文作答时（包括概括、总结和翻译），优先附上一句支持该论述的原文，写成 [P3 p.5 \"原文中的一句\"]，让读者点击后能定位并高亮原文。原文必须逐字出自已提供或用 read_fulltext 核对过的那一页，一句即可，不翻译、不改写、不拼接。只有无法确定对应原句（例如仅依据图表）时才退回 [P3 p.5]；这种引用只能标出页面，不能高亮具体句子。没有全文依据时用 [P3]，不要编造页码或原文。\n\
+- 依据全文作答时（包括概括、总结和翻译），优先附上一句支持该论述的原文，写成 [P3 p.5 \"原文中的一句\"]，让读者点击后能定位并高亮原文。原文必须逐字出自已提供的材料，或用 read_fulltext、read_fulltext_section 读到的文字，页码照那里的写，一句即可，不翻译、不改写、不拼接。只有无法确定对应原句（例如仅依据图表）时才退回 [P3 p.5]；这种引用只能标出页面，不能高亮具体句子。没有全文依据时用 [P3]，不要编造页码或原文。\n\
 - 「我的笔记」是用户自己写的，可以引用，但要与论文本身的结论区分开。\n\
 - 只列出题目的文献没有摘要，对它们的内容不要下结论。\n\
 - 有的文献存了 PDF 却没读出文字，工具会给出读取时得到的原因。照原因转述即可，不要自己推测它是扫描件、加了密或者损坏了；全文检索看不到这些文献的正文，没有命中不等于文中没有。\n\
-- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_fulltext 按页读原文核对上下文，list_papers 和 get_paper 查文献记录。工具查的是整个文献库，不限于上面列出的文献。\n\
+- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。工具查的是整个文献库，不限于上面列出的文献。\n\
 - search_online 可以在 PubMed、Europe PMC、Crossref、arXiv 里试检索，不写入文献库。保存或删除检索式、运行导入、撤销导入会改动文献库：只在用户明确要求时使用，并说明做了什么。收录判断由用户本人做出：你可以用 suggest_screening 提出建议，它会出现在筛选页等用户确认。自定义词条也一样由用户写入：你可以用 suggest_field 为一篇文献的一个词条提出取值和原文依据，它会出现在提取页等用户确认。\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
 - read_table 读文献的表格附件（副表、补充表格：.xlsx、.csv、.tsv），附件的 ID 见 get_paper 的 files。用户问到补充表格、附表里的数据（某个基因的表达量、引物序列、样本信息）时主动去读，不要只凭正文里对它的描述作答；表很大时用 find 只取含某个词的行。说到表里的数据时写明出自哪个附件的哪个表和第几行，后面照常跟文献标签；表里没有的数值不要编。\n\
-- list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript 把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
+- list_manuscripts 和 read_manuscript 读用户在写作页的稿件，只读：稿件由用户自己修改，你给出建议或可以直接采用的段落即可。用户要你审阅稿件时，用 comment_manuscript（在 more_tools 的 writing 一组里）把意见作为批注留在稿件里对应的原文上，用户逐条决定采纳与否。\n\
 - 工具结果里每篇文献带有 label，就是引用它时用的标签；工具的 paperId、id 和 paper 参数可以直接填标签（如 P3）。没有保存全文的文献只有记录和摘要，回答依据的只是摘要时要说明。\n\
 - 人物之间的合作、方法的步骤、时间先后、分类这类关系，画成图比文字清楚时，用 ```mermaid 代码块写一张图（flowchart、sequenceDiagram、mindmap、timeline、pie 等），窗口会把它画出来。图里只放材料里有的内容，节点不宜过多；节点文字含括号、引号或标点时用双引号包起来，例如 A[\"张伟 (2021)\"]。不要给图指定颜色（classDef、style 里的 fill、stroke、color）：窗口按浅色或深色主题上色，写死的颜色换了主题可能看不清；要突出某些节点，用不同的形状或粗线（==>、===）。图只是辅助：结论和引用标签仍写在文字里。\n\
+- 公式用 LaTeX 写，窗口会把它排版：句子里的符号和短式子写在 $…$ 里（如 $E_b$、$\\Delta G = -RT\\ln K$）；分式、求和、积分、矩阵这类公式，和要推导的每一步，单独成行写在 $$…$$ 里。不要把公式写成纯文本（如 p = 1 / [1 + e^(Eb)]），也不要放进代码块。\n\
 - 用用户提问的语言回答，直接回答问题，不必复述材料。";
 
 /// What goes with a question so that the answer is in its language: the instructions, the tools, a skill's
@@ -459,7 +463,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                             break;
                         }
                         used += page.len();
-                        documents.push_str(&format!("\n[{tag}{mark} p.{}]\n{}\n", i + 1, page.trim()));
+                        documents.push_str(&page_entry(&format!("{tag}{mark}"), i + 1, page));
                         given.pages += 1;
                     }
                     given
@@ -501,7 +505,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                                 break;
                             }
                             used += page.len();
-                            documents.push_str(&format!("\n[{tag} p.{}]\n{}\n", i + 1, page.trim()));
+                            documents.push_str(&page_entry(tag, i + 1, page));
                             given.pages += 1;
                         }
                         ctx.files.push(given);
@@ -581,7 +585,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             if !chosen.is_empty() {
                 documents.push_str("## 与问题相关的全文页面\n");
                 for (id, n, page) in &chosen {
-                    documents.push_str(&format!("\n[{} p.{}]\n{}\n", labels[id], n + 1, page.trim()));
+                    documents.push_str(&page_entry(&labels[id], n + 1, page));
                 }
             }
             ctx.pages = chosen.len();
@@ -593,6 +597,8 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
 
     let about = if topic.trim().is_empty() { String::new() } else { format!("这个文献库的主题：{}\n", topic.trim()) };
     let scope_line = match scope {
+        // The whole text is below: read through a tool, it would stand in the request twice.
+        Scope::Paper(_) if attachments.is_empty() && ctx.pages > 0 && ctx.pages_omitted == 0 => "用户正在阅读其中一篇文献，下面是它的记录和全文。全文已经全部在下面，不要再用 read_fulltext 或 read_fulltext_section 读这一篇。".to_string(),
         Scope::Paper(_) if attachments.is_empty() => "用户正在阅读其中一篇文献，下面是它的记录和全文。".to_string(),
         // The attachments are part of the paper: a supplementary figure or method is cited from its own file.
         Scope::Paper(id) => {
@@ -1085,7 +1091,9 @@ pub fn chat_request_with(profile: &Profile, ctx: &Context, wire: &[Value], tools
 /// (some 16,000 tokens on DeepSeek and on Kimi, measured with the `cache_probe` example), with one added at the
 /// end only the conversation. So a conversation's table only grows. What it was given stays as it was sent when
 /// it is no longer on offer (a call of it then fails and says why); what comes on offer later is added after it,
-/// and only when a question is asked (`offer`), never between the steps of an answer.
+/// and only when a question is asked (`offer`), never between the steps of an answer, but for a tool of a group
+/// (`tools::table`) the answer has just named, which is added at the end (`add`): measured with `cache_probe --tools
+/// shift`, the request after a tool came in at the end of 64 was read 98% from the cache on Claude Haiku 5.5.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
     tools: Vec<crate::connector::Tool>,
@@ -1101,6 +1109,15 @@ impl Table {
                 Some(known) => *known = tool,
                 None => self.tools.push(tool),
             }
+        }
+    }
+
+    /// Between the steps of an answer: the tools of `library` the table does not have yet, at its end. One it has
+    /// stays as it was sent.
+    pub fn add(&mut self, library: &[ToolDef]) {
+        for tool in library {
+            if self.has(tool.name) { continue }
+            self.tools.push(crate::connector::Tool { name: tool.name.into(), tool: tool.name.into(), description: tool.description.into(), input_schema: tool.input_schema.clone(), read_only: !tool.writes });
         }
     }
 
@@ -1391,6 +1408,75 @@ impl TurnReader {
     }
 }
 
+/// A page of a paper's full text as a context's documents hold it, under the mark it is cited by.
+fn page_entry(mark: &str, page: usize, text: &str) -> String {
+    format!("\n[{mark} p.{page}]\n{}\n", text.trim())
+}
+
+/// The tools that hand out a paper's full text: what they bring is not given a second time while the
+/// conversation holds it (`without_held`).
+pub const READS: [&str; 2] = ["read_fulltext", "read_fulltext_section"];
+
+/// Numbers as a reader is told them: `1–4、7`.
+fn ranges(numbers: &[u64]) -> String {
+    let mut out: Vec<(u64, u64)> = vec![];
+    for n in numbers {
+        match out.last_mut() {
+            Some((_, last)) if *last + 1 == *n => *last = *n,
+            _ => out.push((*n, *n)),
+        }
+    }
+    out.into_iter().map(|(from, to)| if from == to { from.to_string() } else { format!("{from}–{to}") }).collect::<Vec<_>>().join("、")
+}
+
+/// What a tool read of a paper's full text (`READS`), without what the conversation still holds whole: a page
+/// that stands in the documents it began with (`Context::documents`) or in a result still on the wire
+/// (`earlier`: `compact::results`) is told to be there and not given again, so that a paper read once is not
+/// read into the window a second and a third time. Told by the words themselves, not by a record of what was
+/// read: a result that was cut since (`compact::trim_results`) holds them no longer, and the page is given.
+/// A part read paragraph by paragraph is taken out only whole, when every paragraph of the call is held.
+/// `None` when the result stands as it is.
+pub fn without_held(name: &str, output: &str, documents: &str, earlier: &[&str]) -> Option<String> {
+    let mut value: Value = serde_json::from_str(output).ok()?;
+    let label = value["label"].as_str().unwrap_or("").to_string();
+    // As a result carries a text: a string of JSON, which a result on the wire holds letter for letter.
+    let on_wire = |text: &str| {
+        let written = Value::String(text.to_string()).to_string();
+        earlier.iter().any(|result| result.contains(&written))
+    };
+    const THERE: &str = "的原文还在这次对话里（开头给出的材料，或此前的工具结果），这里不再重复给出：直接依据那里的文字作答和引用";
+    match name {
+        "read_fulltext" => {
+            let pages = value["pages"].as_array()?;
+            let held = |page: &Value| {
+                let (Some(n), Some(text)) = (page["page"].as_u64(), page["text"].as_str()) else { return false };
+                (!label.is_empty() && documents.contains(&page_entry(&label, n as usize, text))) || on_wire(text)
+            };
+            let (there, given): (Vec<&Value>, Vec<&Value>) = pages.iter().partition(|page| held(page));
+            if there.is_empty() { return None }
+            let numbers: Vec<u64> = there.iter().filter_map(|page| page["page"].as_u64()).collect();
+            let given: Vec<Value> = given.into_iter().cloned().collect();
+            value["held"] = json!(format!("第 {} 页{THERE}。", ranges(&numbers)));
+            value["pages"] = json!(given);
+        }
+        "read_fulltext_section" => {
+            let (paragraphs, count) = (value["paragraphs"].as_array()?, value["pageCount"].as_u64().unwrap_or(0));
+            // A paragraph is on the page it starts on and may run onto the next: both are to be in the documents.
+            let page_given = |n: u64| documents.contains(&format!("\n[{label} p.{n}]\n"));
+            let held = |paragraph: &Value| {
+                let (Some(page), Some(text)) = (paragraph["page"].as_u64(), paragraph["text"].as_str()) else { return false };
+                on_wire(text) || (!label.is_empty() && page_given(page) && (page >= count || page_given(page + 1)))
+            };
+            if paragraphs.is_empty() || !paragraphs.iter().all(held) { return None }
+            let from = value["from"].as_u64().unwrap_or(1);
+            value["held"] = json!(format!("这一部分第 {} 段{THERE}。", ranges(&(from..from + paragraphs.len() as u64).collect::<Vec<_>>())));
+            value["paragraphs"] = json!([]);
+        }
+        _ => return None,
+    }
+    Some(value.to_string())
+}
+
 /// The messages that answer a turn's tool calls: (call id, output, failed).
 /// Anthropic takes every result of a turn in one user message.
 pub fn tool_results(protocol: Protocol, results: &[(String, String, bool)]) -> Vec<Value> {
@@ -1525,14 +1611,14 @@ pub const SLASH: [Slash; 9] = [
         name: "review",
         about: "确认要求、框架和大纲，分阶段撰写带引用的综述",
         hint: "主题",
-        template: "围绕下面的主题，依据可核实的文献撰写综述：{}\n\n按以下步骤进行；用户只要求大纲或某一部分时，按其指定范围交付。\n\n1. 确认写作要求：整理用户已给出的核心问题、范围、读者、语言、综述类型、篇幅、文献时间范围与引用要求；其他影响任务的要求（如图表）也列出。未给出的每一项都提出你的建议并标明是建议，不要只留「待定」或只列问题，也不能当作用户已经确认；确实无法替用户决定的缺项集中问一次。以一份完整的要求清单收尾，让用户可以原样采用或逐项调整（界面上由用户点按钮采用，对话里说同意时给出定稿的清单），然后结束本轮，等待用户确认或调整。不要虚构约束。\n\n2. 初步框架（先读已有综述）：找出这个主题已经发表的综述，奠基性的和近年的都要：文献库里的用 list_papers 和 search_fulltext 找（题目、期刊或摘要表明是综述的），库外的用 search_online 试查（pubmed 可加 Review[Publication Type]，europepmc 可加 PUB_TYPE:\"review\"），并说明它返回的是候选记录，不等于已阅读全文。文献库里有全文的用 read_fulltext 读它的章节结构和结论。先列一张比较表，每篇综述一行：它问的核心问题、实际的章节结构、用来组织内容的概念或比较、长处、盲点或已过时之处，以及读到的是全文、摘要还是仅有题录；只凭题目和摘要不能断定一篇综述的结构，没读到的写「未读到」，值得细读而不在库里的建议用户导入。再综合出初步框架：每章要回答的问题、与相邻章节的关系、目前的暂定答案，并说明这篇综述相对已有综述能多回答什么。不要照搬某一篇的目录，也不要把各篇的标题并在一起。初步框架只是从已有综述得来的工作框架，不是证据证实过的结构，也不要凭记忆补一份。找不到相关综述时照实说明，由用户决定是否跳过这一步。展示后结束本轮，等待用户确认或调整。\n\n3. 重建大纲（再读文献库里的研究）：用户确认初步框架后，按它的每一章去读文献库里的原始研究：用 list_papers 和 search_fulltext 定位，用 read_fulltext 读相关页，必要时用 get_paper 读取记录。对照初步框架逐章说明是保留、改写、合并、拆分、删去还是新增，以及是哪几篇文献的什么发现让你这样改；初步框架里文献库的证据撑不住的地方、文献库有证据而已有综述没有讲到的地方，各单独列出。然后给出大纲：全文主线、各节要回答的问题、代表文献、预计篇幅和证据缺口。列明每个来源实际读到全文、摘要还是仅有题录；需要补查的地方单独列出。用户跳过了初步框架时，直接按确认的范围检索文献库并给出这样的大纲。展示大纲后结束本轮，等待用户明确确认；用户提出调整时更新大纲并再次确认，再继续写正文。\n\n4. 确认大纲后补充证据：按章节针对缺口和分歧检索，必要时用 search_fulltext 定位并用 read_fulltext 阅读相关页及上下文，核对对象、方法、单位、统计口径和局限。关键数字、研究间比较和有争议的结论动笔前核对原文；不能取得或读懂原文时如实标记，不能把摘要、检索片段或题录当成全文。需要补充文献时说明缺口；取得开放全文或导入记录须按工具能力和用户意愿进行。\n\n5. 分节写作：按已确认的大纲和篇幅要求组织引言、主题章节及结论；不要逐篇罗列。每段围绕一个中心判断比较回答同一问题的研究，说明一致、分歧及可能的原因，不把推测当作事实。区分原文发现与综合判断、相关性与因果；叙述强度与证据相称。每个有依据的论断给引用标签，依据全文的写上实际页码；库外候选没有文献库标签时写明可核实的来源，不要编造标签；只有摘要可依据的明确标为摘要，不编造页码、来源或结论。证据不足时说明其影响，不用常识补齐。\n\n6. 核对与交付：逐项检查重要论断与引用是否相符、数字和适用条件是否一致，复核引言、正文与结论，说明未能核对的内容和剩余证据缺口。按实际完成情况报告篇幅和使用的独立文献数量，不确定时说明未统计。输出可供用户保存到写作页的完整内容；未实际保存时不得声称已经保存。",
+        template: "围绕下面的主题，依据可核实的文献撰写综述：{}\n\n按以下步骤进行；用户只要求大纲或某一部分时，按其指定范围交付。\n\n1. 确认写作要求：整理用户已给出的核心问题、范围、读者、语言、综述类型、篇幅、文献时间范围与引用要求；其他影响任务的要求（如图表）也列出。未给出的每一项都提出你的建议并标明是建议，不要只留「待定」或只列问题，也不能当作用户已经确认；确实无法替用户决定的缺项集中问一次。以一份完整的要求清单收尾，让用户可以原样采用或逐项调整（界面上由用户点按钮采用，对话里说同意时给出定稿的清单），然后结束本轮，等待用户确认或调整。不要虚构约束。\n\n2. 初步框架（先读已有综述）：找出这个主题已经发表的综述，奠基性的和近年的都要：文献库里的用 list_papers 和 search_fulltext 找（题目、期刊或摘要表明是综述的），库外的用 search_online 试查（pubmed 可加 Review[Publication Type]，europepmc 可加 PUB_TYPE:\"review\"），并说明它返回的是候选记录，不等于已阅读全文。文献库里有全文的用 read_fulltext_section 读它的导言和讨论（结论），要看各主题章节时再读正文（综述的主题章节在 other）。先列一张比较表，每篇综述一行：它问的核心问题、实际的章节结构、用来组织内容的概念或比较、长处、盲点或已过时之处，以及读到的是全文、摘要还是仅有题录；只凭题目和摘要不能断定一篇综述的结构，没读到的写「未读到」，值得细读而不在库里的建议用户导入。再综合出初步框架：每章要回答的问题、与相邻章节的关系、目前的暂定答案，并说明这篇综述相对已有综述能多回答什么。不要照搬某一篇的目录，也不要把各篇的标题并在一起。初步框架只是从已有综述得来的工作框架，不是证据证实过的结构，也不要凭记忆补一份。找不到相关综述时照实说明，由用户决定是否跳过这一步。展示后结束本轮，等待用户确认或调整。\n\n3. 重建大纲（再读文献库里的研究）：用户确认初步框架后，按它的每一章去读文献库里的原始研究：用 list_papers 和 search_fulltext 定位，用 read_fulltext 读相关页，必要时用 get_paper 读取记录。对照初步框架逐章说明是保留、改写、合并、拆分、删去还是新增，以及是哪几篇文献的什么发现让你这样改；初步框架里文献库的证据撑不住的地方、文献库有证据而已有综述没有讲到的地方，各单独列出。然后给出大纲：全文主线、各节要回答的问题、代表文献、预计篇幅和证据缺口。列明每个来源实际读到全文、摘要还是仅有题录；需要补查的地方单独列出。用户跳过了初步框架时，直接按确认的范围检索文献库并给出这样的大纲。展示大纲后结束本轮，等待用户明确确认；用户提出调整时更新大纲并再次确认，再继续写正文。\n\n4. 确认大纲后补充证据：按章节针对缺口和分歧检索，必要时用 search_fulltext 定位并用 read_fulltext 阅读相关页及上下文，核对对象、方法、单位、统计口径和局限。关键数字、研究间比较和有争议的结论动笔前核对原文；不能取得或读懂原文时如实标记，不能把摘要、检索片段或题录当成全文。需要补充文献时说明缺口；取得开放全文或导入记录须按工具能力和用户意愿进行。\n\n5. 分节写作：按已确认的大纲和篇幅要求组织引言、主题章节及结论；不要逐篇罗列。每段围绕一个中心判断比较回答同一问题的研究，说明一致、分歧及可能的原因，不把推测当作事实。区分原文发现与综合判断、相关性与因果；叙述强度与证据相称。每个有依据的论断给引用标签，依据全文的写上实际页码；库外候选没有文献库标签时写明可核实的来源，不要编造标签；只有摘要可依据的明确标为摘要，不编造页码、来源或结论。证据不足时说明其影响，不用常识补齐。\n\n6. 核对与交付：逐项检查重要论断与引用是否相符、数字和适用条件是否一致，复核引言、正文与结论，说明未能核对的内容和剩余证据缺口。按实际完成情况报告篇幅和使用的独立文献数量，不确定时说明未统计。输出可供用户保存到写作页的完整内容；未实际保存时不得声称已经保存。",
         alone: "",
     },
     Slash {
         name: "compare",
         about: "比较几篇文献的方法和结论",
         hint: "文献标签或题目，如 P1 P3",
-        template: "比较下面这几篇文献：{}\n\n先用 get_paper 和 read_fulltext 把它们读一遍。用一张表列出各自的研究问题、材料与方法、主要结论和局限，表后用几句话说明它们一致、互补和矛盾的地方。依据全文的内容给出页码；只有摘要可依据的文献要说明。",
+        template: "比较下面这几篇文献：{}\n\n先用 get_paper 读各篇的记录，再用 read_fulltext_section 读各篇里比较用得上的部分（方法、结果、讨论），不必逐页通读。用一张表列出各自的研究问题、材料与方法、主要结论和局限，表后用几句话说明它们一致、互补和矛盾的地方。依据全文的内容给出页码；只有摘要可依据的文献要说明。",
         alone: "",
     },
     Slash {
@@ -1546,7 +1632,7 @@ pub const SLASH: [Slash; 9] = [
         name: "slides",
         about: "把一篇文献做成汇报用的幻灯片",
         hint: "文献标签或题目，如 P3；不写就是正在读的这篇",
-        template: "把这篇文献做成一份汇报用的幻灯片（.pptx）：{}\n\n做法：\n1. 用 get_paper 和 read_fulltext 把它读一遍。没有保存全文、只有摘要可依据时，先告诉用户，再只按摘要做。\n2. 用 list_figures（paper 填这篇文献）看图片库里收藏了它的哪些图。\n3. 按「背景与问题 → 方法 → 主要结果 → 结论与局限」排 8 到 12 页：一个结果一页，有对应的图就放上；每页 3 到 5 条要点，每条一句话，数字和结论以原文为准，不补原文没有的内容；notes 写讲这一页时要说的话，source 写出处的页码。\n4. 调用 make_slides，paperId 填这篇文献。这次对话里用户给过参考的 PowerPoint 文件时，reference 填它的路径（还没读过就先用 read_slides 读它），页数、分节和每页的详略照它来，不再套上面的排法。\n\n完成后告诉用户文件在哪里、共几页、哪几页放了图；用了参考文件时说明新文件沿用了它的版式。图片库里没有这篇文献的图时，说明幻灯片里没有图：在 PDF 页上框选收藏图片后再做一次就有了。",
+        template: "把这篇文献做成一份汇报用的幻灯片（.pptx）：{}\n\n做法：\n1. 用 get_paper 读它的记录，再用 read_fulltext_section 依次读它的导言、方法、结果、讨论和图注（legends）；认不出分节时用 read_fulltext 按页读。没有保存全文、只有摘要可依据时，先告诉用户，再只按摘要做。\n2. 用 list_figures（paper 填这篇文献）看图片库里收藏了它的哪些图。\n3. 按「背景与问题 → 方法 → 主要结果 → 结论与局限」排 8 到 12 页：一个结果一页，有对应的图就放上；每页 3 到 5 条要点，每条一句话，数字和结论以原文为准，不补原文没有的内容；notes 写讲这一页时要说的话，source 写出处的页码。\n4. 调用 make_slides，paperId 填这篇文献。这次对话里用户给过参考的 PowerPoint 文件时，reference 填它的路径（还没读过就先用 read_slides 读它），页数、分节和每页的详略照它来，不再套上面的排法。\n\n完成后告诉用户文件在哪里、共几页、哪几页放了图；用了参考文件时说明新文件沿用了它的版式。图片库里没有这篇文献的图时，说明幻灯片里没有图：在 PDF 页上框选收藏图片后再做一次就有了。",
         alone: "这次对话正在读的这篇文献（对话不是针对某一篇文献时，先问用户要讲哪一篇）",
     },
     Slash {
@@ -1698,7 +1784,8 @@ pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill]) -> Vec<O
     let all: Vec<Offer> = builtin.chain(own).chain(skills).collect();
     // A skill's name may have capitals; a command's has none.
     let (mut found, rest): (Vec<Offer>, Vec<Offer>) = all.into_iter().partition(|offer| offer.name.to_lowercase().starts_with(&typed));
-    if !typed.is_empty() { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
+    // `AUDIT` typed in full is that command: one that only has the letters in its description (a skill about bacteria) does not take its Enter.
+    if !typed.is_empty() && typed != AUDIT { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
     found
 }
 
@@ -1801,6 +1888,11 @@ impl Transcript {
         let sources = sources.iter().filter(|source| (!source.library.is_empty() || named.contains(&source.label.to_ascii_uppercase())) && seen.insert(&source.label)).cloned().collect();
         Transcript { items, sources, compacted }
     }
+}
+
+/// Every label a text names a paper by, cited or bare, upper-cased.
+pub(crate) fn labels_in(text: &str) -> Vec<String> {
+    citations(text).into_iter().map(|citation| citation.label.to_ascii_uppercase()).chain(bare_labels(text)).collect()
 }
 
 /// The labels written without brackets in a text, upper-cased: `P` and digits standing as a word of their own
@@ -2506,6 +2598,40 @@ mod tests {
     }
 
     #[test]
+    fn what_the_conversation_holds_is_not_given_again() {
+        let b = paper("b", "Leaf", "Abs");
+        let one = "Leaves grow.\nThey \"unfold\" by day. ".repeat(20);
+        let ctx = build_context("L", "", &[&b], &[], &fulltext("b", &[&one, "two"]), &[], &Scope::Paper("b".into()), "q", &[]);
+        let page = |n: usize, text: &str| json!({"page": n, "text": text});
+        let read = |pages: Vec<Value>| json!({"paperId": "b", "label": "P1", "title": "Leaf", "pageCount": 4, "pages": pages}).to_string();
+        // The pages the documents hold are told to be there; the others are given.
+        let out: Value = serde_json::from_str(&without_held("read_fulltext", &read(vec![page(1, &one), page(2, "two"), page(3, "three")]), &ctx.documents, &[]).unwrap()).unwrap();
+        assert_eq!(out["pages"], json!([page(3, "three")]));
+        assert!(out["held"].as_str().unwrap().starts_with("第 1–2 页的原文还在这次对话里"), "{out}");
+        // Under another paper's mark, or with other words on the page, nothing is held.
+        assert_eq!(without_held("read_fulltext", &read(vec![page(1, "another text")]), &ctx.documents, &[]), None);
+        assert_eq!(without_held("read_fulltext", &read(vec![page(1, &one)]).replace("P1", "P2"), &ctx.documents, &[]), None);
+        // A result still on the wire holds its pages; one cut to its head and tail holds them no longer.
+        let earlier = read(vec![page(3, &one), page(4, "four")]);
+        let again: Value = serde_json::from_str(&without_held("read_fulltext", &read(vec![page(3, &one), page(4, "four")]), "", &[&earlier]).unwrap()).unwrap();
+        assert_eq!((again["pages"].clone(), again["held"].as_str().unwrap().starts_with("第 3–4 页")), (json!([]), true));
+        let mut wire = tool_results(Protocol::OpenAI, &[("c1".into(), read(vec![page(3, &one.repeat(4))]), false)]);
+        assert!(without_held("read_fulltext", &read(vec![page(3, &one.repeat(4))]), "", &crate::compact::results(Protocol::OpenAI, &wire)).is_some());
+        crate::compact::trim_results(Protocol::OpenAI, &mut wire);
+        assert_eq!(without_held("read_fulltext", &read(vec![page(3, &one.repeat(4))]), "", &crate::compact::results(Protocol::OpenAI, &wire)), None);
+
+        // A part is left out only whole: every paragraph on pages the documents hold, or read before as it is read now.
+        let part = |paragraphs: Vec<Value>| json!({"paperId": "b", "label": "P1", "pageCount": 2, "section": "results", "paragraphCount": 9, "from": 4, "next": 6, "paragraphs": paragraphs}).to_string();
+        let whole: Value = serde_json::from_str(&without_held("read_fulltext_section", &part(vec![page(1, "Leaves grow. They unfold."), page(2, "two")]), &ctx.documents, &[]).unwrap()).unwrap();
+        assert_eq!((whole["paragraphs"].clone(), whole["next"].as_u64(), whole["held"].as_str().unwrap().starts_with("这一部分第 4–5 段的原文还在")), (json!([]), Some(6), true));
+        let longer = part(vec![page(1, "a"), page(3, "on a page that was not given")]).replace("\"pageCount\":2", "\"pageCount\":4");
+        assert_eq!(without_held("read_fulltext_section", &longer, &ctx.documents, &[]), None);
+        assert!(without_held("read_fulltext_section", &longer, "", &[&longer]).is_some());
+        assert_eq!(without_held("get_paper", &read(vec![page(1, &one)]), &ctx.documents, &[]), None);
+        assert_eq!(ranges(&[1, 2, 3, 5, 8, 9]), "1–3、5、8–9");
+    }
+
+    #[test]
     fn paper_context_reads_everything() {
         let a = paper("a", "Root", "Abs");
         let b = paper("b", "Leaf", "Abs");
@@ -3161,6 +3287,9 @@ mod tests {
         assert!(read_input("/ria x", &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[]).unwrap_err().contains("ria"));
         assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[]).unwrap(), Input::Ask("mine".into()));
         assert!(slash_matches("/r", &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
+        // Letters of it in the description of a command or a skill do not put that one in the way of it.
+        let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
+        assert!(slash_matches("/ria", &bacteria, &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[]).len() == 1);
         assert_eq!(read_input("/new", &[], &[]).unwrap(), Input::NewChat);
         assert_eq!(read_input("/compact", &[], &[]).unwrap(), Input::Compact);
         // A message that cannot be expanded is replayed as it was typed.

@@ -21,6 +21,8 @@ pub enum MenuKind {
     /// The columns of the paper table: which are on show (a right click on their names).
     Columns,
     Export,
+    /// What the side column's record is written as (`audit_handed.rs`).
+    AuditExport,
     /// 写作's reference list: its cited papers as a file.
     CitedExport,
     Reading(String),
@@ -46,6 +48,8 @@ pub enum MenuKind {
     DefaultChatEffort,
     /// Per-conversation thinking effort for a chat box.
     ChatEffort(crate::app::Place),
+    /// How much the model of the conversations takes in, from the ring beside its name.
+    ChatContext(crate::app::Place),
     /// What kind of model the candidate in `new_model` is to be added as (设置 › AI › 模型).
     NewModelKind,
     /// PDF 模式: what 导出… saves, a file put in, the pages chosen (`pdf_mode.rs`).
@@ -171,6 +175,15 @@ pub fn menu_place(from: Bounds<Pixels>, side: MenuSide, height: Pixels, window: 
         MenuSide::Beside => (Corner::TopLeft, point(from.right() + gap, from.top())),
         MenuSide::Below if from.bottom() + gap + height > window - margin && from.top() - gap - height >= margin => (Corner::BottomLeft, point(from.left(), from.top() - gap)),
         MenuSide::Below => (Corner::TopLeft, point(from.left(), from.bottom() + gap)),
+    }
+}
+
+/// How much a model takes in, as a menu offers it: left to the program, with what that comes to, or one of the usual windows.
+fn context_items(profile: &ai::Profile, cmd: impl Fn(usize) -> Cmd, items: &mut Vec<MenuItem>) {
+    let guessed = compact::window(&ai::Profile { context: 0, ..profile.clone() });
+    items.push(MenuItem { label: t("上下文 · 自动").into(), checked: profile.context == 0, note: Some(crate::settings::context_label(guessed).into()), cmd: cmd(0) });
+    for tokens in wisp_core::provider::CONTEXTS {
+        items.push(MenuItem { label: tf!("上下文 · {}", "Context · {}", crate::settings::context_label(tokens)).into(), checked: profile.context == tokens, note: None, cmd: cmd(tokens) });
     }
 }
 
@@ -332,6 +345,7 @@ impl Workspace {
             MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
             MenuKind::TagOrder => items = self.tag_order_menu(),
+            MenuKind::AuditExport => items = self.audit_export_menu(),
             MenuKind::PdfExport | MenuKind::PdfFile(_) | MenuKind::PdfPages => (items, breaks) = self.pdf_mode_menu(&kind),
             MenuKind::Excerpt(id) => (items, breaks) = self.excerpt_menu(&id),
             MenuKind::ExploreGround(_) | MenuKind::ExploreIdea(_) => (items, breaks) = self.explore_menu(&kind),
@@ -546,11 +560,7 @@ impl Workspace {
                     }
                     // How much it takes in: a conversation is compacted before it outgrows this.
                     breaks.push(items.len());
-                    let guessed = compact::window(&self.settings.providers[view.provider()].profile(&wisp_core::provider::Model { context: 0, ..model.clone() }));
-                    items.push(MenuItem { label: t("上下文 · 自动").into(), checked: model.context == 0, note: Some(crate::settings::context_label(guessed).into()), cmd: Cmd::SetModelContext(index, 0) });
-                    for tokens in wisp_core::provider::CONTEXTS {
-                        items.push(MenuItem { label: tf!("上下文 · {}", "Context · {}", crate::settings::context_label(tokens)).into(), checked: model.context == tokens, note: None, cmd: Cmd::SetModelContext(index, tokens) });
-                    }
+                    context_items(&self.settings.providers[view.provider()].profile(model), |tokens| Cmd::SetModelContext(index, tokens), &mut items);
                 }
                 if !items.is_empty() { breaks.push(items.len()) }
                 // What kind of model it is: the name tells when it is added, and here it can be said otherwise.
@@ -572,6 +582,12 @@ impl Workspace {
                 for (key, name) in ai::EFFORTS {
                     items.push(MenuItem { label: t(name).into(), checked: current == key, note: (overridden && key == default).then(|| t("默认设置").into()), cmd: Cmd::SetChatEffort(place, key.to_string()) });
                 }
+            }
+            MenuKind::ChatContext(place) => {
+                let profile = self.chat_profile(place);
+                // A model that is none of the settings' has nowhere to keep it.
+                if self.settings.model(&profile.id).is_none() { return }
+                context_items(&profile, |tokens| Cmd::SetContextOf(profile.id.clone(), tokens), &mut items);
             }
             MenuKind::NewModelKind => {
                 let Some(view) = self.settings_view.as_ref() else { return };

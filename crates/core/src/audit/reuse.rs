@@ -8,6 +8,10 @@
 //! overlaps or, when that does not hold, around the matched points only (lanes pasted into another blot). The
 //! second panel is tried as it is, mirrored, inverted and both.
 //!
+//! A panel too small to have points of its own is read again out of its file, finer (`seen_finer`); one that is words and
+//! not a picture is no find (`printed`, `lettered`).
+//! Two strips, which have hardly a point between them, are laid on each other whole (`strips`).
+//!
 //! Inside one panel repeats are ordinary (lanes, wells, leaves), so a copy there (`within`) is asked more of:
 //! the two places apart, and the grain agreeing as well as the picture.
 //!
@@ -16,8 +20,9 @@
 //! copies did. What differs: the points are this crate's own SIFT and not OpenCV's, and the views are described
 //! by reordering one description (`sift::viewed`) instead of being found four times.
 
-use super::gray::{quantile, Gray};
+use super::gray::{median, quantile, Gray};
 use super::sift::{self, Features, DIMS, VIEWS};
+use super::strips::{self, Strip};
 use serde::{Deserialize, Serialize};
 
 /// A pair of points counts when its nearest is this much nearer than its second nearest (Lowe's test).
@@ -28,6 +33,9 @@ pub const MIN_INLIERS: usize = 10;
 pub const MIN_PIXEL: f32 = 0.8;
 /// A shared frame line or a patch of empty ground is not a picture used twice.
 const MIN_COVER: f32 = 0.02;
+/// Two units are asked to be one picture, so the points that agree lie over so much of one of them. A small place in a unit is
+/// found in its panel as well; enlarged as a unit is, every scale bar and every letter in a corner agrees.
+const UNIT_COVER: f32 = 0.25;
 /// Grain that still lines up: the same exposure, not a second photograph of the same thing.
 pub const SAME_CAPTURE: f32 = 0.5;
 /// A panel is compared at a size between these: thumbnails and thin strips are enlarged so points are found.
@@ -36,6 +44,10 @@ const MAX_SIDE: f32 = 2048.0;
 /// A blot squeezed into its lane is stretched up to this much along one axis; more is a bad fit.
 const MAX_STRETCH: f32 = 2.0;
 const MOST_POINTS: usize = 2000;
+/// A panel with fewer points than this has too few to be told by, and is read finer where its file holds more of it; and how
+/// many are taken then. The strips of a spot assay had three to four hundred, small micrographs five and more.
+const FEW_POINTS: usize = 450;
+const MOST_FINER: usize = 800;
 /// How far, in pixels, a point may land from where a placing puts it.
 const REACH: f32 = 3.0;
 /// Too small to be a panel: a letter, an arrow, a journal's mark.
@@ -50,9 +62,10 @@ const MIN_COPY_AREA: f32 = 16.0 * 16.0;
 /// times this many bytes.
 const AT_ONCE: usize = 4_000_000;
 
-/// Whether a picture is worth keeping as a panel.
+/// Whether a picture is worth keeping as a panel: as large as a small one, or a strip as long as one (a row of a spot
+/// assay, a blot cut to its band).
 pub fn big_enough(w: usize, h: usize) -> bool {
-    w.min(h) >= MIN_PANEL_SIDE && w * h >= MIN_PANEL_AREA
+    w.min(h) >= MIN_PANEL_SIDE && (w * h >= MIN_PANEL_AREA || w.max(h) >= 64 && w * h >= super::panels::MIN_TILE_AREA)
 }
 
 /// A placing of one picture on another: `[a, b, tx, c, d, ty]` takes (x, y) to (a x + b y + tx, c x + d y + ty).
@@ -157,17 +170,40 @@ pub struct Seen {
     /// How much larger than the panel's own pixels.
     pub factor: f32,
     pub found: Features,
+    /// The same as a strip, when it is one.
+    pub strip: Option<Strip>,
+    /// It is a unit of a panel (`panels::units`).
+    pub unit: bool,
 }
 
 /// Make a panel ready. `gray` is the panel in its own pixels, the strongest of its three colours.
 pub fn seen(gray: &Gray) -> Seen {
+    seen_finer(gray, None)
+}
+
+/// The same, `finer` being the same panel with more pixels, where there is one. A strip of a spot assay is enlarged four
+/// times to be compared, and has few points in what that makes of it: they are then taken of what its file holds. One that
+/// has enough keeps its own: the strongest points of a finer picture are its finest grain, which two channels of a field,
+/// or two copies each compressed by itself, do not share. For the same reason the picture that is laid on another stays the
+/// one made of the panel's own pixels. The size is the same either way, so places are told as before.
+fn seen_finer(gray: &Gray, finer: Option<&Gray>) -> Seen {
     if gray.w == 0 || gray.h == 0 { return Seen::default() }
-    let (short, long) = (gray.w.min(gray.h) as f32, gray.w.max(gray.h) as f32);
-    let factor = (MIN_SIDE / short).max(1.0).min(MAX_SIDE / long);
-    let sized = if factor == 1.0 { gray.clone() } else { gray.resized(((gray.w as f32 * factor).round() as usize).max(1), ((gray.h as f32 * factor).round() as usize).max(1)) };
-    let gray = sized.stretched();
-    let found = sift::features(&gray, MOST_POINTS);
-    Seen { gray, factor, found }
+    let factor = enlarged(gray.w, gray.h);
+    let (w, h) = (((gray.w as f32 * factor).round() as usize).max(1), ((gray.h as f32 * factor).round() as usize).max(1));
+    let sized = |from: &Gray| (if (from.w, from.h) == (w, h) { from.clone() } else { from.resized(w, h) }).stretched();
+    let own = sized(gray);
+    let mut found = sift::features(&own, MOST_POINTS);
+    if let Some(finer) = finer.filter(|finer| found.len() < FEW_POINTS && finer.w > gray.w && finer.h > gray.h) {
+        let more = sift::features(&sized(finer), MOST_FINER);
+        if more.len() > found.len() { found = more }
+    }
+    Seen { strip: strips::strip(gray, finer), gray: own, factor, found, unit: false }
+}
+
+/// How much larger than its own pixels a panel of this size is compared.
+pub fn enlarged(w: usize, h: usize) -> f32 {
+    let (short, long) = (w.min(h).max(1) as f32, w.max(h).max(1) as f32);
+    (MIN_SIDE / short).max(1.0).min(MAX_SIDE / long)
 }
 
 /// How one panel shows up in another, or twice in itself.
@@ -197,9 +233,18 @@ pub struct Match {
     pub outline_2: Vec<[f32; 2]>,
     /// Both regions are in one panel.
     pub within: bool,
+    /// Two strips laid on each other whole (`strips`): told by that, by no points and
+    /// no grain.
+    pub strip: bool,
 }
 
 impl Match {
+    /// What finds are put in order by: the points that agree, and for strips, which are told by none, as many as make one sure.
+    pub fn sure(&self) -> usize {
+        const STRIPS: usize = 100;
+        if self.strip { STRIPS } else { self.inliers }
+    }
+
     /// What was found, in a sentence: where the two agree, what was done to one of them, and whether the grain agrees.
     pub fn how(&self, first: &str, second: &str) -> String {
         let percent = |share: f32| format!("{:.0}%", share * 100.0);
@@ -223,23 +268,42 @@ impl Match {
         if self.inverted { changes.push("反相".to_string()) }
         let mut words = place;
         if !changes.is_empty() { words.push_str(&format!("；{}", changes.join("、"))) }
-        if self.noise >= SAME_CAPTURE { words.push_str("；噪点也一致（同一次拍摄）") }
+        if self.strip { words.push_str("；整条对齐后条带的边缘也吻合") }
+        else if self.noise >= SAME_CAPTURE { words.push_str("；噪点也一致（同一次拍摄）") }
         words
     }
 }
 
 /// For each description of `a`, its nearest in `b` and how far the nearest and the second nearest are, squared.
 /// `own` is set when both are the same list: a point is not its own neighbour.
+///
+/// Every one is held against every other, and how far apart they are is worked out from their lengths and their
+/// product (`sift::product`): the lengths are needed once for each, which leaves one product to a pair. It is the
+/// same whole number the squared differences sum to, so nothing is found or missed for it.
+///
+/// The others are gone through in blocks, all of `a` against one before the next: two thousand descriptions are a quarter of a
+/// megabyte, which read from end to end for each one of `a` comes out of the slower memory every time. That is a third less on
+/// eight threads (December 2026, Apple M6: 6.6 ms to 4.6 for two thousand against two thousand), and the same to the last digit.
 fn nearest(a: &[u8], b: &[u8], own: bool) -> Vec<(usize, u32, u32)> {
-    a.as_chunks::<DIMS>().0.iter().enumerate().map(|(n, desc)| {
-        let (mut at, mut first, mut second) = (0, u32::MAX, u32::MAX);
-        for (m, other) in b.as_chunks::<DIMS>().0.iter().enumerate() {
-            if own && m == n { continue }
-            let far = sift::apart(desc, other);
-            if far < first { (at, first, second) = (m, far, first) } else if far < second { second = far }
+    const BLOCK: usize = 128;
+    let long = |of: &[[u8; DIMS]]| -> Vec<u32> { of.iter().map(|desc| sift::product(desc, desc)).collect() };
+    let (a, b) = (a.as_chunks::<DIMS>().0, b.as_chunks::<DIMS>().0);
+    let (lengths, other_lengths) = (long(a), long(b));
+    let mut near = vec![(0, u32::MAX, u32::MAX); a.len()];
+    for (block, (others, other_lengths)) in b.chunks(BLOCK).zip(other_lengths.chunks(BLOCK)).enumerate() {
+        for (n, ((desc, length), near)) in a.iter().zip(&lengths).zip(near.iter_mut()).enumerate() {
+            let (mut at, mut first, mut second) = *near;
+            for (m, (other, other_length)) in others.iter().zip(other_lengths).enumerate() {
+                let m = block * BLOCK + m;
+                if own && m == n { continue }
+                // The lengths first: their sum is never less than twice the product.
+                let far = length + other_length - 2 * sift::product(desc, other);
+                if far < first { (at, first, second) = (m, far, first) } else if far < second { second = far }
+            }
+            *near = (at, first, second);
         }
-        (at, first, second)
-    }).collect()
+    }
+    near
 }
 
 /// The pairs whose nearest is clearly nearer than the second: (place in `a`, place in `b`).
@@ -431,6 +495,13 @@ fn verify(a: &Gray, b: &Gray, map: &Map, outline: &[[f32; 2]]) -> (f32, f32) {
 /// ink, and print is ink that all but vanishes when two pixels of the panel's own size are taken off its rim
 /// (the stems of bold lane names are three pixels wide where a figure is cut at two and a half to the point).
 fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
+    printed_in(gray, outline, factor, false)
+}
+
+/// The same; `line`, light on dark is taken for words whatever its panel has of it, where it is as low as a line of them.
+fn printed_in(gray: &Gray, outline: &[[f32; 2]], factor: f32, line: bool) -> bool {
+    const LABEL: f32 = 0.08;
+    const LINE: f32 = 70.0;
     const INK: f32 = 30.0;
     const LEFT: f32 = 0.15;
     if outline.len() < 3 { return false }
@@ -446,12 +517,45 @@ fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
     if tones.len() < 200 { return false }
     tones.sort_by(f32::total_cmp);
     let usual = quantile(&tones, 0.5);
-    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return false }
+    if tones.iter().filter(|tone| (**tone - usual).abs() <= 2.0).count() * 2 < tones.len() { return lettered(&part, &within, factor, area(outline) < LABEL * (gray.w * gray.h) as f32 || line && (h as f32) < LINE * factor) }
     let ink: Vec<bool> = (0..w * h).map(|at| within[at] && (part.px[at] - usual).abs() > INK).collect();
     let inked = ink.iter().filter(|ink| **ink).count();
     if inked < 50 { return false }
-    // Ink that has ink all around it, `reach` pixels each way: along the rows, then down the columns.
-    let reach = ((2.0 * factor).round() as usize).max(1);
+    (inner(&ink, w, h, ((2.0 * factor).round() as usize).max(1)) as f32) < LEFT * inked as f32 && !speckled(&ink, &within, w, h, factor)
+}
+
+/// Whether a picture by itself is print and nothing else: on a light ground, since specks of fluorescence on black are as thin.
+pub fn is_print(gray: &Gray) -> bool {
+    const LIGHT: f32 = 160.0;
+    let (w, h) = (gray.w as f32, gray.h as f32);
+    median(&mut gray.px.clone()) >= LIGHT && printed(gray, &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], 1.0)
+}
+
+/// Ink that is all over a region alike, as cells on a slide are: in nearly every place of sixteen pixels. Words and drawn
+/// charts leave gaps: lines of them, and the room between axes and what is drawn.
+fn speckled(ink: &[bool], within: &[bool], w: usize, h: usize, factor: f32) -> bool {
+    const PLACE: f32 = 16.0;
+    const PLACES: usize = 20;
+    const ALL: f32 = 0.85;
+    let side = ((PLACE * factor).round() as usize).max(4);
+    let (mut places, mut held) = (0, 0);
+    for top in (0..(h + 1).saturating_sub(side)).step_by(side) {
+        for left in (0..(w + 1).saturating_sub(side)).step_by(side) {
+            let all = || (top..top + side).flat_map(|y| y * w + left..y * w + left + side);
+            if all().filter(|at| within[*at]).count() * 10 < side * side * 9 { continue }
+            places += 1;
+            held += usize::from(all().any(|at| ink[at]));
+        }
+    }
+    // No line is left clear between two of words, either way.
+    let clear = |line: &dyn Fn(usize) -> (bool, bool), of: usize| (0..of).map(line).filter(|(in_, inked)| *in_ && !*inked).count();
+    let empty_rows = clear(&|y| (within[y * w..(y + 1) * w].iter().filter(|on| **on).count() * 2 > w, ink[y * w..(y + 1) * w].contains(&true)), h);
+    let empty_columns = clear(&|x| ((0..h).filter(|y| within[y * w + x]).count() * 2 > h, (0..h).any(|y| ink[y * w + x])), w);
+    places >= PLACES && held as f32 >= ALL * places as f32 && (empty_rows + empty_columns) * 50 < w + h
+}
+
+/// How many pixels of `ink` have ink all around them, `reach` pixels each way: along the rows, then down the columns.
+pub(super) fn inner(ink: &[bool], w: usize, h: usize, reach: usize) -> usize {
     let mut along = vec![false; w * h];
     for y in 0..h {
         let mut run = 0;
@@ -468,7 +572,45 @@ fn printed(gray: &Gray, outline: &[[f32; 2]], factor: f32) -> bool {
             if run > 2 * reach { kept += 1 }
         }
     }
-    (kept as f32) < LEFT * inked as f32
+    kept
+}
+
+/// Print whose letters stand so close, or are so bold, that less than half of the region is ground, or whose ground a
+/// JPEG has made uneven: every lane name of a figure that is one picture. The ground is the light end of the region
+/// and a good part of it, and the ink, taken where it is half way to the darkest, is gone with two pixels off its rim.
+///
+/// On a dark ground only where the region is a small part of its panel (`label`): the filaments of a fluorescence picture
+/// are as thin, on black, but two that agree do so over more than a word's room. And not where the ink lies in
+/// long level stretches: those are the thin bands of a blot whose ground was pushed to white. On the 480 finds of 39
+/// papers (December 2026) this took words and drawn charts only; every photograph among them had more than a tenth of
+/// its ink left, a dark ground, or no even one.
+fn lettered(part: &Gray, within: &[bool], factor: f32, label: bool) -> bool {
+    const LIGHT: f32 = 200.0;
+    const DARK: f32 = 60.0;
+    const CONTRAST: f32 = 40.0;
+    const EVEN: f32 = 8.0;
+    const EVEN_SHARE: f32 = 0.38;
+    const LEFT: f32 = 0.05;
+    const LONG: f32 = 12.0;
+    const LONG_SHARE: f32 = 0.3;
+    let (w, h) = (part.w, part.h);
+    // Two pixels around the region: it was drawn tight around the letters.
+    let reach = ((2.0 * factor).round() as usize).max(1);
+    let mut near = within.to_vec();
+    for y in 0..h { for x in 0..w { near[y * w + x] = within[y * w + x.saturating_sub(reach)..y * w + (x + reach + 1).min(w)].contains(&true) } }
+    let wide = near.clone();
+    for y in 0..h { for x in 0..w { near[y * w + x] = (y.saturating_sub(reach)..(y + reach + 1).min(h)).any(|y| wide[y * w + x]) } }
+    let mut tones: Vec<f32> = (0..w * h).filter(|at| near[*at]).map(|at| part.px[at]).collect();
+    tones.sort_by(f32::total_cmp);
+    let (light, dark) = (quantile(&tones, 0.95), quantile(&tones, 0.05));
+    if light - dark < CONTRAST { return false }
+    let on = |ground: f32| tones.iter().filter(|tone| (**tone - ground).abs() <= EVEN).count() as f32 >= EVEN_SHARE * tones.len() as f32;
+    let ground = if light >= LIGHT && on(light) { light } else if label && dark <= DARK && on(dark) { dark } else { return false };
+    let ink: Vec<bool> = (0..w * h).map(|at| near[at] && (ground - part.px[at]).abs() > 0.5 * (light - dark)).collect();
+    let inked = ink.iter().filter(|ink| **ink).count();
+    if inked < 50 || inner(&ink, w, h, reach) as f32 > LEFT * inked as f32 { return false }
+    let long: usize = ink.chunks(w).flat_map(|row| row.chunk_by(|a, b| a == b)).filter(|run| run[0] && run.len() as f32 >= LONG * factor).map(|run| run.len()).sum();
+    (long as f32) < LONG_SHARE * inked as f32 && !speckled(&ink, &near, w, h, factor)
 }
 
 fn rounded(value: f32, places: i32) -> f32 {
@@ -480,26 +622,79 @@ fn outlined(outline: &[[f32; 2]], factor: f32) -> Vec<[f32; 2]> {
     outline.iter().map(|[x, y]| [(x / factor).round(), (y / factor).round()]).collect()
 }
 
-/// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere.
-pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
-    if a.found.len() < 2 || b.found.len() < 2 { return None }
-    let mut best: Option<Match> = None;
+/// A placing that makes a panel a tenth or less of its size, or ten times it or more, places nothing: many points of one
+/// have their nearest at one spot of the other.
+fn places(map: &Map) -> bool {
+    let size = det(map).abs().sqrt();
+    size > 0.1 && size < 10.0
+}
+
+/// How many pairs agree on one placing, of so few that every placing two of them make is tried: less work than the draws
+/// of `fit`, and nothing is missed by them.
+fn few(from: &[[f32; 2]], to: &[[f32; 2]]) -> usize {
+    let agree = |map: &Map| -> Vec<usize> {
+        (0..from.len()).filter(|at| {
+            let [x, y] = apply(map, from[*at]);
+            (x - to[*at][0]).powi(2) + (y - to[*at][1]).powi(2) <= REACH * REACH
+        }).collect()
+    };
+    let mut most = 0;
+    for one in 0..from.len() {
+        for other in one + 1..from.len() {
+            let Some(keep) = alike(from, to, &[one, other]).filter(places).map(|map| agree(&map)).filter(|keep| keep.len() > most) else { continue };
+            // Made again from all that agree, it may hold one more.
+            most = alike(from, to, &keep).filter(places).map_or(0, |map| agree(&map).len()).max(keep.len());
+        }
+    }
+    most
+}
+
+/// What holding two panels against each other takes, in billionths of a second of one thread: each point of the one is held against
+/// each of the other in every view, and one strip slid along the other. By that the time left is told while it goes on. Two
+/// strips whose bands are near to one another take up to twice as long.
+pub fn takes(a: &Seen, b: &Seen) -> f64 {
+    const POINTS: f64 = 5.6;
+    const ANY: f64 = 25_000.0;
+    let points = if a.unit == b.unit { POINTS * (a.found.len() * b.found.len()) as f64 } else { 0.0 };
+    let strips = a.strip.as_ref().zip(b.strip.as_ref()).map_or(0.0, |(a, b)| strips::takes(a, b));
+    ANY + points + strips
+}
+
+/// Where panel `b`, or its mirror image or its inverse, shows up inside panel `a`, if anywhere; and whether or not it does,
+/// how like the two are, by which panels are put in order of how like another they are (`pictures::Like`): the most pairs of
+/// points that agree on one placing of the one on the other, and for strips found to be one, what is as sure. Two that have
+/// nothing to do with each other agree on 4 to 12 by chance. A unit and a panel without units are two strips, and only laid on each
+/// other: by its points the unit's own panel is held against the other.
+pub fn held(a: &Seen, b: &Seen) -> (Option<Match>, usize) {
+    let (found, points) = if a.unit == b.unit { by_points(a, b) } else { (None, 0) };
+    let found = found.or_else(|| whole_strips(a, b));
+    let sure = found.as_ref().map_or(0, Match::sure);
+    (found, points.max(sure))
+}
+
+fn by_points(a: &Seen, b: &Seen) -> (Option<Match>, usize) {
+    if a.found.len() < 2 || b.found.len() < 2 { return (None, 0) }
+    let (mut best, mut points): (Option<Match>, usize) = (None, 0);
     for (mirrored, inverted) in VIEWS {
-        let (points, descs): (Vec<[f32; 2]>, std::borrow::Cow<[u8]>) = if (mirrored, inverted) == (false, false) {
+        let (of_b, descs): (Vec<[f32; 2]>, std::borrow::Cow<[u8]>) = if (mirrored, inverted) == (false, false) {
             (b.found.points.clone(), std::borrow::Cow::Borrowed(&b.found.descs))
         } else {
             (b.found.points.iter().map(|[x, y]| [if mirrored { b.gray.w as f32 - 1.0 - x } else { *x }, *y]).collect(), std::borrow::Cow::Owned(b.found.descs.as_chunks::<DIMS>().0.iter().flat_map(|desc| sift::viewed(desc, mirrored, inverted)).collect()))
         };
         let matched = pairs(&nearest(&a.found.descs, &descs, false));
-        if matched.len() < MIN_INLIERS { continue }
         let in_a: Vec<[f32; 2]> = matched.iter().map(|(n, _)| a.found.points[*n]).collect();
-        let in_b: Vec<[f32; 2]> = matched.iter().map(|(_, m)| points[*m]).collect();
+        let in_b: Vec<[f32; 2]> = matched.iter().map(|(_, m)| of_b[*m]).collect();
+        if matched.len() < MIN_INLIERS {
+            points = points.max(few(&in_b, &in_a));
+            continue;
+        }
         // Resized, turned and shifted: a panel used again is not sheared. A blot stretched to its lane is none
         // of those, though: each axis by itself takes over when it explains half again as many pairs, since with
         // two more things free it always fits a few more by chance.
         let plain = fit(&in_b, &in_a, 2, alike);
         let free = fit(&in_b, &in_a, 3, stretched);
         let agreed = |fitted: &Option<(Map, Vec<bool>)>| fitted.as_ref().map_or(0, |(_, keep)| keep.iter().filter(|kept| **kept).count());
+        if plain.as_ref().is_some_and(|(map, _)| places(map)) { points = points.max(agreed(&plain)) }
         let fitted = if agreed(&free) as f32 > (1.5 * agreed(&plain) as f32).max(MIN_INLIERS as f32 - 1.0) { free } else { plain };
         let Some((map, keep)) = fitted else { continue };
         let inliers = keep.iter().filter(|kept| **kept).count();
@@ -509,6 +704,7 @@ pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
         let mut view = if inverted { b.gray.inverted() } else { b.gray.clone() };
         if mirrored { view = view.mirrored() }
         let around = hull(&in_a.iter().zip(&keep).filter(|(_, kept)| **kept).map(|(point, _)| *point).collect::<Vec<_>>());
+        if (a.unit || b.unit) && area(&around) < UNIT_COVER * ((a.gray.w * a.gray.h) as f32).min((b.gray.w * b.gray.h) as f32 * det(&map).abs()) { continue }
         let (pixel, noise) = verify(&a.gray, &view, &map, &around);
         if pixel < MIN_PIXEL { continue }
         // A crop agrees over all of what the two frames share; lanes pasted into another blot agree only around
@@ -522,7 +718,7 @@ pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
         let mut region_b: Vec<[f32; 2]> = region_a.iter().map(|point| apply(&back, *point)).collect();
         let (cover_1, cover_2) = (area(&region_a) / (a.gray.w * a.gray.h) as f32, area(&region_b) / (b.gray.w * b.gray.h) as f32);
         if cover_1.max(cover_2) < MIN_COVER { continue }
-        if printed(&a.gray, &region_a, a.factor) { continue }
+        if printed_in(&a.gray, &region_a, a.factor, a.unit && b.unit) { continue }
         if mirrored { for point in region_b.iter_mut() { point[0] = view.w as f32 - 1.0 - point[0] } }
         best = Some(Match {
             inliers,
@@ -539,9 +735,41 @@ pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
             outline_1: outlined(&region_a, a.factor),
             outline_2: outlined(&region_b, b.factor),
             within: false,
+            strip: false,
         });
     }
-    best
+    (best, points)
+}
+
+/// Where a panel shows up in another, if anywhere (`held`).
+pub fn between(a: &Seen, b: &Seen) -> Option<Match> {
+    held(a, b).0
+}
+
+/// The same for two strips, which have too few points: one laid on the other whole.
+fn whole_strips(a: &Seen, b: &Seen) -> Option<Match> {
+    let (one, other) = (a.strip.as_ref()?, b.strip.as_ref()?);
+    let laid = strips::one(one, other)?;
+    let (on, of, [across, down]) = laid.places(one, other);
+    let outline = |[x0, y0, x1, y1]: [f32; 4], factor: f32| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|[x, y]| [(x * factor).round(), (y * factor).round()]).to_vec();
+    // A row of words is as long and as low.
+    if printed(&a.gray, &outline(on, a.factor), a.factor) { return None }
+    let cover = |outline: &[[f32; 2]], seen: &Seen| rounded((area(outline) * seen.factor * seen.factor / (seen.gray.w * seen.gray.h) as f32).min(1.0), 3);
+    let (outline_1, outline_2) = (outline(on, 1.0), outline(of, 1.0));
+    Some(Match {
+        scale: rounded((across * down).sqrt(), 3),
+        // Turned over top to bottom is mirrored and turned half round.
+        rotation: if laid.down { 180 } else { 0 },
+        stretch: rounded(across.max(down) / across.min(down), 2),
+        mirrored: laid.across != laid.down,
+        cover_1: cover(&outline_1, a),
+        cover_2: cover(&outline_2, b),
+        pixel: rounded(laid.whole, 3),
+        outline_1,
+        outline_2,
+        strip: true,
+        ..Default::default()
+    })
 }
 
 /// Two places inside one panel that hold the same pixels: a lane pasted twice, or one field shown twice in a grid
@@ -592,12 +820,13 @@ fn copied(a: &Seen, map: &Map, source: &[[f32; 2]], target: &[[f32; 2]]) -> Opti
     })
 }
 
-/// Do every one of `count` pieces of work on as many threads as the machine has cores, and hand each result to
-/// `each` on the calling thread as it comes. `cost` is what a piece weighs: pieces are held back while those under
+/// Do every one of `count` pieces of work on as many threads as the machine has cores, of more than ten all but two, which the window
+/// is drawn with, and hand each result to `each` on the calling thread as it comes. `cost` is what a piece weighs: pieces are held back while those under
 /// way weigh more than `limit` together.
 fn spread<T: Send>(count: usize, limit: usize, cost: &(dyn Fn(usize) -> usize + Sync), work: &(dyn Fn(usize) -> T + Sync), each: &mut dyn FnMut(usize, T)) {
     use std::sync::{atomic::{AtomicUsize, Ordering}, mpsc, Condvar, Mutex};
-    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8).min(count.max(1));
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let threads = cores.min(8).max(cores.saturating_sub(2)).min(count.max(1));
     let (next, weight, eased) = (AtomicUsize::new(0), Mutex::new(0usize), Condvar::new());
     let (said, heard) = mpsc::channel::<(usize, T)>();
     std::thread::scope(|scope| {
@@ -623,18 +852,16 @@ fn spread<T: Send>(count: usize, limit: usize, cost: &(dyn Fn(usize) -> usize + 
     });
 }
 
-/// Make every panel ready, several at once. `each` is told as each is done: how many so far. Once `stop` says so no
+/// Make every panel ready, several at once, each from its own pixels and, where there are, finer ones. `each` is told as each is done: how many so far. Once `stop` says so no
 /// more are begun: what comes is then not whole.
-pub fn seen_all(grays: &[&Gray], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut(usize)) -> Vec<Seen> {
+pub fn seen_all(grays: &[(&Gray, Option<&Gray>)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut(usize)) -> Vec<Seen> {
     let mut all: Vec<Seen> = vec![Seen::default(); grays.len()];
     let mut done = 0;
     let sized = |at: usize| {
-        let gray = grays[at];
-        if gray.w == 0 || gray.h == 0 { return 0 }
-        let factor = (MIN_SIDE / gray.w.min(gray.h) as f32).max(1.0).min(MAX_SIDE / gray.w.max(gray.h) as f32);
-        ((gray.w * gray.h) as f32 * factor * factor) as usize
+        let gray = grays[at].0;
+        ((gray.w * gray.h) as f32 * enlarged(gray.w, gray.h).powi(2)) as usize
     };
-    spread(grays.len(), AT_ONCE, &sized, &|at| if stop() { Seen::default() } else { seen(grays[at]) }, &mut |at, ready| {
+    spread(grays.len(), AT_ONCE, &sized, &|at| if stop() { Seen::default() } else { seen_finer(grays[at].0, grays[at].1) }, &mut |at, ready| {
         all[at] = ready;
         done += 1;
         each(done);
@@ -643,14 +870,14 @@ pub fn seen_all(grays: &[&Gray], stop: &(dyn Fn() -> bool + Sync), each: &mut dy
 }
 
 /// Pairs of panels held against each other, each by its places in `panels`; a panel with itself is searched for a
-/// copy within it. `each` is told of every pair as it is done, with how the two agree when they do. Once `stop` says
-/// so no more are begun, and those are not told.
-pub fn scan(panels: &[Seen], pairs: &[(usize, usize)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut((usize, usize), Option<Match>)) {
+/// copy within it. `each` is told of every pair as it is done, with how the two agree when they do and how many points do
+/// either way (`held`; none of a panel with itself). Once `stop` says so no more are begun, and those are not told.
+pub fn scan(panels: &[Seen], pairs: &[(usize, usize)], stop: &(dyn Fn() -> bool + Sync), each: &mut dyn FnMut((usize, usize), Option<Match>, usize)) {
     spread(pairs.len(), usize::MAX, &|_| 1, &|at| {
         if stop() { return None }
         let (a, b) = pairs[at];
-        Some(if a == b { within(&panels[a]) } else { between(&panels[a], &panels[b]) })
-    }, &mut |at, result: Option<Option<Match>>| if let Some(result) = result { each(pairs[at], result) });
+        Some(if a == b { (within(&panels[a]), 0) } else { held(&panels[a], &panels[b]) })
+    }, &mut |at, result: Option<(Option<Match>, usize)>| if let Some((how, points)) = result { each(pairs[at], how, points) });
 }
 
 /// Every pair of so many panels, and each with itself, in the order they are held against each other.
@@ -661,7 +888,7 @@ pub fn every_pair(panels: usize) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audit::sift::tests::textured;
+    use crate::audit::sift::tests::{apart, textured};
 
     /// A picture turned a quarter round (what was the top is the right).
     fn quarter(gray: &Gray) -> Gray {
@@ -687,6 +914,74 @@ mod tests {
         let (more, less) = axes(&[3.0, 0.0, 0.0, 0.0, 1.5, 0.0]);
         assert!((more - 3.0).abs() < 1e-5 && (less - 1.5).abs() < 1e-5);
         assert!(big_enough(300, 20) && !big_enough(300, 12) && !big_enough(40, 40));
+        // A strip of a row of them, and a square of its area.
+        assert!(big_enough(80, 29) && !big_enough(48, 48) && !big_enough(80, 16));
+    }
+
+    /// `nearest` with the distance by its definition.
+    fn nearest_by_differences(a: &[u8], b: &[u8], own: bool) -> Vec<(usize, u32, u32)> {
+        a.as_chunks::<DIMS>().0.iter().enumerate().map(|(n, desc)| {
+            let (mut at, mut first, mut second) = (0, u32::MAX, u32::MAX);
+            for (m, other) in b.as_chunks::<DIMS>().0.iter().enumerate() {
+                if own && m == n { continue }
+                let far = apart(desc, other);
+                if far < first { (at, first, second) = (m, far, first) } else if far < second { second = far }
+            }
+            (at, first, second)
+        }).collect()
+    }
+
+    #[test]
+    fn the_nearest_are_those_of_the_squared_differences_to_the_last_digit() {
+        // Two pictures with nothing in common, and one with a part of it cut out and made smaller.
+        let whole = textured(300, 220, 41);
+        let (one, other, part) = (seen(&whole), seen(&textured(260, 200, 42)), seen(&whole.cut([50, 30, 250, 190]).resized(150, 120)));
+        for (a, b) in [(&one, &other), (&other, &one), (&one, &part)] {
+            assert!(a.found.len() > 50 && b.found.len() > 50, "{} {}", a.found.len(), b.found.len());
+            for (mirrored, inverted) in VIEWS {
+                let view: Vec<u8> = b.found.descs.as_chunks::<DIMS>().0.iter().flat_map(|desc| sift::viewed(desc, mirrored, inverted)).collect();
+                assert_eq!(nearest(&a.found.descs, &view, false), nearest_by_differences(&a.found.descs, &view, false), "{mirrored} {inverted}");
+            }
+        }
+        for panel in [&one, &other, &part] { assert_eq!(nearest(&panel.found.descs, &panel.found.descs, true), nearest_by_differences(&panel.found.descs, &panel.found.descs, true)) }
+    }
+
+    #[test]
+    fn the_nearest_are_the_same_over_many_blocks() {
+        // More than three blocks, with descriptions that are there twice, on both sides of a block's end: the first is the nearest.
+        let mut state = 7u32;
+        let mut descs: Vec<u8> = (0..400 * DIMS).map(|_| { state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (state >> 25) as u8 }).collect();
+        for (from, to) in [(5, 127), (5, 128), (200, 399), (256, 255)] { descs.copy_within(from * DIMS..(from + 1) * DIMS, to * DIMS) }
+        for own in [false, true] { assert_eq!(nearest(&descs, &descs, own), nearest_by_differences(&descs, &descs, own)) }
+        assert_eq!(nearest(&descs[..30 * DIMS], &descs, false), nearest_by_differences(&descs[..30 * DIMS], &descs, false));
+    }
+
+    #[test]
+    fn what_a_pair_takes_goes_by_its_points_and_its_strips() {
+        let (large, small) = (seen(&textured(300, 220, 41)), seen(&textured(120, 110, 42)));
+        assert!(takes(&large, &large) > takes(&large, &small) && takes(&large, &small) == takes(&small, &large) && takes(&Seen::default(), &large) > 0.0);
+        // A unit and a whole are not held against each other by their points.
+        assert!(takes(&Seen { unit: true, ..small.clone() }, &large) < takes(&small, &large));
+        // Two strips are slid along each other as well.
+        let row = |w: usize| { let mut gray = Gray { w, h: 50, px: vec![220.0; w * 50] }; for y in 18..32 { for x in (20..w - 30).filter(|x| x % 60 < 35) { gray.px[y * w + x] = 40.0 } } seen(&gray) };
+        let (short, long) = (row(200), row(400));
+        assert!(short.strip.is_some() && takes(&short, &long) > takes(&Seen { strip: None, ..short.clone() }, &long) && takes(&long, &long) > takes(&short, &short));
+    }
+
+    #[test]
+    fn the_nearest_hold_at_the_ends_of_what_a_description_can_be() {
+        const FULL: u32 = 255 * 255 * DIMS as u32;
+        let (most, none) = ([255u8; DIMS], [0u8; DIMS]);
+        // As far apart as two can be, either way round, and the longest there is against itself.
+        assert_eq!(nearest(&most, &none, false), [(0, FULL, u32::MAX)]);
+        assert_eq!(nearest(&none, &most, false), [(0, FULL, u32::MAX)]);
+        assert_eq!(nearest(&most, &most, false), [(0, 0, u32::MAX)]);
+        // Of several as near as each other the first is the nearest, and a point is not its own neighbour.
+        let list = [most, none, most, none, most].concat();
+        assert_eq!(nearest(&list, &list, false), [(0, 0, 0), (1, 0, 0), (0, 0, 0), (1, 0, 0), (0, 0, 0)]);
+        assert_eq!(nearest(&list, &list, true), [(2, 0, 0), (3, 0, FULL), (0, 0, 0), (1, 0, FULL), (0, 0, 0)]);
+        for own in [false, true] { assert_eq!(nearest(&list, &list, own), nearest_by_differences(&list, &list, own)) }
+        assert_eq!((nearest(&most, &[], false), nearest(&most, &most, true)), (vec![(0, u32::MAX, u32::MAX)], vec![(0, u32::MAX, u32::MAX)]));
     }
 
     #[test]
@@ -753,6 +1048,28 @@ mod tests {
     }
 
     #[test]
+    fn how_many_points_agree_is_known_of_a_pair_that_is_none() {
+        // Every placing two of them make is tried: those that agree are counted, however few, and no placing that makes the
+        // panel nothing.
+        let from = [[0.0, 0.0], [100.0, 0.0], [0.0, 80.0], [60.0, 50.0], [20.0, 70.0]];
+        let map: Map = [0.0, -2.0, 5.0, 2.0, 0.0, 1.0];
+        let mut to = from.map(|point| apply(&map, point));
+        assert_eq!((few(&from, &to), few(&from[..2], &to[..2]), few(&from[..1], &to[..1]), few(&[], &[])), (5, 2, 0, 0));
+        to[3] = [900.0, 900.0];
+        assert_eq!(few(&from, &to), 4);
+        assert_eq!(few(&from, &[[7.0, 7.0]; 5]), 0);
+        // Two pictures of one kind agree on little; one and a part of it whose rest is something else on much more.
+        let (one, other) = (textured(260, 200, 101), textured(260, 200, 102));
+        let mut relit = one.clone();
+        for (at, px) in relit.px.iter_mut().enumerate() { if (at / 13) % 3 == 0 { *px = other.px[at] } }
+        let (one, other, relit) = (seen(&one), seen(&other), seen(&relit));
+        let (found, most) = held(&one, &seen(&textured(260, 200, 101).mirrored()));
+        assert_eq!(found.map(|found| found.inliers), Some(most));
+        let points = [&other, &relit].map(|panel| held(&one, panel).1);
+        assert!(held(&one, &other).0.is_none() && points[0] <= 12 && points[1] > points[0], "{points:?}");
+    }
+
+    #[test]
     fn a_patch_pasted_within_a_panel_or_into_another_is_found() {
         let mut one = textured(320, 240, 5);
         // A patch of the left pasted on the right.
@@ -795,17 +1112,94 @@ mod tests {
     }
 
     #[test]
+    fn bold_words_are_print_and_thin_bands_are_not() {
+        // Letters four pixels wide, close together: less than half of the region is ground, and that is not even.
+        let mut ground = textured(160, 60, 9);
+        for v in ground.px.iter_mut() { *v = 246.0 + (*v % 7.0) }
+        let region = [[6.0, 14.0], [154.0, 14.0], [154.0, 46.0], [6.0, 46.0]];
+        let mut words = ground.clone();
+        for n in 0..14usize {
+            for y in 16..44 { for x in 8 + n * 10..12 + n * 10 { words.px[y * 160 + x] = 10.0 } }
+            for x in 8 + n * 10..15 + n * 10 { for y in [16 + n % 3 * 8, 17 + n % 3 * 8, 18 + n % 3 * 8, 19 + n % 3 * 8] { words.px[y * 160 + x] = 10.0 } }
+        }
+        assert!(printed(&words, &region, 1.0));
+        // Bands as thin, each as wide as its lane, on a ground pushed to white.
+        let mut bands = ground.clone();
+        for lane in 0..5 { for band in 0..3 { for y in 18 + band * 9..22 + band * 9 { for x in 10 + lane * 29..34 + lane * 29 { bands.px[y * 160 + x] = 30.0 } } } }
+        assert!(!printed(&bands, &region, 1.0));
+        // Light words on black are print where they are a small part of their panel, a label; as much of a panel may be a
+        // fluorescence picture.
+        let black = |gray: &Gray| Gray { px: gray.px.iter().map(|v| 255.0 - v).collect(), ..gray.clone() };
+        assert!(!printed(&black(&words), &region, 1.0));
+        let mut large = Gray { w: 400, h: 300, px: vec![4.0; 400 * 300] };
+        for (at, v) in black(&words).px.iter().enumerate() { large.px[at / 160 * 400 + at % 160] = *v }
+        assert!(printed(&large, &region, 1.0));
+    }
+
+    #[test]
+    fn cells_all_over_a_light_ground_are_no_words() {
+        // Rings as thin as strokes, on every spot of the picture and on no lines.
+        let mut cells = Gray { w: 240, h: 200, px: vec![250.0; 240 * 200] };
+        for n in 0..500usize {
+            let (x, y) = (4 + (n * 137) % 232, 4 + (n * 89 + n / 7) % 192);
+            for dy in -4..=4isize { for dx in -4..=4isize { if (9..=17).contains(&(dx * dx + dy * dy)) { cells.px[(y as isize + dy) as usize * 240 + (x as isize + dx) as usize] = 60.0 } } }
+        }
+        let whole = [[0.0, 0.0], [240.0, 0.0], [240.0, 200.0], [0.0, 200.0]];
+        assert!(!printed(&cells, &whole, 1.0));
+        // Lines of the same with room between them are.
+        for line in 0..6 { for y in 12 + line * 33..30 + line * 33 { for x in 0..240 { if y < 200 { cells.px[y * 240 + x] = 250.0 } } } }
+        assert!(printed(&cells, &whole, 1.0));
+    }
+
+    #[test]
+    fn strips_without_points_are_told_by_laying_them_on_each_other() {
+        // Four smooth bands, each of its own shape, and the same turned over and with other contrast.
+        let blot = |shapes: [(f32, f32, f32); 4]| {
+            let mut gray = Gray { w: 270, h: 60, px: vec![205.0; 270 * 60] };
+            for (at, v) in gray.px.iter_mut().enumerate() {
+                let (x, y) = ((at % 270) as f32, (at / 270) as f32);
+                let ink = shapes.iter().map(|(middle, wide, lean)| { let (u, v) = ((x - middle) / wide, (y - 30.0 - lean * (x - middle)) / 9.0); (-(u.powi(4) + v * v)).exp() }).fold(0.0, f32::max);
+                *v -= 170.0 * ink;
+            }
+            gray
+        };
+        let one = blot([(40.0, 22.0, 0.1), (105.0, 17.0, -0.2), (160.0, 24.0, 0.15), (228.0, 20.0, 0.0)]);
+        let turned = Gray { px: one.px.iter().rev().map(|v| 30.0 + v * 0.8).collect(), ..one.clone() };
+        let found = whole_strips(&seen(&one), &seen(&turned)).expect("the same strip");
+        assert!(found.strip && found.rotation == 180 && !found.mirrored && found.cover_1 > 0.8 && found.sure() >= MIN_INLIERS && found.how("甲", "乙").ends_with("条带的边缘也吻合"), "{found:?}");
+        assert_eq!(whole_strips(&seen(&one), &seen(&blot([(44.0, 18.0, -0.1), (103.0, 24.0, 0.2), (170.0, 19.0, 0.0), (226.0, 25.0, -0.15)]))), None);
+    }
+
+    #[test]
+    fn a_small_panel_is_compared_by_what_its_file_holds() {
+        // Two copies of a picture, cut small: as they are drawn, and with three times the pixels the file has.
+        let whole = textured(330, 120, 51);
+        let (first, second) = (whole.cut([0, 0, 300, 105]), whole.cut([12, 6, 312, 111]));
+        let small = |gray: &Gray| gray.resized(100, 35);
+        let (own, finer) = (|gray: &Gray| seen(&small(gray)), |gray: &Gray| seen_finer(&small(gray), Some(gray)));
+        let (a, b) = (finer(&first), finer(&second));
+        // As large as without, so places are told in the panel's own pixels still.
+        assert_eq!((a.factor, a.gray.w, a.gray.h, &a.gray), (own(&first).factor, own(&first).gray.w, own(&first).gray.h, &own(&first).gray));
+        let (found, before) = (between(&a, &b).expect("a copy"), between(&own(&first), &own(&second)));
+        assert!(before.is_none_or(|before| found.inliers > before.inliers), "{found:?}");
+        let (x, y) = (found.outline_1.iter().map(|point| point[0]).fold(f32::MAX, f32::min), found.outline_1.iter().map(|point| point[1]).fold(f32::MAX, f32::min));
+        assert!((x - 4.0).abs() <= 2.0 && (y - 2.0).abs() <= 2.0, "{x} {y}");
+        // Fewer pixels than the panel has are no help.
+        assert_eq!(seen_finer(&first, Some(&small(&first))).found, seen(&first).found);
+    }
+
+    #[test]
     fn every_pair_is_compared_until_it_is_told_to_stop() {
         let whole = textured(260, 200, 31);
         let grays = [whole.clone(), textured(260, 200, 32), whole.cut([30, 20, 230, 180]), textured(200, 200, 33)];
         let mut readied = 0;
-        let refs: Vec<&Gray> = grays.iter().collect();
+        let refs: Vec<(&Gray, Option<&Gray>)> = grays.iter().map(|gray| (gray, None)).collect();
         let panels = seen_all(&refs, &|| false, &mut |done| readied = done);
         assert_eq!((readied, panels.len()), (4, 4));
         assert_eq!(every_pair(3), vec![(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]);
         let pairs = every_pair(4);
         let (mut said, mut found) = (vec![], vec![]);
-        scan(&panels, &pairs, &|| false, &mut |pair, how| {
+        scan(&panels, &pairs, &|| false, &mut |pair, how, _| {
             said.push(pair);
             if how.is_some() { found.push(pair) }
         });
@@ -813,7 +1207,7 @@ mod tests {
         assert_eq!((said, found), (pairs.clone(), vec![(0, 2)]));
         // Told to stop before it began, it does nothing and says nothing.
         let mut said = 0;
-        scan(&panels, &pairs, &|| true, &mut |_, _| said += 1);
+        scan(&panels, &pairs, &|| true, &mut |_, _, _| said += 1);
         assert_eq!(said, 0);
     }
 }

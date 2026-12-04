@@ -250,6 +250,8 @@ pub enum Cmd {
     SetChatEffort(crate::app::Place, String),
     /// How many tokens the n-th model of the provider on show takes in; 0 leaves it to its name.
     SetModelContext(usize, usize),
+    /// The same for the model with this id, from a conversation's ring.
+    SetContextOf(String, usize),
     /// What kind the n-th model of the provider on show is: one that answers in words (empty), draws, or judges.
     SetModelKind(usize, String),
     /// How the n-th model of the provider on show is asked for a picture, a key of `imagegen::INTERFACES`.
@@ -266,6 +268,8 @@ pub enum Cmd {
     AskRemoveCommand(usize),
     /// 设置 › 自定义: the connectors and the skills (`custom.rs`).
     Custom(crate::custom::Do),
+    /// 设置 › 通用 › MCP 服务 (`mcp_server.rs`).
+    Mcp(crate::mcp_server::Do),
     RemoveCommand(usize),
     // Collect
     AddById,
@@ -534,7 +538,7 @@ pub enum Cmd {
     /// The dialog that gives a conversation of 历史 a name of the person's.
     AskRenameChat(Talk, String),
     /// Take the n-th of the slash commands on offer.
-    PickSlash(Talk, usize),
+    PickSlash(crate::mention::Place, usize),
     /// Take the n-th of what the `@` being typed in a box is offered (`mention.rs`).
     PickMention(crate::mention::Place, usize),
     /// A paper of the panel over the library's conversation dropped on it, or taken with its plus, after the first
@@ -1231,6 +1235,7 @@ impl Workspace {
             Cmd::SetDefaultChatEffort(value) => self.set_default_chat_effort(value, cx),
             Cmd::SetChatEffort(place, value) => self.set_chat_effort(place, value, cx),
             Cmd::SetModelContext(index, tokens) => self.set_model_context(index, tokens, cx),
+            Cmd::SetContextOf(id, tokens) => self.set_context_of(&id, tokens, cx),
             Cmd::SetModelKind(index, kind) => {
                 let Some(provider) = self.settings_view.as_ref().map(|view| view.provider()) else { return };
                 self.settings.set_model_kind(provider, index, &kind);
@@ -1261,6 +1266,7 @@ impl Workspace {
             }
             Cmd::AddCommand => self.add_command(cx),
             Cmd::Custom(what) => self.run_custom(what, window, cx),
+            Cmd::Mcp(what) => self.run_mcp(what, cx),
             Cmd::SelectCommand(index) => self.select_command(index, cx),
             Cmd::AskRemoveCommand(index) => {
                 let Some(command) = self.settings.commands.get(index) else { return };
@@ -2188,18 +2194,15 @@ impl Workspace {
             }
             Cmd::PickMention(place, at) => {
                 self.pick_mention(place, at, cx);
-                match place {
-                    crate::mention::Place::Chat(talk) => if let Some(lib) = self.lib.as_ref() { lib.chat(talk).input.read(cx).focus(window) },
-                    crate::mention::Place::Home => self.home.input.read(cx).focus(window),
-                }
+                if let Some(input) = self.mention_box(place) { input.read(cx).focus(window) }
             }
             Cmd::MentionPaper(talk, id) => self.mention_paper(talk, &id, window, cx),
             Cmd::MentionTag(tag) => self.mention_tag(tag, window, cx),
             Cmd::MentionSection(manuscript, section) => self.mention_section(manuscript, section, window, cx),
             Cmd::MentionFigure(value) => self.mention_figure(value, window, cx),
-            Cmd::PickSlash(paper, at) => {
-                self.pick_slash(paper, at, cx);
-                if let Some(lib) = self.lib.as_ref() { lib.chat(paper).input.read(cx).focus(window) }
+            Cmd::PickSlash(place, at) => {
+                self.pick_slash(place, at, cx);
+                if let Some(input) = self.mention_box(place) { input.read(cx).focus(window) }
             }
             Cmd::AttachImages(paper) => {
                 // The assistant of the library also takes a Word file, to restyle its citations, and a PowerPoint file, as the
@@ -2810,6 +2813,8 @@ impl Workspace {
             if let Some(lib) = self.lib.as_mut() { (lib.screen.titles.ticked, lib.screen.titles.anchor) = (Default::default(), None) }
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Trash && !l.trash_chosen.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { (lib.trash_chosen, lib.trash_anchor) = (vec![], None) }
+        } else if self.picture_escape() {
+            // A panel picked in the column beside the conversation.
         } else if self.lib.as_ref().is_some_and(|l| !l.marked.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { lib.marked.clear() }
         } else if self.lib.as_ref().is_some_and(|l| l.reading && l.selected.is_some()) {

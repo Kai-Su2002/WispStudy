@@ -423,61 +423,121 @@ pub fn span_text(pages: &[(&[Mark], Vec<std::ops::Range<usize>>)]) -> String {
 /// number, the journal's line under the text.
 const SEAM_BAND: f32 = 0.12;
 
+/// The same for a line set as large as the text: nearer the edge, since a line of the text may stand alone at the
+/// foot of a page, or a title at its top.
+const SEAM_BAND_OF_TEXT: f32 = 0.09;
+
+/// A line of a page a selection goes over the edge of: its glyphs, its box, how it reads, and the size its words
+/// are set in (a line that ends in a long raised citation is not set in the citation's size).
+struct SeamLine {
+    run: std::ops::Range<usize>,
+    rect: [f32; 4],
+    line: Line,
+    size: f32,
+}
+
+impl SeamLine {
+    /// Whether the two share some of the page's width.
+    fn beside(&self, other: &SeamLine) -> bool {
+        self.rect[0] < other.rect[2] && other.rect[0] < self.rect[2]
+    }
+}
+
+/// Whether a line goes on from the one before it as the lines of a paragraph do.
+fn goes_on(lines: &[SeamLine], at: usize) -> bool {
+    let (Some(line), Some(last)) = (lines.get(at), at.checked_sub(1).and_then(|before| lines.get(before))) else { return false };
+    let leading = line.line.y - last.line.y;
+    (line.size - last.size).abs() < 0.3 && leading > line.size * 0.5 && leading < line.size * 2.8 && line.beside(last)
+}
+
+fn seam_lines(marks: &[Mark]) -> Vec<SeamLine> {
+    let mut out = vec![];
+    let mut start = 0;
+    for at in 1..=marks.len() {
+        if at < marks.len() && !starts_line(&marks[at - 1], &marks[at]) { continue }
+        let run = start..at;
+        start = at;
+        // A line of spaces alone is none.
+        let Some(line) = line_of(&marks[run.clone()]) else { continue };
+        let rect = marks[run.clone()].iter().map(mark_box).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap_or_default();
+        let letters = |size: f32| marks[run.clone()].iter().filter(|m| (m.size - size).abs() < 0.3 && m.text.chars().any(char::is_alphabetic)).count();
+        let size = marks[run.clone()].iter().map(|m| m.size).filter(|size| *size > line.size && letters(*size) >= 3).fold(line.size, f32::max);
+        out.push(SeamLine { run, rect, line, size });
+    }
+    out
+}
+
+/// How near in size two lines are set alike: a run-in title and a reference list are set a little off the text,
+/// a caption and the names in a figure further.
+const ALIKE: f32 = 0.07;
+
+/// The sizes the text is set in that a selection over a page break takes, from the page and the glyph of each of
+/// its ends, the first on the page it leaves: what its ends are set in, and where the pages have nothing longer than a
+/// title in either size, what they are mostly set in. An end in what stands apart from the other's text (the pointer
+/// over a figure of the next page, or in its caption) does not make that text.
+pub fn seam_sizes(ends: &[(&[Mark], usize)]) -> Vec<f32> {
+    let pages: Vec<Vec<SeamLine>> = ends.iter().map(|(marks, _)| seam_lines(marks)).collect();
+    let at: Vec<Option<usize>> = pages.iter().zip(ends).map(|(lines, (_, at))| lines.iter().position(|line| line.run.end > *at).or(lines.len().checked_sub(1))).collect();
+    let mut sizes: Vec<f32> = pages.iter().zip(&at).filter_map(|(lines, at)| Some(lines[(*at)?].size)).collect();
+    // A title over four short lines is some 140 letters, two lines of a wide column more.
+    let running = |size: f32| pages.iter().any(|lines| lines.chunk_by(|a, b| (a.size - b.size).abs() < 0.3).any(|run| (run[0].size - size).abs() < 0.3 && run.iter().map(|line| line.line.text.chars().count()).sum::<usize>() >= 160));
+    if !sizes.iter().any(|size| running(*size)) {
+        let mut seen: Vec<(f32, usize)> = vec![];
+        for line in pages.iter().flatten() {
+            match seen.iter_mut().find(|(size, _)| (*size - line.size).abs() < 0.3) {
+                Some((_, count)) => *count += line.line.text.len(),
+                None => seen.push((line.size, line.line.text.len())),
+            }
+        }
+        sizes.extend(seen.iter().max_by_key(|(_, count)| *count).map(|(size, _)| *size));
+    } else if let ([one, other], [Some(_), Some(_)]) = (sizes.as_slice(), at.as_slice()) && (one - other).abs() >= 0.3 {
+        let (less, more) = if one < other { (0, 1) } else { (1, 0) };
+        let (lines, text) = (&pages[less], [sizes[more]]);
+        if running(text[0]) && at[less].is_some_and(|at| seam_asides(lines, &vec![false; lines.len()], &text, less == 1, less == 0)[at]) { sizes.remove(less); }
+    }
+    sizes
+}
+
 /// The glyphs `from` to `to` (in the page's order) of a page a selection goes over the edge of, as runs: `head`
-/// when it comes onto the page over its top, `foot` when it goes on past the page's foot. The page's furniture at
-/// such an edge is left out, since what reads on over a page break is the text and not the running head between:
-/// a line in the band of that edge (`SEAM_BAND` of the page's `height`) that stands off the next line inward by
-/// more than its height and twice the gap after that, and every line between it and the edge. The line of the
-/// glyph the selection begins at (on the page it leaves) or ends at (on the page it comes onto) is never furniture:
-/// pulled into the margin, the selection wants what it covers there, and nothing is left out on that side.
-pub fn seam_runs(marks: &[Mark], from: usize, to: usize, height: f32, head: bool, foot: bool) -> Vec<std::ops::Range<usize>> {
+/// when it comes onto the page over its top, `foot` when it goes on past the page's foot. What reads on over a page
+/// break is the text, and a page draws more than that, most of it after the text or before it and not where it
+/// stands: its furniture (`seam_furniture`) at both edges and what stands apart from the text (`seam_asides`:
+/// captions, tables, the names in a figure, the addresses under a first page) are left out, wherever among the
+/// glyphs they come. `sizes` are what the text is set in (`seam_sizes`). What the selection begins in (on the page
+/// it leaves) or ends in (on the page it comes onto) is never left out: pulled into a running head or a caption, it
+/// wants what it covers there. A page the selection does not go over the edge of is taken as it is.
+pub fn seam_runs(marks: &[Mark], from: usize, to: usize, height: f32, head: bool, foot: bool, sizes: &[f32]) -> Vec<std::ops::Range<usize>> {
     if marks.is_empty() { return vec![] }
     let to = to.min(marks.len() - 1);
     let from = from.min(to);
     if !head && !foot { return std::iter::once(from..to + 1).collect() }
-    // The page's lines, each a run of its glyphs with the box round them.
-    let mut lines: Vec<(std::ops::Range<usize>, [f32; 4])> = vec![];
-    for (at, mark) in marks.iter().enumerate() {
-        let own = mark_box(mark);
-        match lines.last_mut() {
-            Some((run, line)) if !starts_line(&marks[at - 1], mark) => {
-                run.end = at + 1;
-                *line = [line[0].min(own[0]), line[1].min(own[1]), line[2].max(own[2]), line[3].max(own[3])];
-            }
-            _ => lines.push((at..at + 1, own)),
-        }
-    }
-    let line_of = |at: usize| lines.iter().position(|(run, _)| run.contains(&at));
-    let mut furniture = vec![false; lines.len()];
-    // From the edge inward, the lines the furniture of that edge is; none when the line kept is among them.
-    let mut leave_out = |inward: Vec<usize>, band: &dyn Fn(&[f32; 4]) -> bool, gap: &dyn Fn(&[f32; 4], &[f32; 4]) -> f32, kept: Option<usize>| {
-        let boxes: Vec<[f32; 4]> = inward.iter().map(|&n| lines[n].1).collect();
-        let mut count = 0;
-        for at in 0..boxes.len() {
-            if !band(&boxes[at]) { break }
-            let Some(next) = boxes.get(at + 1) else { break };
-            let off = gap(&boxes[at], next);
-            let after = boxes.get(at + 2).map_or(0., |then| gap(next, then).max(0.));
-            let tall = (boxes[at][3] - boxes[at][1]).max(next[3] - next[1]);
-            if off > tall && off > after * 2. { count = at + 1 }
-        }
-        if kept.is_some_and(|kept| inward[..count].contains(&kept)) { return }
-        for &n in &inward[..count] { furniture[n] = true }
+    let lines = seam_lines(marks);
+    let line_at = |at: usize| lines.iter().position(|line| line.run.contains(&at));
+    let (begun, ended) = (if head { None } else { line_at(from) }, if foot { None } else { line_at(to) });
+    let furniture = seam_furniture(&lines, height, sizes, [begun, ended]);
+    let mut aside = seam_asides(&lines, &furniture, sizes, head, foot);
+    // What an end stands in is kept as far as it goes on: set alike, or under it a little smaller (a caption's title, then its legend).
+    let on = |upper: usize, lower: usize| {
+        let (above, under) = (&lines[upper], &lines[lower]);
+        let leading = under.line.y - above.line.y;
+        let step = (above.size - under.size).abs();
+        step < 0.3 || (step < above.size * 0.15 && leading > 0. && leading < above.size * 2.6 && above.beside(under))
     };
-    let mut inward: Vec<usize> = (0..lines.len()).collect();
-    if head {
-        inward.sort_by(|a, b| lines[*a].1[1].total_cmp(&lines[*b].1[1]));
-        leave_out(inward.clone(), &|line| line[3] <= height * SEAM_BAND, &|outer, inner| inner[1] - outer[3], (!foot).then(|| line_of(to)).flatten());
+    if let Some(begun) = begun.filter(|at| aside[*at]) {
+        let mut at = begun;
+        aside[at] = false;
+        while at + 1 < lines.len() && aside[at + 1] && on(at, at + 1) { at += 1; aside[at] = false }
     }
-    if foot {
-        inward.sort_by(|a, b| lines[*b].1[3].total_cmp(&lines[*a].1[3]));
-        leave_out(inward, &|line| line[1] >= height * (1. - SEAM_BAND), &|outer, inner| outer[1] - inner[3], (!head).then(|| line_of(from)).flatten());
+    if let Some(ended) = ended.filter(|at| aside[*at]) {
+        let mut at = ended;
+        aside[at] = false;
+        while at > 0 && aside[at - 1] && on(at - 1, at) { at -= 1; aside[at] = false }
     }
-    // What is left of from..=to, the furniture's lines taken out.
+    // What is left of from..=to.
     let mut runs: Vec<std::ops::Range<usize>> = vec![];
-    for (n, (run, _)) in lines.iter().enumerate() {
-        if furniture[n] { continue }
-        let (start, end) = (run.start.max(from), run.end.min(to + 1));
+    for (n, line) in lines.iter().enumerate() {
+        if furniture[n] || aside[n] { continue }
+        let (start, end) = (line.run.start.max(from), line.run.end.min(to + 1));
         if start >= end { continue }
         match runs.last_mut() {
             Some(last) if last.end == start => last.end = end,
@@ -485,6 +545,177 @@ pub fn seam_runs(marks: &[Mark], from: usize, to: usize, height: f32, head: bool
         }
     }
     runs
+}
+
+/// The lines of a page that are its furniture: a running head, the page's number. At each edge a line in the band
+/// there (`SEAM_BAND` of the page's `height`) that stands off the next line inward by more than its height and
+/// twice the gap after that, and every line between it and the edge. A line as large as the text (`sizes`) is none
+/// further in than `SEAM_BAND_OF_TEXT`, nor are the lines of a paragraph: a few lines of text under a figure stand
+/// off it as a running foot does. Nothing at an edge where one of the lines `kept` would be among them.
+fn seam_furniture(lines: &[SeamLine], height: f32, sizes: &[f32], kept: [Option<usize>; 2]) -> Vec<bool> {
+    let least = sizes.iter().copied().fold(f32::MAX, f32::min) * (1. - ALIKE);
+    let mut furniture = vec![false; lines.len()];
+    // How deep in from the edge each line reaches, as a share of the page.
+    let mut leave_out = |inward: &[usize], depth: &dyn Fn(&[f32; 4]) -> f32, gap: &dyn Fn(&[f32; 4], &[f32; 4]) -> f32| {
+        let boxes: Vec<[f32; 4]> = inward.iter().map(|&n| lines[n].rect).collect();
+        let mut count = 0;
+        for at in 0..boxes.len() {
+            let n = inward[at];
+            let band = if lines[n].size < least { SEAM_BAND } else { SEAM_BAND_OF_TEXT };
+            if depth(&boxes[at]) > band { break }
+            let text = sizes.iter().any(|size| (lines[n].size - size).abs() < 0.3);
+            if text && (goes_on(lines, n) || goes_on(lines, n + 1)) { break }
+            let Some(next) = boxes.get(at + 1) else { break };
+            let off = gap(&boxes[at], next);
+            let after = boxes.get(at + 2).map_or(0., |then| gap(next, then).max(0.));
+            let tall = (boxes[at][3] - boxes[at][1]).max(next[3] - next[1]);
+            // Set otherwise than the text it need not stand off more than what follows does: a figure's names may be sparse.
+            let apart = !text && (lines[n].size < least || depth(&boxes[at]) < 0.05);
+            if off > tall && (apart || off > after * 2.) { count = at + 1 }
+        }
+        if kept.iter().flatten().any(|kept| inward[..count].contains(kept)) { return }
+        for &n in &inward[..count] { furniture[n] = true }
+    };
+    let mut inward: Vec<usize> = (0..lines.len()).collect();
+    inward.sort_by(|a, b| lines[*a].rect[1].total_cmp(&lines[*b].rect[1]));
+    leave_out(&inward, &|line| line[3] / height, &|outer, inner| inner[1] - outer[3]);
+    inward.sort_by(|a, b| lines[*b].rect[3].total_cmp(&lines[*a].rect[3]));
+    leave_out(&inward, &|line| 1. - line[1] / height, &|outer, inner| outer[1] - inner[3]);
+    furniture
+}
+
+/// The lines of a page that stand apart from its text. A caption is told by how it opens, and where it is set as
+/// the text is, by standing off it. The other lines not set in the text's `sizes` are judged a stretch at a time,
+/// from one line of text to the next in the page's order:
+/// - one out of its place is left out: drawn after text and standing well above it in its column or in one to the
+///   left (the notes in a first page's margin), or before it and well below or to the right. The text itself is never
+///   judged by this, but for a word or two alone (a name in a figure);
+/// - beside a caption, everything set smaller than the text is the figure's or the table's: its names, its rows,
+///   the caption's second column;
+/// - where the stretch is the page's last (or its first, coming onto the page), small print is left out when it is
+///   no paragraph, when it stands across two columns of text (the addresses under a first page), or when the
+///   text's sentence is broken off there and so goes on over the page and not in it.
+///
+/// Anything else is kept: a title, a list of references, methods or a quotation in small print. A formula drawn
+/// after the column it stands in is out of its place too and goes with what is left out.
+fn seam_asides(lines: &[SeamLine], furniture: &[bool], sizes: &[f32], head: bool, foot: bool) -> Vec<bool> {
+    let text_set = |at: usize| sizes.iter().any(|size| (lines[at].size - size).abs() <= size * ALIKE);
+    // The very size, as every line of a paragraph of the text is: a caption may be set only a little off it.
+    let text_size = |at: usize| sizes.iter().any(|size| (lines[at].size - size).abs() < 0.3);
+    let least = sizes.iter().copied().fold(f32::MAX, f32::min);
+    let small = |at: usize| !text_set(at) && lines[at].size < least;
+    let beside = |a: usize, b: usize| lines[a].beside(&lines[b]);
+    let goes_on = |at: usize| goes_on(lines, at);
+    let ends = |at: usize| {
+        let text = lines[at].line.text.trim_end_matches(|c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '–' | '-' | ']' | ')' | '[' | '"' | '”' | '’' | '」'));
+        // After a colon a quotation may come, or a list.
+        text.ends_with(['.', '!', '?', ';', ':', '。', '！', '？', '；', '：'])
+    };
+
+    let mut aside = vec![false; lines.len()];
+    let mut captions = vec![false; lines.len()];
+    let read: Vec<Line> = lines.iter().map(|line| line.line.clone()).collect();
+    let mut spans = crate::figure::caption_spans(&read);
+    for (start, end, _) in spans.iter_mut().filter(|(start, ..)| text_set(*start)) {
+        // Set like the text, it goes on at its own leading (a manuscript's may be double) and ends where the lines stand further apart.
+        let Some(own) = read.get(*start + 1).filter(|_| goes_on(*start + 1)).map(|next| next.y - read[*start].y) else { continue };
+        *end = *start + 1;
+        while goes_on(*end) && read[*end].y - read[*end - 1].y <= own * 1.15 && crate::figure::opening(&read[*end].text).is_none() { *end += 1 }
+    }
+    // A page of legends, as a manuscript lists them at its end: they are its text.
+    let letters = |range: std::ops::Range<usize>| range.filter(|at| text_set(*at)).map(|at| read[at].text.len()).sum::<usize>();
+    let legends = spans.iter().map(|(start, end, _)| letters(*start..*end)).sum::<usize>() * 2 > letters(0..lines.len());
+    for (start, end, caption) in spans {
+        let (first, mut end) = (&read[start], end);
+        if text_set(start) {
+            // One broken off at the page's end goes on over it: a legend of a manuscript's list, read on from the last one.
+            let runs_on = (end..lines.len()).all(|at| furniture[at] || !text_size(at) || read[at].text.chars().count() < 20) && !read[end - 1].text.trim_end().ends_with(['.', '。', '!', '?', ')', '）']);
+            // Where the lines are numbered in the margin a number stands between it and its next, and its end is not to be told.
+            let numbered = read.get(end).is_some_and(|line| line.text.trim().chars().all(|c| c.is_ascii_digit()));
+            if legends || runs_on || numbered { continue }
+            // "Fig. 2. The…" may open a line of the text: a caption set like it stands off it, and opens in bold or after a sentence.
+            let apart = start == 0 || !goes_on(start) || first.y - read[start - 1].y > first.size * 1.6;
+            let after = start == 0 || ends(start - 1);
+            if !apart || !(first.bold || first.bold_opening > 0 || (after && first.text.trim_start().starts_with(|c: char| c.is_ascii_alphabetic()))) { continue }
+        }
+        // Its second column, level with its first.
+        if let Some(next) = read.get(end) && (next.size - first.size).abs() < 0.3 && next.x0 >= first.x1.max(read[end - 1].x1) && (next.y - first.y).abs() < first.size * 0.3 {
+            end += 1;
+            while end < lines.len() && goes_on(end) && read[end].y - read[end - 1].y < first.size * 1.75 && read[end].y <= read[start..end].iter().map(|line| line.y).fold(f32::MIN, f32::max) + first.size * 2. { end += 1 }
+        }
+        // A number on a line of its own ("FIGURE 2", set smaller): the legend is the paragraph under it.
+        if caption.legend.is_empty() && let Some(next) = read.get(end) && !text_set(end) && (next.y - first.y) > 0. && next.y - first.y < next.size * 2.6 && beside(start, end) {
+            end += 1;
+            while goes_on(end) { end += 1 }
+        }
+        for at in start..end { (aside[at], captions[at]) = (true, true) }
+    }
+
+    // The lines of text: set in its size, more than one together, and no shorter than half of what most are (a word or two in a
+    // figure, the dates in a first page's margin). A paragraph's short last line goes with the others.
+    let mut widths: Vec<f32> = lines.iter().enumerate().filter(|(at, line)| text_size(*at) && line.line.text.chars().count() >= 20).map(|(_, line)| line.rect[2] - line.rect[0]).collect();
+    widths.sort_by(f32::total_cmp);
+    let half = widths.get(widths.len() / 2).map_or(0., |width| width * 0.5);
+    let flow: Vec<usize> = (0..lines.len()).filter(|&at| {
+        let line = &lines[at];
+        text_size(at) && line.line.text.chars().count() >= 20 && line.rect[2] - line.rect[0] >= half && !aside[at] && !furniture[at] && (goes_on(at) || goes_on(at + 1))
+    }).collect();
+    let mut in_text: Vec<bool> = (0..lines.len()).map(|at| flow.binary_search(&at).is_ok()).collect();
+    for at in 1..lines.len() { if in_text[at - 1] && text_size(at) && goes_on(at) { in_text[at] = true } }
+    let misplaced = |at: usize| flow.iter().any(|&other| {
+        let (one, other_line) = (&lines[at], &lines[other]);
+        let (first, then) = if other < at { (other_line, one) } else { (one, other_line) };
+        then.rect[0] < first.rect[2] && first.line.y - then.line.y > other_line.size * 3.
+    });
+    for (at, aside) in aside.iter_mut().enumerate().filter(|(at, aside)| !**aside && !furniture[*at] && !in_text[*at]) {
+        *aside = misplaced(at) && (!text_size(at) || lines[at].line.text.chars().count() < 30 || lines[at].rect[2] - lines[at].rect[0] < half);
+    }
+
+    // The stretches between the lines of text.
+    let mut at = 0;
+    while at < lines.len() {
+        if in_text[at] { at += 1; continue }
+        let start = at;
+        while at < lines.len() && !in_text[at] { at += 1 }
+        let (at_foot, at_head) = (foot && at == lines.len(), head && start == 0);
+        // The text before breaks off in a sentence, or the text after begins within one.
+        let broken = (at_foot && start > 0 && !ends(start - 1)) || (at_head && at < lines.len() && lines[at].line.text.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_lowercase));
+        let captioned = (start..at).any(|n| captions[n]);
+        let legend = (start..at).filter(|n| captions[*n]).map(|n| lines[n].size).fold(0., f32::max);
+        // Without a caption only what is the page's last, or its first: a line as large as the text (a formula's) parts it from the rest.
+        let alone = |n: &usize| text_size(*n) && !aside[*n] && !furniture[*n];
+        let stretch = match (captioned, at_foot, at_head) {
+            (true, ..) => start..at,
+            (false, true, true) | (false, false, false) => continue,
+            (false, true, false) => (start..at).rev().find(alone).map_or(start, |n| n + 1)..at,
+            (false, false, true) => start..(start..at).find(alone).unwrap_or(at),
+        };
+        // After text broken off at the foot no title comes either: a line or two set a little smaller are the page's foot.
+        let footing = broken && at_foot && stretch.clone().filter(|n| text_set(*n) && !aside[*n] && !furniture[*n]).count() <= 2;
+        let mut n = stretch.start;
+        while n < stretch.end {
+            let begin = n;
+            n += 1;
+            while n < stretch.end && goes_on(n) { n += 1 }
+            let paragraph = n - begin >= 3 && lines[begin..n].iter().map(|line| line.line.text.chars().count()).sum::<usize>() >= 100;
+            for one in begin..n {
+                let across = || flow.iter().any(|&a| beside(one, a) && flow.iter().any(|&b| beside(one, b) && !beside(a, b)));
+                aside[one] |= if small(one) {
+                    !paragraph || broken || (captioned && lines[one].size <= legend + 0.3) || across()
+                } else if text_set(one) {
+                    footing && !text_size(one) && lines[one].size < least
+                } else {
+                    // The letter of a figure's panel, set larger than the text.
+                    lines[one].line.text.chars().count() <= 2
+                };
+            }
+        }
+        // A table's head set as large as the text, between its caption and its rows.
+        if captioned {
+            for n in start + 1..at.saturating_sub(1) { if text_size(n) && aside[n - 1] && aside[n + 1] { aside[n] = true } }
+        }
+    }
+    aside
 }
 
 /// Whether the page sets two marks of a line apart by a gap, not by a space glyph.
@@ -581,8 +812,83 @@ pub(crate) fn line_of(marks: &[Mark]) -> Option<Line> {
     Some(Line { text: trimmed.to_string(), x0: marks.iter().map(|m| m.x0).fold(f32::MAX, f32::min), x1: marks.iter().map(|m| m.x1).fold(f32::MIN, f32::max), y, size, bold: bold_bytes > plain_bytes * 3, bold_opening })
 }
 
-/// The marks of a page, in the order they are drawn, as its lines.
+/// The fewest numbers a page's column of line numbers has.
+const LINE_NUMBERS: usize = 5;
+
+/// A manuscript's line numbers: a column of whole numbers in a margin (or
+/// between two columns), aligned at one edge, counting down the page by
+/// one step (1, or 5 for every fifth line), where no other glyph of the
+/// page stands. For each mark, whether it is one of them or a space set
+/// beside one. They are no part of the text: drawn after each line, they
+/// made every line a line of its own and stood every line apart.
+pub(crate) fn line_numbers(marks: &[Mark]) -> Vec<bool> {
+    let blank = |at: usize| marks[at].text.trim().is_empty();
+    // Words of digits alone: (first mark, end, value).
+    let mut words: Vec<(usize, usize, u32)> = vec![];
+    let mut at = 0;
+    while at < marks.len() {
+        if blank(at) { at += 1; continue }
+        let start = at;
+        at += 1;
+        while at < marks.len() && !blank(at) && !starts_line(&marks[at - 1], &marks[at]) && !spaced(&marks[at - 1], &marks[at]) { at += 1 }
+        let text: String = marks[start..at].iter().map(|m| m.text.trim()).collect();
+        if text.len() <= 5 && text.bytes().all(|b| b.is_ascii_digit()) && let Ok(value) = text.parse() { words.push((start, at, value)) }
+    }
+    let mut out = vec![false; marks.len()];
+    if words.len() < LINE_NUMBERS { return out }
+    // The baselines the page sets anything on, top to bottom.
+    let mut baselines: Vec<f32> = (0..marks.len()).filter(|at| !blank(*at)).map(|at| marks[at].y).collect();
+    baselines.sort_by(f32::total_cmp);
+    baselines.dedup_by(|a, b| *a - *b < 0.3);
+    // How many lines stand between two baselines, a raised or lowered glyph of either not counted.
+    let between = |above: f32, below: f32, size: f32| baselines.partition_point(|y| *y < below - size * 0.5).saturating_sub(baselines.partition_point(|y| *y <= above + size * 0.5));
+    // Set right-aligned (`9` above `10`) or left-aligned.
+    for right in [true, false] {
+        let edge = |&(start, end, _): &(usize, usize, u32)| if right { marks[end - 1].x1 } else { marks[start].x0 };
+        let mut tried: Vec<f32> = vec![];
+        for word in &words {
+            let x = edge(word);
+            if out[word.0] || tried.iter().any(|t| (t - x).abs() < 1.) { continue }
+            tried.push(x);
+            let mut column: Vec<&(usize, usize, u32)> = words.iter().filter(|w| (edge(w) - x).abs() < 1. && !out[w.0]).collect();
+            if column.len() < LINE_NUMBERS { continue }
+            column.sort_by(|a, b| marks[a.0].y.total_cmp(&marks[b.0].y));
+            // Counting by the step most pairs count by, and beside every line: with a step of 5, four lines stand between two numbers, with
+            // one of 1 none (the wrapped lines of a numbered reference list stand between its numbers).
+            let steps: Vec<i64> = column.windows(2).map(|pair| pair[1].2 as i64 - pair[0].2 as i64).collect();
+            let step = (1..=10).max_by_key(|step| steps.iter().filter(|s| *s == step).count()).unwrap_or(1);
+            let counted = column.windows(2).zip(&steps).filter(|(pair, s)| **s == step && between(marks[pair[0].0].y, marks[pair[1].0].y, marks[pair[0].0].size) < step as usize).count();
+            let apart = column.windows(2).all(|pair| marks[pair[1].0].y - marks[pair[0].0].y > marks[pair[0].0].size * 0.9);
+            if counted + 1 < LINE_NUMBERS || counted * 5 < steps.len() * 4 || !apart { continue }
+            // In a margin: nothing else the page shows stands across the column (a table's numbered rows have the text above them).
+            let (low, high) = column.iter().fold((f32::MAX, f32::MIN), |(low, high), &&(start, end, _)| (marks[start..end].iter().map(|m| m.x0).fold(low, f32::min), marks[start..end].iter().map(|m| m.x1).fold(high, f32::max)));
+            let ours = |at: usize| column.iter().any(|w| (w.0..w.1).contains(&at));
+            if (0..marks.len()).any(|at| !blank(at) && !ours(at) && marks[at].x0 < high && marks[at].x1 > low) { continue }
+            for &&(start, end, _) in &column {
+                out[start..end].iter_mut().for_each(|o| *o = true);
+                // The spaces set beside a number, which would stretch the line it joins into the margin.
+                let mut after = end;
+                while after < marks.len() && blank(after) && (marks[after].y - marks[start].y).abs() < 0.5 { out[after] = true; after += 1 }
+                let mut before = start;
+                while before > 0 && blank(before - 1) && (marks[before - 1].y - marks[start].y).abs() < 0.5 { before -= 1; out[before] = true }
+            }
+        }
+    }
+    out
+}
+
+/// The marks of a page, in the order they are drawn, as its lines; a
+/// manuscript's line numbers left out.
 pub(crate) fn lines(marks: &[Mark]) -> Vec<Line> {
+    let numbers = line_numbers(marks);
+    if numbers.contains(&true) {
+        let kept: Vec<Mark> = marks.iter().zip(&numbers).filter(|(_, number)| !**number).map(|(mark, _)| mark.clone()).collect();
+        return lines_of(&kept);
+    }
+    lines_of(marks)
+}
+
+fn lines_of(marks: &[Mark]) -> Vec<Line> {
     let mut out = vec![];
     let mut start = 0;
     for at in 1..=marks.len() {
@@ -884,21 +1190,106 @@ mod tests {
         right.extend(set("opment of their tips.", 50., 80., 10., false));
         let to = right.len() - 1;
         right.extend(set("Water comes in.", 50., 92., 10., false));
-        let (leaving, coming) = (seam_runs(&left, from, left.len() - 1, 792., false, true), seam_runs(&right, 0, to, 792., true, false));
+        let (leaving, coming) = (seam_runs(&left, from, left.len() - 1, 792., false, true, &[10.]), seam_runs(&right, 0, to, 792., true, false, &[10.]));
         assert_eq!((leaving.clone(), coming.clone()), (vec![from..from + 20], vec![7..to + 1]));
         assert_eq!(span_text(&[(&left, leaving), (&right, coming)]), "Roots grow by development of their tips.");
         // A page the selection does not go over the edge of is all its own; one that runs through, all but its furniture.
-        assert_eq!(seam_runs(&right, 2, 9, 792., false, false), vec![2..10]);
-        assert_eq!(seam_runs(&left, 0, left.len() - 1, 792., true, true), vec![10..from + 20]);
+        assert_eq!(seam_runs(&right, 2, 9, 792., false, false, &[10.]), vec![2..10]);
+        assert_eq!(seam_runs(&left, 0, left.len() - 1, 792., true, true, &[10.]), vec![10..from + 20]);
         // Pulled onto the running head itself, the selection keeps what it covers.
-        assert_eq!(seam_runs(&right, 0, 3, 792., true, false), vec![0..4]);
+        assert_eq!(seam_runs(&right, 0, 3, 792., true, false, &[10.]), vec![0..4]);
         // Set double-spaced, the text's first line stands off the next as much as any line does: no running head.
         let mut preprint = set("bioRxiv preprint", 50., 20., 8., false);
         for row in 0..6 {
             preprint.extend(set("Roots take up water.", 50., 72. + row as f32 * 24., 10., false));
         }
-        assert_eq!(seam_runs(&preprint, 0, 55, 792., true, false), vec![16..56]);
-        assert_eq!((seam_runs(&[], 0, 3, 792., true, true), span_text(&[])), (vec![], String::new()));
+        assert_eq!(seam_runs(&preprint, 0, 55, 792., true, false, &[10.]), vec![16..56]);
+        assert_eq!((seam_runs(&[], 0, 3, 792., true, true, &[10.]), span_text(&[])), (vec![], String::new()));
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn a_stretch_over_a_page_break_is_the_text_alone() {
+        let line = "Roots take up water and minerals from soil"; // 42 letters of 5 points: 210 wide.
+        let column = |marks: &mut Vec<Mark>, x: f32, from: f32, rows: usize| for row in 0..rows { marks.extend(set(line, x, from + row as f32 * 12., 10., false)) };
+        // As publishers draw a page with a figure at its top: the text of both columns first, then the names in the
+        // figure, its caption in two columns, the running head and the foot.
+        let mut left = vec![];
+        column(&mut left, 50., 500., 20);
+        column(&mut left, 310., 500., 19);
+        let from = left.len();
+        left.extend(set("It is important to compare each cell clus-", 310., 728., 10., false));
+        let body = left.len();
+        left.extend(set("a", 50., 60., 12., true));
+        left.extend(set("UMAP 1", 100., 300., 5., false));
+        let caption = left.len();
+        for (x, text) in [(50., "Fig. 2 | Cell types of the root. a Clusters of all"), (310., "putative clusters are marked by a black star (*).")] {
+            for row in 0..4 { left.extend(set(if row == 0 { text } else { "the cells, each coloured by the type it was given" }, x, 400. + row as f32 * 9., 7.5, false)) }
+        }
+        let head = left.len();
+        left.extend(set("Article  https://doi.org/10.1038/s41467-024-55755-0", 50., 32., 8., false));
+        left.extend(set("Nature Communications | 4", 50., 770., 8., false));
+        // The page it goes on to has its head and a table first, then its text.
+        let mut right = set("Article  https://doi.org/10.1038/s41467-024-55755-0", 50., 32., 8., false);
+        right.extend(set("Table 1 | Cells of each type", 50., 60., 8., true));
+        for row in 0..3 { right.extend(set("Cortex 1204 33", 50., 74. + row as f32 * 10., 7.5, false)) }
+        let start = right.len();
+        right.extend(set("ter from a query species to a reference map.", 50., 130., 10., false));
+        let to = right.len() - 1;
+        column(&mut right, 50., 142., 40);
+        let sizes = seam_sizes(&[(&left, from), (&right, to)]);
+        assert_eq!(sizes, vec![10., 10.]);
+        let (leaving, coming) = (seam_runs(&left, from, left.len() - 1, 792., false, true, &sizes), seam_runs(&right, 0, to, 792., true, false, &sizes));
+        assert_eq!((leaving.clone(), coming.clone()), (vec![from..body], vec![start..to + 1]));
+        assert_eq!(span_text(&[(&left, leaving), (&right, coming)]), "It is important to compare each cell cluster from a query species to a reference map.");
+        // A page run through is its text, both columns of it.
+        assert_eq!(seam_runs(&left, 0, left.len() - 1, 792., true, true, &sizes), vec![0..body]);
+        // Begun in the caption or in the running head, the selection keeps what it covers of it.
+        assert_eq!(seam_runs(&left, caption + 9, left.len() - 1, 792., false, true, &seam_sizes(&[(&left, caption + 9), (&right, to)])), vec![caption + 9..head]);
+        let covered = seam_runs(&left, head + 9, left.len() - 1, 792., false, true, &seam_sizes(&[(&left, head + 9), (&right, to)]));
+        assert!(covered.first().is_some_and(|run| run.start == head + 9), "{covered:?}");
+        // Ended in the table of the next page, the rows before that point are kept, and the caption left behind is still none of the text.
+        let row = start - 5;
+        let sizes = seam_sizes(&[(&left, from), (&right, row)]);
+        assert_eq!((sizes.clone(), seam_runs(&left, from, left.len() - 1, 792., false, true, &sizes)), (vec![10.], vec![from..body]));
+        assert_eq!(seam_runs(&right, 0, row, 792., true, false, &sizes).last().map(|run| run.end), Some(row + 1));
+    }
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn what_stays_of_a_page_run_over() {
+        let text = |marks: &mut Vec<Mark>, from: f32, rows: usize| for row in 0..rows { marks.extend(set("Roots take up water and minerals from the soil they grow in.", 50., from + row as f32 * 12., 10., false)) };
+        // A title at the page's foot, set a little smaller than the text, and references in small print after it.
+        let mut page = vec![];
+        text(&mut page, 80., 40);
+        page.extend(set("Data and references", 50., 575., 9.4, true));
+        for row in 0..12 { page.extend(set("1. Ryu KH. Single-cell RNA sequencing resolves the root. Plant J 2019;1:2.", 50., 590. + row as f32 * 10., 8., false)) }
+        assert_eq!(seam_runs(&page, 0, page.len() - 1, 792., false, true, &[10.]), vec![0..page.len()]);
+        // A few lines of text under a figure stand off its caption as a foot line would, and are text.
+        let mut under = vec![];
+        text(&mut under, 705., 4);
+        let body = under.len();
+        under.extend(set("Fig. 7 | LG1 binds the promoters of both genes.", 50., 670., 7., false));
+        under.extend(set("13", 300., 770., 8., false));
+        assert_eq!(seam_runs(&under, 0, under.len() - 1, 792., true, true, &[10.]), vec![0..body]);
+        // A caption set as large as the text goes, a line of the text that opens with a figure's number stays.
+        let mut draft = vec![];
+        text(&mut draft, 80., 20);
+        let caption = draft.len();
+        draft.extend(set("Figure 1. Root cells by type.", 50., 400., 10., true));
+        let after = draft.len();
+        text(&mut draft, 440., 10);
+        draft.extend(set("Fig. 2. The cells of the cortex are the most of them in all roots.", 50., 560., 10., false));
+        text(&mut draft, 572., 10);
+        assert_eq!(seam_runs(&draft, 0, draft.len() - 1, 792., true, true, &[10.]), vec![0..caption, after..draft.len()]);
+        // A line that ends in a long raised citation is set in the size of its words: the paragraph's last is no small print.
+        let mut cited = vec![];
+        text(&mut cited, 80., 40);
+        cited.extend(set("types", 50., 560., 10., false));
+        cited.extend(set("8,9,11,14\u{2013}19", 75., 556., 6., false));
+        assert_eq!(seam_runs(&cited, 0, cited.len() - 1, 792., false, true, &[10.]), vec![0..cited.len()]);
+        // Both ends in titles: the text between them is what the pages are mostly set in.
+        assert!(seam_sizes(&[(&set("Results", 50., 80., 14., true).into_iter().chain(page.clone()).collect::<Vec<_>>(), 2)]).contains(&10.));
     }
 
     #[test]
@@ -915,6 +1306,93 @@ mod tests {
         // The next column starts higher up.
         marks.extend(set("The other column.", 320., 100., 10., false));
         assert_eq!(page_text(&marks), "Results\n\nRoots adapt to compacted soil in many ways. They grow.\nand they thicken as the soil gets harder\n\nA second paragraph starts here.\n\nThe other column.");
+    }
+
+    /// A manuscript's page as bioRxiv prints one: 12 point lines `leading` apart, each line's number
+    /// right-aligned in the left margin, drawn after its line or before it. An empty row is a numbered blank line.
+    fn numbered(rows: &[&str], first: u32, leading: f32, after: bool) -> Vec<Mark> {
+        let mut marks = vec![];
+        for (row, text) in rows.iter().enumerate() {
+            let y = 100. + row as f32 * leading;
+            let number = (first + row as u32).to_string();
+            let numeral = set(&format!("{number} "), 56.64 - number.len() as f32 * 5.28, y, 10.56, false);
+            let line = set(if text.is_empty() { " " } else { text }, 72., y, 12., false);
+            if after { marks.extend(line.into_iter().chain(numeral)) } else { marks.extend(numeral.into_iter().chain(line)) }
+        }
+        marks
+    }
+
+    const MANUSCRIPT: [&str; 11] = [
+        "Roots grow down into the soil and branch as they meet water there,",
+        "which is how a plant finds what it needs in a dry season, and how",
+        "it holds itself up in the wind; the branching goes on all its life.",
+        "Salt in the soil changes where the branches come out and how many",
+        "of them grow, and the plant answers it with the genes it switches.",
+        "",
+        "A second paragraph opens after a numbered blank line and it goes",
+        "on to the end of the page without a further break in the text, as",
+        "the paragraphs of a manuscript set with double spacing do, which",
+        "every journal asks of the manuscripts it is sent for its review.",
+        "So the lines stand far apart and every one of them has its number.",
+    ];
+
+    #[test]
+    fn a_manuscript_with_numbered_lines_set_wide() {
+        let paragraphs = format!("{}\n\n{}", MANUSCRIPT[..5].join("\n"), MANUSCRIPT[6..].join("\n"));
+        // Double spacing (24 points at 12) and bioRxiv's 20.64, the numbers drawn after each line or before it, from 1 or further on.
+        for (leading, after, first) in [(24., true, 1), (20.64, true, 38), (24., false, 98), (20.64, false, 9)] {
+            let marks = numbered(&MANUSCRIPT, first, leading, after);
+            assert_eq!(page_text(&marks), paragraphs, "{leading} {after} {first}");
+            let shown = page_paragraphs(&marks);
+            assert_eq!(shown.iter().map(|p| (p.lines, p.rect[0])).collect::<Vec<_>>(), [(5, 72.), (5, 72.)]);
+        }
+        // Without its numbers the page reads the same: the gap is judged against the page's own spacing.
+        let bare: Vec<Mark> = MANUSCRIPT.iter().enumerate().flat_map(|(row, text)| set(if text.is_empty() { " " } else { text }, 72., 100. + row as f32 * 24., 12., false)).collect();
+        assert_eq!(page_text(&bare), paragraphs);
+        // Numbered every fifth line, in the right margin and set left-aligned.
+        let mut fifth = vec![];
+        for row in 0..30 {
+            let y = 100. + row as f32 * 24.;
+            fifth.extend(set("Lines set wide apart in a manuscript sent for review.", 72., y, 12., false));
+            if (row + 1) % 5 == 0 { fifth.extend(set(&(row + 1).to_string(), 540., y, 10., false)) }
+        }
+        // `5` and `10` to `30`: eleven glyphs.
+        assert_eq!(line_numbers(&fifth).iter().filter(|n| **n).count(), 11);
+        let text = page_text(&fifth);
+        assert!(text.lines().count() == 30 && !text.chars().any(|c| c.is_ascii_digit()), "{text}");
+    }
+
+    #[test]
+    fn numbers_that_are_no_line_numbers_stay() {
+        // An ordinary page, set single.
+        let mut page = vec![];
+        for row in 0..8 { page.extend(set("Roots adapt to compacted soil in many ways, and they thicken.", 50., 100. + row as f32 * 12., 10., false)) }
+        let text = page_text(&page);
+        assert!(line_numbers(&page).iter().all(|n| !n) && !text.contains("\n\n"));
+        // A table's numbered rows under the text: the text stands across the column of numbers.
+        let mut table = page.clone();
+        for row in 0..8 {
+            let y = 220. + row as f32 * 12.;
+            table.extend(set(&(row + 1).to_string(), 50., y, 10., false));
+            table.extend(set("Col-0", 90., y, 10., false));
+            table.extend(set(&format!("{}", 10 + row), 200., y, 10., false));
+        }
+        assert!(line_numbers(&table).iter().all(|n| !n));
+        assert!(page_text(&table).contains("\n1 Col-0 10\n2 Col-0 11"));
+        // A numbered reference list alone on its page: the wrapped lines of each entry stand between its numbers.
+        let mut references = vec![];
+        for entry in 0..8 {
+            let y = 100. + entry as f32 * 26.;
+            references.extend(set(&(entry + 1).to_string(), 40., y, 9., false));
+            references.extend(set("Zhang Y, Testerink C. Root branching in salt. Plant Cell", 56., y, 9., false));
+            references.extend(set("35, 1234-1250 (2023).", 56., y + 11., 9., false));
+        }
+        assert!(line_numbers(&references).iter().all(|n| !n));
+        assert!(page_text(&references).starts_with("1 Zhang Y"));
+        // Fewer than a column's worth, or not counting on: a page number, a few figures in the margin.
+        let mut few = page.clone();
+        for (row, number) in [3, 9, 4, 17, 2, 30].iter().enumerate() { few.extend(set(&number.to_string(), 20., 100. + row as f32 * 12., 10., false)) }
+        assert!(line_numbers(&few).iter().all(|n| !n));
     }
 
     #[test]

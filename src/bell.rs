@@ -120,7 +120,7 @@ pub(crate) struct Asking {
 
 impl Library {
     /// Its conversations, in their places and set aside, with the place each is taken up in.
-    fn talks(&self) -> impl Iterator<Item = (Talk, &Chat)> {
+    pub(crate) fn talks(&self) -> impl Iterator<Item = (Talk, &Chat)> {
         [Talk::Library, Talk::Paper, Talk::Write].into_iter().map(|talk| (talk, self.chat(talk))).chain(self.aside.iter().map(|(talk, chat)| (*talk, chat)))
     }
 }

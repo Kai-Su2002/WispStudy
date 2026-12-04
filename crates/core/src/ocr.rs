@@ -421,7 +421,7 @@ pub fn plain(raw: &str) -> String {
     lifted.push_str(&out[at..]);
     let mut worded = String::with_capacity(lifted.len());
     let mut at = 0;
-    for (whole, inner) in formulas(&lifted) {
+    for (whole, inner) in crate::math::formulas(&lifted) {
         worded.push_str(&lifted[at..whole.start]);
         worded.push_str(&hold(untex(&lifted[inner]).unwrap_or_else(|| lifted[whole.clone()].to_string())));
         at = whole.end;
@@ -537,41 +537,6 @@ fn tables(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
 /// A text with the few entities a table's cell is written with read.
 fn entities(text: &str) -> String {
     text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
-}
-
-/// The formulas of a text, as Markdown marks them: each whole, and what is between its marks. `$…$` on one
-/// line (opening before a character that is no blank, closing after one and not before a digit, so that two
-/// prices are no formula), `$$…$$`, `\(…\)` and `\[…\]`.
-fn formulas(text: &str) -> Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> {
-    let bytes = text.as_bytes();
-    let mut out = vec![];
-    let mut at = 0;
-    while at < bytes.len() {
-        let rest = &text[at..];
-        let escaped = at > 0 && bytes[at - 1] == b'\\';
-        let found = if rest.starts_with("$$") && !escaped {
-            rest[2..].find("$$").map(|end| (2, end + 2, 2))
-        } else if rest.starts_with('$') && !escaped {
-            let opens = rest[1..].chars().next().is_some_and(|c| !c.is_whitespace() && c != '$');
-            let line = rest[1..].find('\n').map_or(rest.len(), |end| end + 1);
-            let closes = |end: &usize| !rest[1..*end].ends_with(char::is_whitespace) && !rest[1..*end].ends_with('\\') && !rest[end + 1..].starts_with(|c: char| c.is_ascii_digit());
-            if opens { rest[1..line].match_indices('$').map(|(end, _)| end + 1).find(closes).map(|end| (1, end, 1)) } else { None }
-        } else if rest.starts_with("\\(") && !escaped {
-            rest.find("\\)").map(|end| (2, end, 2))
-        } else if rest.starts_with("\\[") && !escaped {
-            rest.find("\\]").map(|end| (2, end, 2))
-        } else {
-            None
-        };
-        match found {
-            Some((open, end, close)) => {
-                out.push((at..at + end + close, at + open..at + end));
-                at += end + close;
-            }
-            None => at += rest.chars().next().map_or(1, char::len_utf8),
-        }
-    }
-    out
 }
 
 /// The signs a formula names that a text simply writes.

@@ -123,6 +123,8 @@ pub struct SettingsView {
     fields: ProviderFields,
     /// The proxy for everything.
     proxy: Entity<TextInput>,
+    /// The port of MCP 服务 (`mcp_server.rs`).
+    pub(crate) mcp_port: Entity<TextInput>,
     /// The address the literature databases may write to, and the key of the person's NCBI account (文献数据库).
     contact_email: Entity<TextInput>,
     ncbi_key: Entity<TextInput>,
@@ -161,6 +163,9 @@ pub struct SettingsView {
     pub(crate) connector: Option<(usize, crate::custom::Fields)>,
     /// The skill whose page 自定义 shows.
     pub(crate) skill: Option<crate::custom::SkillView>,
+    /// Whether the receiver of Wisp Bridge answers (自定义 › 插件, `plugins.rs`), and the plugin whose page is on show.
+    pub(crate) bridge: crate::plugins::Asked,
+    pub(crate) plugin: Option<crate::plugins::Plugin>,
     /// The shortcut waiting for its new key. While it waits, every key
     /// binding is cleared, so the keys pressed reach `record_key`.
     recording: Option<String>,
@@ -433,7 +438,7 @@ pub(crate) fn row_said(title: impl Into<SharedString>, detail: Option<(SharedStr
 }
 
 /// A text field in a row, `width` wide; one whose text cannot be used wears the colour of that.
-fn field_of(input: &Entity<TextInput>, width: f32, wrong: bool, window: &Window, cx: &App) -> Div {
+pub(crate) fn field_of(input: &Entity<TextInput>, width: f32, wrong: bool, window: &Window, cx: &App) -> Div {
     div().flex_none().w(px(width)).child(ui::field(input, window, cx).when(wrong, |d| d.border_color(Theme::danger())))
 }
 
@@ -550,6 +555,7 @@ impl Workspace {
                 let shown = self.settings.providers.get(index).cloned().unwrap_or_default();
                 let fields = ProviderFields::new(&shown, cx);
                 let proxy = cx.new(|cx| TextInput::new("http://127.0.0.1:7890", cx).with_text(&self.settings.proxy));
+                let mcp_port = cx.new(|cx| TextInput::new(wisp_core::mcp::PORT.to_string(), cx).with_text(&self.settings.mcp_port.to_string()));
                 let contact_email = cx.new(|cx| TextInput::new("name@university.edu", cx).with_text(&self.settings.contact_email));
                 let ncbi_key = cx.new(|cx| TextInput::new(t("可以不填"), cx).with_text(&self.settings.ncbi_api_key));
                 ncbi_key.update(cx, |input, _| input.masked = true);
@@ -597,6 +603,9 @@ impl Workspace {
                     }),
                     cx.subscribe(&proxy, |this, _, event: &InputEvent, cx| {
                         if *event == InputEvent::Changed { this.settle(cx) }
+                    }),
+                    cx.subscribe(&mcp_port, |this, _, event: &InputEvent, cx| {
+                        if *event == InputEvent::Changed { this.mcp_port_typed(cx) }
                     }),
                     cx.subscribe(&contact_email, |this, _, event: &InputEvent, cx| {
                         if *event == InputEvent::Changed { this.settle(cx) }
@@ -659,13 +668,14 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
         }
         // 存储空间 is measured anew each time it is opened: files come and go while it is closed.
         if page == SettingsPage::Storage { self.measure_storage(cx) }
+        self.ask_bridge(cx);
         // 新手引导 found: the note in the corner that says where it is has done its work for this version (tour.rs).
         if page == SettingsPage::Guide { self.guide_hint_seen(cx) }
         window.focus(&self.focus);
@@ -830,6 +840,7 @@ impl Workspace {
         // The default folder is stored as "unset", so it follows the user's Documents folder.
         self.settings.data_dir = if root == default { String::new() } else { root.to_string_lossy().to_string() };
         self.root = root;
+        self.mcp.follow(&self.root);
         // The open library belongs to the old folder, and those answering off screen.
         self.lib = None;
         self.parked.clear();
@@ -1019,13 +1030,14 @@ impl Workspace {
         if let Some(view) = &self.settings_view { view.font_search.update(cx, |input, cx| input.set_text(query, cx)) }
     }
 
-    /// Esc in 设置: one level up on the page on show, if it is a level down (design.md rule 54): an opened skill or
+    /// Esc in 设置: one level up on the page on show, if it is a level down (design.md rule 54): an opened skill, plugin or
     /// MCP back to its list, a command's fields or a library's parts folded up again. False on a page's top level.
     pub fn settings_up(&mut self, cx: &mut Context<Self>) -> bool {
         use crate::custom::Tab;
         let Some(view) = self.settings_view.as_mut() else { return false };
         let up = match view.page {
             SettingsPage::Customize if view.custom_tab == Tab::Skills => view.skill.take().is_some(),
+            SettingsPage::Customize if view.custom_tab == Tab::Plugins => view.plugin.take().is_some(),
             SettingsPage::Customize => view.connector.take().is_some(),
             SettingsPage::Ai if view.ai_tab == AiTab::Commands => view.command.take().is_some(),
             SettingsPage::Storage => view.storage_open.take().is_some(),
@@ -1148,6 +1160,7 @@ impl Workspace {
         let Some(view) = self.settings_view.as_mut() else { return };
         if view.custom_tab != tab { view.scroll = ScrollHandle::new() }
         view.custom_tab = tab;
+        self.ask_bridge(cx);
         cx.notify();
     }
 
@@ -1163,21 +1176,17 @@ impl Workspace {
     pub fn pick_protocol(&mut self, protocol: Protocol, cx: &mut Context<Self>) {
         let Some(view) = self.settings_view.as_mut() else { return };
         if view.protocol == protocol { return }
-        let same_service = view.protocol != Protocol::Anthropic && protocol != Protocol::Anthropic;
-        view.protocol = protocol;
-        // OpenCode Go speaks all three, each at its own address: go there, models and key untouched.
-        if provider::is_opencode_go(view.fields.base_url.read(cx).text()) {
-            view.fields.base_url.update(cx, |input, cx| input.set_text(provider::opencode_go_base(protocol), cx));
-            return self.save_provider(cx);
-        }
-        // Chat completions and Responses are two interfaces of one service: its address and models stay.
-        if same_service { return self.save_provider(cx) }
-        // The other protocol's address would only fail: offer this one's default.
-        let url = match protocol {
-            Protocol::Anthropic => ai::ANTHROPIC_BASE,
-            Protocol::OpenAI | Protocol::Responses => "https://api.openai.com/v1",
+        let preset = self.settings.providers.get(view.provider).map(|provider| provider.preset.clone()).unwrap_or_default();
+        // A service has an address for each of its interfaces; its models and key stay.
+        let url = match provider::moved(&preset, view.fields.base_url.read(cx).text(), protocol) {
+            Ok(url) => url,
+            Err(service) => {
+                let (name, interface) = (t(service.name), match protocol { Protocol::Anthropic => "Claude API", Protocol::OpenAI => t("OpenAI 兼容"), Protocol::Responses => "Responses" });
+                return self.say(tf!("{name} 没有 {interface} 接口。用的是中转服务时，先改服务地址，再换接口。", "{name} has no {interface} interface. If you use a relay, change the address first, then the interface."), cx);
+            }
         };
-        view.fields.base_url.update(cx, |input, cx| input.set_text(url, cx));
+        view.protocol = protocol;
+        view.fields.base_url.update(cx, |input, cx| input.set_text(&url, cx));
         self.save_provider(cx);
     }
 
@@ -1202,9 +1211,13 @@ impl Workspace {
     /// How many tokens the n-th model of the provider on show takes in: when a conversation with it is compacted.
     pub fn set_model_context(&mut self, index: usize, tokens: usize, cx: &mut Context<Self>) {
         let Some(view) = self.settings_view.as_ref() else { return };
-        let Some(model) = self.settings.providers.get_mut(view.provider).and_then(|p| p.models.get_mut(index)) else { return };
-        if model.context == tokens { return }
-        model.context = tokens;
+        let Some(id) = self.settings.providers.get(view.provider).and_then(|p| p.models.get(index)).map(|model| model.id.clone()) else { return };
+        self.set_context_of(&id, tokens, cx);
+    }
+
+    /// The same for a model by its id: the ring under a conversation's box (`MenuKind::ChatContext`).
+    pub fn set_context_of(&mut self, id: &str, tokens: usize, cx: &mut Context<Self>) {
+        if !self.settings.set_context(id, tokens) { return }
         self.save_settings(cx);
         cx.notify();
     }
@@ -1523,6 +1536,8 @@ impl Workspace {
         (provider.name, provider.protocol, provider.base_url, provider.api_key, provider.proxy) = (text(&fields.name), view.protocol, text(&fields.base_url), text(&fields.api_key), text(&fields.proxy));
         cx.notify();
         if *saved == provider { return }
+        // Another address or interface is another service: what the one before said of its models' windows is not its word.
+        if (saved.protocol, &saved.base_url) != (provider.protocol, &provider.base_url) { provider.models.iter_mut().for_each(|model| model.told = 0) }
         self.settings.providers[index] = provider;
         self.save_settings(cx);
     }
@@ -1579,7 +1594,7 @@ impl Workspace {
         // The setting found by the search is marked by its row as the page is drawn.
         crate::settings_find::marking(self.mark_of());
         let body = match page {
-            SettingsPage::General => self.general_page(cx),
+            SettingsPage::General => self.general_page(window, cx),
             SettingsPage::Appearance => self.appearance_page(window, cx),
             SettingsPage::Shortcuts => self.shortcuts_page(cx),
             SettingsPage::Ai => self.ai_page(window, cx),
@@ -1639,7 +1654,7 @@ impl Workspace {
         (f32::from(window.viewport_size().width) - SIDEBAR_W - 65.).min(if matches!(page, Some(SettingsPage::Ai | SettingsPage::Writing | SettingsPage::Customize)) { AI_COLUMN_W } else { COLUMN_W })
     }
 
-    fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn general_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let custom = !self.settings.data_dir.trim().is_empty();
         let reveal = ui::reveal_label();
         let folder = div()
@@ -1664,6 +1679,7 @@ impl Workspace {
                 let detail = if cfg!(target_os = "macos") { t("关闭窗口后应用留在程序坞中，检索同步、筛选和导入照常进行；点程序坞图标回到窗口，⌘Q 退出。") } else { t("关闭窗口后应用留在通知区域，检索同步、筛选和导入照常进行；点托盘图标回到窗口，在它的菜单里退出。") };
                 d.child(group(Some(t("后台")), vec![row(t("关闭窗口后在后台运行"), Some(detail.into()), switch("keep-running", self.settings.keep_running).on_click(self.on(Cmd::ToggleKeepRunning, cx))).into_any_element()]))
             })
+            .children(self.mcp_group(window, cx))
             .when(crate::default_reader::SUPPORTED, |d| d.child(group(Some("PDF"), vec![self.default_reader_row(cx)])))
             .child(group(
                 Some(t("更新")),

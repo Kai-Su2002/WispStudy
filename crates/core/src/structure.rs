@@ -18,8 +18,10 @@ pub const SECTIONS: [(&str, &str); 6] = [("abstract", "摘要"), ("introduction"
 pub const SKIP: &str = "skip";
 
 /// Bumped when `blocks`, `assign` or `sentences` change what they make of
-/// the same pages, so structures made by rule are made again.
-pub const VERSION: i32 = 3;
+/// the same pages, so structures made by rule are made again. 4: a text
+/// whose page text kept a manuscript's line numbers is read again from its
+/// file (`fulltext::kept_line_numbers`).
+pub const VERSION: i32 = 4;
 
 /// A paragraph or a heading of a paper, in reading order.
 #[derive(Clone, Debug, PartialEq)]
@@ -660,6 +662,89 @@ pub fn sentences(blocks: &[Block], labels: &[&str]) -> Vec<Sentence> {
     out
 }
 
+/// The key the legends of a paper's figures and tables are read under, beside its parts: not one of `SECTIONS`,
+/// since no sentence is kept under it.
+pub const LEGENDS: &str = "legends";
+
+/// What of a paper's text is read part by part (`paragraphs`), as stored and as shown: the parts of `SECTIONS`
+/// without the abstract, which the paper's record has, and the legends.
+pub const READ: [(&str, &str); 6] = [("introduction", "导言"), ("methods", "方法"), ("results", "结果"), ("discussion", "讨论"), ("other", "其他正文"), (LEGENDS, "图注和表注")];
+
+/// A paragraph of a paper as it is read part by part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paragraph {
+    /// A key of `READ`.
+    pub section: &'static str,
+    /// The page it starts on.
+    pub page: usize,
+    pub text: String,
+}
+
+/// Whether a block of a part is words to read: the labels and numbers of a figure that stand among the text
+/// (`0 h`, `c d e f g h`, the ticks of an axis) are not.
+fn reads(text: &str) -> bool {
+    let (letters, marks) = text.chars().filter(|c| !c.is_whitespace()).fold((0, 0), |(letters, marks), c| if c.is_alphabetic() { (letters + 1, marks) } else { (letters, marks + 1) });
+    // Words, not letters set apart: the panels of a figure are named by one each.
+    let (words, tokens) = text.split_whitespace().fold((0, 0), |(words, tokens), token| (words + usize::from(token.chars().filter(|c| c.is_alphabetic()).count() >= 2), tokens + 1));
+    width(text) >= 25 && letters >= marks && words * 2 >= tokens
+}
+
+/// The paragraphs of the blocks that are read, whole, each with its part: what `sentences` cuts into sentences
+/// and sifts for a writer, as it stands, for a reader. Front matter, notices and back matter are left out as
+/// there; a legend is kept, under `LEGENDS`. A heading of the paper's own is read as a paragraph of the text it
+/// stands right before, and is not told to be a heading: what stands alone on a page is as often the first line
+/// of a paragraph in a manuscript set with wide spacing, which is not to go missing, or a label of a figure.
+pub fn paragraphs(blocks: &[Block], labels: &[&'static str]) -> Vec<Paragraph> {
+    let mut out: Vec<Paragraph> = vec![];
+    // The headings since the last paragraph, for the part of the one that comes next.
+    let mut heads: Vec<&Block> = vec![];
+    for (block, label) in blocks.iter().zip(labels) {
+        if block.heading {
+            // The name of a part is said by the part.
+            if canonical(&block.text).is_some() { heads.clear() } else { heads.push(block) }
+        } else if is_caption(&block.text) {
+            out.push(Paragraph { section: LEGENDS, page: block.page, text: block.text.clone() });
+        } else if *label != SKIP && *label != "abstract" && reads(&block.text) {
+            // What stands alone before an introduction that opens the text is the title and the names.
+            if *label == "introduction" && out.iter().all(|paragraph| paragraph.section == LEGENDS) { heads.clear() }
+            out.extend(heads.drain(..).filter(|head| word_count(&head.text) >= 2).map(|head| Paragraph { section: label, page: head.page, text: head.text.clone() }));
+            out.push(Paragraph { section: label, page: block.page, text: block.text.clone() });
+        } else {
+            heads.clear();
+        }
+    }
+    out
+}
+
+/// The part of each block as a text's kept sentences have it. Where a model sorted what the rules only guessed
+/// (`merge`), what it said is kept as the parts of the sentences and nowhere else: a paragraph is of the part its
+/// first kept sentence is of, one with sentences of which none was kept was left out, and one too short to give
+/// a sentence goes with the paragraph before it. Where the rules are sure, they stand. `kept` is in reading
+/// order, as the blocks are, so a sentence said twice is found where it stands.
+pub fn labels_kept(blocks: &[Block], rules: &[&'static str], sure: &[bool], kept: &[Sentence]) -> Vec<&'static str> {
+    let part = |sentence: &Sentence| SECTIONS.iter().find(|(key, _)| *key == sentence.section).map_or(SKIP, |(key, _)| *key);
+    let (mut next, mut before) = (0, None);
+    blocks
+        .iter()
+        .zip(rules.iter().zip(sure))
+        .map(|(block, (rule, sure))| {
+            if block.heading || *sure { return *rule }
+            let own: Vec<String> = split_sentences(&block.text).into_iter().filter(|sentence| usable(sentence)).collect();
+            let found = own.iter().find_map(|sentence| (next..kept.len()).chain(0..next).find(|at| kept[*at].text == *sentence));
+            let label = match found {
+                Some(at) => {
+                    next = at + 1;
+                    part(&kept[at])
+                }
+                None if own.is_empty() => before.unwrap_or(*rule),
+                None => SKIP,
+            };
+            before = Some(label);
+            label
+        })
+        .collect()
+}
+
 /// What the rules make of a paper's pages.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ByRule {
@@ -892,6 +977,29 @@ mod tests {
 
     fn block(text: &str) -> Block {
         Block { page: 1, text: text.into(), heading: !text.contains(". ") && text.len() < 100 }
+    }
+
+    #[test]
+    fn paragraphs_by_part() {
+        let short = "Seeds were sown. They grew.";
+        let named = [block("A study of roots"), block("Ann Lee, Bo Chen"), block("Introduction"), block(INTRO), block("Results"), block("A heading of its own"), block(RESULT), block("Fig. 1 | Legend. With two sentences."), block(short), block("0. 2 h"), block("c d. e f g h i j k l m n o p q"), block("0.2 0.4 0.6 0.8 1.0 1.2. 1.4 1.6 1.8 a b c"), block("Discussion"), block(INTRO), block("References"), block(INTRO), block("Methods"), block(RESULT)];
+        let read = paragraphs(&named, &assign(&named, ""));
+        // Whole paragraphs, the short one too, which gives a writer no sentence; neither the references nor what a figure says of itself.
+        assert_eq!(read.iter().map(|p| (p.section, p.text.as_str())).collect::<Vec<_>>(), [("introduction", INTRO), ("results", "A heading of its own"), ("results", RESULT), (LEGENDS, "Fig. 1 | Legend. With two sentences."), ("results", short), ("discussion", INTRO), ("methods", RESULT)]);
+        // A line that stands alone is read with the text it stands before; one before what is not read goes with it.
+        let spaced = [block("Introduction"), block(INTRO), block("The plant hormone auxin plays many roles during the stages of"), block("development. It is made in the shoot."), block("PIN"), block(RESULT), block("Col pin2"), block("0. 2 h"), block(RESULT)];
+        assert_eq!(paragraphs(&spaced, &assign(&spaced, "")).iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), [INTRO, "The plant hormone auxin plays many roles during the stages of", "development. It is made in the shoot.", RESULT, RESULT]);
+        assert!(reads("根尖细胞如何感知坚硬土壤。") && !reads("表达量 0.2 0.4 0.6 0.8 1.0"));
+        assert!(READ.iter().all(|(key, _)| *key == LEGENDS || SECTIONS.iter().any(|(section, _)| section == key)));
+
+        // A review a model sorted: its parts are those of the sentences kept, where the rules only guessed.
+        let review = [block("A review of roots"), block(INTRO), block("Root hairs"), block(RESULT), block(short), block("Outlook"), block(INTRO)];
+        let (rules, sure) = assign_sure(&review, "");
+        assert_eq!(rules, [SKIP, "introduction", SKIP, "other", "other", SKIP, "discussion"]);
+        let model = ["skip", "introduction", "skip", "results", "results", "skip", "skip"];
+        let kept = sentences(&review, &merge(&rules, &sure, &model));
+        assert_eq!(labels_kept(&review, &rules, &sure, &kept), [SKIP, "introduction", SKIP, "results", "results", SKIP, "discussion"]);
+        assert_eq!(labels_kept(&review, &rules, &sure, &[]), [SKIP, SKIP, SKIP, SKIP, SKIP, SKIP, "discussion"]);
     }
 
     #[test]

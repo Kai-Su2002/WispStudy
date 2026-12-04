@@ -15,6 +15,8 @@ impl Workspace {
             if window.is_window_active() { this.catch_up_outside(cx) }
             // Back from the system's own settings, maybe with another default there.
             if window.is_window_active() && this.settings_view.is_some() { this.read_default_reader(cx) }
+            // Back from the terminal or the browser the steps of a plugin lead to.
+            if window.is_window_active() { this.ask_bridge(cx) }
         })
         .detach();
     }

@@ -37,8 +37,12 @@
 pub mod across;
 pub mod cells;
 pub mod copies;
+pub mod dataset;
 pub mod digits;
+pub mod drawn;
 pub mod gray;
+pub mod handed;
+pub mod marks;
 pub mod panels;
 pub mod pictures;
 pub mod reuse;
@@ -47,6 +51,7 @@ pub mod screen;
 pub mod sheet;
 pub mod sift;
 pub mod stats;
+pub mod strips;
 pub mod traces;
 
 use crate::ai;

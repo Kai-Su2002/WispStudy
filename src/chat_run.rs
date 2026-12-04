@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use serde_json::Value;
-use wisp_core::ai::{self, ChatEvent, Scope, ToolCall};
+use wisp_core::ai::{self, ChatEvent, Protocol, Scope, ToolCall};
 use wisp_core::libraries::LibraryInfo;
 use wisp_core::model::*;
 use wisp_core::settings::Task;
@@ -262,9 +262,9 @@ impl Workspace {
         let (offered, picked) = (chat.slash_list(&self.settings.commands, &skills, cx).len(), chat.slash);
         match event {
             // Enter on a command in the list takes it; otherwise the message goes.
-            InputEvent::Submit if offered > 0 => return self.pick_slash(talk, picked, cx),
+            InputEvent::Submit if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
             InputEvent::Submit => return self.ask(talk, cx),
-            InputEvent::Tab if offered > 0 => return self.pick_slash(talk, picked, cx),
+            InputEvent::Tab if offered > 0 => return self.pick_slash(crate::mention::Place::Chat(talk), picked, cx),
             InputEvent::Changed => {
                 chat.slash_closed = false;
                 chat.slash = 0;
@@ -302,19 +302,29 @@ impl Workspace {
     /// Take one of the slash commands on offer: one the window carries out
     /// runs, the others are written out for their subject to follow, or
     /// to be sent as they are.
-    pub(crate) fn pick_slash(&mut self, talk: Talk, at: usize, cx: &mut Context<Self>) {
-        let skills = self.skills_on();
-        let Some(lib) = self.lib.as_mut() else { return };
-        let chat = lib.chat_mut(talk);
-        let Some(command) = chat.slash_list(&self.settings.commands, &skills, cx).into_iter().nth(at) else { return };
+    pub(crate) fn pick_slash(&mut self, place: crate::mention::Place, at: usize, cx: &mut Context<Self>) {
+        let Some(command) = self.slash_offers(place, cx).into_iter().nth(at) else { return };
+        let Some(input) = self.mention_box(place) else { return };
         let alone = command.runs;
-        chat.slash = 0;
-        chat.input.update(cx, |input, cx| {
+        match place {
+            crate::mention::Place::Chat(talk) => if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).slash = 0 },
+            crate::mention::Place::Home => self.home.slash = 0,
+        }
+        input.update(cx, |input, cx| {
             input.choosing = false;
             input.set_text(&if alone { format!("/{}", command.name) } else { format!("/{} ", command.name) }, cx);
         });
-        if alone { self.ask(talk, cx) }
+        // The home page's box is offered none of these: there is no conversation yet for them to act on.
+        if alone && let crate::mention::Place::Chat(talk) = place { self.ask(talk, cx) }
         cx.notify();
+    }
+
+    /// The slash commands on offer at a box, for what it holds right now.
+    pub(crate) fn slash_offers(&self, place: crate::mention::Place, cx: &App) -> Vec<ai::Offer> {
+        match place {
+            crate::mention::Place::Chat(talk) => self.lib.as_ref().map_or(vec![], |lib| lib.chat(talk).slash_list(&self.settings.commands, &self.skills_on(), cx)),
+            crate::mention::Place::Home => self.home_slash(cx),
+        }
     }
 
     /// Word and PowerPoint files to go with the next question of a conversation: kept by their paths, read only when the assistant's tools are.
@@ -776,7 +786,8 @@ impl Workspace {
             // What the model is given is new from its first word: the tools are those on offer now, and none of before.
             chat.table.clear();
             // The panel over the conversation lists what was handed over from here on: all of it, not what its search had narrowed the list to.
-            if talk == Talk::Library && lib.scope_hits.take().is_some() {
+            chat.narrowed = if talk == Talk::Library { lib.scope_hits.take() } else { None };
+            if chat.narrowed.is_some() {
                 lib.scope_words.clear();
                 lib.scope_find.update(cx, |input, cx| input.set_text("", cx));
             }
@@ -1036,6 +1047,28 @@ impl Workspace {
         }
     }
 
+    /// The question under way, whose first request was refused as too long, is asked again with its context built for the
+    /// window the model is now known to have (`Settings::learn_context`). The papers are those it was asked about.
+    fn ask_anew(&mut self, talk: Talk, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_mut() else { return };
+        let chat = chat_of!(lib, talk);
+        let Some(asked) = chat.messages.iter().rposition(|item| matches!(item, ChatItem::User { .. })) else { return };
+        chat.busy = false;
+        let question = chat.cut(asked).remove(0);
+        let ChatItem::User { text, images, files, .. } = &question else { return };
+        let again = (text.clone(), images.clone(), files.clone());
+        chat.forget_context();
+        if let Some(narrowed) = chat.narrowed.take() { lib.scope_hits = Some(narrowed) }
+        if !self.send_question(talk, Some(again), None, cx) && let Some(lib) = self.lib.as_mut() {
+            // Not sent: the question stands, and the conversation says why.
+            let chat = chat_of!(lib, talk);
+            chat.messages.push(question);
+            chat.end_run();
+            self.save_chat(talk, cx);
+            cx.notify();
+        }
+    }
+
     /// 从这里分支: what was said up to the end of the answer at `at`
     /// becomes a conversation of its own, the one on show from now on; the
     /// whole of the one it came from stays in the history.
@@ -1075,13 +1108,16 @@ impl Workspace {
         let draft = lib.info.draft && talk == Talk::Library;
         let chat = chat_of!(lib, talk);
         if chat.ctx.is_none() { return false }
+        // The tools of a kind of work beside reading come in when the conversation names one of them (`tools::table`): the one
+        // that writes a manuscript and a conversation of the home page, which collects papers, have theirs from the start.
+        let open: &[&str] = if talk == Talk::Write { &["writing", "citing"] } else if draft { &["import"] } else { &[] };
+        let said = serde_json::to_string(&chat.wire).unwrap_or_default();
+        let mut table = tools::table(&if draft { tools::draft_catalog() } else { tools::library_catalog() }, open, &said);
+        table.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
         // What is on offer is looked at when a question is asked, not at every step of its answer: a connector that comes up or
-        // drops out in the middle of one would have the service read the whole request anew (`ai::Table`).
-        if chat.steps == 0 || chat.table.is_empty() {
-            let mut catalog = if draft { tools::draft_catalog() } else { tools::library_catalog() };
-            catalog.retain(|tool| (searches || tool.name != "web_search") && (reads || tool.name != "ocr_pdf"));
-            chat.table.offer(&catalog, &outside);
-        }
+        // drops out in the middle of one would have the service read the whole request anew (`ai::Table`). A tool the answer has
+        // just named is added at the end.
+        if chat.steps == 0 || chat.table.is_empty() { chat.table.offer(&table, &outside) } else { chat.table.add(&table) }
         let build = |chat: &Chat| ai::chat_request_with(&profile, chat.ctx.as_ref()?, &chat.wire, &[], chat.table.tools()).ok();
         let mut request = match chat.ctx.as_ref().map(|ctx| ai::chat_request_with(&profile, ctx, &chat.wire, &[], chat.table.tools())) {
             Some(Ok(request)) => request,
@@ -1104,7 +1140,11 @@ impl Workspace {
             // The service said too long where the estimate says it fits: the estimate is no guide, every layer is tried.
             let over = |wire: &[Value]| forced || ((fixed + compact::wire_tokens(wire)) as f32 * scale) as usize > limit;
             let before = compact::wire_tokens(&chat.wire);
-            match compact::make_room(protocol, &mut chat.wire, (limit as f32 / scale) as usize / 10, over) {
+            // Claude's thinking is signed with all before it: what a layer changes takes the thinking after it out (`compact::unbind_thinking`).
+            let was = if profile.protocol == Protocol::Anthropic { chat.wire.clone() } else { vec![] };
+            let room = compact::make_room(protocol, &mut chat.wire, (limit as f32 / scale) as usize / 10, over);
+            compact::unbind_thinking(&profile, &was, &mut chat.wire);
+            match room {
                 compact::Room::Summarise if !chat.no_summary => {
                     chat.overflow = overflow;
                     self.compact_chat(talk, false, cx);
@@ -1117,6 +1157,7 @@ impl Workspace {
                         chat.compacted = Some(compact::Compaction { at: chat.question_at(from, dropped), summary, before, after: compact::wire_tokens(&chat.wire), dropped: earlier + dropped });
                     }
                     compact::tighten(protocol, &mut chat.wire, over);
+                    compact::unbind_thinking(&profile, &was, &mut chat.wire);
                 }
                 compact::Room::Done => {}
             }
@@ -1140,6 +1181,8 @@ impl Workspace {
         chat.scroll.scroll_to_bottom();
         let (generation, key) = (chat.generation, chat.key);
         let library = lib.info.id.clone();
+        // What was asked, and about how much: a refusal as too long says something of the model (`Settings::learn_context`).
+        let (model, sent) = (profile.id.clone(), scaled(chat.sent_estimate));
 
         let (sender, events) = async_channel::unbounded();
         let protocol = profile.protocol;
@@ -1165,6 +1208,9 @@ impl Workspace {
                 for (n, event) in batch.into_iter().enumerate() {
                     // The conversation's library, on show or answering off screen (`in_library`), and the conversation, in its place or set aside (`in_chat`).
                     alive = this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| this.in_chat(talk, key, cx, |this, cx| {
+                        // Too long, and by how much: the model's window is kept as its service says it, for this question and the next.
+                        let narrower = matches!(&event, ChatEvent::Error(error) if this.settings.learn_context(&model, error, sent));
+                        if narrower { this.save_settings(cx) }
                         let Some(lib) = this.lib.as_mut() else { return false };
                         let chat = chat_of!(lib, talk);
                         if chat.generation != generation { return false }
@@ -1172,6 +1218,7 @@ impl Workspace {
                         let at_bottom = chat.scroll.offset().y <= -chat.scroll.max_offset().height + px(40.);
                         let mut calls = None;
                         let mut again = false;
+                        let mut anew = false;
                         let more = match event {
                             ChatEvent::Text(text) => {
                                 chat.note.clear();
@@ -1196,6 +1243,11 @@ impl Workspace {
                                     if let Some(cost) = usage::deepseek_cost(model, &used, time::now_millis() / 1000) { spent.cost = Some(spent.cost.unwrap_or(0.) + cost) }
                                 }
                                 true
+                            }
+                            // The window is smaller than the documents were chosen for, and nothing was answered yet: the question is asked anew, with as many as there is room for.
+                            ChatEvent::Error(_) if narrower && chat.steps == 1 => {
+                                anew = true;
+                                false
                             }
                             // Too long for the model after all (its window is smaller than assumed): the conversation is compacted and the step taken again, once for a question.
                             ChatEvent::Error(error) if compact::context_exceeded(&error) && !chat.squeezed => {
@@ -1243,6 +1295,7 @@ impl Workspace {
                         if at_bottom { chat.scroll.scroll_to_bottom() }
                         let ended = !chat.busy;
                         if let Some(calls) = calls { this.run_tools(talk, calls, cx) }
+                        if anew { this.ask_anew(talk, cx) }
                         if ended || (again && !this.chat_step(talk, cx)) { this.save_chat(talk, cx) }
                         if ended { this.read_balance(talk, cx) }
                         // The answer ended by itself: the first question that waited is asked. After an error they wait on, for
@@ -1274,6 +1327,8 @@ impl Workspace {
         let store = &lib.store;
         // The manuscript the conversation that writes is about.
         let about = Some(lib.writing.agent.about.clone()).filter(|id| talk == Talk::Write && !id.is_empty());
+        // The tools a call of `more_tools` brings: those of the conversation's kind (`tools::bring`).
+        let kind = if lib.info.draft && talk == Talk::Library { tools::draft_catalog() } else { tools::library_catalog() };
         let chat = chat_of!(lib, talk);
         let first = chat.messages.len();
         let catalog = tools::catalog();
@@ -1284,6 +1339,15 @@ impl Workspace {
             if let Some((outside, confirm, line, details)) = outside.pop().flatten() {
                 chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) });
+                continue;
+            }
+            // A group of tools for the table (`tools::table`): answered here, the tools it names come in with the next step.
+            if call.name == tools::MORE {
+                let group = call.args.as_ref().ok().and_then(|args| args["group"].as_str()).unwrap_or("").trim().to_string();
+                let line = format!("取用工具：{}", tools::GROUPS.iter().find(|known| known.key == group).map_or(group.as_str(), |known| known.title));
+                let said = call.args.as_ref().map_err(Clone::clone).and_then(|args| tools::bring(&kind, args)).map(|value| tools::output_text(&value));
+                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
+                prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)) });
                 continue;
             }
             let tool = catalog.iter().find(|t| t.name == call.name);
@@ -1437,6 +1501,8 @@ impl Workspace {
         let versed = calls.iter().any(|call| wisp_core::facing::WRITES.contains(&call.name.as_str()) && call.outside.is_none() && (allowed || !call.confirm)).then(|| self.versions_read());
         let commented = calls.iter().any(|call| call.name == COMMENT);
         let taken_in = calls.iter().any(|call| call.name == TAKE_IN && call.outside.is_none() && (allowed || !call.confirm));
+        // The calls that read a paper's full text, by id: what the conversation still holds of it is not given again.
+        let reads: Vec<(String, &'static str)> = calls.iter().filter(|call| call.outside.is_none()).filter_map(|call| Some((call.id.clone(), *ai::READS.iter().find(|name| **name == call.name)?))).collect();
         // The last card offered in this step; arguments that are no card are the tool's to refuse.
         let offer = calls.iter().filter(|call| call.name == OFFER).filter_map(|call| call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok())).next_back();
         let library = info.id.clone();
@@ -1482,7 +1548,15 @@ impl Workspace {
                             if let Some(ChatItem::Tool { result, .. }) = chat.messages.get_mut(first + n) { *result = Some((shown.clone(), *failed)) }
                         }
                         if let Some(offer) = offer { chat.offer = Some((chat.messages.len(), offer)) }
-                        let results: Vec<(String, String, bool)> = done.into_iter().map(|(id, output, failed, _)| (id, output, failed)).collect();
+                        let mut results: Vec<(String, String, bool)> = done.into_iter().map(|(id, output, failed, _)| (id, output, failed)).collect();
+                        // A page that stands whole in the documents or in a result still on the wire is said to be there (`ai::without_held`).
+                        if !reads.is_empty() {
+                            let documents = chat.ctx.as_ref().map_or("", |ctx| ctx.documents.as_str());
+                            let earlier = compact::results(protocol, &chat.wire);
+                            for (id, output, _) in results.iter_mut().filter(|(_, _, failed)| !*failed) {
+                                if let Some((_, name)) = reads.iter().find(|(read, _)| read == id) && let Some(shorter) = ai::without_held(name, output, documents, &earlier) { *output = shorter }
+                            }
+                        }
                         let mut results = ai::tool_results(protocol, &results);
                         // One step is left: the model is told to answer with what it has. Not before a question that waited: it is asked next (`next_step`).
                         if chat.steps + 1 >= MAX_CHAT_STEPS && chat.queued.is_empty() { results = ai::with_note(protocol, results, ai::LAST_STEP_NOTE) }
@@ -1557,7 +1631,7 @@ impl Workspace {
             return cx.notify();
         }
         // What the summary takes the place of, as the model would be sent it.
-        let prompt = compact::summary_prompt(&items, &earlier, compact::window(&profile) / 2);
+        let prompt = compact::summary_prompt(&items, &earlier, (compact::window(&profile) / 2).min(compact::limit(&profile)));
         let before = if chat.wire.is_empty() { compact::text_tokens(&prompt) } else if manual { compact::wire_tokens(&chat.wire) } else { compact::wire_tokens(&chat.wire[..compact::turn_starts(&chat.wire).last().copied().unwrap_or(0)]) };
         let request = ai::plain_request(&profile, compact::SUMMARY_SYSTEM, &prompt);
         chat.busy = true;
@@ -1601,6 +1675,7 @@ impl Workspace {
 
     /// The summary `compact_chat` asked for is in, or could not be had.
     fn summary_arrived(&mut self, talk: Talk, generation: u64, at: usize, before: usize, manual: bool, reply: Result<String, String>, cx: &mut Context<Self>) {
+        let profile = self.chat_profile(crate::mention::Place::Chat(talk));
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = chat_of!(lib, talk);
         if chat.generation != generation || !chat.compacting { return }
@@ -1619,7 +1694,10 @@ impl Workspace {
                     if let Some(held) = chat.held.as_mut() { (held.conversation, held.answer, held.counted) = ((after as f32 * chat.calibration) as usize, 0, false) }
                 } else {
                     let current = compact::turn_starts(&chat.wire).last().copied().unwrap_or(0);
+                    let was = chat.wire.clone();
                     chat.wire.splice(..current, pair);
+                    // The question being answered keeps its calls and results; Claude's thinking in it was signed with what the summary replaced.
+                    compact::unbind_thinking(&profile, &was, &mut chat.wire);
                 }
                 chat.compacted = Some(compact::Compaction { at, summary, before, after, dropped: 0 });
                 chat.compacted_open = false;

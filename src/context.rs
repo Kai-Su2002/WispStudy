@@ -26,6 +26,9 @@ pub enum Nav {
     MarkUp,
     MarkDown,
     MarkAll,
+    /// Shift with ← and →, heard only where there is something to move sideways (`Workspace::picture_moves`).
+    MarkLeft,
+    MarkRight,
 }
 
 impl Workspace {
@@ -405,9 +408,9 @@ impl Workspace {
         if self.leaf_nav(nav, window, cx) { return }
         if self.modal.is_some() || self.settings_view.is_some() { return }
         if self.pdf_mode_shown() { return self.pdf_mode_nav(nav, cx) }
-        // The column beside the conversation has them while it is open (`audit_desk.rs`), all but the two that turn the pages of a PDF beside it.
+        // The column beside the conversation has them while it is open (`audit_desk.rs`), all but the two that turn the pages of a PDF beside it, and those too while a panel is picked.
         let beside = self.audit_has_page();
-        if beside && (self.audit_choosing_tables() || !matches!(nav, Nav::Left | Nav::Right)) { return self.audit_nav(nav, cx) }
+        if beside && (self.audit_choosing_tables() || self.picture_moves() || !matches!(nav, Nav::Left | Nav::Right)) { return self.audit_nav(nav, cx) }
         let Some(lib) = self.lib.as_ref() else { return };
         // A PDF on show: left and right turn its pages.
         let detail = lib.selected.is_some() && !matches!(lib.page, Page::Trash | Page::Sources | Page::Guide);

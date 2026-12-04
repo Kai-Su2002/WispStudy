@@ -187,6 +187,11 @@ pub struct Settings {
     pub floating: crate::floating::Floating,
     /// Closing the window keeps the app running in the background (macOS: the Dock, Windows: the tray) instead of quitting.
     pub keep_running: bool,
+    /// The window serves its libraries over MCP on this computer from its start on (设置 › 通用 › MCP 服务, `mcp::answer`).
+    pub mcp_autostart: bool,
+    /// The port it does so on, and the token that lets a program in: made the first time it is started.
+    pub mcp_port: u16,
+    pub mcp_token: String,
     /// 写作 is in its other mode: the assistant writes, the person talks with it beside the manuscript (`compose`).
     pub agent_writing: bool,
     /// How wide the reader made the manuscript beside that conversation; 0 is the width it comes with.
@@ -272,7 +277,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let providers = provider::DEFAULT_PRESETS.iter().filter_map(|key| provider::preset(key)).map(Provider::from_preset).collect();
-        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
+        let mut settings = Settings { data_dir: String::new(), providers, legacy_profiles: vec![], tasks: Tasks::default(), chat_effort: String::new(), screen_workers: 3, translate_workers: 4, translation_prompt: String::new(), speech_voice: String::new(), play_speed: 1., commands: vec![], connectors: vec![], skills_off: vec![], auto_update: true, auto_download: true, restore_session: true, appearance: String::new(), high_contrast: false, work_animation: true, pet_talk: true, fold_long: true, language: Language::default(), density: String::new(), font_family: String::new(), cjk_font_family: String::new(), font_size: DEFAULT_FONT_SIZE, reading_appearance: ReadingAppearance::default(), proxy: String::new(), proxy_off: false, contact_email: String::new(), ncbi_api_key: String::new(), contact_hint_dismissed: false, web_search: Default::default(), ocr: Default::default(), asr: Default::default(), shortcuts: BTreeMap::new(), detail_width: 0., sidebar_width: 0., sidebar_hidden: false, tags_open: BTreeMap::new(), tags_height: 0., tags_folded: false, chat_width: 0., ask_list_width: 0., pdf_first: false, pdf_tools_floating: false, pdf_tools_at: None, pdf_split_free: false, facing_in_place: false, column_widths: BTreeMap::new(), columns_hidden: vec![], journal_zone: String::new(), floating: Default::default(), keep_running: true, mcp_autostart: false, mcp_port: crate::mcp::PORT, mcp_token: String::new(), agent_writing: false, agent_manuscript_width: 0., explore_chat_width: 0., explore_chat_folded: false, table_keys_known: false, explore_detail_width: 0., author: String::new(), member: String::new(), member_color: String::new(), device: String::new(), servers: vec![], cite_style: String::new(), citation_cards_hidden: false, write_language: String::new(), write_templates: vec![], write_template: String::new(), write_template_remembered: false, write_facing_language: String::new(), write_facing_interleaved: false, compare_models: vec![], library_order: vec![], days_used: 0, last_used_day: String::new(), star_answered: false, home_list: false, pdf_pack: false, tour_step: 0, tour_done: false, guide_hint_seen: String::new(), guide_hint_off: false, places: BTreeMap::new() };
         settings.tidy();
         settings
     }
@@ -445,6 +450,9 @@ pub struct Session {
     /// The paper takes most of the window, or all of it (reading mode).
     pub wide: bool,
     pub reading: bool,
+    /// The conversation on show, once it is kept (`Library::talk_on_show`): for an agent outside the window that is to
+    /// go on from it (`tools::list_libraries`). The next start does not go back to it.
+    pub conversation: String,
 }
 
 pub fn session_file() -> PathBuf {
@@ -690,6 +698,8 @@ impl Settings {
                     if let Some(id) = chat.filter(|_| settings.tasks.chat.is_empty()) { settings.tasks.chat = id }
                 }
                 settings.legacy_profiles.clear();
+                // Here and not in `tidy`: an address being typed is nobody's to put right.
+                for provider in &mut settings.providers { provider.mend_address(); }
                 settings.tidy();
                 Ok(settings)
             }
@@ -945,6 +955,24 @@ impl Settings {
         if !model.speaks() { model.effort.clear() }
         if !model.draws() { model.interface.clear() }
         self.tidy();
+    }
+
+    /// How many tokens a model takes in, as the person says: one of `provider::CONTEXTS`, or 0 to leave it to
+    /// `compact::window`. What its service said of it is let go of either way: it may have changed, and says so again. True
+    /// when that changed anything.
+    pub fn set_context(&mut self, id: &str, tokens: usize) -> bool {
+        let Some(model) = self.providers.iter_mut().flat_map(|provider| provider.models.iter_mut()).find(|model| model.id == id) else { return false };
+        if (model.context, model.told) == (tokens, 0) { return false }
+        (model.context, model.told) = (tokens, 0);
+        true
+    }
+
+    /// Keep what a service's refusal says of a model's window (`compact::learned`), so that the next question fits from the
+    /// start. True when it said something new.
+    pub fn learn_context(&mut self, id: &str, error: &str, sent: usize) -> bool {
+        let Some(told) = self.model(id).and_then(|(provider, model)| crate::compact::learned(&provider.profile(model), error, sent)) else { return false };
+        for model in self.providers.iter_mut().flat_map(|provider| provider.models.iter_mut()).filter(|model| model.id == id) { model.told = told }
+        true
     }
 
     pub fn remove_model(&mut self, provider: usize, index: usize) {
@@ -1229,14 +1257,18 @@ mod tests {
         std::fs::write(&path, "{broken").unwrap();
         assert!(Settings::load(&path).is_err());
         // Where the window was is kept beside it; a file that cannot be read is the home page.
-        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false };
+        let session = Session { library: "L1".into(), page: "write".into(), paper: "P1".into(), tab: "pdf".into(), wide: true, reading: false, conversation: "C1".into() };
         session.save(&dir.join("session.json")).unwrap();
         assert_eq!(Session::load(&dir.join("session.json")), session);
         assert_eq!((Session::load(&path), Session::load(&dir.join("none.json"))), (Session::default(), Session::default()));
+        // One written by a build that kept no conversation.
+        std::fs::write(dir.join("old.json"), r#"{"library":"L1","page":"papers","paper":"P1","tab":"ask","wide":false,"reading":false}"#).unwrap();
+        assert_eq!((Session::load(&dir.join("old.json")).paper.as_str(), Session::load(&dir.join("old.json")).conversation.as_str()), ("P1", ""));
         // A file from before a setting existed takes that setting's default.
         std::fs::write(&path, r#"{"dataDir":"/x","shortcuts":{"search":""}}"#).unwrap();
         let old = Settings::load(&path).unwrap();
         assert!(old.auto_update && old.auto_download && old.restore_session && old.appearance.is_empty() && old.keep_running);
+        assert_eq!((old.mcp_autostart, old.mcp_port, old.mcp_token.as_str()), (false, crate::mcp::PORT, ""));
         assert_eq!((old.data_dir.as_str(), old.shortcuts.get("search").map(String::as_str)), ("/x", Some("")));
         assert_eq!(s.data_root(Path::new("/d")), PathBuf::from("/d"));
         assert!(old.proxy.is_empty() && old.commands.is_empty());
@@ -1311,6 +1343,18 @@ mod tests {
         assert_eq!(s.speech_provider().map(|p| p.title()), Some("mine".into()));
         s.providers.retain(|p| p.preset != "deepseek" && !crate::speech::is_service(&p.base_url));
         assert!(s.speech_provider().is_none());
+    }
+
+    #[test]
+    fn a_models_window_is_learned_and_set() {
+        let mut settings = Settings { providers: vec![Provider { base_url: "https://relay.example/v1".into(), ..Default::default() }], ..Default::default() };
+        let id = settings.add_model_with_kind(0, "gpt-6.2-sol", None).unwrap();
+        let refused = "This model's maximum context length is 131072 tokens.";
+        assert!(settings.learn_context(&id, refused, 150_000) && !settings.learn_context(&id, refused, 150_000) && !settings.learn_context("none", refused, 150_000));
+        assert_eq!(settings.providers[0].models[0].told, 131_072);
+        // What the person says goes before it, the choice of 自动 too: the service is asked anew.
+        assert!(settings.set_context(&id, 0) && !settings.set_context(&id, 0) && settings.set_context(&id, 1_000_000));
+        assert_eq!((settings.providers[0].models[0].context, settings.providers[0].models[0].told), (1_000_000, 0));
     }
 
     #[test]

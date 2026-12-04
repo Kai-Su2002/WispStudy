@@ -25,6 +25,7 @@ Wisp Study 是本地优先的文献管理软件。每个文献库是独立文件
 | 为已有条目下载开放获取 PDF | 支持 | `find_pdf` |
 | 全文检索、按页阅读、候选引用与句子 | 支持 | `search_fulltext`、`read_fulltext`、`find_citations`、`find_sentences` |
 | 提出收录建议 | 支持；最终判断在桌面确认 | `suggest_screening` |
+| 接着用户在 Wisp Study 窗口里的讨论往下做 | 支持（只读） | `list_libraries` 的 `openLibrary`、`openPaper`、`openConversation` → `read_conversation`，再按出处读原文。详见 [命令行与 MCP](docs/CLI.md#接着窗口里的讨论) |
 | 整理已有文献：标签、星标、阅读状态、追加笔记 | 支持 | `organise_papers` |
 | 为自定义词条提出取值 | 支持；写入在桌面确认 | `suggest_field` |
 | 查看稿件、为引用找出处 | 支持 | `list_manuscripts`、`read_manuscript`、`find_passages` |

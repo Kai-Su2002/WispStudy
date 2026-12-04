@@ -92,11 +92,11 @@ pub struct Grant {
     pub made_at: String,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn hashed(token: &str) -> String {
+pub(crate) fn hashed(token: &str) -> String {
     hex(&Sha256::digest(token.trim().as_bytes()))
 }
 
@@ -112,14 +112,19 @@ fn write_grants(path: &Path, grants: &[Grant]) -> Result<()> {
     share::write_whole(path, &serde_json::to_vec_pretty(grants)?)
 }
 
+/// A token nobody has yet.
+pub(crate) fn new_token() -> Result<String> {
+    // The operating system's own source of randomness: nothing made before a token, ids included, says what it is.
+    let mut random = [0u8; TOKEN_BYTES];
+    getrandom::fill(&mut random).map_err(|e| anyhow!("无法生成随机数：{e}"))?;
+    Ok(format!("wisp_{}", hex(&random)))
+}
+
 /// A new token for `name` with `role`, kept as its hash; the token itself is shown once, here, and never again.
 pub fn make_token(path: &Path, name: &str, role: &str) -> Result<String> {
     if ![OWNER, WRITER, READER].contains(&role) { bail!("角色只能是 owner、writer 或 reader。") }
     if name.trim().is_empty() { bail!("请写上令牌给谁用。") }
-    // The operating system's own source of randomness: nothing made before a token, ids included, says what it is.
-    let mut random = [0u8; TOKEN_BYTES];
-    getrandom::fill(&mut random).map_err(|e| anyhow!("无法生成随机数：{e}"))?;
-    let token = format!("wisp_{}", hex(&random));
+    let token = new_token()?;
     let mut grants = read_grants(path)?;
     grants.push(Grant { hash: hashed(&token), name: name.trim().to_string(), role: role.into(), member: String::new(), made_at: now_iso() });
     write_grants(path, &grants)?;

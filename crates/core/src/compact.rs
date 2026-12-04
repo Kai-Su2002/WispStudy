@@ -15,23 +15,29 @@
 //!
 //! Only what the model is sent changes: the conversation the person sees
 //! keeps every word, with a line where the summary stands for what is above
-//! it (`Compaction`). The model's own turns are never edited (their thinking
-//! is signed); they are kept whole or left out whole.
+//! it (`Compaction`). The model's own turns are kept whole or left out whole,
+//! but for Claude's thinking after a layer changed what stood before it
+//! (`unbind_thinking`): a thinking block is signed with everything before it.
 
 use crate::ai::{self, LAST_STEP_NOTE, Profile, Protocol, Said};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The window assumed for a model nothing is known of.
 pub const DEFAULT_WINDOW: usize = 128_000;
+/// The most a request may hold before the conversation is compacted while the settings leave the window to the program,
+/// however much the model takes in. Every question sends the whole of it again, and the GPT models that take in 922,000
+/// tokens cost twice as much a token above 272,000. Who wants the whole window says so in the model's menu.
+pub const AUTO_LIMIT: usize = 256_000;
 /// What a picture counts for, whatever its size.
 const IMAGE_TOKENS: usize = 1_500;
 /// The room Claude is asked to keep for its answer (`max_tokens` of `ai::chat_request`).
 const ANSWER_ROOM: usize = 64_000;
-/// What the instructions and the tool table of a conversation come to before any document: its 63 tools and
-/// instructions are 24,000 tokens by `tokens`, 21,900 as GPT-6.1 counts them and 34,700 as Claude Haiku 5.5 does
-/// (measured 2026-11-30).
-const FIXED_ROOM: usize = 30_000;
+/// What the instructions and the tool table of a conversation come to before any document. A library's conversation
+/// is given the tools of no group (`tools::table`): with its instructions, 19,500 tokens as Claude Haiku 5.5 counts
+/// them and 10,400 as DeepSeek does, 12,400 by `tokens` (measured 2026-12-03, `cache_probe`; all 64 tools were 36,800
+/// and 21,500). The one that writes a manuscript has two groups more, some 5,000 by `tokens`.
+const FIXED_ROOM: usize = 20_000;
 /// The turns before the one being answered whose tool results are left whole by the first layer.
 pub const RECENT_TURNS: usize = 3;
 /// A tool result above this many tokens is cut, to this many characters of its head and its tail.
@@ -43,10 +49,22 @@ pub const TRIMMED: &str = "（这条较早的工具结果已压缩；需要其�
 /// What is said before the question being answered is worth a summary from this many tokens on, whatever the window.
 const WORTH_SUMMARY: usize = 2_000;
 
-/// How many tokens a model takes in: what the settings say of it, else a
-/// guess by its name that errs on the small side.
+/// How many tokens a model takes in: what the settings say of it, else what is known of its name, and no more than its
+/// service itself said when it refused a request.
 pub fn window(profile: &Profile) -> usize {
-    if profile.context > 0 { return profile.context }
+    match (profile.context, profile.told) {
+        (0, 0) => guess(profile),
+        (0, told) => told,
+        (context, 0) => context,
+        (context, told) => context.min(told),
+    }
+}
+
+/// The window of a model by its name: the table's (`contexts`), else its family's, erring on the small side. A model the
+/// person may be running at home has the window it was started with there, and is taken for one nothing is known of.
+fn guess(profile: &Profile) -> usize {
+    let home = crate::contexts::at_home(&profile.base_url) && !crate::contexts::hosted(&profile.model);
+    if let Some(window) = crate::contexts::known(&profile.model).filter(|_| !home) { return window }
     let model = profile.model.to_lowercase();
     if model.contains("gemini") {
         1_000_000
@@ -59,23 +77,23 @@ pub fn window(profile: &Profile) -> usize {
 
 /// The tokens a request may hold before the conversation is compacted:
 /// four fifths of the window, and for Claude no more than leaves the room
-/// its answer is promised.
+/// its answer is promised. `AUTO_LIMIT` at the most while the settings leave the window to the program.
 pub fn limit(profile: &Profile) -> usize {
     let window = window(profile);
-    let limit = window * 4 / 5;
-    match profile.protocol {
-        Protocol::Anthropic => limit.min(window.saturating_sub(ANSWER_ROOM)).max(window / 2),
-        _ => limit,
-    }
+    let limit = match profile.protocol {
+        Protocol::Anthropic => (window * 4 / 5).min(window.saturating_sub(ANSWER_ROOM)).max(window / 2),
+        _ => window * 4 / 5,
+    };
+    if profile.context == 0 { limit.min(AUTO_LIMIT) } else { limit }
 }
 
 /// The room a model has for a context's documents (`ai::Budget`): half of what its limit leaves once the
 /// instructions and the tools are in, so that the conversation has the other half before it is compacted, and a
 /// tenth of the window at the least. The documents are sent with every request and nothing compacts them: with
 /// more than the limit holds, every question had what was said before it summarised, and a service whose window
-/// is what the settings say refused the first one. A window of a million tokens has room for all of
-/// `ai::Budget::WHOLE` in a library's conversation; one of 200,000 for a fifth to a quarter of it, one of 128,000
-/// for a seventh.
+/// is what the settings say refused the first one. A window the settings say is a million
+/// tokens has room for all of `ai::Budget::WHOLE` in a library's conversation; one left to the program (`AUTO_LIMIT`) for
+/// under half of it, one of 200,000 for a fifth to a quarter, one of 128,000 for a sixth.
 pub fn budget(profile: &Profile) -> ai::Budget {
     ai::Budget::of((limit(profile).saturating_sub(FIXED_ROOM) / 2).max(window(profile) / 10))
 }
@@ -180,6 +198,19 @@ pub fn trim_results(protocol: Protocol, wire: &mut [Value]) -> usize {
     done
 }
 
+/// The tool results a wire holds, as they stand now: one that was cut is what is left of it.
+pub fn results(protocol: Protocol, wire: &[Value]) -> Vec<&str> {
+    let mut out = vec![];
+    for message in wire {
+        match protocol {
+            Protocol::Anthropic => out.extend(message.get("content").and_then(Value::as_array).into_iter().flatten().filter(|block| block["type"] == "tool_result").filter_map(|block| block["content"].as_str())),
+            Protocol::OpenAI => out.extend(message.get("content").and_then(Value::as_str).filter(|_| message["role"] == "tool")),
+            Protocol::Responses => out.extend(message.get("output").and_then(Value::as_str).filter(|_| message["type"] == "function_call_output")),
+        }
+    }
+    out
+}
+
 /// What the rules alone made of a conversation that was too long.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
@@ -235,6 +266,52 @@ pub fn drop_turns(wire: &mut Vec<Value>, over: impl Fn(&[Value]) -> bool) -> usi
         dropped += 1;
     }
     dropped
+}
+
+/// What stands for a turn of Claude's that was nothing but thinking, once its thinking is out: the API refuses an empty one.
+const THOUGHT_ONLY: &str = "……";
+
+/// Whether a Claude model checks a thinking block against what came before it (preserved thinking: Fable and Mythos
+/// from 5.1, Opus, Sonnet and Haiku from 5.5, and so every later one). The others take what was edited before a block:
+/// Opus 4.5 to Opus 5, Sonnet 4.6 and Sonnet 5 keep earlier turns' thinking without that check, the models before them
+/// leave it out by themselves. A name that is not Claude's, a model behind the same protocol at a relay, is not known to.
+fn checks_history(model: &str) -> bool {
+    let model = model.rsplit('/').next().unwrap_or(model).to_lowercase();
+    for (family, from) in [("fable", (5, 1)), ("mythos", (5, 1)), ("opus", (5, 5)), ("sonnet", (5, 5)), ("haiku", (5, 5))] {
+        let Some((_, rest)) = model.split_once(&format!("claude-{family}-")) else { continue };
+        let mut parts = rest.split(['-', '.', '[']);
+        let Some(major) = parts.next().and_then(|part| part.parse::<u32>().ok()) else { return false };
+        // A date after the version is no minor version.
+        let minor = parts.next().filter(|part| part.len() <= 2).and_then(|part| part.parse::<u32>().ok()).unwrap_or(0);
+        return (major, minor) >= from;
+    }
+    false
+}
+
+/// Claude's thinking once a layer changed the wire. A thinking block is signed with the instructions, the tools and
+/// every message before it, and a model that checks that (`checks_history`) refuses every block after a change: a
+/// result cut, a turn left out or a summary in place of what was said (HTTP 400, "bound to a different conversation";
+/// enforced for accounts made on or after 2026-08-31, and for every account on Fable 5.2). So from the first message
+/// that differs from `was`, the wire as it stood before the compaction, every thinking block is taken out, the turn
+/// being answered among them, as Anthropic's documentation says to; its text and its calls stay. The blocks before that
+/// message were signed with what still stands before them and stay. A model that does not check keeps them all: the
+/// thinking of a tool call still being answered is to go back with it, and before adaptive thinking the last turn of
+/// Claude's is to begin with it. The other protocols' thinking is left as it is: DeepSeek refuses a request with tools
+/// whose earlier turns lack theirs, Kimi and GLM ask for theirs back, and the Responses protocol drops by itself a
+/// reasoning item whose history changed. Returns how many blocks went.
+pub fn unbind_thinking(profile: &Profile, was: &[Value], wire: &mut [Value]) -> usize {
+    if profile.protocol != Protocol::Anthropic || !checks_history(&profile.model) { return 0 }
+    let Some(from) = (0..wire.len()).find(|&i| was.get(i) != Some(&wire[i])) else { return 0 };
+    let mut gone = 0;
+    for message in &mut wire[from..] {
+        if message["role"] != "assistant" { continue }
+        let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else { continue };
+        let before = blocks.len();
+        blocks.retain(|block| !matches!(block["type"].as_str(), Some("thinking" | "redacted_thinking")));
+        gone += before - blocks.len();
+        if blocks.is_empty() { blocks.push(json!({"type": "text", "text": THOUGHT_ONLY})) }
+    }
+    gone
 }
 
 /// A compaction as a conversation keeps it: the model is given the summary
@@ -337,7 +414,16 @@ pub fn summary_messages(summary: &str) -> Vec<Value> {
 /// each has its own words for it.
 pub fn context_exceeded(error: &str) -> bool {
     let error = error.to_lowercase();
-    ["context length", "context window", "context_length", "context limit", "maximum context", "prompt is too long", "input is too long", "too many tokens", "too many input tokens", "exceeds the maximum", "reduce the length", "上下文长度", "上下文窗口", "超出了模型", "输入过长"].iter().any(|words| error.contains(words))
+    ["context length", "context window", "context_length", "context limit", "maximum context", "prompt is too long", "input is too long", "too many tokens", "too many input tokens", "exceeds the maximum", "reduce the length", "context size", "maximum prompt length", "model token limit", "range of input length", "prompt token count", "exceeds max length", "上下文长度", "上下文窗口", "超出了模型", "输入过长"].iter().any(|words| error.contains(words))
+}
+
+/// What a refusal says of the model's window, when that is less than it was taken for: the number the service names
+/// (`contexts::told`). One that names none has the model taken for one nothing is known of, where the program had thought
+/// more of it and `sent`, about what the request held, was not little; what the person set is not doubted for that.
+pub fn learned(profile: &Profile, error: &str, sent: usize) -> Option<usize> {
+    if !context_exceeded(error) { return None }
+    let unsaid = || (profile.context == 0 && sent > DEFAULT_WINDOW / 2).then_some(DEFAULT_WINDOW);
+    crate::contexts::told(error).or_else(unsaid).filter(|told| *told < window(profile))
 }
 
 #[cfg(test)]
@@ -399,12 +485,35 @@ mod tests {
     #[test]
     fn window_and_limit() {
         let profile = |protocol, model: &str, context| Profile { protocol, model: model.into(), context, ..Default::default() };
-        assert_eq!(limit(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), 102_400);
+        assert_eq!(limit(&profile(Protocol::OpenAI, "some-model", 0)), 102_400);
+        // Known by its name: the whole window is said, and the program's own choice stops short of it.
+        assert_eq!((window(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), limit(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0))), (1_048_576, AUTO_LIMIT));
+        assert_eq!(limit(&profile(Protocol::Responses, "gpt-5.2", 0)), 217_600);
+        assert_eq!(limit(&profile(Protocol::OpenAI, "gpt-4o", 0)), 102_400);
         // Claude keeps the room its answer is promised.
-        assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), 136_000);
+        assert_eq!(limit(&profile(Protocol::Anthropic, "claude-haiku-4-5", 0)), 136_000);
+        assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), AUTO_LIMIT);
         assert_eq!(limit(&profile(Protocol::Anthropic, "claude-opus-5-5", 1_000_000)), 800_000);
         assert_eq!(limit(&profile(Protocol::OpenAI, "local", 8_000)), 6_400);
         assert_eq!(window(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), 1_000_000);
+        // At home a model has the window it was started with; one nobody runs at home is behind a relay.
+        let home = |model: &str| Profile { base_url: "http://127.0.0.1:11434/v1".into(), ..profile(Protocol::OpenAI, model, 0) };
+        assert_eq!((window(&home("glm-5.3")), window(&home("codex/gpt-6.1-sol"))), (DEFAULT_WINDOW, 922_000));
+    }
+
+    #[test]
+    fn a_refusal_corrects_the_window() {
+        let gpt = |context, told| Profile { model: "gpt-6.2-sol".into(), protocol: Protocol::OpenAI, context, told, ..Default::default() };
+        let named = "This model's maximum context length is 131072 tokens. However, you requested 140000 tokens";
+        assert_eq!(learned(&gpt(0, 0), named, 140_000), Some(131_072));
+        assert_eq!((window(&gpt(0, 131_072)), limit(&gpt(0, 131_072))), (131_072, 104_857));
+        // Said once, it is not news; and it goes before a wider window the person set.
+        assert_eq!(learned(&gpt(0, 131_072), named, 140_000), None);
+        assert_eq!((learned(&gpt(1_000_000, 0), named, 140_000), window(&gpt(1_000_000, 131_072)), window(&gpt(64_000, 131_072))), (Some(131_072), 131_072, 64_000));
+        // No number: taken for a model nothing is known of, unless the person said what it is or little was sent.
+        let unnamed = "Your input exceeds the context window of this model.";
+        assert_eq!((learned(&gpt(0, 0), unnamed, 140_000), learned(&gpt(1_000_000, 0), unnamed, 140_000), learned(&gpt(0, 0), unnamed, 9_000), learned(&gpt(0, 128_000), unnamed, 140_000)), (Some(DEFAULT_WINDOW), None, None, None));
+        assert_eq!(learned(&gpt(0, 0), "invalid x-api-key", 140_000), None);
     }
 
     #[test]
@@ -412,11 +521,12 @@ mod tests {
         let profile = |protocol, model: &str, context| Profile { protocol, model: model.into(), context, ..Default::default() };
         // A window of a million tokens: a library's conversation is given what it always was, a paper nearly so.
         let wide = budget(&profile(Protocol::Anthropic, "claude-opus-5-5", 1_000_000));
-        assert_eq!(wide, ai::Budget { paper: 1_155_000, ..ai::Budget::WHOLE });
-        assert_eq!(budget(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), wide);
+        assert_eq!(wide, ai::Budget { paper: 1_170_000, ..ai::Budget::WHOLE });
+        // Left to the program, the same model is given what its conversation is compacted for.
+        assert_eq!(budget(&profile(Protocol::OpenAI, "gemini-3-pro", 0)), ai::Budget { records: 186_315, titles: 55_894, pages: 111_789, paper: 354_000 });
         // Half of what the limit leaves beside the tools, at three bytes a token.
-        assert_eq!(budget(&profile(Protocol::Anthropic, "claude-opus-5-5", 0)), ai::Budget { records: 83_684, titles: 25_105, pages: 50_210, paper: 159_000 });
-        assert_eq!(budget(&profile(Protocol::OpenAI, "deepseek-v4-pro", 0)), ai::Budget { records: 57_157, titles: 17_147, pages: 34_294, paper: 108_600 });
+        assert_eq!(budget(&profile(Protocol::Anthropic, "claude-haiku-4-5", 0)), ai::Budget { records: 91_578, titles: 27_473, pages: 54_947, paper: 174_000 });
+        assert_eq!(budget(&profile(Protocol::OpenAI, "some-model", 0)), ai::Budget { records: 65_052, titles: 19_515, pages: 39_031, paper: 123_600 });
         // With the documents full, the instructions and the tools, the request is under the limit as this module counts it.
         for narrow in [profile(Protocol::Anthropic, "claude-opus-5-5", 0), profile(Protocol::OpenAI, "deepseek-v4-pro", 0), profile(Protocol::OpenAI, "kimi", 256_000)] {
             let room = budget(&narrow);
@@ -505,6 +615,92 @@ mod tests {
             let mut wire: Vec<Value> = summary_messages("摘要").into_iter().chain((1..=3).flat_map(|n| turn(protocol, n, "页面"))).collect();
             assert_eq!(drop_turns(&mut wire, |_| true), 2);
             assert_eq!(wire, summary_messages("摘要").into_iter().chain(turn(protocol, 3, "页面")).collect::<Vec<_>>());
+        }
+    }
+
+    /// The thinking blocks of a wire, by the message they are in.
+    fn thoughts(wire: &[Value]) -> Vec<usize> {
+        wire.iter().enumerate().flat_map(|(i, message)| message["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "thinking").map(move |_| i)).collect()
+    }
+
+    fn claude(model: &str) -> Profile {
+        Profile { protocol: Protocol::Anthropic, model: model.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn which_claude_checks_its_history() {
+        for model in ["claude-opus-5-5", "claude/claude-haiku-5-5", "claude-sonnet-5-5-20261101", "claude-sonnet-5.5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-opus-6", "claude-opus-5-5[1m]"] {
+            assert!(checks_history(model), "{model}");
+        }
+        for model in ["claude-fable-5", "claude-opus-5", "claude-opus-5-20260101", "claude-sonnet-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-3-7-sonnet", "deepseek-v4-pro", "mock"] {
+            assert!(!checks_history(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn claude_thinking_goes_from_the_first_change_on() {
+        let protocol = Protocol::Anthropic;
+        let profile = claude("claude-opus-5-5");
+        let page = long("页");
+        let mut wire: Vec<Value> = (1..=5).flat_map(|n| turn(protocol, n, &page)).collect();
+        // The turn being answered is calling a tool: its thinking is signed like the rest.
+        wire.push(ai::user_message("问题 6"));
+        wire.push(json!({"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "sig6"}, {"type": "tool_use", "id": "call_6", "name": "read_fulltext", "input": {}}]}));
+        wire.extend(ai::tool_results(protocol, &[("call_6".into(), page.clone(), false)]));
+        let was = wire.clone();
+        // Nothing changed, nothing goes.
+        assert_eq!(unbind_thinking(&profile, &was, &mut wire), 0);
+        assert_eq!(wire, was);
+        // The two oldest results cut: the first turn's thinking was signed before its result and stays; every block after the cut goes.
+        let old = turn_starts(&wire)[2];
+        assert_eq!(trim_results(protocol, &mut wire[..old]), 2);
+        assert_eq!(unbind_thinking(&profile, &was, &mut wire), 5);
+        assert_eq!(thoughts(&wire), vec![1]);
+        // The calls and the text are as they were, the open call among them, and every result is answered by its call.
+        let calls = |wire: &[Value]| wire.iter().flat_map(|message| message["content"].as_array().into_iter().flatten().filter(|block| block["type"] != "thinking").cloned()).filter(|block| block["type"] != "tool_result").collect::<Vec<_>>();
+        assert_eq!(calls(&wire), calls(&was));
+        assert_eq!(wire.len(), was.len());
+        // Done again it finds nothing more.
+        let now = wire.clone();
+        assert_eq!(unbind_thinking(&profile, &now, &mut wire), 0);
+        // A summary in place of what was said: the turn being answered keeps no thinking either.
+        let mut summed = was.clone();
+        let current = *turn_starts(&summed).last().unwrap();
+        summed.splice(..current, summary_messages("1. 用户想了解根系。"));
+        assert_eq!(unbind_thinking(&profile, &was, &mut summed), 1);
+        assert!(thoughts(&summed).is_empty() && summed[3]["content"][0]["type"] == "tool_use");
+        // The oldest turns left out: every block of what is left goes.
+        let mut dropped = was.clone();
+        assert_eq!(drop_turns(&mut dropped, |wire| wire.len() > 8), 4);
+        assert_eq!(unbind_thinking(&profile, &was, &mut dropped), 2);
+        assert!(thoughts(&dropped).is_empty());
+        // A turn that was only thinking still says something.
+        let mut only = vec![ai::user_message("问题"), json!({"role": "assistant", "content": [{"type": "redacted_thinking", "data": "x"}]})];
+        assert_eq!(unbind_thinking(&profile, &[], &mut only), 1);
+        assert_eq!(only[1]["content"], json!([{"type": "text", "text": THOUGHT_ONLY}]));
+        // A Claude that does not check keeps every block: the call still being answered is to go back with its thinking.
+        let mut cut = was.clone();
+        trim_results(protocol, &mut cut[..old]);
+        let kept = cut.clone();
+        for model in ["claude-opus-5", "claude-haiku-4-5", "deepseek-v4-pro"] {
+            assert_eq!(unbind_thinking(&claude(model), &was, &mut cut), 0, "{model}");
+            assert_eq!(cut, kept);
+        }
+    }
+
+    #[test]
+    fn other_thinking_is_left_as_it_is() {
+        for protocol in [Protocol::OpenAI, Protocol::Responses] {
+            let mut wire: Vec<Value> = (1..=5).flat_map(|n| turn(protocol, n, &long("页"))).collect();
+            if protocol == Protocol::OpenAI {
+                for message in wire.iter_mut().filter(|message| message["role"] == "assistant") { message["reasoning_content"] = json!("先看全文。") }
+            }
+            let was = wire.clone();
+            let old = turn_starts(&wire)[3];
+            trim_results(protocol, &mut wire[..old]);
+            let cut = wire.clone();
+            assert_eq!(unbind_thinking(&Profile { protocol, model: "claude-opus-5-5".into(), ..Default::default() }, &was, &mut wire), 0, "{protocol:?}");
+            assert_eq!(wire, cut);
         }
     }
 

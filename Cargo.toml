@@ -1,6 +1,6 @@
 [package]
 name = "wisp_study"
-version = "0.27.0"
+version = "0.28.0"
 edition = "2024"
 description = "A local-first literature library drawn with GPUI: collect, organise, preview PDFs and ask AI about your papers"
 license = "MIT"
@@ -24,6 +24,8 @@ hayro = "0.9"
 async-channel = "2"
 # A diagram's SVG as pixels (`src/diagram.rs`): the version GPUI draws its icons with, so nothing is built twice.
 resvg = "0.45"
+# A formula of an answer typeset as KaTeX sets it (`src/formula.rs`), drawn through the same resvg; it embeds KaTeX's fonts.
+katex-native = "0.1.1"
 # 朗读's sound out to the speakers (`src/read_aloud.rs`); playback only, no decoders.
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 # 语音输入's microphone capture (`src/voice.rs`).
@@ -33,7 +35,7 @@ cpal = "0.18"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSFileManager", "NSProcessInfo", "NSString", "NSURL"] }
 
 # The tray icon that a window closed into the background comes back from (`src/background.rs`).
 [target.'cfg(target_os = "windows")'.dependencies]

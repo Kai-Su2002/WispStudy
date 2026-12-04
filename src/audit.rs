@@ -102,6 +102,8 @@ pub enum Do {
     /// Back to the choice of tables from the leads, and to the leads again from a choice left as it was.
     Back,
     Leads,
+    /// The whole check as a file for another person (`audit_handed.rs`).
+    HandOut,
     /// What is done with the figures (`audit_pictures.rs`).
     Picture(crate::audit_pictures::Act),
 }
@@ -268,7 +270,7 @@ impl Workspace {
 
     /// The checks a library just opened was last left with. In a conversation made for them the column stands
     /// open; in a library it waits behind the conversation's header.
-    pub(crate) fn audit_take_up(&mut self) {
+    pub(crate) fn audit_take_up(&mut self, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
         // A record every file was taken away from is none.
         if lib.auditing.is_none() && let Some(run) = lib.store.auditings().ok().and_then(|runs| runs.into_iter().next()).filter(|run| !run.materials.is_empty()) { lib.auditing = Some(Checking::new(run, None)) }
@@ -276,6 +278,8 @@ impl Workspace {
         if lib.auditing.is_none() && lib.picturing.is_none() { return }
         lib.audit_desk.open = lib.info.draft;
         lib.audit_desk.module = if lib.picturing.is_some() { crate::audit_desk::Module::Pictures } else { crate::audit_desk::Module::Tables };
+        self.picture_pick_up(cx);
+        self.picture_like(cx);
     }
 
     /// Table files handed to the column, and the paper's PDF when there is one the tables are not held against yet: a
@@ -495,7 +499,7 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let Some(ck) = lib.auditing.as_mut() else { return };
         match what {
-            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) => return,
+            Do::Module(_) | Do::Files | Do::File(_) | Do::Add | Do::Drop(..) | Do::Chat(_) | Do::FoldFile(_) | Do::Look(_) | Do::Review(_) | Do::Picture(_) | Do::Beside(_) | Do::HandOut => return,
             Do::Pick(at, on) => {
                 ck.ticking();
                 ck.run.pick(at, on);
@@ -1077,7 +1081,7 @@ mod tests {
         labels.extend([90.0, 60.0, 30.0, 0.0].map(screen::conclusion));
         labels.extend([Kind::Tables, Kind::Read, Kind::Review, Kind::Find].map(step_label));
         labels.extend(audit::pictures::KINDS.iter().map(|kind| kind.1));
-        labels.extend([audit::pictures::PLOT, audit::pictures::EMPTY, audit::pictures::SMALL, audit::pictures::NOT_DONE]);
+        labels.extend([audit::pictures::EMPTY, audit::pictures::SMALL, audit::pictures::NOT_DONE]);
         labels.extend(crate::audit_desk::LABELS);
         labels.extend(crate::audit_desk::WHYS);
         labels.extend(crate::audit_pictures::LABELS);

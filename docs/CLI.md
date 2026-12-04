@@ -70,6 +70,7 @@ wisp list_papers -l 大语言模型 --query attention --limit 10
 wisp get_paper <文献 ID>
 wisp search_fulltext "10x Genomics Chromium"
 wisp read_fulltext <文献 ID> --page 3
+wisp read_fulltext_section <文献 ID> --section methods
 wisp list_pdf_annotations --paper-id <文献 ID> --query "生长"
 wisp search_fulltext --help             # 一个工具的参数
 ```
@@ -80,7 +81,8 @@ wisp search_fulltext --help             # 一个工具的参数
 
 | 工具 | 用途 |
 |---|---|
-| `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null） |
+| `list_libraries` | 所有文献库的 ID、名称、主题和文献数量；首页上还没有建成文献库的对话不列出，也不算在「只有一个文献库时可以省略 `-l`」之内，用 ID 指定时可以访问。`openLibrary` 是窗口打开着的文献库的 ID（在首页时为 null），`openPaper` 和 `openConversation` 是在其中打开着的文献和正显示着的对话（没有时为 null） |
+| `read_conversation` | 按 ID 读一次保存下来的对话（只读），见[接着窗口里的讨论](#接着窗口里的讨论)；可用 `--questions '[3,4]'` 只读几个问题，`--max-chars` 定篇幅（默认 20000 字，最大 100000） |
 | `find_paper` | 按 `--doi`、`--pmid` 或 `--title` 找一篇文献，文献列表、「筛选」里等待判断的（`inInbox`）和回收站里的（`inTrash`）都算，附带它已有的附件；没有时 `paper` 为 null（只读） |
 | `add_paper` | 按 DOI / PMID 建一条文献，可带页面上的题录（`--title`、`--authors`、`--journal`、`--year`、`--abstract`、`--url`）：联网查到的优先，页面题录只填空白，离线时用页面题录；已有时原样返回，回收站里的只报告；新条目直接进文献列表（会改动文献库） |
 | `add_files` | 把本机的一个或多个文件挂到一篇文献上：`--paper-id`，`--files` 是 JSON 数组（`path`、`kind`，可选 `name`、`note`、`url`、`source`），一次写完；同内容的文件跳过，所有 PDF 抽逐页文字，不改变筛选状态（会改动文献库） |
@@ -102,6 +104,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `list_introductions` | 导言库：从文献的引言里收藏的段落（别人怎样开篇、引入问题），各自的名称（引入方式）、原文、备注、标签和出处；可按 `--query`、`--tag`、`--paper-id` 筛选 |
 | `search_fulltext` | 在已保存的全文里找短语或关键词，返回页码和逐字片段。整个短语不分大小写，跨行和行末连字符断开的词也算。`--in all` 还查附件的正文、PDF 上的标注（标出的原文和写在标注上的话）、笔记、题目和摘要，每处多一个 `kind`（`fulltext`、`mark`、`notes`、`title`、`abstract`），标注的还有 `mark`（种类）和 `written`（是否在写上去的话里），附件的有 `file`（`S1`…）；题目、摘要和笔记没有 `page`。不给 `--in` 时和以前一样只查全文 |
 | `read_fulltext` | 按页读取全文，一次最多 8 页 |
+| `read_fulltext_section` | 按部分读全文：`--section` 是 `introduction`、`methods`、`results`、`discussion`、`other`（综述的主题章节等）或 `legends`（图注和表注）。一段一段给出，每段带页码；页眉页脚、参考文献、致谢和作者信息不在其中。一次给出的段落有上限，没读完时结果里有 `next`，填进 `--from` 接着读。一篇全文认出了哪些部分、各在哪几页、多少字，见 `get_paper` 的 `sections`（这个工具的结果里也有）。分节是按版面和标题认出来的，认不出时按页读 |
 | `read_table` | 读一个表格文件里的行：文献的表格附件（副表、补充表格，`--resourceId`，ID 见 `get_paper` 的 `files`）或本机文件（`--path`）；`.xlsx`（`--sheet` 按名称或序号选表）、`.csv`、`.tsv`。`--find FLC` 只取含这个词的行，`--columns '["Gene","padj"]'` 只取这几列（列名或字母），`--from` / `--rows` 翻页（默认 50 行，最多 500）。返回 `sheets`、`rowCount`、猜出的表头 `header`、`rows`，没读完时有 `next`。只读 |
 | `find_citations` | 为一段文字逐句找出库里可能支持它的文献和它自己最贴近的一句原文（按词语找出的候选；文字和文献语言不同时用 `queries` 给各句配检索词） |
 | `find_passages` | 在一篇文献里找出最贴近给定句子的原文：稿件里引用它的那句话依据的是哪一句（摘要和全文里的句子，全文里的带页码；语言不同时用 `queries` 给出检索词） |
@@ -174,6 +177,55 @@ wisp search_fulltext --help             # 一个工具的参数
   }
 }
 ```
+
+### 由窗口启动的 MCP 服务
+
+`wisp mcp` 由客户端自己拉起，不需要开着窗口。也可以让 Wisp Study 来提供：在「设置 › 通用 › MCP 服务」点「启动」，再点「复制配置」，粘贴到客户端的 MCP 配置里；打开「随 Wisp Study 启动」，以后打开应用时自动启动。客户端只需要一个地址和一个令牌，不用填 `wisp` 的路径：
+
+```json
+{
+  "mcpServers": {
+    "wisp-study": {
+      "type": "http",
+      "url": "http://127.0.0.1:4878/mcp",
+      "headers": { "Authorization": "Bearer 复制配置里的令牌" }
+    }
+  }
+}
+```
+
+Claude Code 也可以用一条命令加上：
+
+```sh
+claude mcp add --transport http wisp-study http://127.0.0.1:4878/mcp --header "Authorization: Bearer 复制配置里的令牌"
+```
+
+- 工具和 `wisp mcp` 相同，包括会改动文献库的；要只读的，用 `wisp mcp --read-only`。写入同样记在客户端的名下（「MCP · 客户端名」），你在窗口里写的仍是你的。
+- 只在本机的 127.0.0.1 上监听，别的电脑连不上；没有令牌的请求和网页发来的请求都不回答。令牌第一次启动时生成，和 API Key 一样明文存在 `settings.json`（`mcpToken`），以后不变；想换一个，退出应用，删掉这一项再启动，然后重新复制配置。
+- 默认端口 4878，被占用时在同一处换一个，停止后再启动生效，客户端里的配置也要跟着换。
+- 应用退出，服务就停止；关闭窗口后留在后台时照常提供。停止时正在执行的调用会执行完。
+- 传输方式是 Streamable HTTP：一次请求一个 JSON 应答，没有事件流（GET 返回 405），不收分块传送的请求体。
+
+### 接着窗口里的讨论
+
+在 Wisp Study 里和助手谈到一半，想换到另一个程序里接着做（跑一段分析、看配套代码），把 `wisp mcp`（或者窗口启动的 MCP 服务）配置给那个程序，然后直接对它说「接着 Study 里刚才那段讨论」就行，不用在 Wisp Study 里导出什么。它自己取：
+
+1. `list_libraries`：`openLibrary`、`openPaper`、`openConversation` 是窗口正开着的文献库、文献和对话。
+2. `read_conversation`：用这两个 ID 读那次对话。`openConversation` 为 null（已经从对话切到了 PDF 或别的页面），或者要的不是正开着的那次时，先用 `list_note_sources` 列出一篇文献（`--paper-id` 填 `openPaper`）或文献库的对话和问题，最近的在最前。
+3. 按对话里的出处（文献 ID、页码、原句）用 `get_paper`、`read_fulltext`、`list_figures` 去读原文。
+
+```sh
+wisp list_libraries
+wisp read_conversation -l L-实际ID C-实际ID
+wisp read_conversation -l L-实际ID C-实际ID --questions '[1,2]'
+```
+
+`messages` 按说的先后给出问题（`user`）、回答（`assistant`）和助手当时的工具调用（`tool`，只是一行记录，不会重新执行），`question` 是第几个问题，和 `list_note_sources` 的序号相同。回答里的出处逐条列在 `citations`：`paperId`、`page`（没写页码时没有这一项）、原句 `quote`、附件 `file`（`S1`）和它的 `resourceId`；`sources` 是标签（`P3`）对应的文献。对话太长时给出最近的几个问题，其余的序号列在 `omitted`，填进 `--questions` 就能接着读。
+
+- 图片存在数据库里，没有文件路径：`images` 只给出 ID、类型和大小，要图片本身用 `export_note`（它会写文件）。随问题附上的文件在 `files` 里，`inLibrary` 为 true 时 `path` 相对文献库文件夹，别的是原来的路径；都不复制。
+- 不返回发给模型的提示词，也没有工具结果的全文：对话里只保存了每次调用的一行说明和一句结果。
+- 首页上还没有建成文献库的对话不在 `openConversation` 里。「设置 › 通用 › 启动」的「回到上次的界面」关着时，三个 `open…` 都是 null。
+- `wisp mcp --read-only` 里也有这个工具。窗口里的助手没有它。
 
 ## 定时同步
 

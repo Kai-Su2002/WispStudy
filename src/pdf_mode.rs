@@ -717,6 +717,8 @@ impl Workspace {
                 }
                 return cx.notify();
             }
+            // Not heard here (`Workspace::picture_moves`).
+            Nav::MarkLeft | Nav::MarkRight => return,
             // The first key lands on the page the keyboard was last at.
             _ if view.chosen.is_empty() => from,
             Nav::Left => from.saturating_sub(1),

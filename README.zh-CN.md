@@ -127,7 +127,7 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 - **PDF 工具**：首页的「PDF」把几个 PDF 的页面排在一起，合并、拆分、删页、旋转、换顺序，导出时可以压缩；不用先放进文献库，原文件不改动。
 - **图片库**：在 PDF 上框出一张图或一个表，收藏进「收藏」下的图片库；图号和图注从页面上读出来，也可以让模型看图写图注、标签和解读。按标签和关键词找图，一键回到原文的那一页。
 - **查找开放全文**：为没有 PDF 的文献批量查找开放获取的全文，下载后附到原条目；不绕过付费墙。
-- **命令行与 MCP**：`wisp` 不开窗口就能新建文献库，导入本地 PDF / 文件夹、题录文件和 Zotero，并读写同一个数据目录；`wisp mcp` 把同一组工具交给外部的 AI 客户端。见 [docs/CLI.md](docs/CLI.md) 和 [SKILL.md](SKILL.md)。
+- **命令行与 MCP**：`wisp` 不开窗口就能新建文献库，导入本地 PDF / 文件夹、题录文件和 Zotero，并读写同一个数据目录；`wisp mcp` 把同一组工具交给外部的 AI 客户端，应用自己也能提供这个 MCP 服务（「设置 › 通用」）。见 [docs/CLI.md](docs/CLI.md) 和 [SKILL.md](SKILL.md)。
 - **设置**：浅色 / 深色，可改键的快捷键，全局代理和每个模型服务单独的代理。改动即时保存。
 
 每一项的细节在 [docs/FEATURES.md](docs/FEATURES.md)。
@@ -164,7 +164,7 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 
 一次提问的消耗看的是当前列表，不是整个库，而且有上限。向文献库提问时，范围是列表里显示的那些文献（受视图、标签、搜索和筛选影响）：与问题最相关的给完整记录（题目、摘要、笔记），放不下的只给题目，全文只取与问题最相关的几十页。所以消耗不会随着库无限增长，不过长列表确实比短列表贵。材料不够时，助手再自己到库里检索全文、按页去读。
 
-这个上限跟着模型的上下文长度走：材料最多占到它的四分之一左右，剩下的留给对话。上下文一百万 token 的模型，上限大约是两百篇的完整记录、八百篇的题目和四十页全文（一千篇英文文献的库实测，首问约 19 万到 30 万 token，看模型怎么数）；二十万的模型约为它的四分之一，十二万八的约为七分之一，排在后面的文献连题目也不给，由助手用工具去查。模型的上下文长度是按名称估的（认不出的按 128K，Claude 按 200K）：你用的模型其实更大，就在「设置 › AI」里这个模型的菜单中把「上下文」改成它的实际大小。
+这个上限跟着模型的上下文长度走：材料最多占到它的四分之一左右，剩下的留给对话。把上下文手动设成 1M 的模型，上限大约是两百篇的完整记录、八百篇的题目和四十页全文（一千篇英文文献的库实测，首问约 19 万到 30 万 token，看模型怎么数）；留在「自动」时，大上下文的模型约为它的不到一半，二十万的约为四分之一，十二万八的约为七分之一，排在后面的文献连题目也不给，由助手用工具去查。「自动」按软件自带的模型表认出常见模型的实际长度，认不出的按 128K（Claude 按 200K，Gemini 按 1M）；想让模型读得更多，点对话框下面的小圆环，把上下文改大。
 
 省 token 和答得准是同一件事：先缩小范围，再问。
 
@@ -188,7 +188,7 @@ pwsh -File scripts/package-windows.ps1                # 便携版加 dist\WispSt
 
 **Wisp Bridge。** [jarxunlai](https://github.com/jarxunlai) 写的 [Wisp Bridge](https://github.com/jarxunlai/wisp-bridge) 补的正是这一块。它是一个 Tampermonkey（油猴）脚本，加一个只在本机 `127.0.0.1:19421` 上接收文件的小程序。在期刊页面点右下角的 `W`，勾选要的文件，它借用浏览器里已经登录的会话下载正文 PDF、补充表格和同行评议文件，写进你选的文献库：库里已有这篇（按 DOI、PMID 或题目认）就附到这一条上，没有就新建一条。
 
-- 安装：Windows 从它的[发布页](https://github.com/jarxunlai/wisp-bridge/releases)下载 zip，解压后运行 `install-autostart.ps1`（开机自动在后台启动）；macOS 和 Linux 从源码 `cargo build --release`。再在浏览器里装上 Tampermonkey（Edge / Chrome 要在扩展详情里打开「允许用户脚本」），打开 `http://127.0.0.1:19421/wisp-study-bridge.user.js` 安装脚本。详细步骤和排错见它的 README。
+- 安装：「设置 › 自定义 › 插件」里有一步一步的做法，并检测它是否在运行。Windows 从它的[发布页](https://github.com/jarxunlai/wisp-bridge/releases)下载 zip，解压后运行 `install-autostart.ps1`（开机自动在后台启动）；macOS 和 Linux 从源码 `cargo build --release`。再在浏览器里装上 Tampermonkey（Edge / Chrome 要在扩展详情里打开「允许用户脚本」），打开 `http://127.0.0.1:19421/wisp-study-bridge.user.js` 安装脚本。详细步骤和排错见它的 README。
 - 它写进文献库后，Wisp Study 窗口回到前台时会自己发现并重新读一遍，新加的文献和文件随即出现；0.25 及更早的版本不会，要回首页（`⌘` / `Ctrl` + `Shift` + `H`）再打开这个库。
 - 它是用户写的工具，不是 Wisp Study 的一部分，用法和问题请到它的仓库里看、去那里提。想自己写这样的扩展，可以依赖的约定见[写扩展](docs/EXTENSIONS.md)。
 

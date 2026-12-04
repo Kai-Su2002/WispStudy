@@ -389,8 +389,8 @@ impl Workspace {
                 // returns, `auditdo:stop|go|hand|digest|copy|struck|about` is the rest. Of the figures: `riafigure:2` shows
                 // the third figure, `riapick:7` picks the panel with that id, `rialeave:7` / `rialeave:-7` leaves it out or
                 // takes it in, `riaopen:2` goes to a lead, `riacut:2` / `riacut:-2` strikes one out or takes it up again,
-                // `riado:all|none|bare|compare|stop|back|undo|redo|in|out|fit|leads|basis|struck|about|hand|copy` is the rest; a frame is drawn with
-                // the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
+                // `riado:all|none|bare|compare|stop|back|undo|redo|afresh|in|out|fit|leads|basis|struck|about|hand|copy` is the rest; `riaexport:<file.zip>` writes
+                // the panels as training data there without asking, `riahand:<file.wispstudy>` the whole check (dropped or given to `audit:` it is opened); a frame is drawn with the pointer steps (`press:`, `move:`, `release:`). Of the column: `auditdo:pictures|tables` is its switch,
                 // `auditdo:chat|fold` the conversation beside it, `auditdrop:0` a file's ×, `auditdo:close|show` all of it. Its
                 // keys are `key:` steps, and files over it `filedrag:` and `filedrop:`.
                 "ria" => {
@@ -426,6 +426,16 @@ impl Workspace {
                 "rialeave" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Leave(id, !arg.starts_with('-'))))),
                 "riapick" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Pick(id)))),
                 "riaopen" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Open(id)))),
+                // `riaof:<panel id>` is the click on that panel in the figure beside the leads, `riaof` ends it; `riaturn` / `riaturn:-` the
+                // other figures of a group, `rialit:in` / `out` / `fit` the buttons over the first figure.
+                "riaof" => Some(Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Of(arg.parse().ok())))),
+                // `riapair:<panel id>` is the click on that one of the row of those most like the panel picked.
+                "riapair" => arg.parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Pair(id)))),
+                "riaturn" => Some(Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Turn(arg != "-")))),
+                "rialit" => {
+                    use crate::audit_pictures::Zoom;
+                    Some(Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::ZoomLit(0, match arg { "in" => Zoom::In, "out" => Zoom::Out, _ => Zoom::Fit }))))
+                }
                 "auditfile" => arg.trim_start_matches('-').parse().ok().map(|at| Cmd::Audit(crate::audit::Do::PickFile(at, !arg.starts_with('-')))),
                 "auditfold" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::FoldFile(at))),
                 "auditdrop" => arg.parse().ok().map(|at| Cmd::Audit(crate::audit::Do::Drop(at, false))),
@@ -445,6 +455,8 @@ impl Workspace {
                     return;
                 }
                 "riacut" => arg.trim_start_matches('-').parse().ok().map(|id| Cmd::Audit(crate::audit::Do::Picture(crate::audit_pictures::Act::Cut(id, !arg.starts_with('-'))))),
+                "riahand" => return self.audit_hand_out(Some(arg.into()), cx),
+                "riaexport" => return self.picture_export(Some(arg.into()), cx),
                 "riado" => {
                     use crate::audit_pictures::Act;
                     match arg {
@@ -460,9 +472,13 @@ impl Workspace {
                         "back" => Some(Act::Back),
                         "undo" => Some(Act::Undo),
                         "redo" => Some(Act::Redo),
+                        "afresh" => Some(Act::Afresh),
                         "in" => Some(Act::Zoom(crate::audit_pictures::Zoom::In)),
                         "out" => Some(Act::Zoom(crate::audit_pictures::Zoom::Out)),
                         "fit" => Some(Act::Zoom(crate::audit_pictures::Zoom::Fit)),
+                        "unpair" => Some(Act::Unpair),
+                        "note" => Some(Act::Note),
+                        "relike" => Some(Act::Relike),
                         "hand" => Some(Act::Hand(None)),
                         "copy" => Some(Act::Copy),
                         _ => None,
@@ -1869,11 +1885,24 @@ impl Workspace {
                     self.scroll_settings(arg.parse().unwrap_or(0.), cx);
                     return;
                 }
+                // `mcp:start`, `mcp:stop`, `mcp:autostart` and `mcp:copy` are the buttons of MCP 服务 (`settings:general`); `mcp:<port>` is typed into its 端口.
+                "mcp" => match arg {
+                    "start" => Some(Cmd::Mcp(crate::mcp_server::Do::Start)),
+                    "stop" => Some(Cmd::Mcp(crate::mcp_server::Do::Stop)),
+                    "autostart" => Some(Cmd::Mcp(crate::mcp_server::Do::ToggleAutostart)),
+                    "copy" => Some(Cmd::Mcp(crate::mcp_server::Do::CopyConfig)),
+                    port => {
+                        if let Some(view) = &self.settings_view { view.mcp_port.clone().update(cx, |input, cx| input.set_text(port, cx)) }
+                        self.mcp_port_typed(cx);
+                        None
+                    }
+                },
                 "settings" => Some(match arg {
                     "ai" | "models" => Cmd::AiTab(AiTab::Models),
                     "tasks" => Cmd::AiTab(AiTab::Tasks),
                     "commands" => Cmd::AiTab(AiTab::Commands),
                     "customize" => Cmd::OpenSettings(SettingsPage::Customize),
+                    "plugins" => Cmd::Custom(crate::custom::Do::Tab(crate::custom::Tab::Plugins)),
                     "skills" => Cmd::Custom(crate::custom::Do::Tab(crate::custom::Tab::Skills)),
                     _ => Cmd::OpenSettings(match arg {
                         "appearance" => SettingsPage::Appearance,
@@ -1955,6 +1984,8 @@ impl Workspace {
                         _ => Do::SelectSkill(what.parse().unwrap_or(0)),
                     }))
                 }
+                // `plugin` opens Wisp Bridge's page on 设置 › 自定义 (after `settings:plugins`), `plugin:back` is the list again.
+                "plugin" => Some(Cmd::Custom(if arg == "back" { crate::custom::Do::BackToPlugins } else { crate::custom::Do::SelectPlugin(crate::plugins::Plugin::Bridge) })),
                 // `signin:0` signs in to the first connector in the browser (a scripted run prints the address instead of opening it); `signout:0` signs out.
                 "signin" => Some(Cmd::Custom(crate::custom::Do::SignIn(arg.parse().unwrap_or(0)))),
                 "signout" => Some(Cmd::Custom(crate::custom::Do::SignOut(arg.parse().unwrap_or(0)))),

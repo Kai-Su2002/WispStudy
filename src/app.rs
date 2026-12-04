@@ -575,6 +575,8 @@ pub struct Workspace {
     /// PDF 模式: the files put together on its page, while it is open over the home page and under whatever was gone to
     /// from it, and after it was left with something not saved (`pdf_mode.rs`).
     pub(crate) pdf_mode: Option<crate::pdf_mode::PdfMode>,
+    /// The libraries served to other programs over MCP (`mcp_server.rs`).
+    pub(crate) mcp: crate::mcp_server::Served,
     /// What the system opens PDFs with, as it last said (`default_reader.rs`).
     pub(crate) default_reader: Option<crate::default_reader::Reader>,
     /// 设置, shown instead of the home page or the library while it is open.
@@ -625,6 +627,8 @@ pub struct Workspace {
     pub tour: crate::tour::Tour,
     /// 语音输入, recording and transcribing into a chat box (`voice.rs`).
     pub(crate) voice: crate::voice::Voice,
+    /// What the system is told while something goes on, so that a covered window's work is not put to rest (`nap.rs`).
+    pub(crate) nap: crate::nap::Nap,
 }
 
 impl Library {
@@ -649,6 +653,21 @@ impl Library {
             Talk::Library => &self.library_chat,
             Talk::Paper => &self.paper_chat,
             Talk::Write => &self.write_chat,
+        }
+    }
+
+    /// The conversation on show: a paper's where the paper is asked about (it stands over the page, or has the window),
+    /// the library's on 助手, the one that writes on 写作 while the assistant leads there (`agent_writing`). None is
+    /// where nothing is being talked over.
+    pub fn talk_on_show(&self, agent_writing: bool) -> Option<Talk> {
+        let paper = self.selected.is_some() && !matches!(self.page, Page::Trash | Page::Sources | Page::Guide);
+        if paper && self.tab == Tab::Ask { return Some(Talk::Paper) }
+        // Reading mode: the paper alone.
+        if paper && self.reading { return None }
+        match self.page {
+            Page::Ask => Some(Talk::Library),
+            Page::Write if agent_writing => Some(Talk::Write),
+            _ => None,
         }
     }
 
@@ -980,10 +999,15 @@ impl Workspace {
             let crate::diagram::Ask::CopyPicture(source) = ask;
             workspace.update(cx, |this, cx| this.run(Cmd::CopyDiagram(source), window, cx)).ok();
         });
+        // And what a formula's button asks.
+        let workspace = cx.weak_entity();
+        crate::formula::on_copy(move |tex, window, cx| {
+            workspace.update(cx, |this, cx| this.run(Cmd::CopyText(tex), window, cx)).ok();
+        });
         shortcuts::rebuild(&settings.shortcuts, cx);
         let libraries = libraries::list(&root);
         let home = crate::draft::Home::new(window, cx);
-        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), sharing: Default::default() };
+        let mut this = Workspace { focus, settings, settings_path, root, libraries, lib: None, parked: vec![], away: false, bell: Default::default(), offer: Default::default(), tutorials: None, collected: None, written: None, pdf_mode: None, mcp: Default::default(), default_reader: None, stepping: false, main_window: window.window_handle(), settings_view: None, connections: vec![], skills: vec![], update: UpdateState::Idle, update_told: None, session: Session::default(), modal: None, modal_error: String::new(), modal_subscriptions: vec![], figure_at: (0., 0.), figure_drag: None, menu: None, palette: None, toast, home_scroll: ScrollHandle::new(), home, resizing: None, column_drag: None, picked: None, pinning: false, mark_over: None, filters_over: [false; 2], filters_drawn: false, star_ask: false, tour: Default::default(), voice: Default::default(), nap: Default::default(), sharing: Default::default() };
         // A new day of use is counted once at start; on the fifth the home page asks for a star, until answered.
         // A settings file that could not be read is not written over with defaults for it (the toast says so).
         if this.toast.is_none() && wisp_core::settings::note_use(&mut this.settings, &wisp_core::time::today()) { this.save_settings(cx) }
@@ -1003,10 +1027,12 @@ impl Workspace {
         // keys would then be heard above the workspace, and none of its shortcuts would answer until something was
         // clicked. The workspace takes the keyboard back.
         cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus)).detach();
+        this.watch_nap(cx);
         this.watch_updates(cx);
         this.watch_searches(cx);
         this.load_skills();
         this.connect_all(cx);
+        if this.settings.mcp_autostart { this.mcp_start(cx) }
         this
     }
 
@@ -1029,7 +1055,7 @@ impl Workspace {
     // ponytail: the window's size, the scroll positions and the PDF's page are not kept; fields of `Session` when they are missed.
     fn keep_session(&mut self) {
         if !self.settings.restore_session { return }
-        let now = self.lib.as_ref().map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading }).unwrap_or_default();
+        let now = self.lib.as_ref().map(|lib| Session { library: lib.info.id.clone(), page: lib.page.key().into(), paper: lib.selected.clone().unwrap_or_default(), tab: lib.tab.key().into(), wide: lib.wide, reading: lib.reading, conversation: lib.talk_on_show(self.settings.agent_writing).map(|talk| lib.chat(talk).id.clone()).unwrap_or_default() }).unwrap_or_default();
         if now != self.session {
             let _ = now.save(&session_file());
             self.session = now;
@@ -1477,7 +1503,7 @@ impl Workspace {
         if let Some(last) = last { self.open_chat(Talk::Library, &last.id, cx) }
         self.explore_take_up(window, cx);
         self.referee_take_up(window, cx);
-        self.audit_take_up();
+        self.audit_take_up(cx);
         self.extract_missing(cx);
     }
 
@@ -1627,6 +1653,15 @@ impl Workspace {
         .detach();
     }
 
+    /// What came of taking in a `.wispstudy` file. A conversation in one is not on the shelf: it is offered to be opened.
+    pub(crate) fn library_came(&mut self, file: &str, came: anyhow::Result<LibraryInfo>, cx: &mut Context<Self>) {
+        match came {
+            Ok(info) if info.draft => self.say_with(tf!("已导入「{}」", "Imported “{}”", info.name), t("打开"), Cmd::OpenLibrary(info.id), cx),
+            Ok(info) => self.say(tf!("已导入文献库「{}」，{} 篇文献", "Imported library “{}” with {} papers", info.name, info.paper_count), cx),
+            Err(err) => self.fail(tf!("无法导入 {file}：{}", "Cannot import {file}: {}", format!("{err:#}")), cx),
+        }
+    }
+
     /// A `.wispstudy` file taken in as a new library; the home page shows it once it is whole.
     pub fn import_library(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let root = self.root.clone();
@@ -1636,10 +1671,7 @@ impl Workspace {
             let result = cx.background_executor().spawn(async move { archive::import(&root, &path) }).await;
             this.update(cx, |this, cx| {
                 this.libraries = libraries::list(&this.root);
-                match result {
-                    Ok(info) => this.say(tf!("已导入文献库「{}」，{} 篇文献", "Imported library “{}” with {} papers", info.name, info.paper_count), cx),
-                    Err(err) => this.fail(tf!("无法导入 {file}：{}", "Cannot import {file}: {}", format!("{err:#}")), cx),
-                }
+                this.library_came(&file, result, cx);
                 cx.notify();
             })
             .ok();

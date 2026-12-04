@@ -1,7 +1,7 @@
 //! A stand-in for a model service, for trying the assistant's tool loop
 //! without an API key:
 //!
-//!     cargo run -p wisp_core --example mock_model -- 8787 [milliseconds]
+//!     cargo run -p wisp_core --example mock_model -- 8787 [milliseconds] [window]
 //!
 //! Point a profile at it (协议 Anthropic, 地址 http://127.0.0.1:8787, any
 //! key and model). It speaks the Claude Messages streaming format and always
@@ -17,7 +17,7 @@
 //! `library_status`; given their results, it answers and cites the first
 //! paper the search returned, saying how many pictures came with the
 //! conversation (a question containing 「试试长回答」 adds a dozen
-//! paragraphs, a list and a table; one containing 「试试画图」 adds Mermaid diagrams (one a timeline wider than the column), the last of them wrong). A question containing 「试试撤销」 makes it call
+//! paragraphs, a list and a table; one containing 「试试画图」 adds Mermaid diagrams (one a timeline wider than the column), the last of them wrong); one containing 「试试公式」 adds formulas, alone and among words, one wider than the column and one KaTeX cannot read. A question containing 「试试撤销」 makes it call
 //! `undo_import` instead, a tool the window asks the person about first;
 //! one containing 「试试连接器」 makes it call the first tool of a connector
 //! (a name with `__`) that the request offers;
@@ -57,7 +57,8 @@
 //! Requests are answered side by side, each after the given number of
 //! milliseconds (none by default), so a run of several screening requests
 //! can be watched. Every request is printed with its model and thinking
-//! setting, which shows what each task was sent with.
+//! setting, which shows what each task was sent with. Given a window, a chat's request of more tokens than that
+//! (`compact::tokens`) is refused as Claude refuses one, as a relay does that allows less than the model takes in.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -264,15 +265,16 @@ fn exploring(request: &str) -> String {
 fn main() {
     let port = std::env::args().nth(1).unwrap_or_else(|| "8787".into());
     let delay: u64 = std::env::args().nth(2).and_then(|ms| ms.parse().ok()).unwrap_or(0);
+    let window: usize = std::env::args().nth(3).and_then(|tokens| tokens.parse().ok()).unwrap_or(usize::MAX);
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).expect("bind");
     println!("mock model on http://127.0.0.1:{port}");
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        std::thread::spawn(move || answer(stream, delay));
+        std::thread::spawn(move || answer(stream, delay, window));
     }
 }
 
-fn answer(mut stream: TcpStream, delay: u64) {
+fn answer(mut stream: TcpStream, delay: u64, window: usize) {
     {
         let request = body(&mut stream);
         if let Some(reply) = speech(&request) {
@@ -292,6 +294,15 @@ fn answer(mut stream: TcpStream, delay: u64) {
         let kind = if request.contains("图片库助手") { "figure" } else if request.contains("文献检索助手") { "search words for citations" } else if request.contains("只能从给出的候选里选") { "papers to cite" } else if request.contains("核对引用出处") { "passages cited" } else if request.contains("审稿助手") { "review of a section" } else if request.contains("学术写作助手") { "write" } else if request.contains("文献筛选助手") { "screen" } else if request.contains("文献信息提取助手") { "extract" } else if request.contains("写作检索词助手") { "search words" } else if request.contains("翻译助手") { "translate" } else if request.contains("\"tools\"") { "chat" } else { "queries" };
         println!("{kind}: model {} thinking {} output_config {}", sent(&request, "model"), sent(&request, "thinking"), sent(&request, "output_config"));
         std::thread::sleep(std::time::Duration::from_millis(delay));
+        if kind == "chat" && window < usize::MAX {
+            let held = serde_json::from_str(&request).map_or(0, |request| wisp_core::compact::tokens(&request));
+            println!("  {held} tokens of {window}");
+            if held > window {
+                let body = format!(r#"{{"type":"error","error":{{"type":"invalid_request_error","message":"prompt is too long: {held} tokens > {window} maximum"}}}}"#);
+                let _ = stream.write_all(format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                return;
+            }
+        }
         // The last message decides the step: tool results get the answer, a question gets the calls.
         let answered = request.rfind("\"tool_result\"").is_some_and(|at| request.rfind("\"role\":\"user\"").is_some_and(|user| user < at));
         let mut events = String::new();
@@ -491,6 +502,12 @@ fn answer(mut stream: TcpStream, delay: u64) {
             if request.contains("试试画图") {
                 let drawn = "\n\n这些作者之间的合作：\n\n```mermaid\ngraph LR\n  A[\"张伟 (中科院遗传所)\"] -->|共同通讯 3 篇| B[李娜]\n  A --> C[Dolf Weijers]\n  B --> D[王芳]\n  C -->|合作| D\n  subgraph 瓦赫宁根大学\n    C\n    E[Ben Scheres]\n  end\n  E -.-> A\n  D ==> F((单细胞图谱))\n```\n\n按年份：\n\n```mermaid\npie title 文献按年份\n  \"2021\" : 4\n  \"2022\" : 9\n  \"2023\" : 14\n```\n\n师承与任职（比栏宽的一张）：\n\n```mermaid\ntimeline\n  title 师承与任职时间线\n  2010–2014 : 南京大学 学士\n  2014–2019 : OIST 博士 · Satoh 与 Economo\n  2019–2022 : UW 博后 · Eichler 实验室\n  2022–2024 : 中科院遗传所 副研究员\n  2024–2026 : 中科院遗传所 研究员 · 课题组长\n  2026– : 单细胞图谱项目 首席\n```\n\n写错的一张：\n\n```mermaid\ngraph LR\n  A --> \n  ][ what\n```\n\n图后面的一段文字。";
                 events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(drawn).replace('\n', "\\n"))));
+            }
+            // Formulas, for how an answer sets them (issue 537): standing alone, among words, with Chinese in them, over
+            // lines, one wider than the column and one KaTeX cannot read.
+            if request.contains("试试公式") {
+                let set = "\n\n### 第二步：写出 p（不化简）\n\n实验测的「结合比例」就是 FB 态的概率（只有它带配体），其中 $E_f$ 是折叠能、$E_b$ 是结合能，$\\Delta G = -RT\\ln K$：\n\n$$\np = \\frac{e^{-(E_f+E_b)}}{1 + e^{-E_f} + e^{-(E_f+E_b)}}\n$$\n\n分母三项依次是 U、F、FB 的权重。分子分母同乘 $e^{E_f+E_b}$：\n\n$$p = \\frac{1}{e^{E_f+E_b} + e^{E_b} + 1} = \\frac{1}{1 + e^{E_b}\\left(1 + e^{E_f}\\right)}$$\n\n\\[\n\\text{结合比例} = \\frac{[\\mathrm{FB}]}{[\\mathrm{U}] + [\\mathrm{F}] + [\\mathrm{FB}]}\n\\]\n\n$$\n\\begin{aligned} \\hat{\\beta} &= (X^\\top X)^{-1} X^\\top y \\\\ &= \\arg\\min_{\\beta} \\sum_{i=1}^{n} \\left(y_i - x_i^\\top \\beta\\right)^2 \\end{aligned}\n$$\n\n$$\nP(x_1, x_2, \\ldots, x_n) = \\prod_{i=1}^{n} P(x_i \\mid x_1, \\ldots, x_{i-1}) = P(x_1)\\,P(x_2 \\mid x_1)\\,P(x_3 \\mid x_1, x_2) \\cdots P(x_n \\mid x_1, \\ldots, x_{n-1})\n$$\n\n$$\n\\foo{x} + 1\n$$\n\n价格是 $5 到 $10，与公式无关。";
+                events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{}}}}}"#, quoted(set).replace('\n', "\\n"))));
             }
             // Citations in a table, two in one pair of brackets, one with a quoted sentence and one the conversation does not
             // have: for the card under the citation the pointer rests on.
