@@ -159,7 +159,9 @@ impl Workspace {
         let mut made = |icon: &'static str, label: String, also: &str, shortcut: &str, cmd: Cmd| {
             if holds(&format!("{label} {also}"), query) { rows.push(Row { icon, label: label.into(), note: key(shortcut).into(), cmd }) }
         };
-        if let Some(id) = self.lib.as_ref().filter(|lib| lib.info.draft).map(|lib| lib.info.id.clone()) { made("library", t("建成文献库…").to_string(), "建成文献库 make library promote", "", Cmd::Draft(crate::draft::Do::Promote(id))) }
+        if self.shelvable().is_some() {
+            made("library", t("收进文献库…").to_string(), "收进文献库 入库 建成文献库 add to library save", "shelve", Cmd::Shelve(crate::shelve::Do::Ask))
+        } else if let Some(id) = self.lib.as_ref().filter(|lib| lib.info.draft).map(|lib| lib.info.id.clone()) { made("library", t("建成文献库…").to_string(), "建成文献库 make library promote", "", Cmd::Draft(crate::draft::Do::Promote(id))) }
         if self.lib.as_ref().is_some_and(|lib| !lib.info.draft) {
             made("export", tf!("导出：{}", "Export: {}", "BibTeX（.bib）"), "导出 export", "", Cmd::Export(ExportKind::Bibtex));
             made("export", tf!("导出：{}", "Export: {}", "EndNote（.xml）"), "导出 export enl enw", "", Cmd::Export(ExportKind::EndNote));

@@ -83,6 +83,15 @@ fn still(info: &LibraryInfo, store: &Store) -> Result<bool> {
     Ok(std::fs::metadata(&copy)?.len() == std::fs::metadata(source)?.len() && crate::store::file_hash(&copy)? == crate::store::file_hash(source)?)
 }
 
+/// Whether the paper was worked on, not only looked at: something asked, marked, cut out, kept or noted, a tag or a star.
+/// What the app did by itself, or a file only moved since, says nothing of that.
+pub fn worked(store: &Store) -> bool {
+    let holds = |sql: &str| store.db.query_row(&format!("SELECT EXISTS({sql})"), [], |row| row.get::<_, bool>(0)).unwrap_or(false);
+    holds("SELECT 1 FROM conversations WHERE questions > 0")
+        || ["pdf_annotations", "pdf_shapes", "pdf_cuts", "pdf_texts", "figures", "excerpts"].iter().any(|table| holds(&format!("SELECT 1 FROM {table}")))
+        || store.papers_with_inbox().is_ok_and(|papers| papers.iter().any(|paper| !paper.notes.trim().is_empty() || !paper.tags.is_empty() || paper.starred))
+}
+
 /// The conversation's folder goes: its description, its database, the copy of the file and the folders they were in, each by
 /// name. Called with what `untouched` said yes to, its store closed. A folder that holds anything else is left whole.
 pub fn remove(root: &Path, info: &LibraryInfo) -> Result<()> {
@@ -232,6 +241,29 @@ mod tests {
             assert_eq!(sweep(&desk.root), 0, "{what}");
             assert!(info.dir.is_dir(), "{what}");
         }
+    }
+
+    /// What 收进文献库 is offered for once the PDF is left.
+    #[test]
+    fn asked_marked_or_noted_is_worked_on() {
+        let desk = Desk::new("worked");
+        let (_, mut store, mut paper) = desk.read();
+        assert!(!worked(&store));
+        // A conversation opened and nothing asked in it, and a title put right, are not.
+        store.db.execute("INSERT INTO conversations(id, created_at, updated_at) VALUES ('C-1', '', '')", []).unwrap();
+        paper.title = "十一月的发票".into();
+        store.save_paper(&mut paper).unwrap();
+        assert!(!worked(&store));
+        store.db.execute("UPDATE conversations SET questions = 1", []).unwrap();
+        assert!(worked(&store));
+        store.db.execute("DELETE FROM conversations", []).unwrap();
+        let file = store.list_files().unwrap().remove(0);
+        store.add_pdf_shape(&paper.id, &file.id, 1, crate::annotation::Kind::Box, [10., 10., 90., 90.], "").unwrap();
+        assert!(worked(&store));
+        store.db.execute("DELETE FROM pdf_shapes", []).unwrap();
+        paper.notes = "看过".into();
+        store.save_paper(&mut paper).unwrap();
+        assert!(worked(&store));
     }
 
     /// A table a later build adds is something done as soon as it holds a row.

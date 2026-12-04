@@ -164,6 +164,14 @@ impl Workspace {
         self.lib.as_ref().is_some_and(|lib| lib.reading && !lib.bars && lib.tab == Tab::Pdf && lib.selected.is_some() && lib.pins.is_empty() && lib.pdf.is_some())
     }
 
+    /// The paper is the one read a moment ago, in another library now (shelve.rs): reading goes on, it does not start.
+    pub(crate) fn immersed_goes_on(&mut self) {
+        if !self.immersed() { return }
+        let Some(lib) = self.lib.as_mut() else { return };
+        let now = lib.talk_now();
+        (lib.immersed.on, lib.immersed.seen) = (true, now);
+    }
+
     /// The strip over the pages: the window is held by it, and the system's own buttons stand there.
     pub(crate) fn immersed_strip(window: &Window) -> f32 {
         if window.is_fullscreen() { 0. } else { ui::strip_h() }
@@ -398,7 +406,7 @@ impl Workspace {
     }
 
     /// The pages alone, and over them what the pointer called. `header` is the paper's own, a title strip with its tabs.
-    pub(crate) fn render_immersed(&mut self, header: AnyElement, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_immersed(&mut self, header: AnyElement, shelve: Option<Div>, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((open, greeting)) = self.lib.as_ref().map(|lib| (lib.immersed.open, lib.immersed.greeting)) else { return div().into_any_element() };
         let (strip, head) = (Self::immersed_strip(window), Self::immersed_head(window));
         let is_open = |panel: Panel| open[panel as usize];
@@ -440,6 +448,8 @@ impl Workspace {
             .children(tools)
             .children(nav)
             .children(talk)
+            // On the strip, over the header's own too: one that went and came back with the header would blink under the pointer, and lose a click.
+            .children(shelve)
             .into_any_element()
     }
 

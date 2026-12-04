@@ -26,6 +26,7 @@ mod plugins;
 mod screen_run;
 mod roundtrip;
 mod sharing;
+mod shelve;
 mod signing;
 mod sorting;
 mod viewers;

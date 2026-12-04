@@ -155,6 +155,10 @@ impl Workspace {
                 .child(ui::ghost_button(id, Some(icon), None).occlude().tooltip(ui::tip(tip)).on_click(self.on(Cmd::ToggleReading, cx)))
                 .child(ui::ghost_button("detail-close", Some("x"), None).occlude().tooltip(ui::tip(t("关闭文献"))).on_click(self.on(Cmd::CloseDetail, cx)))
         };
+        // A PDF in no library says so while it has the window; beside its conversation, the conversation does (chat.rs).
+        let shelve = if reading { self.shelve_button("shelve-header", cx) } else { None };
+        // Over the pages alone, the same button at the same place: it stands there with the header away, and while that comes and goes.
+        let strip_corner = immersed.then(|| div().flex().flex_none().items_center().gap(px(6.)).child(ui::ghost_button("shelve-space-1", Some("shrink"), None)).child(ui::ghost_button("shelve-space-2", Some("x"), None)));
         // Reading mode, and a paper that is asked about, keep one line over the paper: what is read, the three tabs, and the way back.
         let header = if reading || asking {
             (if in_strip { ui::title_strip() } else { div().flex().flex_none().items_center().h(text_px(36.)) })
@@ -172,6 +176,7 @@ impl Workspace {
                 .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
                 .when(tab == Tab::Ask && has_pdf && !(lib.split && width >= SPLIT_MIN), |d| d.child(ui::ghost_button("beside-pdf", Some("file-text"), Some(t("对照 PDF").into())).h(text_px(26.)).text_size(text_px(12.)).occlude().on_click(self.on(Cmd::BesidePdf(true), cx))))
                 .when_some(swap, |d, swap| d.child(swap))
+                .when_some(shelve, |d, shelve| d.child(shelve))
                 .child(if reading {
                     corner
                 } else {
@@ -228,7 +233,10 @@ impl Workspace {
                     .when(tab == Tab::Ask && has_pdf && !(lib.split && width >= SPLIT_MIN), |d| d.child(ui::ghost_button("beside-pdf", Some("file-text"), Some(t("对照 PDF").into())).h(text_px(26.)).text_size(text_px(12.)).occlude().on_click(self.on(Cmd::BesidePdf(true), cx))))
                     .when_some(swap, |d, swap| d.child(swap)),
             ) };
-        if immersed { return self.render_immersed(header.into_any_element(), width, window, cx) }
+        if immersed {
+            let shelve = strip_corner.and_then(|corner| self.render_shelve_strip(corner, window, cx));
+            return self.render_immersed(header.into_any_element(), shelve, width, window, cx);
+        }
         let body = match tab {
             Tab::Ask if split && has_pdf && self.settings.floating.on => self.render_floating(width, window, cx),
             Tab::Ask if split => {

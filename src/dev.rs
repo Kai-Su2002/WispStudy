@@ -832,6 +832,22 @@ impl Workspace {
                     self.drop_paths(vec![PathBuf::from(arg)], window, cx);
                     return;
                 }
+                // 收进文献库 (shelve.rs): `shelve` is its key, `shelve:into:<n>` takes the n-th library of its menu, `shelve:new` 新建文献库…, `shelve:undo` the toast's 撤销;
+                // `sat:<minutes>` has the PDF read for that much longer.
+                "shelve" => {
+                    use crate::shelve::Do;
+                    let from = self.lib.as_ref().map(|lib| lib.info.id.clone()).unwrap_or_default();
+                    match arg.split_once(':').unwrap_or((arg, "")) {
+                        ("into", n) => self.shelve_menu(&from).0.get(n.parse::<usize>().unwrap_or(0)).map(|item| item.cmd.clone()),
+                        ("new", _) => Some(Cmd::Shelve(Do::New(from))),
+                        ("undo", _) => Some(Cmd::Shelve(Do::Undo)),
+                        _ => Some(Cmd::Shelve(Do::Ask)),
+                    }
+                }
+                "sat" => {
+                    if let Some(lib) = self.lib.as_mut() { lib.sat.add(arg.parse().unwrap_or(0)) }
+                    return;
+                }
                 // `openfile:<path>`: a file handed over as Finder's or Explorer's 打开方式 hands it.
                 "openfile" => {
                     self.open_handed(arg.split('|').map(PathBuf::from).collect(), window, cx);

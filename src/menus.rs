@@ -99,6 +99,8 @@ pub enum MenuKind {
     Paper(String),
     /// The ⋯ of the 信息 tab's row of actions: the paper's filing and removing, as its right-click menu names them.
     PaperMore(String),
+    /// 收进文献库: where the PDF read in this conversation goes (shelve.rs).
+    Shelve(String),
     /// Several papers marked in the list.
     Papers(Vec<String>),
     Trashed(String),
@@ -365,6 +367,7 @@ impl Workspace {
         match kind {
             MenuKind::Paper(_) | MenuKind::PaperMore(_) | MenuKind::Papers(_) | MenuKind::Trashed(_) | MenuKind::TrashedMany(_) | MenuKind::File(_) | MenuKind::Tag(_) | MenuKind::Conversation(..) | MenuKind::Text(_) | MenuKind::Answer(..) | MenuKind::ReadPiece(..) => (items, breaks) = self.context_menu(&kind),
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
+            MenuKind::Shelve(from) => (items, breaks) = self.shelve_menu(&from),
             MenuKind::TagOrder => items = self.tag_order_menu(),
             MenuKind::AuditExport => items = self.audit_export_menu(),
             MenuKind::PdfExport | MenuKind::PdfFile(_) | MenuKind::PdfPages => (items, breaks) = self.pdf_mode_menu(&kind),

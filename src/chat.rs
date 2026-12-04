@@ -1046,7 +1046,11 @@ impl Workspace {
             None if talk == Talk::Library && chat.messages.is_empty() => tf!("范围：当前列表的 {} 篇", "Scope: {} papers in the current list", lib.shown.len()),
             _ => scope.clone(),
         };
-        let (scope, brief) = if draft {
+        let read = draft && self.shelvable().is_some();
+        let (scope, brief) = if read {
+            let line = t("这篇文献还没有收进文献库").to_string();
+            (line.clone(), line)
+        } else if draft {
             let kept = lib.papers.len();
             let line = if kept == 0 { t("还没有文献库：需要文献时，助手到文献数据库里检索").to_string() } else { tn!("这次对话收进了 {n} 篇文献", "{n} kept in this conversation", kept, "paper") };
             (line.clone(), line)
@@ -1159,9 +1163,11 @@ impl Workspace {
                     .when(talk == Talk::Library && !self.home.listing && (lib.auditing.is_some() || lib.picturing.is_some()) && !lib.audit_desk.open, |d| d.child(ui::ghost_button("audit-show", Some("search-check"), None).tooltip(ui::tip(t("把核查记录放回对话右边"))).on_click(self.on(Cmd::Audit(crate::audit::Do::Beside(true)), cx))))
                     // A manuscript closed beside the conversation is a click away.
                     .when(draft && !self.home.listing && self.draft_manuscript() && lib.writing.away, |d| d.child(ui::ghost_button("draft-manuscript-show", Some("file-text"), Some(t("稿件").into())).tooltip(ui::tip(t("把稿件放回对话右边"))).on_click(self.on(Cmd::Draft(crate::draft::Do::Manuscript(true)), cx))))
+                    // One PDF being read goes into a library, whichever (shelve.rs); over the pages alone the paper's header says so.
+                    .when(read && talk == Talk::Library, |d| d.children(self.shelve_button("shelve-chat", cx).map(|button| button.ml(px(4.)).h(text_px(28.)))))
                     // What it holds can go into a library there already (绑定到文献库, `written.rs`), or become a new one.
-                    .when(draft && self.libraries.iter().any(|info| !info.draft), |d| d.child(ui::ghost_button("draft-bind", Some("link-2"), None).tooltip(ui::tip(t("绑定到已有的文献库"))).on_click(self.on(Cmd::Written(crate::written::Do::AskBind(lib.info.id.clone())), cx))))
-                    .when(draft, |d| d.child(ui::secondary_button("draft-promote", t("建成文献库")).h(text_px(28.)).px(px(10.)).ml(px(4.)).text_size(text_px(12.)).on_click(self.on(Cmd::Draft(crate::draft::Do::Promote(lib.info.id.clone())), cx)))),
+                    .when(draft && !read && self.libraries.iter().any(|info| !info.draft), |d| d.child(ui::ghost_button("draft-bind", Some("link-2"), None).tooltip(ui::tip(t("绑定到已有的文献库"))).on_click(self.on(Cmd::Written(crate::written::Do::AskBind(lib.info.id.clone())), cx))))
+                    .when(draft && !read, |d| d.child(ui::secondary_button("draft-promote", t("建成文献库")).h(text_px(28.)).px(px(10.)).ml(px(4.)).text_size(text_px(12.)).on_click(self.on(Cmd::Draft(crate::draft::Do::Promote(lib.info.id.clone())), cx)))),
             )
             // Under the header, everything the panel of papers floats over: it pushes nothing down.
             .child(div().relative().flex().flex_col().flex_1().min_h_0()
@@ -2146,6 +2152,13 @@ impl Workspace {
         let lib = self.lib.as_ref()?;
         let count = lib.papers.len();
         if count == 0 || self.home.later.as_ref().is_some_and(|(id, at)| *id == lib.info.id && *at >= count) { return None }
+        let shelve = self.shelve_button("shelve-offer", cx).map(|button| button.h(text_px(28.)));
+        if let Some(shelve) = shelve {
+            return Some(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken())
+                .child(div().flex_1().min_w(px(240.)).line_height(theme::body_line(21.)).child(t("这篇文献还没有收进文献库。")))
+                .child(div().flex().flex_none().items_center().gap(px(8.)).child(shelve).child(ui::secondary_button("draft-offer-later", t("稍后")).h(text_px(28.)).on_click(self.on(Cmd::Draft(crate::draft::Do::Later), cx))))
+                .into_any_element());
+        }
         let words = tn!("这次对话收进了 {n} 篇文献。建成文献库后，它会出现在首页。", "This conversation has taken in {n}. Make it a library to see it on the home page.", count, "paper");
         Some(div().flex().flex_wrap().items_center().gap(px(10.)).px(px(14.)).py(px(10.)).rounded(px(12.)).border_1().border_color(Theme::line_strong()).bg(Theme::bg_sunken())
             .child(div().flex_1().min_w(px(240.)).line_height(theme::body_line(21.)).child(words))

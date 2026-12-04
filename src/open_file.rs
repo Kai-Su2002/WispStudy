@@ -2,7 +2,7 @@
 //! 打开方式 › Wisp Study, or named on the command line. It opens in reading mode, in the library that
 //! already holds the same file (its bytes, `Store::paper_holding`; the conversation of an earlier reading
 //! included), or else in a new conversation named after the file (a draft, as a first question's PDF makes):
-//! Esc leaves the reading for that conversation, where the paper is asked about, and 建成文献库 keeps it.
+//! Esc leaves the reading for that conversation, where the paper is asked about; 收进文献库 takes it into a library (shelve.rs).
 //! Left with nothing done in it, that conversation goes again, with its copy of the file (`wisp_core::glance`): a PDF
 //! only looked at leaves nothing behind. Several files handed over at once are put on PDF 模式's page instead.
 
@@ -82,13 +82,15 @@ impl Workspace {
     /// A conversation made of a file to be read is left, and at rest: with nothing done in it, it goes; else it is like
     /// any other from now on. So does one made before anything was put in it (`LibraryInfo::blank`).
     pub(crate) fn let_glance_go(&mut self, mut lib: Library, cx: &App) {
+        self.left_unshelved(&lib);
         if lib.info.glance.is_none() && !lib.info.blank { return }
         // What is typed and not sent, or asked and not answered, is not in the database.
         let begun = lib.at_work() || [Talk::Library, Talk::Paper, Talk::Write].into_iter().any(|talk| {
             let chat = lib.chat(talk);
             !chat.messages.is_empty() || !chat.input.read(cx).text().trim().is_empty() || !chat.pastes.is_empty() || !chat.attachments.is_empty() || !chat.documents.is_empty() || chat.attaching > 0
         });
-        if begun || !(glance::untouched(&lib.info, &lib.store) || glance::blank(&lib.info, &lib.store)) {
+        // Read for long, it was no look: the place it was read to stays with it.
+        if begun || lib.sat.long() || !(glance::untouched(&lib.info, &lib.store) || glance::blank(&lib.info, &lib.store)) {
             let _ = glance::keep(&mut lib.info);
             return;
         }
@@ -103,7 +105,7 @@ impl Workspace {
 
     /// The window is put away: from a PDF only looked at it goes home, so it does not come back on it.
     pub(crate) fn leave_glance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lib.as_ref().is_some_and(|lib| !lib.at_work() && (glance::untouched(&lib.info, &lib.store) || glance::blank(&lib.info, &lib.store))) { self.run(Cmd::GoHome, window, cx) }
+        if self.lib.as_ref().is_some_and(|lib| !lib.at_work() && !lib.sat.long() && (glance::untouched(&lib.info, &lib.store) || glance::blank(&lib.info, &lib.store))) { self.run(Cmd::GoHome, window, cx) }
     }
 
     /// Something is done with the conversation's copy of the file that its database does not say (shown in its folder,
@@ -163,15 +165,23 @@ impl Workspace {
             return self.fail(tf!("「{name}」没能打开。", "Could not open “{name}”."), cx);
         };
         // Made of this file, and nothing done so far. One that cannot say so stays like any other.
-        if let Some(lib) = self.lib.as_mut() { let _ = glance::mark(&mut lib.info, &lib.store, path); }
+        if let Some(lib) = self.lib.as_mut() {
+            let _ = glance::mark(&mut lib.info, &lib.store, path);
+            (lib.handed, lib.naming) = (true, doi.is_some());
+        }
         self.libraries = libraries::list(&self.root);
         self.show_reading(&paper, window, cx);
         let Some(doi) = doi else { return };
         let work = cx.background_executor().spawn(async move { wisp_net::lookup_paper(&Identifier::Doi(doi)).ok() });
         let library = info.id.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let Some(found) = work.await else { return };
-            this.update_in(cx, |this, window, cx| this.fill_read(&library, &paper, &stem, found, window, cx)).ok();
+            let found = work.await;
+            this.update_in(cx, |this, window, cx| {
+                // Taken into a library meanwhile, the paper is filled in there.
+                let (library, paper) = this.shelved_as(library, paper);
+                if let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) { lib.naming = false }
+                if let Some(found) = found { this.fill_read(&library, &paper, &stem, found, window, cx) }
+            }).ok();
         })
         .detach();
     }
@@ -204,7 +214,7 @@ impl Workspace {
     }
 
     /// The paper on show in reading mode, at its PDF.
-    fn show_reading(&mut self, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_reading(&mut self, paper: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Some(paper.to_string()), window, cx);
         self.run(Cmd::SetTab(Tab::Pdf), window, cx);
         if let Some(lib) = self.lib.as_mut() { lib.reading = true }

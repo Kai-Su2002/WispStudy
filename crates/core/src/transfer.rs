@@ -14,7 +14,7 @@
 
 use crate::model::*;
 use crate::store::{Store, copy_shared, existing_paper, write_paper};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::HashMap;
@@ -345,6 +345,39 @@ impl Store {
     /// `from` keeps what it had, out of sight: the papers in its trash, the manuscripts put away. Nothing is
     /// taken while one of the papers lies in this library's trash, or one of the manuscripts is here already.
     pub fn take_all(&mut self, from: &mut Store) -> Result<TakenAll> {
+        self.take_everything(from, Held::Append)
+    }
+
+    /// 收进文献库: a conversation in which one PDF was read is taken into this library, the paper and all that was said
+    /// there, as `take_all` takes one; a paper held here already is joined as the person chose (`held`).
+    pub fn shelve(&mut self, from: &mut Store, held: Held) -> Result<Taken> {
+        if !from.manuscripts()?.is_empty() || from.list_papers()?.len() != 1 { bail!("这段对话里不是正好一篇文献。") }
+        let all = self.take_everything(from, held)?;
+        let paper = all.brought.into_iter().next().context("这段对话里不是正好一篇文献。")?;
+        Ok(Taken { paper, joined: all.joined > 0, fields_left: all.fields_left, ..Default::default() })
+    }
+
+    /// 撤销 of `shelve`, for a paper this library did not hold before: `to`, the conversation it came from, has it
+    /// again (`was` there), with what was marked, noted and asked here since, and this library is without it. Not by
+    /// way of the trash: a paper in there would be in the way of taking it in again.
+    pub fn unshelve(&mut self, paper: &str, to: &mut Store, was: &str) -> Result<()> {
+        to.restore_paper(was)?;
+        to.bring_paper(self, paper, true, Held::Overwrite)?;
+        let own: Vec<String> = to.list_conversations("")?.into_iter().map(|conversation| conversation.id).collect();
+        let tx = to.db.transaction()?;
+        for id in &own {
+            let (names, found) = rows(&self.db, "conversations", "id", id)?;
+            put(&tx, "conversations", &names, found, true, |name, value| if name == "body" && let Value::Text(body) = value { *body = body.replace(paper, was) })?;
+            let (names, images) = rows(&self.db, "conversation_images", "conversation_id", id)?;
+            put(&tx, "conversation_images", &names, images, false, |_, _| {})?;
+        }
+        tx.commit()?;
+        for id in &own { self.remove_conversation(id)? }
+        self.trash_paper(paper)?;
+        self.purge_trashed(paper)
+    }
+
+    fn take_everything(&mut self, from: &mut Store, held: Held) -> Result<TakenAll> {
         if from.root() == self.root() { bail!("它已经在这个文献库里。") }
         let manuscripts = from.manuscripts()?;
         for manuscript in &manuscripts {
@@ -370,8 +403,10 @@ impl Store {
             for paper in &wanted {
                 // One cited from the trash is a paper again while it is taken.
                 if from.in_trash(&paper.id)? { from.restore_paper(&paper.id)? }
-                let one = self.take_paper(from, &paper.id)?;
+                let one = self.bring_paper(from, &paper.id, false, held)?;
+                from.trash_paper(&paper.id)?;
                 taken.papers += 1;
+                taken.brought.push(one.paper.clone());
                 taken.joined += usize::from(one.joined);
                 for field in one.fields_left {
                     if !taken.fields_left.contains(&field) { taken.fields_left.push(field) }
@@ -548,6 +583,8 @@ pub struct TakenAll {
     /// The papers brought, and how many of them were joined to papers this library already held.
     pub papers: usize,
     pub joined: usize,
+    /// The papers brought, by their ids here.
+    pub brought: Vec<String>,
     /// The manuscripts brought, by their ids, which they keep.
     pub manuscripts: Vec<String>,
     /// The conversations brought: its own, and those about its manuscripts.
@@ -705,6 +742,50 @@ mod tests {
         store.db.execute("INSERT INTO conversation_images(conversation_id, id, media_type, data) VALUES ('C-write', 'I-1', 'image/png', x'00')", []).unwrap();
         let made = store.manuscript(&made.id).unwrap().unwrap();
         (store, made, [zhang.id, li.id, wang.id, other.id])
+    }
+
+    /// A PDF read in a conversation of its own, with a mark on it, a question about it and one in the conversation itself.
+    fn read_alone(dir: &Path) -> (Store, String) {
+        let (store, paper) = source(&dir.join("read"));
+        store.db.execute("INSERT INTO conversations(id, paper_id, title, questions, body, created_at, updated_at) VALUES ('C-own', '', '这篇讲了什么', 1, ?1, 'now', 'now')", [format!("{{\"sources\":[\"{paper}\"]}}")]).unwrap();
+        (Store::open(store.root()).unwrap(), paper)
+    }
+
+    #[test]
+    fn a_paper_read_is_shelved_with_what_was_said_and_taken_back_whole() {
+        let dir = temp_dir("shelve");
+        let (mut from, was) = read_alone(&dir);
+        let mut to = Store::open(&dir.join("to")).unwrap();
+        let marks = |store: &Store, paper: &str| { let file = store.list_files().unwrap().into_iter().find(|f| f.paper_id == paper).unwrap(); store.pdf_annotations(paper, &file.id).unwrap().len() };
+        let (before, talks) = (marks(&from, &was), from.list_conversations(&was).unwrap().len());
+        let taken = to.shelve(&mut from, Held::Append).unwrap();
+        assert!(!taken.joined && from.list_papers().unwrap().is_empty());
+        assert_eq!((to.list_papers().unwrap().len(), to.list_conversations("").unwrap().len(), to.list_conversations(&taken.paper).unwrap().len(), marks(&to, &taken.paper)), (1, 1, talks, before));
+        // What is done in the library before 撤销 goes back with it.
+        let mut paper = to.get_paper(&taken.paper).unwrap();
+        paper.notes = "入库后写的".into();
+        to.save_paper(&mut paper).unwrap();
+        to.unshelve(&taken.paper, &mut from, &was).unwrap();
+        assert_eq!((from.get_paper(&was).unwrap().notes.as_str(), from.list_papers().unwrap().len(), from.list_conversations("").unwrap().len(), from.list_conversations(&was).unwrap().len(), marks(&from, &was)), ("入库后写的", 1, 1, talks, before));
+        assert!(to.list_papers().unwrap().is_empty() && to.list_trash().unwrap().is_empty() && to.list_conversations("").unwrap().is_empty());
+        // Nothing is left there in the way of shelving it again.
+        assert!(!to.shelve(&mut from, Held::Append).unwrap().joined);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_paper_shelved_where_it_is_held_is_joined() {
+        let dir = temp_dir("shelve-held");
+        let (mut from, was) = read_alone(&dir);
+        let mut to = Store::open(&dir.join("to")).unwrap();
+        let there = from.get_paper(&was).unwrap();
+        let here = to.add_paper(Paper { title: there.title.clone(), doi: there.doi.clone(), notes: "这边的".into(), ..Default::default() }).unwrap();
+        let taken = to.shelve(&mut from, Held::Overwrite).unwrap();
+        assert!(taken.joined && taken.paper == here.id && to.list_papers().unwrap().len() == 1);
+        assert_eq!(to.get_paper(&here.id).unwrap().notes, there.notes);
+        // One with two papers, or none, is no PDF read alone.
+        assert!(to.shelve(&mut from, Held::Append).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

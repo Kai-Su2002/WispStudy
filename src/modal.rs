@@ -382,6 +382,8 @@ impl Workspace {
         // A new library, or a conversation about to be made one, takes the next colour of the shelf.
         let next = libraries::COLORS[self.libraries.iter().filter(|l| !l.draft).count() % libraries::COLORS.len()].to_string();
         let (name, topic, color) = match current {
+            // A library made for a PDF read holds more than that one: it is not called after it.
+            Some(l) if l.draft && self.shelvable().is_some() => (String::new(), l.topic, next),
             Some(l) if l.draft => (l.name, l.topic, next),
             Some(l) => (l.name, l.topic, l.color),
             None => (String::new(), String::new(), next),
@@ -529,14 +531,15 @@ impl Workspace {
                 self.run(cmd, window, cx);
             }
             Modal::ImportReport => self.run(Cmd::CloseModal, window, cx),
-            Modal::MoveTo { papers, to, copy, held } => match to.clone() {
-                // With papers held there already, the dialog's first button (and Enter) is 覆盖.
-                Some(to) => {
-                    let way = if held.is_empty() { wisp_core::transfer::Held::Append } else { wisp_core::transfer::Held::Overwrite };
-                    let cmd = if *copy { Cmd::CopyPapers(papers.clone(), to, way) } else { Cmd::MovePapers(papers.clone(), to, way) };
+            Modal::MoveTo { papers, to, copy, held } => match (to.clone(), papers.clone(), *copy, held.is_empty()) {
+                // With papers held there already, the dialog's first button (and Enter) is 覆盖; a PDF read from outside, which may
+                // be known by its file's name alone, is added to what is held.
+                (Some(to), papers, copy, free) => {
+                    let way = if free || self.shelving(&papers, copy) { wisp_core::transfer::Held::Append } else { wisp_core::transfer::Held::Overwrite };
+                    let cmd = if copy { Cmd::CopyPapers(papers, to, way) } else { Cmd::MovePapers(papers, to, way) };
                     self.run(cmd, window, cx)
                 }
-                None => self.choose_only_move_target(cx),
+                (None, ..) => self.choose_only_move_target(cx),
             },
             Modal::Bind { from, to } => match to.clone() {
                 Some(to) => {
@@ -590,6 +593,7 @@ impl Workspace {
             Modal::Library { editing, name, topic, color, .. } => {
                 let (name, topic, color) = (text(name, cx), text(topic, cx), color.clone());
                 let mut created = None;
+                let shelving = self.lib.as_ref().is_some_and(|lib| editing.as_ref() == Some(&lib.info.id) && crate::shelve::read_alone(lib).is_some());
                 let result = match editing.clone() {
                     None => libraries::create(&self.root, &name, &topic, &color).map(|info| created = Some(info.id)),
                     Some(id) => {
@@ -616,6 +620,7 @@ impl Workspace {
                     Ok(()) => {
                         self.libraries = libraries::list(&self.root);
                         self.run(Cmd::CloseModal, window, cx);
+                        if shelving { self.shelved_new(cx) }
                         // A new library opens on its guide: where to start filling it.
                         if let Some(id) = created {
                             self.run(Cmd::OpenLibrary(id), window, cx);
