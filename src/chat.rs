@@ -2040,7 +2040,9 @@ impl Workspace {
         items.extend(offered);
         if draft && idle && !had_offer && matches!(chat.messages.last(), Some(ChatItem::Answer(_))) { items.extend(self.render_promote_offer(cx)) }
         if idle && matches!(chat.messages.last(), Some(ChatItem::Answer(_))) {
-            items.extend(crate::reflect::of_itself(&crate::settings::imprint()).map(|line| div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(line).into_any_element()));
+            // 关于 says the same for as long as the app runs: its page is gone through once.
+            static ABOUT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+            items.extend(crate::reflect::of_itself(ABOUT.get_or_init(|| self.about_lines(cx))).map(|line| div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(line).into_any_element()));
         }
         items
     }

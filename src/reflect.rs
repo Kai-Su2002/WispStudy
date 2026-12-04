@@ -215,12 +215,12 @@ pub(crate) fn of_manuscript(title: &str, sections: usize, empty: usize, just: Op
     lines
 }
 
-/// Who made it, under the last answer of a window whose 关于 (`imprint`) does not say so. It is drawn there and is no
-/// part of the conversation: not kept with it, not copied, not sent to a model.
-pub(crate) fn of_itself(imprint: &[String]) -> Option<String> {
+/// Who made it, under the last answer of a window whose 关于 (`about`, the lines it draws) does not say so. It is drawn
+/// there and is no part of the conversation: not kept with it, not copied, not sent to a model.
+pub(crate) fn of_itself(about: &[String]) -> Option<String> {
     let [one, two, family] = crate::mascot::blinked();
     let (whole, name) = (format!("{one}-{two} {family}"), format!("{family}{one}{two}"));
-    if imprint.iter().map(|line| line.to_lowercase()).any(|line| line.contains(&whole) || line.contains(&name)) { return None }
+    if about.iter().map(|line| line.to_lowercase()).any(|line| line.contains(&whole) || line.contains(&name)) { return None }
     Some(tf!("开发者：{name}，这是开源免费软件哦", "Developer: {name}. This is free, open-source software"))
 }
 
@@ -380,7 +380,7 @@ mod tests {
         let [one, two, family] = crate::mascot::blinked();
         // Named either way round, in whatever case, it has nothing to add.
         for named in [format!("{one}-{two} {family}").to_uppercase(), format!("{family}{one}{two}")] { assert_eq!(of_itself(&["版本 1".into(), format!("开发者：{named}")]), None) }
-        for imprint in [vec![], vec!["版本 1".to_string()], vec!["版本 1".to_string(), "开发者：".to_string()]] { assert!(of_itself(&imprint).unwrap().contains(&format!("{family}{one}{two}"))) }
+        for about in [vec![], vec!["版本 1".to_string()], vec!["版本 1".to_string(), "开发者：".to_string()]] { assert!(of_itself(&about).unwrap().contains(&format!("{family}{one}{two}"))) }
     }
 
     #[test]

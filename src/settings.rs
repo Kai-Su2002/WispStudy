@@ -2788,10 +2788,19 @@ impl Workspace {
             ))
             .into_any_element()
     }
+
+    /// The lines 关于 has under the app's name, as the page itself draws them; none without the page.
+    pub(crate) fn about_lines(&self, cx: &mut Context<Self>) -> Vec<String> {
+        let mut lines = vec![];
+        if SettingsPage::ALL.contains(&SettingsPage::About) {
+            self.about_page(&mut |line| { lines.push(line); div() }, cx);
+        }
+        lines
+    }
 }
 
 /// What 关于 says of the app under its name: which version it is, and who made it.
-pub(crate) fn imprint() -> Vec<String> {
+fn imprint() -> Vec<String> {
     vec![tf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION")), tf!("开发者：{}", "Developer: {}", env!("CARGO_PKG_AUTHORS"))]
 }
 
