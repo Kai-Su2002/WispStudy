@@ -15,6 +15,7 @@ mod commands;
 mod exporting;
 mod complete_many;
 mod fetch;
+mod immersed;
 mod importing;
 mod listening;
 mod menus;

@@ -1531,6 +1531,11 @@ pub struct PdfView {
     /// (`thumbs`, the latest looked at last in `thumbs_recent`, those asked for in `thumbs_pending`).
     overview: bool,
     overview_scroll: UniformListScrollHandle,
+    /// The same pages as one column beside the pages read (`page_column`, reading mode's left panel).
+    column_scroll: UniformListScrollHandle,
+    /// The pages alone (reading mode, `immersed.rs`): no bar down them, no labels, and 标注 only while the header is over
+    /// them, as far down as it reaches. None where the viewer has its place among the rest.
+    pub clear: Option<f32>,
     thumbs: HashMap<usize, Arc<RenderImage>>,
     thumbs_recent: VecDeque<usize>,
     thumbs_pending: HashSet<usize>,
@@ -1776,6 +1781,8 @@ impl PdfView {
             frame: 0,
             overview: false,
             overview_scroll: UniformListScrollHandle::new(),
+            column_scroll: UniformListScrollHandle::new(),
+            clear: None,
             thumbs: HashMap::new(),
             thumbs_recent: VecDeque::new(),
             thumbs_pending: HashSet::new(),
@@ -3350,6 +3357,22 @@ impl PdfView {
         let list = uniform_list("pdf-overview", rows, cx.processor(move |this, range: std::ops::Range<usize>, _, cx| this.overview_rows(range, columns, cx))).track_scroll(self.overview_scroll.clone()).size_full().pt(px(THUMB_GAP));
         // It takes the viewer's presses and its wheel: nothing of the pages under it is selected or scrolled meanwhile.
         Some(div().absolute().top_0().left_0().size_full().bg(Theme::bg_sunken()).occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(list).child(crate::scrollbar::scrollbar("pdf-overview-bar", self.overview_scroll.clone())))
+    }
+
+    /// Every page small, one under the other: a press on one goes there. The way through the paper at the left of reading mode.
+    pub fn page_column(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let list = uniform_list("pdf-page-column", self.sizes.len(), cx.processor(|this, range: std::ops::Range<usize>, _, cx| this.overview_rows(range, 1, cx))).track_scroll(self.column_scroll.clone()).size_full().pt(px(THUMB_GAP));
+        div().size_full().relative().child(list).child(crate::scrollbar::scrollbar("pdf-page-column-bar", self.column_scroll.clone())).into_any_element()
+    }
+
+    /// That column stands at the page being read.
+    pub fn show_page_column(&mut self) {
+        self.column_scroll.scroll_to_item(self.current_page().saturating_sub(1), ScrollStrategy::Center);
+    }
+
+    /// Something is being written in the viewer: a note, a text box, the words of its search.
+    pub fn writing(&self, window: &Window, cx: &App) -> bool {
+        self.finder.is_some() || [&self.text_input, &self.note_input, &self.annotation_note].into_iter().any(|input| input.focus_handle(cx).is_focused(window))
     }
 
     fn touch(&mut self, index: usize) {
@@ -5038,14 +5061,14 @@ impl PdfView {
     /// where the view is changed: its menu (`view_menu`).
     fn view_label(&self, view: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let shown = self.shown();
-        if shown.len() < 2 { return None }
+        if shown.len() < 2 || self.clear == Some(0.) { return None }
         let shows = shown.get(view)?.shows;
         let open = self.view_menu == Some(view);
         Some(
             div()
                 .id(("pdf-view-label", view))
                 .absolute()
-                .top(px(6.))
+                .top(px(6. + self.clear.unwrap_or(0.)))
                 .left(px(6.))
                 .flex()
                 .items_center()
@@ -5291,7 +5314,7 @@ impl PdfView {
                 .when(self.has_exported_marks(), |d| d.child(div().p(px(6.)).flex().child(button("annotation-export", t("导出带标注的 PDF…")).text_color(Theme::accent()).on_click(cx.listener(|_, _, _, cx| cx.emit(PdfEvent::ExportMarked))))))
         });
         // In from the right edge by the width of the bar down the pages, which stands beside it.
-        div().absolute().top(px(8.)).right(px(crate::scrollbar::STRIP + 4.)).max_w(px(width)).flex().flex_col().items_end().gap(px(6.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text()).occlude()
+        div().absolute().top(px(8. + self.clear.unwrap_or(0.))).right(px(crate::scrollbar::STRIP + 4.)).max_w(px(width)).flex().flex_col().items_end().gap(px(6.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text()).occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().id("pdf-annotations-toggle").px(px(10.)).py(px(5.)).rounded(px(6.)).bg(Theme::bg_body()).border_1().border_color(Theme::line_strong()).cursor_pointer()
                 .child(tf!("标注 ({})", "Annotations ({})", self.annotations.len()))
@@ -5438,7 +5461,8 @@ impl Render for PdfView {
                 cx.emit(PdfEvent::Pressed);
             }));
             let down = div().absolute().top_0().right_0().bottom(px(if self.max_x > 0. { BAR_HEIGHT + 2. } else { 0. })).w(px(crate::scrollbar::STRIP)).child(down);
-            div().size_full().relative().child(pages).child(down).children(bars.next().flatten()).children(labels.next().flatten())
+            let down = self.clear.is_none().then_some(down);
+            div().size_full().relative().child(pages).children(down).children(bars.next().flatten()).children(labels.next().flatten())
         };
         // The pages once, or twice with a line between: each half scrolls on its own.
         let pages = match self.split {
@@ -5583,7 +5607,7 @@ impl Render for PdfView {
                 div().absolute().top(px(8.)).left(px(8.)).right(px(FIND_CLEAR - 12.)).flex().justify_center().child(div().flex().items_center().gap(px(6.)).max_w(px((self.width - FIND_CLEAR - 4.).max(160.))).pl(px(10.)).pr(px(if missed { 4. } else { 10. })).py(px(if missed { 2. } else { 5. })).rounded(px(6.)).bg(Theme::bg_body()).border_1().border_color(Theme::line()).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(div().flex_shrink().min_w_0().child(notice)).when(missed, |d| d.child(search)))
             }))
             .children(finder)
-            .child(self.annotation_panel(window, cx))
+            .children((self.clear != Some(0.) || self.annotations_open).then(|| self.annotation_panel(window, cx)))
             // Over the notice and 标注's button: it is looked at and put away again.
             .children(figure_card)
             .children(link_card)

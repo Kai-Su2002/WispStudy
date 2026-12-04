@@ -403,6 +403,8 @@ pub enum Cmd {
     ToggleWide,
     /// Reading mode: the selected paper has the whole window, or the library is back around it.
     ToggleReading,
+    /// Reading mode at the PDF: a panel at an edge called or put away, the way through the paper (`immersed.rs`).
+    Immersed(crate::immersed::Do),
     /// Put the library's sidebar away, or bring it back.
     ToggleSidebar,
     /// Draw the pages of the PDF on show larger, smaller, or at a given size.
@@ -1732,6 +1734,7 @@ impl Workspace {
                 }
                 self.ensure_pdf(cx);
             }
+            Cmd::Immersed(what) => self.immersed_do(what, window, cx),
             Cmd::HomeList(rows) => {
                 if self.settings.home_list != rows {
                     self.settings.home_list = rows;
@@ -2819,6 +2822,8 @@ impl Workspace {
             // A panel picked in the column beside the conversation.
         } else if self.lib.as_ref().is_some_and(|l| !l.marked.is_empty()) {
             if let Some(lib) = self.lib.as_mut() { lib.marked.clear() }
+        } else if self.immersed_away(window, cx) {
+            // What came over the pages goes before reading mode does.
         } else if self.lib.as_ref().is_some_and(|l| l.reading && l.selected.is_some()) {
             // Out of reading mode first: the paper stays open where it was read.
             if let Some(lib) = self.lib.as_mut() { lib.reading = false }
@@ -2905,6 +2910,9 @@ impl Workspace {
             // keyboard is, not only once a page was clicked. Beside the full list the key stays the list's, and beside
             // a manuscript the manuscript's; a PDF with the keyboard looks in itself in any layout (pdf.rs).
             "search" if self.lib.as_ref().is_some_and(|l| l.selected.is_some() && l.pdf.is_some() && l.pdf_on_show() && (l.reading || !matches!(l.page, Page::Papers | Page::Write))) || (pdf_shown && self.asking(window)) => Cmd::PdfFind(true),
+            // Over the pages of reading mode: the paper's conversation and the way through it, under the keys of the assistant and the sidebar.
+            "ask" if self.immersed() => Cmd::Immersed(crate::immersed::Do::Toggle(crate::immersed::Panel::Talk)),
+            "sidebar" if self.immersed() => Cmd::Immersed(crate::immersed::Do::Toggle(crate::immersed::Panel::Nav)),
             // A conversation not yet made a library has no list to search or add to, no sidebar and no manuscript to find for.
             "search" | "add" | "paste" | "import-pdf" | "ask" | "sidebar" | "write-find" | "write-figures" | "write-mode" if self.in_draft() => return,
             // On the writing page the words are looked for in the manuscript, not among the papers.

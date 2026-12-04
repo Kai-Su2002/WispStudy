@@ -1,6 +1,6 @@
 //! What the structuring makes of a file, for looking at a PDF that comes out wrong:
 //!
-//!     cargo run -p wisp_core --example structure -- a.pdf [blocks|sentences|pages|outline|captions|figures|aloud [title [journal]]|apply <reply.txt>]
+//!     cargo run -p wisp_core --example structure -- a.pdf [blocks|sentences|pages|outline|captions|figures|headings|aloud [title [journal]]|apply <reply.txt>]
 //!
 //! Prints the text's language, how many sentences each part got and how
 //! each part opens; with `blocks`, every block and its label; with
@@ -10,6 +10,7 @@
 //! captions of figures and tables each page shows, as the figure library reads them; with
 //! `figures`, where the file shows each figure (its caption, the piece of the page found for it) and what
 //! every mention of a figure in the text leads to; with
+//! `headings`, what reading mode lists at the left (`pdfnav`); with
 //! `aloud`, what 朗读 sends page by page, one sentence a line (the paper's title and journal, if given, find
 //! the first page's title).
 
@@ -25,6 +26,13 @@ fn main() {
             for caption in wisp_core::figure::captions(marks) {
                 println!("p{:<3} [{}] {}", index + 1, caption.label, caption.legend);
             }
+        }
+        return;
+    }
+    if mode == "headings" {
+        let Ok(data) = std::fs::read(&path) else { return println!("cannot read {}", path.display()) };
+        for heading in wisp_core::pdfnav::of_file(data, 400) {
+            println!("p{:<3} {:>4.0} {}{}", heading.page, heading.top, "  ".repeat(heading.level as usize - 1), heading.title);
         }
         return;
     }

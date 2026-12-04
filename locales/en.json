@@ -3399,5 +3399,8 @@
   "正在运行": "Running",
   "有问题": "Problem",
   "接收端没有在运行": "The receiver is not running",
-  "插件是 Wisp Study 之外的独立程序，由各自的作者编写和维护，通过 wisp 命令读写文献库。点击插件查看怎么安装。": "Plugins are programs of their own, written and maintained by their authors, that read and write libraries through the wisp command. Choose one to see how to set it up."
+  "插件是 Wisp Study 之外的独立程序，由各自的作者编写和维护，通过 wisp 命令读写文献库。点击插件查看怎么安装。": "Plugins are programs of their own, written and maintained by their authors, that read and write libraries through the wisp command. Choose one to see how to set it up.",
+  "标题": "Headings",
+  "页面": "Pages",
+  "正在读标题…": "Reading the headings…"
 }

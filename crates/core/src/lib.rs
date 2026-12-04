@@ -135,6 +135,7 @@ pub mod pasted;
 pub mod pptx;
 pub mod preview;
 pub mod pdflink;
+pub mod pdfnav;
 pub mod pdfpages;
 pub mod pdftext;
 pub mod provider;

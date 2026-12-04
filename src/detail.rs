@@ -98,7 +98,9 @@ impl Workspace {
         // The narrow list put away: its two top buttons stand at the head of the paper's line, where they were.
         let folded = asking && self.ask_list_folded(window);
         // Beside the narrow list the one-line header is the title strip itself, level with the list's way back.
-        let in_strip = asking && (edged || folded) && ui::custom_titlebar();
+        // So it is over the pages of reading mode, where it comes and goes (immersed.rs).
+        let immersed = self.immersed();
+        let in_strip = (asking && (edged || folded) || immersed && !window.is_fullscreen()) && ui::custom_titlebar();
         let has_pdf = lib.pdf_file(&p.id).is_some();
         let title = if lib.show_translation && let Some(Translated::Done(text)) = lib.translations.get(&translation_key(&p.title, ai::translation_prompt(&self.settings.translation_prompt))) { text } else { &p.title };
         // Asking about a paper: the conversation, and the paper's PDF to its right where the panel has room for both
@@ -155,7 +157,7 @@ impl Workspace {
             let (id, icon, tip) = if reading {
                 ("reading-leave", "shrink", tf!("退出阅读模式 {}", "Leave reading mode {}", crate::shortcuts::pretty("escape")))
             } else {
-                ("reading-enter", "expand", tf!("阅读模式：整个窗口留给这篇文献 {}", "Reading mode: the whole window for this paper {}", crate::shortcuts::pretty(&key)).trim_end().to_string())
+                ("reading-enter", "expand", tf!("阅读模式：窗口里只留论文，鼠标移到左、右、上边缘时出现导航、提问和工具 {}", "Reading mode: only the paper in the window; navigation, chat and tools come at the left, right and top edges {}", crate::shortcuts::pretty(&key)).trim_end().to_string())
             };
             div().flex().flex_none().items_center().gap(px(6.))
                 .child(ui::ghost_button(id, Some(icon), None).occlude().tooltip(ui::tip(tip)).on_click(self.on(Cmd::ToggleReading, cx)))
@@ -166,6 +168,7 @@ impl Workspace {
             (if in_strip { ui::title_strip() } else { div().flex().flex_none().items_center().h(text_px(36.)) })
                 .gap(px(16.))
                 .px(px(16.))
+                .when(in_strip && immersed, |d| d.pl(px(16. + ui::traffic_lights_width())))
                 .when(in_strip && cfg!(target_os = "windows"), |d| d.pr(px(3. * ui::CONTROL_W + 8.)))
                 .border_b_1()
                 .border_color(Theme::line())
@@ -233,6 +236,7 @@ impl Workspace {
                     .child(layout)
                     .when_some(swap, |d, swap| d.child(swap)),
             ) };
+        if immersed { return self.render_immersed(header.into_any_element(), width, window, cx) }
         let body = match tab {
             Tab::Ask if split && has_pdf && self.settings.floating.on => self.render_floating(width, window, cx),
             Tab::Ask if split => {
@@ -240,36 +244,7 @@ impl Workspace {
                 let chat_width = self.chat_width(width, window);
                 let chat = self.render_chat(Talk::Paper, window, cx);
                 let pdf = self.render_paper_area(width - chat_width, window, cx);
-                // The edge between the two: drag it to give either more room, click it twice for the widths they came with.
-                let held = self.resizing == Some(Edge::Split);
-                let between = div()
-                    .id("split-edge")
-                    .group("split-edge")
-                    .absolute()
-                    .top_0()
-                    .left(px(if pdf_first { width - chat_width } else { chat_width } - 5.))
-                    .w(px(9.))
-                    .h_full()
-                    .flex()
-                    .justify_center()
-                    .cursor_col_resize()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        if event.click_count >= 2 {
-                            this.resizing = None;
-                            // With papers kept beside, the width dragged is this arrangement's (`Library::pane_chat`).
-                            match this.lib.as_mut().filter(|lib| !lib.pins.is_empty()) {
-                                Some(lib) => lib.pane_chat = 0.,
-                                None => this.settings.chat_width = 0.,
-                            }
-                            this.save_settings(cx);
-                        } else {
-                            this.resizing = Some(Edge::Split);
-                        }
-                        cx.notify();
-                    }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
-                    .child(div().w(px(2.)).h_full().when(held, |d| d.bg(Theme::accent())).when(!held, |d| d.group_hover("split-edge", |s| s.bg(Theme::accent().opacity(0.5)))));
+                let between = self.render_split_edge(if pdf_first { width - chat_width } else { chat_width }, cx);
                 // Swapped, only the order changes: the PDF and the conversation are the same entities, drawn at the other side.
                 let chat = div().flex_none().w(px(chat_width)).h_full().border_color(Theme::line()).map(|d| if pdf_first { d.border_l_1() } else { d.border_r_1() }).child(chat);
                 let pdf = div().flex_1().min_w_0().h_full().child(pdf);
@@ -310,6 +285,41 @@ impl Workspace {
             .child(div().w(px(2.)).h_full().when(resizing, |d| d.bg(Theme::accent())).when(!resizing, |d| d.group_hover("detail-edge", |s| s.bg(Theme::accent().opacity(0.5)))));
         // Where the panel is the window (reading mode, or asked about without the list): no edge to drag, no line at its left.
         div().relative().flex().flex_col().flex_none().w(px(width)).h_full().bg(Theme::bg_body()).when(edged, |d| d.border_l_1().border_color(Theme::line())).when(!in_strip, |d| d.child(ui::title_strip())).child(header).child(div().flex().flex_col().flex_1().min_h_0().child(body)).when(edged, |d| d.child(edge)).into_any_element()
+    }
+
+    /// The edge between a paper's conversation and its PDF, `at` from the left: drag it to give either more room,
+    /// click it twice for the widths they came with.
+    pub(crate) fn render_split_edge(&self, at: f32, cx: &mut Context<Self>) -> AnyElement {
+        let held = self.resizing == Some(Edge::Split);
+        div()
+            .id("split-edge")
+            .group("split-edge")
+            .absolute()
+            .top_0()
+            .left(px(at - 5.))
+            .w(px(9.))
+            .h_full()
+            .flex()
+            .justify_center()
+            .cursor_col_resize()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if event.click_count >= 2 {
+                    this.resizing = None;
+                    // With papers kept beside, the width dragged is this arrangement's (`Library::pane_chat`).
+                    match this.lib.as_mut().filter(|lib| !lib.pins.is_empty()) {
+                        Some(lib) => lib.pane_chat = 0.,
+                        None => this.settings.chat_width = 0.,
+                    }
+                    this.save_settings(cx);
+                } else {
+                    this.resizing = Some(Edge::Split);
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
+            .child(div().w(px(2.)).h_full().when(held, |d| d.bg(Theme::accent())).when(!held, |d| d.group_hover("split-edge", |s| s.bg(Theme::accent().opacity(0.5)))))
+            .into_any_element()
     }
 
     /// The abstract as 信息 shows it: the translation in place of its source while 显示译文 is on and it is ready;
@@ -746,6 +756,7 @@ impl Workspace {
             pdf.library_chat = library_chat;
             pdf.translates = true;
             pdf.maps = true;
+            pdf.clear = None;
         });
         let (page, count) = { let view = view.read(cx); (view.current_page(), view.page_count()) };
         let window: &Window = window;
@@ -774,8 +785,16 @@ impl Workspace {
     }
 
     pub fn render_pdf_tab(&mut self, width: f32, hidden: &[String], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (bar, pages) = self.render_pdf_parts(width, hidden, None, window, cx);
+        if bar.is_none() { return pages }
+        div().flex().flex_col().size_full().children(bar).child(div().flex_1().min_h_0().relative().child(pages)).into_any_element()
+    }
+
+    /// The PDF's bar, and its pages with what stands over them; without a PDF, no bar and what is said instead.
+    /// `clear` is for the pages alone (`PdfView::clear`): how far down them the header reaches that is over them, 0 while it is away.
+    pub(crate) fn render_pdf_parts(&mut self, width: f32, hidden: &[String], clear: Option<f32>, window: &mut Window, cx: &mut Context<Self>) -> (Option<AnyElement>, AnyElement) {
         let lib = self.lib.as_ref().unwrap();
-        let Some(p) = lib.selected_paper() else { return div().into_any_element() };
+        let Some(p) = lib.selected_paper() else { return (None, div().into_any_element()) };
         let Some(file) = lib.pdf_file(&p.id) else {
             let looking = lib.fetching.as_ref().is_some_and(|run| run.running() && (run.working.contains(&p.id)));
             let last = lib.fetching.as_ref().and_then(|run| run.rows.iter().rev().find(|row| row.paper_id == p.id)).map(|row| row.detail.clone()).filter(|detail| !detail.is_empty());
@@ -787,13 +806,13 @@ impl Workspace {
             };
             let attach = if near.is_some() { ui::secondary_button("pdf-attach", t("添加 PDF")) } else { ui::primary_button("pdf-attach", t("添加 PDF")) }.on_click(self.on(Cmd::AttachPdf(p.id.clone()), cx));
             let take = near.map(|(library, taking)| if taking { ui::primary_button("pdf-near", t("正在放…")).opacity(0.5) } else { ui::primary_button("pdf-near", tf!("用「{library}」里的 PDF", "Use the PDF in “{library}”")).on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::Take(p.id.clone())), cx)) });
-            return ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
+            return (None, ui::empty_state("file-text", t("这篇文献还没有 PDF"), &about)
                 .child(div().flex().flex_wrap().justify_center().gap(px(8.)).children(take).child(attach).child(if looking { ui::secondary_button("pdf-find", t("正在查找…")) } else { ui::secondary_button("pdf-find", t("查找开放全文")).on_click(self.on(Cmd::FindPdfs(Some(p.id.clone())), cx)) }))
                 .when_some(last, |d, detail| d.child(div().max_w(px(420.)).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(detail)))
                 .size_full()
-                .into_any_element();
+                .into_any_element());
         };
-        let Some(pdf) = lib.pdf.clone() else { return div().into_any_element() };
+        let Some(pdf) = lib.pdf.clone() else { return (None, div().into_any_element()) };
         let (file_id, file_title, paper_id) = (file.id.clone(), file.title.clone(), p.id.clone());
         // The paper's PDFs beyond the one on show: the title becomes a menu of them, saying which is read.
         let attachments = lib.attachments(&p.id);
@@ -833,6 +852,7 @@ impl Workspace {
         for (view, half_width) in std::iter::once((&pdf, widths.0)).chain(pair.as_ref().map(|(view, ..)| (view, widths.1))) {
             view.update(cx, |pdf, cx| {
                 pdf.set_width(half_width);
+                pdf.clear = clear;
                 pdf.library_chat = library_chat;
             pdf.translates = true;
             pdf.maps = true;
@@ -901,13 +921,11 @@ impl Workspace {
             level += 1;
         };
         if let Some(lib) = self.lib.as_mut() { lib.bar_level = level }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(div().flex().flex_none().items_center().gap(px(ui::BAR_GAP)).h(text_px(BAR_H)).px(px(12.)).overflow_hidden().border_b_1().border_color(Theme::line()).text_size(text_px(12.)).text_color(Theme::text_tertiary()).children(parts.into_iter().map(|part| part.0)))
-            .child(div().flex_1().min_h_0().relative().child(viewer).children(self.player_on_page(&file_id, width, cx)).when(floating && count > 0 && !overview, |d| d.child(self.pdf_tool_column(file_id, width, pdf_height, cutting, split, pen, marks_open, cx))))
-            .into_any_element()
+        let bar = div().flex().flex_none().items_center().gap(px(ui::BAR_GAP)).h(text_px(BAR_H)).px(px(12.)).overflow_hidden().border_b_1().border_color(Theme::line()).text_size(text_px(12.)).text_color(Theme::text_tertiary()).children(parts.into_iter().map(|part| part.0));
+        // The floating tools go with the bar they were taken from, in the pages alone as well.
+        let tools = (floating && count > 0 && !overview && clear.is_none_or(|clear| clear > 0.)).then(|| self.pdf_tool_column(file_id.clone(), width, pdf_height, clear.unwrap_or(0.), cutting, split, pen, marks_open, cx));
+        let pages = div().size_full().relative().child(viewer).children(self.player_on_page(&file_id, width, cx)).children(tools);
+        (Some(bar.into_any_element()), pages.into_any_element())
     }
 
     /// The bar of the paper on show at a `level` of giving way (`BAR_ICONS` …), each part with the width it
@@ -1104,7 +1122,7 @@ impl Workspace {
     /// The PDF's tools as a column of icons at the page's right edge, under 标注 (or beside its list
     /// while that is open): at hand wherever the page is read, the names in the tooltips.
     #[allow(clippy::too_many_arguments)]
-    fn pdf_tool_column(&self, file_id: String, width: f32, pdf_height: f32, cutting: bool, split: Split, pen: Tool, marks_open: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn pdf_tool_column(&self, file_id: String, width: f32, pdf_height: f32, clear: f32, cutting: bool, split: Split, pen: Tool, marks_open: bool, cx: &mut Context<Self>) -> AnyElement {
         let playing = self.lib.as_ref().and_then(|lib| lib.playing_here(&file_id));
         let (aloud, podcast) = (playing == Some(Kind::Aloud), playing == Some(Kind::Podcast));
         // While one plays its button pauses it and goes on.
@@ -1124,7 +1142,7 @@ impl Workspace {
         let facing = self.lib.as_ref().is_some_and(|lib| lib.facing_shown());
         div()
             .absolute()
-            .top(px(top))
+            .top(px(top + clear))
             .right(px(right))
             .w(px(geo::TOOLS.0))
             .flex()
