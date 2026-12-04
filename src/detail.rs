@@ -144,6 +144,14 @@ impl Workspace {
         // The paper's own two buttons, the last of its header in the panel and in reading mode alike, as a window's
         // are: the paper takes the window or gives it back, then the paper is closed. The way out of reading mode is
         // where the way in was, so the pointer need not move. An id of each: the tooltip is made anew after the click.
+        // Before them, as one of the same row, 收进文献库 of a PDF in no library; beside its conversation, the conversation has it (chat.rs).
+        // Over the pages alone it stands on the strip, with the header away and while that comes and goes: the header leaves its place free.
+        let strip = if immersed { self.render_shelve_strip(window, cx) } else { None };
+        let shelve = match &strip {
+            Some(_) => Some(ui::ghost_button("shelve-space", Some("book-plus"), None).invisible()),
+            None if reading => self.shelve_icon("shelve-header", cx),
+            None => None,
+        };
         let corner = {
             let key = crate::shortcuts::key_of("reading", &self.settings.shortcuts);
             let (id, icon, tip) = if reading {
@@ -152,13 +160,10 @@ impl Workspace {
                 ("reading-enter", "expand", tf!("阅读模式：窗口里只留论文，鼠标移到左、右、上边缘时出现导航、提问和工具 {}", "Reading mode: only the paper in the window; navigation, chat and tools come at the left, right and top edges {}", crate::shortcuts::pretty(&key)).trim_end().to_string())
             };
             div().flex().flex_none().items_center().gap(px(6.))
+                .children(shelve)
                 .child(ui::ghost_button(id, Some(icon), None).occlude().tooltip(ui::tip(tip)).on_click(self.on(Cmd::ToggleReading, cx)))
                 .child(ui::ghost_button("detail-close", Some("x"), None).occlude().tooltip(ui::tip(t("关闭文献"))).on_click(self.on(Cmd::CloseDetail, cx)))
         };
-        // A PDF in no library says so while it has the window; beside its conversation, the conversation does (chat.rs).
-        let shelve = if reading { self.shelve_button("shelve-header", cx) } else { None };
-        // Over the pages alone, the same button at the same place: it stands there with the header away, and while that comes and goes.
-        let strip_corner = immersed.then(|| div().flex().flex_none().items_center().gap(px(6.)).child(ui::ghost_button("shelve-space-1", Some("shrink"), None)).child(ui::ghost_button("shelve-space-2", Some("x"), None)));
         // Reading mode, and a paper that is asked about, keep one line over the paper: what is read, the three tabs, and the way back.
         let header = if reading || asking {
             (if in_strip { ui::title_strip() } else { div().flex().flex_none().items_center().h(text_px(36.)) })
@@ -176,7 +181,6 @@ impl Workspace {
                 .child(tab_button("tab-ask", t("提问"), Tab::Ask, self, cx))
                 .when(tab == Tab::Ask && has_pdf && !(lib.split && width >= SPLIT_MIN), |d| d.child(ui::ghost_button("beside-pdf", Some("file-text"), Some(t("对照 PDF").into())).h(text_px(26.)).text_size(text_px(12.)).occlude().on_click(self.on(Cmd::BesidePdf(true), cx))))
                 .when_some(swap, |d, swap| d.child(swap))
-                .when_some(shelve, |d, shelve| d.child(shelve))
                 .child(if reading {
                     corner
                 } else {
@@ -234,8 +238,7 @@ impl Workspace {
                     .when_some(swap, |d, swap| d.child(swap)),
             ) };
         if immersed {
-            let shelve = strip_corner.and_then(|corner| self.render_shelve_strip(corner, window, cx));
-            return self.render_immersed(header.into_any_element(), shelve, width, window, cx);
+            return self.render_immersed(header.into_any_element(), strip, width, window, cx);
         }
         let body = match tab {
             Tab::Ask if split && has_pdf && self.settings.floating.on => self.render_floating(width, window, cx),

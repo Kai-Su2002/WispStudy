@@ -1,6 +1,6 @@
 //! 收进文献库: a PDF read from outside (`open_file.rs`) taken into a library. While it is in none, its conversation says
-//! so with one button that stays in sight: on the title strip over the pages of reading mode, in the paper's header, and
-//! on the conversation in place of 建成文献库 and 绑定. The button, Ctrl/⌘+S and the palette open the same menu: the
+//! so with one button that stays in sight: an icon on the title strip over the pages of reading mode and in the paper's
+//! header, and with its name on it on the conversation, in place of 建成文献库 and 绑定. The button, Ctrl/⌘+S and the palette open the same menu: the
 //! libraries, the one last taken into first, and 新建文献库…; choosing is the whole of it. A library that holds the paper
 //! already asks what becomes of it in 移到文献库's dialog (`transfer.rs`).
 //!
@@ -110,14 +110,27 @@ impl Workspace {
         !copy && self.shelvable().is_some_and(|paper| papers == [paper])
     }
 
-    /// The button. `id` tells the places it stands in apart; None where there is nothing to take in.
+    /// The button with its name on it, in the conversation. `id` tells the places it stands in apart; None where there
+    /// is nothing to take in.
     pub(crate) fn shelve_button(&self, id: &'static str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let button = ui::secondary_button(id, t("收进文献库")).h(text_px(28.)).px(px(10.)).text_size(text_px(12.));
+        self.shelves_on_click(button, tf!("这篇还不在文献库里。收进去：标注、读到的位置和提问都带着，接着读 {}", "This paper is in no library yet. Add it with its annotations, your place and your questions, and read on {}", self.shelve_key()), cx)
+    }
+
+    /// The same over a paper being read: an icon like the two it stands beside, its name on hover.
+    pub(crate) fn shelve_icon(&self, id: &'static str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.shelves_on_click(ui::ghost_button(id, Some("book-plus"), None), tf!("收进文献库：标注、读到的位置和提问都带着，接着读 {}", "Add to library, with its annotations, your place and your questions, and read on {}", self.shelve_key()), cx)
+    }
+
+    fn shelve_key(&self) -> String {
+        crate::shortcuts::pretty(&crate::shortcuts::key_of("shelve", &self.settings.shortcuts))
+    }
+
+    fn shelves_on_click(&self, button: Stateful<Div>, tip: String, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         self.shelvable()?;
         let from = self.lib.as_ref()?.info.id.clone();
-        let key = crate::shortcuts::pretty(&crate::shortcuts::key_of("shelve", &self.settings.shortcuts));
         let at = self.shelve_at.clone();
-        let button = ui::secondary_button(id, t("收进文献库")).relative().h(text_px(26.)).px(px(10.)).text_size(text_px(12.)).occlude()
-            .tooltip(ui::tip(tf!("这篇还不在文献库里。收进去：标注、读到的位置和提问都带着，接着读 {}", "This paper is in no library yet. Add it with its annotations, your place and your questions, and read on {}", key).trim_end().to_string()))
+        let button = button.relative().occlude().tooltip(ui::tip(tip.trim_end().to_string()))
             // Where it stands, for the menu opened from the keyboard.
             .child(canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
         Some(if self.shelves().is_empty() { button.on_click(self.on(Cmd::Shelve(Do::New(from)), cx)) } else { button.on_click(self.on_menu(MenuKind::Shelve(from), cx)) })
@@ -366,13 +379,16 @@ impl Workspace {
 
     /// The button over the pages of reading mode, on the strip the header comes down over: at the very place the
     /// header has it, so it does not move away under the pointer that goes for it.
-    pub(crate) fn render_shelve_strip(&self, corner: Div, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn render_shelve_strip(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if window.is_fullscreen() || !ui::custom_titlebar() { return None }
-        let button = self.shelve_button("shelve-strip", cx)?;
-        Some(div().absolute().top_0().right_0().h(px(ui::strip_h())).flex().items_center().gap(px(16.)).pr(px(16.))
+        let button = self.shelve_icon("shelve-strip", cx)?;
+        // The header's last two, which hold their places here.
+        let space = |id: &'static str, icon| ui::ghost_button(id, Some(icon), None).invisible();
+        Some(div().absolute().top_0().right_0().h(px(ui::strip_h())).flex().items_center().gap(px(6.)).pr(px(16.))
             .when(cfg!(target_os = "windows"), |d| d.pr(px(3. * ui::CONTROL_W + 8.)))
             .child(button)
-            .child(corner.invisible()))
+            .child(space("shelve-space-1", "shrink"))
+            .child(space("shelve-space-2", "x")))
     }
 }
 
