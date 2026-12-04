@@ -992,6 +992,13 @@ impl Workspace {
                 // `findpdf` asks about the papers of the list on show, `findpdf:one` about the selected paper; `fetched` shows what came of it.
                 "findpdf" => Some(Cmd::FindPdfs(if arg == "one" { self.lib.as_ref().and_then(|lib| lib.selected.clone()) } else { None })),
                 "fetched" => Some(Cmd::ShowFetch),
+                // 核对撤稿 (retractions.rs): `retractions` asks Crossref about the whole library, `retractions:one` about the selected paper, `retractions:show` is 查看, `retractions:export` writes the manuscript out as Word, which asks first when it cites such a paper.
+                "retractions" if arg == "export" => Some(Cmd::ExportManuscript(ManuscriptExport::Docx)),
+                "retractions" => Some(Cmd::Retractions(match arg {
+                    "show" => crate::retractions::Do::Show,
+                    "one" => crate::retractions::Do::Check(self.lib.as_ref().and_then(|lib| lib.selected.clone()).into_iter().collect()),
+                    _ => crate::retractions::Do::Check(vec![]),
+                })),
                 // The PDFs other libraries hold (elsewhere.rs): `elsewhere` brings those the list offers, `elsewhere:one` the selected paper's, `elsewhere:decline` is 不用.
                 "elsewhere" => match arg {
                     "decline" => Some(Cmd::Elsewhere(crate::elsewhere::Do::Decline)),
@@ -1746,7 +1753,7 @@ impl Workspace {
                     return;
                 }
                 "menu" => {
-                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
+                    let kind = match arg { "sort" => MenuKind::Sort, "columns" => MenuKind::Columns, "year" => MenuKind::Filter(FilterKey::Year), "impact" => MenuKind::Filter(FilterKey::Impact), "zones" => MenuKind::Filter(FilterKey::Zone), "zoom" => MenuKind::PdfZoom, "pdfsplit" => MenuKind::PdfSplit, "pdfmore" => MenuKind::PdfMore, "panes" => MenuKind::Panes, "layout" => MenuKind::Layout, "pdffiles" => MenuKind::PdfFiles, "fulltext" => MenuKind::Filter(FilterKey::Fulltext), "source" => MenuKind::Filter(FilterKey::Source), "notice" => MenuKind::Filter(FilterKey::Notice), "manuscripts" => MenuKind::Manuscripts, "export" => MenuKind::ManuscriptExport, "retry" => MenuKind::ExtractRetry, "record" => MenuKind::ScreenRecord, "order" => MenuKind::ScreenOrder, "podcasts" => MenuKind::Podcasts, "speed" => MenuKind::PlaySpeed, "facinglang" => MenuKind::WriteFacingLanguage, "translatelang" => MenuKind::TranslateLanguage, "translatemore" => MenuKind::TranslateMore, "listexport" => MenuKind::Export, "citedexport" => MenuKind::CitedExport, _ => MenuKind::Add };
                     self.open_menu(kind, point(px(if matches!(arg, "zoom" | "manuscripts" | "export" | "retry" | "listexport" | "citedexport") { 900. } else if matches!(arg, "facinglang" | "translatelang") { 600. } else if arg == "translatemore" { 760. } else { 20. }), px(120.)), cx);
                     return;
                 }

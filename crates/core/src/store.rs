@@ -757,6 +757,7 @@ impl Store {
         db.execute_batch(crate::share::SCHEMA)?;
         db.execute_batch(crate::serve::SCHEMA)?;
         db.execute_batch(crate::citekeys::SCHEMA)?;
+        db.execute_batch(crate::retraction::SCHEMA)?;
         add_columns(&db)?;
         // 「相关」 (`excluded`) is no decision any more: neither a clear yes nor a clear no, it is 不确定 now, a paper's
         // status and a suggestion alike. Looked for first, so opening writes nothing as a rule.
@@ -881,6 +882,12 @@ impl Store {
                 paper.fulltext = if paper.link().is_empty() { "missing" } else { "linked" }.into();
             }
         }
+        // Retracted, or under an expression of concern: what Crossref said, else what the title says itself.
+        let notices = self.all_notices()?;
+        for paper in papers.iter_mut() {
+            paper.notice = notices.get(&paper.id).map_or("", |notices| crate::retraction::standing(notices)).into();
+            if paper.notice.is_empty() && crate::retraction::marked(&paper.title) { paper.notice = "retracted".into() }
+        }
         Ok(())
     }
 
@@ -953,6 +960,7 @@ impl Store {
                 paper.id = new_id("P");
             }
             write_paper(&tx, &paper)?;
+            crate::retraction::keep_with_record(&tx, &paper)?;
             result.added.push(paper);
         }
         tx.commit()?;

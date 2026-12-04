@@ -229,6 +229,7 @@ impl Workspace {
                 // A supplement taken in on its own: its file under the paper it belongs to.
                 if self.can_file(std::slice::from_ref(id)) { items.push(item(t("归入已有文献…"), Cmd::AskFileInto(vec![id.clone()]))) }
                 if pdf.is_none() && wisp_core::openaccess::lookable(p) { items.push(item(t("查找开放全文"), Cmd::FindPdfs(Some(id.clone())))) }
+                if !p.doi.is_empty() { items.push(item(t("核对撤稿"), Cmd::Retractions(crate::retractions::Do::Check(vec![id.clone()])))) }
                 if !lib.fields.is_empty() { items.push(item(t("让助手填写词条…"), Cmd::Extract(crate::extract::Do::Open(Some(vec![id.clone()]))))) }
 
                 breaks.push(items.len());
@@ -284,6 +285,7 @@ impl Workspace {
                 // Those without an abstract or a number: their records looked up, and a table to go over (批量补全).
                 let wanting: Vec<String> = papers.iter().filter(|p| crate::complete_many::wanting(p)).map(|p| p.id.clone()).collect();
                 if !wanting.is_empty() { items.push(MenuItem { label: t("补全题录").into(), checked: false, note: Some(tf!("{} 篇缺摘要或编号", "{} missing abstract or ID", wanting.len()).into()), cmd: Cmd::CompleteMany(crate::complete_many::Do::Start(wanting)) }) }
+                if papers.iter().any(|p| !p.doi.is_empty()) { items.push(item(t("核对撤稿"), Cmd::Retractions(crate::retractions::Do::Check(ids.clone())))) }
 
                 breaks.push(items.len());
                 items.push(item(t("批量翻译标题"), Cmd::TranslatePapers(ids.clone(), wisp_core::translation::Field::Title)));

@@ -416,6 +416,7 @@ impl Workspace {
             .filter(|(_, value, _)| !value.is_empty())
             .map(|(name, value, url)| div().flex().gap(px(6.)).text_size(text_px(12.)).child(div().flex_none().w(px(40.)).text_color(Theme::text_tertiary()).child(name)).child(self.selectable_link(name, value.clone(), url, cx).min_w_0()).into_any_element())
             .collect();
+        let notices = self.render_notices(lib, p, cx);
         let field_rows = self.render_field_rows(p, cx);
         let files = lib.paper_files(&id);
         // The file read in the viewer, and the numbers the attachments are cited by.
@@ -613,7 +614,8 @@ impl Workspace {
                     .child(if p.authors.is_empty() { div().text_color(Theme::text_secondary()).child(t("作者待补")) } else { self.selectable("detail-authors", p.authors.clone(), cx).text_color(Theme::text_secondary()) })
                     .when(!source_line.is_empty(), |d| d.child(self.selectable("detail-source", source_line.join(" · "), cx).text_size(text_px(12.)).text_color(Theme::text_tertiary())))
                     .children(metrics)
-                    .children(identifiers),
+                    .children(identifiers)
+                    .children(notices),
             )
             .child(
                 div()

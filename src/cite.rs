@@ -514,7 +514,7 @@ impl Workspace {
                             .cursor_pointer()
                             .hover(|s| s.bg(Theme::hover()))
                             .child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(if reference.trashed { Theme::text_tertiary() } else { Theme::text() }).child(reference.text.clone()))
-                            .child(div().flex().items_center().gap(px(6.)).text_size(text_px(11.)).child(div().flex_none().text_color(Theme::accent()).child(format!("@{}", reference.key))).child(div().flex_1().min_w_0().truncate().text_color(Theme::text_tertiary()).child(cited_in)))
+                            .child(div().flex().items_center().gap(px(6.)).text_size(text_px(11.)).child(div().flex_none().text_color(Theme::accent()).child(format!("@{}", reference.key))).children(lib.retractions.grave.get(&reference.paper_id).and_then(|standing| crate::retractions::mark(standing))).child(div().flex_1().min_w_0().truncate().text_color(Theme::text_tertiary()).child(cited_in)))
                             .on_click(self.on(Cmd::GotoSource(reference.paper_id.clone(), None, String::new()), cx)),
                     )
                     .when(!passages.is_empty(), |d| d.child(div().flex().flex_col().gap(px(4.)).pl(px(8.)).pb(px(6.)).children(passages)))
