@@ -89,7 +89,7 @@ fn bar_need(parts: &[(AnyElement, f32)]) -> f32 {
 impl Workspace {
     pub fn render_detail(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Where the conversation and the papers stand is noted as they are drawn (carry.rs).
-        if let Some(lib) = self.lib.as_mut() { lib.row = crate::carry::Row::default() }
+        self.begin_row();
         let lib = self.lib.as_ref().unwrap();
         let Some(p) = lib.selected_paper() else { return div().into_any_element() };
         let tab = lib.tab;
@@ -249,16 +249,18 @@ impl Workspace {
                 if let Some(lib) = self.lib.as_mut() { (lib.row.chat, lib.row.area) = (Some((if pdf_first { width - chat_width } else { 0. }, chat_width)), if pdf_first { 0. } else { chat_width }) }
                 let chat = self.render_chat(Talk::Paper, window, cx);
                 let pdf = self.render_paper_area(width - chat_width, window, cx);
-                let between = self.render_split_edge(if pdf_first { width - chat_width } else { chat_width }, cx);
+                let between = (!self.row_moves()).then(|| self.render_split_edge(if pdf_first { width - chat_width } else { chat_width }, cx));
                 // Swapped, only the order changes: the PDF and the conversation are the same entities, drawn at the other side.
-                let chat = div().relative().flex_none().w(px(chat_width)).h_full().border_color(Theme::line()).map(|d| if pdf_first { d.border_l_1() } else { d.border_r_1() }).child(chat).children(self.carry_mark(&Held::Chat));
+                let chat = div().relative().flex_none().w(px(chat_width)).h_full().border_color(Theme::line()).map(|d| if pdf_first { d.border_l_1() } else { d.border_r_1() }).child(chat);
+                let chat = self.in_row(Held::Chat, if pdf_first { width - chat_width } else { 0. }, chat_width, chat);
                 let pdf = div().flex_1().min_w_0().h_full().child(pdf);
-                div().relative().flex().size_full().map(|d| if pdf_first { d.child(pdf).child(chat) } else { d.child(chat).child(pdf) }).child(between).into_any_element()
+                div().relative().flex().size_full().map(|d| if pdf_first { d.child(pdf).child(chat) } else { d.child(chat).child(pdf) }).children(between).into_any_element()
             }
             Tab::Info => self.render_info(width, window, cx),
             Tab::Pdf => self.render_paper_area(width, window, cx),
             Tab::Ask => self.render_chat(Talk::Paper, window, cx),
         };
+        let body = self.over_row(body, window);
         // The panel's left edge: drag it to give the list or the paper more room, click it twice for the width it came with.
         let resizing = self.resizing == Some(Edge::Detail);
         let edge = div()
@@ -289,7 +291,7 @@ impl Workspace {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
             .child(div().w(px(2.)).h_full().when(resizing, |d| d.bg(Theme::accent())).when(!resizing, |d| d.group_hover("detail-edge", |s| s.bg(Theme::accent().opacity(0.5)))));
         // Where the panel is the window (reading mode, or asked about without the list): no edge to drag, no line at its left.
-        div().relative().flex().flex_col().flex_none().w(px(width)).h_full().bg(Theme::bg_body()).when(edged, |d| d.border_l_1().border_color(Theme::line())).when(!in_strip, |d| d.child(ui::title_strip())).child(header).child(div().flex().flex_col().flex_1().min_h_0().child(body)).when(edged, |d| d.child(edge)).into_any_element()
+        div().relative().flex().flex_col().flex_none().w(px(width)).h_full().bg(Theme::bg_body()).when(edged, |d| d.border_l_1().border_color(Theme::line())).when(!in_strip, |d| d.child(ui::title_strip())).child(header).child(body).when(edged, |d| d.child(edge)).into_any_element()
     }
 
     /// The edge between a paper's conversation and its PDF, `at` from the left: drag it to give either more room,
@@ -682,7 +684,8 @@ impl Workspace {
             let paper = lib.selected.clone().unwrap_or_default();
             lib.row.panes = vec![(paper.clone(), width)];
             let pane = self.render_pdf_tab(width, &[], window, cx);
-            return div().relative().size_full().child(pane).children(self.carry_mark(&Held::Paper(paper))).into_any_element();
+            let home = self.lib.as_ref().map_or(0., |lib| lib.row.area);
+            return self.in_row(Held::Paper(paper), home, width, div().size_full().child(pane)).into_any_element();
         }
         lib.main_at = lib.main_at.min(lib.pins.len());
         // How many papers the width has room for side by side, and which: those from `panes_from` on, moved only as far as the paper on show needs.
@@ -717,7 +720,10 @@ impl Workspace {
         // Each pane's paper and, noted as it is drawn, its width: a pane carried by its bar changes places among them (carry.rs).
         let papers: Vec<String> = panes.iter().map(|pane| match pane { None => lib.selected.clone().unwrap_or_default(), Some(n) => lib.pins[*n].paper.clone() }).collect();
         let mut drawn = vec![];
-        let mut row = div().flex().size_full().overflow_hidden();
+        let mut left = lib.row.area;
+        // A pane on its way to its place may come from outside the papers' area (the conversation changed ends).
+        let moves = self.row_moves();
+        let mut row = div().flex().size_full().when(!moves, |d| d.overflow_hidden());
         let mut first = true;
         for (i, placement) in placed.iter().enumerate() {
             let Placement::Shown { width: own, .. } = *placement else { continue };
@@ -739,8 +745,10 @@ impl Workspace {
             let worked_in = panes[k].is_none();
             if !first { row = row.child(div().flex_none().w(px(1.)).h_full().bg(Theme::line())) }
             first = false;
-            row = row.child(div().relative().flex_none().w(px(own)).h_full().overflow_hidden().child(pane).when(worked_in, |d| d.child(div().absolute().top_0().left_0().w_full().h(px(2.)).bg(Theme::accent()))).children(self.carry_mark(&Held::Paper(papers[k].clone()))));
+            let pane = div().relative().flex_none().w(px(own)).h_full().overflow_hidden().child(pane).when(worked_in, |d| d.child(div().absolute().top_0().left_0().w_full().h(px(2.)).bg(Theme::accent())));
+            row = row.child(self.in_row(Held::Paper(papers[k].clone()), left, own, pane));
             drawn.push((papers[k].clone(), own));
+            left += own + 1.;
         }
         if let Some(lib) = self.lib.as_mut() { lib.row.panes = drawn }
         row.into_any_element()

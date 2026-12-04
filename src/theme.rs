@@ -296,6 +296,15 @@ pub fn shadow_panel() -> Vec<BoxShadow> {
     ]
 }
 
+/// Under a pane lifted off the row it stands in (carry.rs), `off` from 0 (down) to 1: deeper than a card's, the pane is as large as the window is high.
+pub fn shadow_lifted(off: f32) -> Vec<BoxShadow> {
+    let strength = off * if dark() { 2.4 } else { 1. };
+    vec![
+        BoxShadow { color: hsla(0., 0., 0., 0.24 * strength), offset: point(px(0.), px(6.)), blur_radius: px(36.), spread_radius: px(0.) },
+        BoxShadow { color: hsla(0., 0., 0., 0.12 * strength), offset: point(px(0.), px(1.)), blur_radius: px(6.), spread_radius: px(0.) },
+    ]
+}
+
 pub fn shadow_card() -> Vec<BoxShadow> {
     vec![BoxShadow { color: hsla(0., 0., 0., if dark() { 0.2 } else { 0.05 }), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }]
 }
