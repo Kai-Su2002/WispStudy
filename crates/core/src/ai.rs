@@ -158,6 +158,8 @@ pub enum Scope {
     Paper(String),
     /// Several papers read side by side, each in full, in the order they stand in: what is asked is mostly how they compare.
     Papers(Vec<String>),
+    /// The works a sentence cites, each in full as those of `Papers` are: what is asked is whether they bear it out (`citecheck`).
+    Cited(Vec<String>),
 }
 
 /// Everything the model is given for one conversation. Built once, with the
@@ -489,7 +491,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             }
             ctx.sources.retain(|s| &s.paper_id == id);
         }
-        Scope::Papers(ids) => {
+        Scope::Papers(ids) | Scope::Cited(ids) => {
             // Each paper's record and its main text, page by page. One budget, shared out evenly: the last paper is
             // read as far as the first, whatever their lengths.
             let each = room.paper / ids.len().max(1);
@@ -629,6 +631,10 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
         Scope::Papers(_) => {
             let tags: Vec<&str> = ctx.sources.iter().map(|s| s.label.as_str()).collect();
             format!("用户正在并排阅读其中 {} 篇文献（{}），下面是每一篇的记录和全文，页面标为带文献标签的页码，例如 [{} p.3]。问题多半是在这几篇之间比较：逐篇给出依据，说清每句话出自哪一篇，不要把一篇的方法或结论安到另一篇上；两篇说法不同或互相矛盾时直接指出来；只问到其中一篇时，就只答那一篇。", tags.len(), tags.join("、"), tags.first().copied().unwrap_or("P1"))
+        }
+        Scope::Cited(_) => {
+            let tags: Vec<&str> = ctx.sources.iter().map(|s| s.label.as_str()).collect();
+            format!("用户在核查一处引用，下面是被引用的 {} 篇文献（{}）每一篇的记录和全文，页面标为带文献标签的页码，例如 [{} p.3]。引用它们的那篇文献不在下面，要看它的上下文时用工具读。逐篇给出依据，不要把一篇的结论安到另一篇上。", tags.len(), tags.join("、"), tags.first().copied().unwrap_or("P1"))
         }
         // The window asks about an empty list only when the library itself has no paper yet (#192).
         Scope::Library if papers.is_empty() && waiting > 0 => format!("文献库的列表里还没有文献：检索或共享带来的 {waiting} 篇都还在「筛选」里等用户判断。"),
@@ -1612,7 +1618,7 @@ pub struct Slash {
     pub alone: &'static str,
 }
 
-pub const SLASH: [Slash; 9] = [
+pub const SLASH: [Slash; 10] = [
     Slash {
         name: "search",
         about: "在全文和记录里检索",
@@ -1661,6 +1667,13 @@ pub const SLASH: [Slash; 9] = [
         hint: "要核对的论断；不写就核对上一个回答",
         template: "逐条核对下面这段内容的依据：{}\n\n写的是「上一个回答」时，核对的是你在这次对话里给出的上一个回答。做法：\n1. 把其中的论断一条条列出来，不合并、不遗漏。\n2. 对每一条，用 search_fulltext 找到出处，再用 read_fulltext 读那一页的上下文；只凭关键词命中不算核对。\n3. 每一条按这个顺序写：论断 → 原文摘录（写成 [P3 p.5 \"逐字的一句原文\"]）→ 这句原文支持到什么程度、有什么局限。\n\n要求：摘录必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对，并标出比对的结果。只有摘要可依据的，说明依据是摘要，不写页码。没有读到全文、或者原文里找不到依据的，直接写「无法核对」并说明原因，不要用印象补上。原文和论断不一致的，照实指出。最后用一两句话说明哪几条有原文依据、哪几条没有。",
         alone: "上一个回答",
+    },
+    Slash {
+        name: crate::citecheck::NAME,
+        about: "核查一句话引用的文献有没有说过它",
+        hint: "带引用的句子，和它出自哪篇文献",
+        template: "核查下面这处引用是否合理：它引用的文献有没有说过这件事，能不能支持这句话。\n\n{}\n\n做法：\n1. 先看每条引用在这句话里各自要支持哪一点：编号紧跟着的是哪半句，它就该支持哪半句；几篇一起引时，各自支持其中一份就够，不要求每一篇都支持整句。只看这一句分不清时，用 read_fulltext 读它所在的那一页。上面列出了编号和文献的，只核查列出的这几条；没有写明对应哪篇文献时，才用 list_references 查。\n2. 逐篇核对。上面给出全文的直接读，只给出一部分或没有给出的用 search_fulltext 和 read_fulltext 读。找它自己的结果、图注和结论里与那一点最相关的原文，不是有相同的词就算。\n3. 不在文献库里的和参考文献表里没有认出的，直接说明没有核对，不要凭印象判断。\n\n按这个顺序写：\n- 开头用一两句话给出总的判断：这处引用合理、部分合理还是不合理，关键在哪里。\n- 然后每篇一段，标题写编号、文献和结论。结论只用这几种：支持、部分支持、转引（原文是在转述别人的结果，不是它自己的发现）、没有找到依据、与原文相反、无法判断。下面写：这句话要它支持什么；原文摘录，一到三处，每处写成 [P3 p.5 \"逐字的一句原文\"]；原文和这句话差在哪里，例如研究对象、实验条件、数字、相关还是因果、说得有多肯定，没有出入就说没有。\n- 最后，引用有问题时给出怎么改：句子怎么说才和原文相称，或应该改引哪一篇（转引的，写出原文引的是哪一篇）。没有问题就不写这一段。\n\n要求：摘录必须逐字出自那一页，不翻译、不改写、不把几处拼成一句；界面会拿它和原文逐字比对。「没有找到依据」要在读过全文之后才能说，并说明读了哪些部分。只有摘要的，摘录写成 [P3 \"摘要里的一句原文\"]，说明依据只是摘要；摘要里没有提到时写「无法判断」，不能写「没有找到依据」。",
+        alone: "",
     },
     Slash { name: COMPACT, about: "把较早的对话压缩成摘要，腾出模型的上下文", hint: "", template: "", alone: "" },
     Slash { name: "new", about: "开始一次新对话", hint: "", template: "", alone: "" },
@@ -2694,6 +2707,10 @@ mod tests {
         assert!(stem < leaf && ctx.documents.contains("[P2 p.2]\nleaf two") && !ctx.documents.contains("Root"));
         // The model is told they are read side by side, and how their pages are cited.
         assert!(ctx.instructions.contains("并排阅读其中 2 篇文献（P2、P3）") && ctx.instructions.contains("[P2 p.3]"));
+        // The works a sentence cites are handed over alike, and the model is told what they are and that the citing paper is not among them.
+        let cited = build_context("L", "", &[&a, &b, &c], &[], &text, &[], &Scope::Cited(vec!["c".into(), "b".into()]), "check", &[]);
+        assert_eq!(cited.documents, ctx.documents);
+        assert!(cited.instructions.contains("被引用的 2 篇文献（P2、P3）") && cited.instructions.contains("[P2 p.3]") && !cited.instructions.contains("并排阅读"));
         // One without a full text is said so under its own label.
         let none = build_context("L", "", &[&a, &b], &[], &BTreeMap::new(), &[], &Scope::Papers(vec!["a".into(), "b".into()]), "q", &[]);
         assert!(none.documents.contains("P1 没有可读取的全文") && none.documents.contains("P2 没有可读取的全文"));
@@ -3358,7 +3375,7 @@ mod tests {
         assert_eq!(expand_slash("/style-check 一段话"), "/style-check 一段话");
 
         let names = |input: &str| slash_matches(input, &own, &[]).into_iter().map(|offer| offer.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "compact", "new", "style-check", "润色", "empty"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "compact", "new", "style-check", "润色", "empty"]);
         assert_eq!(names("/s"), ["search", "slides", "style-check"]);
         assert_eq!(names("/润"), ["润色"]);
         assert_eq!(names("/空泛"), ["style-check"]);
@@ -3421,7 +3438,7 @@ mod tests {
         assert!(unknown.contains("/tidy（mine）、/Journal-Club、/bare") && !unknown.contains("two words"));
 
         let offers = |input: &str| slash_matches(input, &own, &skills).into_iter().map(|offer| (offer.name, offer.skill)).collect::<Vec<_>>();
-        assert_eq!(offers("/")[9..], [("tidy".to_string(), false), ("Journal-Club".to_string(), true), ("bare".to_string(), true)]);
+        assert_eq!(offers("/")[SLASH.len()..], [("tidy".to_string(), false), ("Journal-Club".to_string(), true), ("bare".to_string(), true)]);
         assert_eq!(offers("/j"), [("Journal-Club".to_string(), true)]);
         assert_eq!(offers("/组会"), [("Journal-Club".to_string(), true)]);
         assert!(slash_matches("/j", &own, &skills).iter().all(|offer| offer.custom && !offer.runs));
@@ -3430,15 +3447,15 @@ mod tests {
     #[test]
     fn slash_popup() {
         let names = |input: &str| slash_matches(input, &[], &[]).into_iter().map(|command| command.name).collect::<Vec<_>>();
-        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "compact", "new"]);
+        assert_eq!(names("/"), ["search", "cite", "review", "compare", "write", "slides", "verify", "citecheck", "compact", "new"]);
         // A command that can stand alone works on what it says it does.
         assert!(matches!(read_input("/verify", &[], &[]), Ok(Input::Ask(prompt)) if prompt.contains("逐条核对下面这段内容的依据：上一个回答")));
         assert!(read_input("/cite", &[], &[]).is_err());
-        assert_eq!(names("/c"), ["cite", "compare", "compact"]);
+        assert_eq!(names("/c"), ["cite", "compare", "citecheck", "compact"]);
         assert_eq!(names("/RE"), ["review"]);
         // Found by what it does, after those found by name.
         assert_eq!(names("/配"), ["cite"]);
-        assert_eq!(names("/引"), ["cite", "review"]);
+        assert_eq!(names("/引"), ["cite", "review", "citecheck"]);
         assert_eq!(names("/综述"), ["review"]);
         // Not a command being typed: no slash, something after the name, or no such command.
         assert!(names("search").is_empty() && names("/search ").is_empty() && names("/search x").is_empty() && names("/zz").is_empty() && names(" /s").is_empty());

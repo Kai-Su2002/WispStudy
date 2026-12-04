@@ -92,6 +92,20 @@ impl Finding {
     }
 }
 
+/// What became of an entry looked up (`Workspace::fetch_reference`): the row of `tools::add_reference`.
+#[derive(Default)]
+pub(crate) struct Fetched {
+    pub outcome: String,
+    pub pdf: String,
+    pub title: String,
+    /// The paper of the library it is; empty when it was not taken in.
+    pub paper: String,
+    pub reason: String,
+    /// The tags it was put under, as a message ends, and why it could not be.
+    pub under: String,
+    pub untagged: Option<String>,
+}
+
 impl Workspace {
     pub(crate) fn run_find(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         let Some(lib) = self.lib.as_mut() else { return };
@@ -161,6 +175,38 @@ impl Workspace {
             }
             None => {}
         }
+        self.fetch_reference(entry, doi, cx, |this, came, cx| {
+            // Its library is off screen: what a sentence said would open there is in another one.
+            if this.away { return }
+            let Fetched { outcome, pdf, title, paper, reason, under, untagged } = match came {
+                Ok(came) => came,
+                Err(error) => return this.fail(error, cx),
+            };
+            if paper.is_empty() {
+                let reason = match outcome.as_str() {
+                    "in_trash" => tf!("「{title}」在回收站里，没有加入。", "“{title}” is in the trash and was not added."),
+                    "not_found" => tf!("Crossref 里没有题目和这条参考文献相符的记录，没有加入。可以复制题目，到期刊或数据库里找到它的 DOI 或网址，再用「通过 DOI / PMID / 网址添加」。", "Crossref has no record whose title matches this reference, so nothing was added. Copy the title, find its DOI or web address at the journal or a database, then use “Add by DOI / PMID / web address”."),
+                    _ => crate::i18n::reasons(&reason),
+                };
+                return this.fail(reason, cx);
+            }
+            let message = match (outcome.as_str(), pdf.as_str()) {
+                ("added", "saved") => tf!("已加入文献库，并取到了全文：「{title}」。", "Added with its full text: “{title}”."),
+                ("added", _) => tf!("已加入文献库：「{title}」。没有找到开放获取的全文。", "Added: “{title}”. No open-access full text was found."),
+                (_, "saved") => tf!("文献库里已有「{title}」，这次取到了它的全文。", "“{title}” was in this library already; its full text was fetched."),
+                _ => tf!("文献库里已有「{title}」。", "“{title}” is in this library already."),
+            };
+            this.say_with(format!("{message}{under}"), t("打开"), Cmd::OpenPaper(paper, if pdf == "none" { Tab::Info } else { Tab::Pdf }), cx);
+            if let Some(error) = untagged { this.fail(error, cx) }
+            this.ensure_pdf(cx);
+            cx.notify();
+        });
+    }
+
+    /// Look an entry up and take the work into the library, in the background; `adding` says so meanwhile, and after.
+    /// `then` is told what came of it, with the library as the open one; it says what is to be said.
+    pub(crate) fn fetch_reference(&mut self, entry: String, doi: String, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, Result<Fetched, String>, &mut Context<Self>) + 'static) {
+        let Some(lib) = self.lib.as_mut() else { return };
         lib.adding.insert(entry.clone(), Adding::Working);
         self.tell_cited_soon(cx);
         let Some(lib) = self.lib.as_mut() else { return };
@@ -172,47 +218,32 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            this.update(cx, |this, cx| {
-                // The library was left meanwhile: what was added is in it when it is opened again.
-                let Some(lib) = this.lib.as_mut().filter(|lib| lib.info.id == library) else { return };
+            // The library was left meanwhile: what was added is in it when it is opened again, unless it goes on off screen.
+            this.update(cx, |this, cx| this.in_library(&library, cx, |this, cx| {
+                let Some(lib) = this.lib.as_mut() else { return };
                 lib.adding.remove(&entry);
                 // A citation's card in the PDF says so too, once what came of it is known below.
                 this.tell_cited_soon(cx);
                 let Some(lib) = this.lib.as_mut() else { return };
                 let row = match result {
                     Ok(row) => row,
-                    Err(error) => return this.fail(error, cx),
+                    Err(error) => return then(this, Err(error), cx),
                 };
                 let said = |key: &str| row[key].as_str().unwrap_or("").to_string();
-                let (outcome, pdf, title) = (said("outcome"), said("pdf"), ui::one_line(&said("title")));
-                let Some(id) = row["paperId"].as_str().map(str::to_string).filter(|_| matches!(outcome.as_str(), "added" | "held")) else {
-                    let reason = match outcome.as_str() {
-                        "in_trash" => tf!("「{title}」在回收站里，没有加入。", "“{title}” is in the trash and was not added."),
-                        "not_found" => tf!("Crossref 里没有题目和这条参考文献相符的记录，没有加入。可以复制题目，到期刊或数据库里找到它的 DOI 或网址，再用「通过 DOI / PMID / 网址添加」。", "Crossref has no record whose title matches this reference, so nothing was added. Copy the title, find its DOI or web address at the journal or a database, then use “Add by DOI / PMID / web address”."),
-                        _ => crate::i18n::reasons(&said("reason")),
-                    };
-                    return this.fail(reason, cx);
-                };
+                let mut came = Fetched { outcome: said("outcome"), pdf: said("pdf"), title: ui::one_line(&said("title")), reason: said("reason"), ..Default::default() };
+                let Some(id) = row["paperId"].as_str().map(str::to_string).filter(|_| matches!(came.outcome.as_str(), "added" | "held")) else { return then(this, Ok(came), cx) };
                 // The paper, new or held, is put under the tags lit in the sidebar, as every import is.
                 let untagged = if tags.is_empty() { None } else { lib.store.tag_papers(std::slice::from_ref(&id), &tags, &[]).err() };
                 let _ = lib.reload();
-                if pdf == "saved" {
+                if came.pdf == "saved" {
                     lib.texts_changed();
                     if lib.selected.as_ref() == Some(&id) { lib.close_pdf() }
                 }
                 lib.adding.insert(entry, Adding::Done(id.clone()));
-                let message = match (outcome.as_str(), pdf.as_str()) {
-                    ("added", "saved") => tf!("已加入文献库，并取到了全文：「{title}」。", "Added with its full text: “{title}”."),
-                    ("added", _) => tf!("已加入文献库：「{title}」。没有找到开放获取的全文。", "Added: “{title}”. No open-access full text was found."),
-                    (_, "saved") => tf!("文献库里已有「{title}」，这次取到了它的全文。", "“{title}” was in this library already; its full text was fetched."),
-                    _ => tf!("文献库里已有「{title}」。", "“{title}” is in this library already."),
-                };
-                let message = format!("{message}{}", crate::importing::under_tags(&tags, usize::from(untagged.is_none())));
-                this.say_with(message, t("打开"), Cmd::OpenPaper(id, if pdf == "none" { Tab::Info } else { Tab::Pdf }), cx);
-                if let Some(error) = untagged { this.fail(format!("{error:#}"), cx) }
-                this.ensure_pdf(cx);
-                cx.notify();
-            })
+                came.under = crate::importing::under_tags(&tags, usize::from(untagged.is_none()));
+                (came.paper, came.untagged) = (id, untagged.map(|error| format!("{error:#}")));
+                then(this, Ok(came), cx);
+            }))
             .ok();
         })
         .detach();

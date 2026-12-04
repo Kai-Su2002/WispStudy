@@ -1203,6 +1203,8 @@ impl Workspace {
                     .child(ui::secondary_button("review-toggle", if chat.review_open { t("返回对话") } else { t("查看记录") }).h(text_px(26.)).on_click(self.on(Cmd::ToggleReview, cx))))
             })
             .child(body)
+            // The sentences waiting for what they cite, over the box (引文核查).
+            .when(talk == Talk::Library && !listing, |d| d.children(self.render_cite_checks(cx).map(|card| div().flex_none().px(px(side_pad + 16.)).pt(px(6.)).child(card))))
             .when(configured, |d| d.child(self.render_composer(talk, chat, &model, &effort, window_room, window, cx).px(px(side_pad))))
             // An old conversation on show without a model: it can be read, and says what asking on needs.
             .when(!configured && !listing && !chat.messages.is_empty(), |d| {

@@ -359,6 +359,8 @@ pub struct Library {
     pub finding: crate::library_find::Finding,
     /// 参考文献 of the paper on show.
     pub references: crate::references::References,
+    /// The sentences waiting to be held against what they cite (引文核查).
+    pub cite_checks: crate::cite_check::CiteChecks,
     /// The references being taken into the library, by the entry's words (全库查找 and 参考文献).
     pub(crate) adding: HashMap<String, crate::library_find::Adding>,
     pub page: Page,
@@ -831,6 +833,7 @@ impl Library {
     /// is given the library as it is now. An answer on its way keeps what it has.
     pub(crate) fn texts_changed(&mut self) {
         self.references.stale = true;
+        self.cite_checks.stale = true;
         for chat in [&mut self.paper_chat, &mut self.library_chat, &mut self.write_chat] {
             if !chat.busy { chat.forget_context() }
         }
@@ -939,6 +942,7 @@ impl Library {
         self.writing.signing.stale = true;
         self.elsewhere.stale = true;
         self.references.stale = true;
+        self.cite_checks.stale = true;
         self.note_links = self.store.note_links()?;
         self.papers = self.store.list_papers()?;
         self.inbox = self.store.inbox()?;
@@ -1426,6 +1430,7 @@ impl Workspace {
             tag_find,
             finding: Default::default(),
             references: Default::default(),
+            cite_checks: Default::default(),
             adding: Default::default(),
             page: Page::Papers,
             selected: None,
