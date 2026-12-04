@@ -89,7 +89,7 @@ fn annotated(page: &Page<'_>) -> Vec<(String, Vec<[f32; 4]>)> {
 }
 
 /// An address as the file stores it: UTF-16 after its byte order mark, else UTF-8, else one byte a letter.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let text = if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         String::from_utf16_lossy(&rest.as_chunks::<2>().0.iter().map(|pair| u16::from_be_bytes(*pair)).collect::<Vec<_>>())
     } else {

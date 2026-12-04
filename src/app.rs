@@ -379,6 +379,8 @@ pub struct Library {
     pub wide: bool,
     /// Reading mode: the sidebar and the list are put away and the paper has the whole window.
     pub reading: bool,
+    /// Reading mode at the PDF: the panels that come over the pages at the window's edges (immersed.rs).
+    pub immersed: crate::immersed::Immersed,
     /// The paper's PDF is wanted to the right of its conversation. While the paper is asked about, the
     /// window is laid out for the two (`Workspace::asking`).
     pub split: bool,
@@ -1398,6 +1400,7 @@ impl Workspace {
             ask_drawn: false,
             float_drag: None,
             float_area: (0., 0.),
+            immersed: Default::default(),
             notes,
             pdf: None,
             aloud: None,

@@ -932,6 +932,8 @@ impl Workspace {
     /// conversation comes up with the PDF to its right, the window laid
     /// out for the two.
     fn show_paper_chat(&mut self, cx: &mut Context<Self>) {
+        // In reading mode it comes over the pages, which stay as they are.
+        if self.immersed() { return self.immersed_keep(crate::immersed::Panel::Talk, cx) }
         self.unfold_chat(cx);
         let Some(lib) = self.lib.as_mut() else { return };
         if !(lib.split && lib.tab == Tab::Ask) {

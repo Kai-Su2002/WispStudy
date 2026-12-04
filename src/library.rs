@@ -479,7 +479,8 @@ impl Workspace {
             if let Some(lib) = self.lib.as_mut() { lib.pane_chat = kept }
             return cx.notify();
         }
-        let width = split_chat_width(split_chat_reach(f32::from(event.position.x), right - panel, right, self.settings.pdf_first), panel);
+        // Over the pages of reading mode it is always at the right.
+        let width = split_chat_width(split_chat_reach(f32::from(event.position.x), right - panel, right, self.settings.pdf_first || self.immersed()), panel);
         if (width - self.settings.chat_width).abs() < 0.5 { return }
         self.settings.chat_width = width;
         cx.notify();
@@ -520,6 +521,7 @@ impl Workspace {
     }
 
     pub fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.immersed_tend(window, cx);
         let detail_width = self.detail_width(window);
         self.tend_elsewhere(cx);
         // Reading mode: nothing but the paper.

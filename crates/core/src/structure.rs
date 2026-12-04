@@ -229,11 +229,11 @@ pub(crate) fn looks_like_heading(lines: &[&str], text: &str) -> bool {
     if !(first.is_ascii_digit() || (first.is_alphabetic() && !first.is_lowercase())) { return false }
     if text.ends_with(['.', ',', ';', ':', '?', '。', '，', '；', '：', '？', '、']) && canonical(text).is_none() { return false }
     let letters: usize = text.chars().filter(|c| c.is_alphabetic()).map(|c| if is_cjk(c) { 3 } else { 1 }).sum();
-    letters * 10 >= count * 6 && !is_caption(text)
+    letters * 10 >= count * 6 && !looks_like_caption(text)
 }
 
 /// A figure or table legend.
-fn is_caption(text: &str) -> bool {
+pub(crate) fn looks_like_caption(text: &str) -> bool {
     let lower = text.to_lowercase();
     let latin = ["fig.", "fig ", "figure ", "table ", "extended data", "supplementary fig", "supplemental fig", "scheme ", "abb.", "abbildung ", "tabelle ", "tabla ", "tableau ", "figura ", "tabela "].iter().any(|start| {
         lower.strip_prefix(start).is_some_and(|rest| rest.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit() || c == 's' || c == 'f' || c == 't'))
@@ -320,7 +320,7 @@ pub fn blocks(pages: &[String]) -> Vec<Block> {
             let closed = |text: &str| text.ends_with(['.', '!', '?', ':', '”', '"', ')', '。', '！', '？', '：', '）', '」']);
             // The last paragraph of running text: a notice is passed over, and so is a finished legend at the foot of
             // an earlier page; on this page what follows a legend is more of the legend (its second column).
-            let open = out.iter().rposition(|b| (is_prose(b) || (!b.heading && width(&b.text) >= 80)) && !is_notice(&b.text) && !(is_caption(&b.text) && closed(&b.text) && b.page <= index)).filter(|at| out.len() - at <= 12 && !closed(&out[*at].text));
+            let open = out.iter().rposition(|b| (is_prose(b) || (!b.heading && width(&b.text) >= 80)) && !is_notice(&b.text) && !(looks_like_caption(&b.text) && closed(&b.text) && b.page <= index)).filter(|at| out.len() - at <= 12 && !closed(&out[*at].text));
             // In Chinese or Japanese a paragraph cut by the page goes on without a mark: a letter after a letter.
             let continues = continues || (!heading && first.is_some_and(unspaced) && open.is_some_and(|at| out[at].text.chars().last().is_some_and(|c| unspaced(c) || c == '，' || c == '、')));
             match open.filter(|_| continues) {
@@ -442,7 +442,7 @@ pub fn assign_sure(blocks: &[Block], abstract_text: &str) -> (Vec<&'static str>,
             sure.push(true);
             continue;
         }
-        if is_caption(&block.text) || is_notice(&block.text) {
+        if looks_like_caption(&block.text) || is_notice(&block.text) {
             labels.push(SKIP);
             sure.push(true);
             continue;
@@ -561,7 +561,7 @@ pub fn parse_outline(reply: &str, blocks: &[Block], abstract_text: &str) -> Resu
     if named == 0 { return Err("模型的回答里没有可用的分节结果。".into()) }
     // A legend stays out whatever part its neighbours are in, and the abstract is the one the record has.
     for (label, block) in labels.iter_mut().zip(blocks) {
-        if is_caption(&block.text) { *label = SKIP }
+        if looks_like_caption(&block.text) { *label = SKIP }
         if *label != SKIP && abstract_start.chars().count() >= 40 && bare(&block.text).contains(&abstract_start) { *label = "abstract" }
     }
     Ok(labels)
@@ -702,7 +702,7 @@ pub fn paragraphs(blocks: &[Block], labels: &[&'static str]) -> Vec<Paragraph> {
         if block.heading {
             // The name of a part is said by the part.
             if canonical(&block.text).is_some() { heads.clear() } else { heads.push(block) }
-        } else if is_caption(&block.text) {
+        } else if looks_like_caption(&block.text) {
             out.push(Paragraph { section: LEGENDS, page: block.page, text: block.text.clone() });
         } else if *label != SKIP && *label != "abstract" && reads(&block.text) {
             // What stands alone before an introduction that opens the text is the title and the names.
