@@ -196,6 +196,7 @@ qwen3-coder-flash	1000000
 qwen3-omni-flash	65536
 qwen3-vl-30b-a3b	131072
 qwen3-vl-plus	262144
+qwen4-35b-a3b	991808
 qwen4-max	1000000
 step-1o-turbo-vision	32768
 step-3-5-flash	256000
