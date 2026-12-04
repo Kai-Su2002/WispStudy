@@ -398,6 +398,8 @@ pub struct Library {
     pub carry: Option<crate::carry::Carry>,
     /// The conversation and the papers' panes as they were last drawn, which a pane carried changes places in (`render_detail`, `render_paper_area`).
     pub row: crate::carry::Row,
+    /// What of that row is on its way to its place, after a pane was carried past another or let go.
+    pub motion: crate::carry::Motion,
     pub notes: Entity<TextInput>,
     pub note_links: BTreeMap<String, String>,
     /// The viewer of the file worked in: the toolbar, the keys and a citation followed speak of it.
@@ -1407,6 +1409,7 @@ impl Workspace {
             immersed: Default::default(),
             carry: None,
             row: crate::carry::Row::default(),
+            motion: crate::carry::Motion::default(),
             notes,
             pdf: None,
             aloud: None,

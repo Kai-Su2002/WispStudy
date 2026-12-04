@@ -57,6 +57,7 @@ diff -ru $R/hayro-interpret-0.9.0/src vendor/hayro-interpret/src
 | 34 | `elements/div.rs` | `Div::prepaint`：先把容器自己的矩形告诉 `ScrollHandle`，再执行 `scroll_to_item` / `scroll_to_top_of_item` 要去的那一项。原来这个矩形在随后的 `Interactivity::prepaint` 里才写入，句柄第一次参与布局时还是零，要去的项就按「容器在窗口左上角」来算，滚过了头（多滚出容器顶边到窗口顶的距离） | 搜索找到的对话打开时停在说到那句话的那一轮（`Chat::goto`，`src/chat_run.rs` 的 `chat_goto`，#480）：对话换了一个新的滚动句柄，第一帧就要把那一行放到顶上 |
 | 35 | `platform.rs`、`app.rs`、`platform/mac/platform.rs`、`platform/windows/clipboard.rs`、`platform/windows/platform.rs` | 新增 `Platform::read_html_from_clipboard` / `App::read_html_from_clipboard`：读剪贴板里的 HTML（macOS 的 `public.html`，Windows 的 `HTML Format`，按它开头写明的字节位置取出复制的那一段）；别的平台返回 `None` | 从 Word 复制的文字带着格式（上标、斜体、颜色）粘贴进稿件，而不是只拿到纯文字 |
 | 36 | `interactive.rs` | `ExternalPaths::new` | 脚本驱动的调试窗口能模拟从系统拖进文件（`src/dev.rs` 的 `filedrag:`） |
+| 37 | `platform/windows/util.rs` | `load_cursor`：`OpenHand`、`ClosedHand` 用系统的四向箭头（`IDC_SIZEALL`），原来落到普通箭头 | Windows 没有张开和握住的手；能拖的地方、正在拖的时候指针要说出来（拖动换位、浮动的对话、放大后的图、手形工具） |
 
 
 ## taffy 0.9.0
