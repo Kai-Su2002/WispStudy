@@ -1890,6 +1890,7 @@ impl Workspace {
                     "tasks" => Cmd::AiTab(AiTab::Tasks),
                     "commands" => Cmd::AiTab(AiTab::Commands),
                     "customize" => Cmd::OpenSettings(SettingsPage::Customize),
+                    "plugins" => Cmd::Custom(crate::custom::Do::Tab(crate::custom::Tab::Plugins)),
                     "skills" => Cmd::Custom(crate::custom::Do::Tab(crate::custom::Tab::Skills)),
                     _ => Cmd::OpenSettings(match arg {
                         "appearance" => SettingsPage::Appearance,
@@ -1971,6 +1972,8 @@ impl Workspace {
                         _ => Do::SelectSkill(what.parse().unwrap_or(0)),
                     }))
                 }
+                // `plugin` opens Wisp Bridge's page on 设置 › 自定义 (after `settings:plugins`), `plugin:back` is the list again.
+                "plugin" => Some(Cmd::Custom(if arg == "back" { crate::custom::Do::BackToPlugins } else { crate::custom::Do::SelectPlugin(crate::plugins::Plugin::Bridge) })),
                 // `signin:0` signs in to the first connector in the browser (a scripted run prints the address instead of opening it); `signout:0` signs out.
                 "signin" => Some(Cmd::Custom(crate::custom::Do::SignIn(arg.parse().unwrap_or(0)))),
                 "signout" => Some(Cmd::Custom(crate::custom::Do::SignOut(arg.parse().unwrap_or(0)))),

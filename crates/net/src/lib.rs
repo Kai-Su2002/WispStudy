@@ -17,6 +17,7 @@ use std::io::{BufRead, BufReader};
 use std::time::Duration;
 use wisp_core::ai::{self, ChatEvent, HttpRequest, Protocol, TurnReader};
 use wisp_core::asr;
+use wisp_core::bridge::{self, Receiver};
 use wisp_core::imagegen;
 use wisp_core::lookup::{self, Identifier};
 use wisp_core::model::Paper;
@@ -251,6 +252,20 @@ pub fn try_reach(url: &str) -> Result<Duration, String> {
     let started = std::time::Instant::now();
     agent.get(url).call().map_err(network_error)?;
     Ok(started.elapsed())
+}
+
+/// Whether the receiver of Wisp Bridge answers at `base` (`bridge::RECEIVER`), and what it says. It is on this
+/// computer: no proxy is asked, and it has as long as it takes to start `wisp` and ask it for the libraries.
+pub fn bridge_receiver(base: &str) -> Receiver {
+    let Ok(agent) = patient_agent(Some(Duration::from_secs(15)), "direct", Duration::from_secs(15)) else { return Receiver::Absent };
+    let (name, value) = bridge::HEADER;
+    match agent.get(format!("{base}/status")).header(name, value).call() {
+        Ok(mut response) => bridge::read_status(&response.body_mut().with_config().limit(1 << 20).read_to_string().unwrap_or_default()),
+        Err(ureq::Error::Io(err)) if err.kind() == std::io::ErrorKind::ConnectionRefused => Receiver::Absent,
+        Err(err) if unreached(&err) => Receiver::Absent,
+        // Something took the connection and said nothing that could be read.
+        Err(_) => Receiver::Stranger,
+    }
 }
 
 /// The most a release's package may be; they are some tens of megabytes.
@@ -643,6 +658,16 @@ mod tests {
         let refused = balance(&wisp_core::usage::balance_request(&Profile { base_url: base, ..profile }).unwrap()).unwrap_err();
         server.join().unwrap();
         assert!(refused.contains("401") && refused.contains("Authentication Fails"), "{refused}");
+    }
+
+    #[test]
+    fn the_receiver_of_the_bridge_asked() {
+        let (base, server) = serve("HTTP/1.1 503 Service Unavailable\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"ok\": false, \"bridgeVersion\": \"0.4.1\", \"error\": \"no wisp\"}");
+        assert_eq!(bridge_receiver(&base), Receiver::Cut { version: "0.4.1".into(), why: "no wisp".into() });
+        let asked = server.join().unwrap().to_lowercase();
+        assert!(asked.starts_with("get /status ") && asked.contains("x-wisp-bridge: wisp-local-v1"), "{asked}");
+        // Nothing listens there any more.
+        assert_eq!(bridge_receiver(&base), Receiver::Absent);
     }
 
     #[test]

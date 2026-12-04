@@ -1,4 +1,4 @@
-//! 设置 › 自定义: what the person adds to the assistant. 连接器 are MCP
+//! 设置 › 自定义: what the person adds. 连接器 are MCP
 //! servers (`wisp_core::connector`, the transports in `wisp_net::mcp`) whose
 //! tools the assistant may call beside the library's; 技能 are folders with
 //! a `SKILL.md` (`wisp_core::skill`) it reads when a request calls for one.
@@ -11,6 +11,7 @@
 use crate::app::{Choose, Cmd, Modal, Pick, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
+use crate::plugins::Plugin;
 use crate::settings::{button, group, note, row, switch};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
@@ -22,12 +23,25 @@ use wisp_core::connector::{Connector, Tool};
 use wisp_core::skill;
 use wisp_net::mcp::Failure;
 
-/// The two independent sub-panels of 设置 › 自定义.
+/// The independent sub-panels of 设置 › 自定义.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Connectors,
     Skills,
+    /// 插件: programs beside the app, and how they are set up (`plugins.rs`).
+    Plugins,
+}
+
+impl Tab {
+    /// Its name on the bar, and in what the search of 设置 found.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Tab::Connectors => "MCP",
+            Tab::Skills => "SKILL",
+            Tab::Plugins => t("插件"),
+        }
+    }
 }
 
 /// Where a connector's connection stands.
@@ -108,6 +122,12 @@ pub enum Do {
     RemoveSkill,
     /// Put a skill just taken out back: where its folder went, the name it had, and whether it was switched off.
     RestoreSkill { removed: PathBuf, folder: String, off: Option<String> },
+    /// Open a plugin's page.
+    SelectPlugin(Plugin),
+    BackToPlugins,
+    /// Ask again whether the receiver of Wisp Bridge runs.
+    AskBridge,
+    CopyOfBridge(crate::plugins::Copied),
 }
 
 /// The skill whose page 自定义 shows: its folder and the file of it on show.
@@ -420,6 +440,10 @@ impl Workspace {
     pub fn run_custom(&mut self, what: Do, window: &mut Window, cx: &mut Context<Self>) {
         match what {
             Do::Tab(tab) => self.open_custom_tab(tab, window, cx),
+            Do::SelectPlugin(plugin) => self.show_plugin(Some(plugin), cx),
+            Do::BackToPlugins => self.show_plugin(None, cx),
+            Do::AskBridge => self.ask_bridge(cx),
+            Do::CopyOfBridge(what) => self.copy_of_bridge(what, cx),
             Do::AddConnector => {
                 self.settings.connectors.push(Connector::default());
                 self.save_settings(cx);
@@ -679,8 +703,8 @@ impl Workspace {
 
     pub fn customize_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(view) = &self.settings_view else { return div().into_any_element() };
-        let tabs = [(Tab::Connectors, "MCP"), (Tab::Skills, "SKILL")];
-        let bar = div().flex().items_center().gap(px(4.)).children(tabs.into_iter().map(|(tab, label)| {
+        let tabs = [Tab::Connectors, Tab::Skills, Tab::Plugins];
+        let bar = div().flex().items_center().gap(px(4.)).children(tabs.into_iter().map(|tab| {
             let active = view.custom_tab == tab;
             div()
                 .id(("custom-tab", tab as usize))
@@ -693,16 +717,18 @@ impl Workspace {
                 .when(active, |d| d.bg(Theme::pressed()).font_weight(FontWeight::MEDIUM))
                 .when(!active, |d| d.text_color(Theme::text_secondary()).hover(|s| s.bg(Theme::hover()).text_color(Theme::text())))
                 .on_click(self.on(Cmd::Custom(Do::Tab(tab)), cx))
-                .child(label)
+                .child(tab.title())
         }));
         let body = match view.custom_tab {
             Tab::Connectors => self.connectors_tab(window, cx),
             Tab::Skills => self.skills_tab(window, cx),
+            Tab::Plugins => self.plugins_tab(cx),
         };
         // One connector's or one skill's page says where it is by its way back: the tabs are for the lists.
         let detail = match view.custom_tab {
             Tab::Connectors => view.connector.as_ref().is_some_and(|(index, _)| *index < self.settings.connectors.len()),
             Tab::Skills => view.skill.is_some(),
+            Tab::Plugins => view.plugin.is_some(),
         };
         div().flex().flex_col().w_full().gap(px(20.)).when(!detail, |d| d.child(bar)).child(body).into_any_element()
     }
