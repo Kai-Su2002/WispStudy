@@ -1885,6 +1885,18 @@ impl Workspace {
                     self.scroll_settings(arg.parse().unwrap_or(0.), cx);
                     return;
                 }
+                // `mcp:start`, `mcp:stop`, `mcp:autostart` and `mcp:copy` are the buttons of MCP 服务 (`settings:general`); `mcp:<port>` is typed into its 端口.
+                "mcp" => match arg {
+                    "start" => Some(Cmd::Mcp(crate::mcp_server::Do::Start)),
+                    "stop" => Some(Cmd::Mcp(crate::mcp_server::Do::Stop)),
+                    "autostart" => Some(Cmd::Mcp(crate::mcp_server::Do::ToggleAutostart)),
+                    "copy" => Some(Cmd::Mcp(crate::mcp_server::Do::CopyConfig)),
+                    port => {
+                        if let Some(view) = &self.settings_view { view.mcp_port.clone().update(cx, |input, cx| input.set_text(port, cx)) }
+                        self.mcp_port_typed(cx);
+                        None
+                    }
+                },
                 "settings" => Some(match arg {
                     "ai" | "models" => Cmd::AiTab(AiTab::Models),
                     "tasks" => Cmd::AiTab(AiTab::Tasks),

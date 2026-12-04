@@ -210,8 +210,23 @@ pub fn set_process_agent(agent: &str) {
     if let Ok(mut held) = AGENT.write() { *held = agent.trim().to_string() }
 }
 
+thread_local! {
+    static ACTING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Do `work` with every store it opens writing as `agent`, on this thread only: the window answers programs over MCP
+/// (`mcp::answer`) while the person goes on writing in it as themself.
+pub fn acting_as<T>(agent: &str, work: impl FnOnce() -> T) -> T {
+    struct Back(Option<String>);
+    impl Drop for Back {
+        fn drop(&mut self) { ACTING.set(self.0.take()) }
+    }
+    let _back = Back(ACTING.replace(Some(agent.trim().to_string())));
+    work()
+}
+
 fn process_agent() -> String {
-    AGENT.read().map(|held| held.clone()).unwrap_or_default()
+    ACTING.with_borrow(Clone::clone).unwrap_or_else(|| AGENT.read().map(|held| held.clone()).unwrap_or_default())
 }
 
 /// A person of a library: whom its records name.
@@ -950,6 +965,12 @@ impl Store {
     pub fn set_agent(&self, agent: &str) -> Result<()> {
         self.db.execute("UPDATE temp.wisp_acting SET agent = ?1", [agent.trim()])?;
         Ok(())
+    }
+
+    /// Whom this store's writes are recorded as, beside the person.
+    #[cfg(test)]
+    pub(crate) fn agent(&self) -> String {
+        self.db.query_row("SELECT agent FROM temp.wisp_acting", [], |r| r.get(0)).unwrap()
     }
 
     /// Run writes that are not this person's to record (changes from elsewhere put in with their own records).

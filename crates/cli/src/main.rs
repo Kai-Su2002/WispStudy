@@ -143,7 +143,10 @@ fn serve(root: &Path, server: &mcp::Server, input: impl BufRead, mut output: imp
         let line = line?;
         if line.trim().is_empty() { continue }
         let reply = match serde_json::from_str::<serde_json::Value>(&line) {
-            Ok(message) => mcp::handle(root, &message, server),
+            Ok(message) => {
+                if let Some(agent) = mcp::agent(&message) { wisp_core::changes::set_process_agent(&agent) }
+                mcp::handle(root, &message, server)
+            }
             Err(err) => Some(mcp::parse_error(&err.to_string())),
         };
         if let Some(reply) = reply {

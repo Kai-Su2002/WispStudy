@@ -94,6 +94,9 @@ const ROWS: &[Entry] = &[
     on("数据目录", General, "data folder directory 文件夹 路径 位置 path"),
     on("回到上次的界面", General, "restore session 启动 上次 startup"),
     on("关闭窗口后在后台运行", General, "background tray dock 后台 托盘 程序坞"),
+    on("本机 MCP 服务", General, "MCP server start 启动 服务 AI 客户端 Claude Code Cursor Codex 智能体 agent token 令牌"),
+    on("随 Wisp Study 启动", General, "MCP autostart start with app 自动启动 开机"),
+    on("端口", General, "MCP port 端口"),
     on("默认 PDF 阅读器", General, "default pdf reader viewer preview 预览 打开方式 双击 默认应用"),
     on("自动检查更新", General, "update version 更新 版本"),
     on("自动下载更新", General, "update download 更新 下载"),
@@ -349,7 +352,7 @@ mod tests {
     use wisp_core::settings::Language;
 
     /// The files the pages of 设置 are drawn by.
-    const PAGES: [&str; 7] = [include_str!("settings.rs"), include_str!("plugins.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
+    const PAGES: [&str; 8] = [include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("plugins.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
 
     #[test]
     fn every_entry_names_a_row() {
