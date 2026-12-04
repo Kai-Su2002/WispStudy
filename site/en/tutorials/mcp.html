@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/mcp.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/mcp.html">
+<title>Go on in another AI client · Wisp Study tutorials</title>
+<meta name="description" content="Discuss a paper with the assistant in Wisp Study, start the app's own MCP server, and let Claude Code read that conversation with its sources, check the original text and write the paper's test as code.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/mcp.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Follow up</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 24 · Follow up</p>
+    <h1>Go on in another AI client</h1>
+    <p class="lead">You have talked a paper through in Wisp Study, and the next step is to write code or run an analysis: work for a program like Claude Code. There is no need to copy the discussion over. Let the app serve MCP, tell the client “pick up the discussion I just had in Study”, and it reads that conversation with its sources, then goes to the original text.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>In “Plant single-cell transcriptomics” you discuss a paper that compares species, understand the test it uses, and want that test as a Python function, written in Claude Code.</dd></div>
+      <div><dt>Needs</dt><dd>A paper with its PDF stored, and a model provider; Claude Code installed, or another client that supports MCP (Streamable HTTP).</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Discuss it in Wisp Study first</a></li>
+        <li><a href="#s2">Start the MCP server</a></li>
+        <li><a href="#s3">Add it to Claude Code</a></li>
+        <li><a href="#s4">Pick up the discussion</a></li>
+        <li><a href="#s5">Back to the window for a look at the page</a></li>
+        <li><a href="#s6">What it can read and what it can change</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Discuss it in Wisp Study first</h2>
+        <p>Open the 2025 Nature Communications paper Orthologous marker groups and switch to “Ask”. It compares the cell clusters of two species with a statistical test. First get the test clear:</p>
+        <blockquote><cite>Ask</cite><p>How does this paper decide whether cell clusters of two species are the same cell type? Which numbers does its test compare? Write the formulas and give the page and the exact sentence.</p></blockquote>
+
+        <figure class="shot">
+          <img src="../../img/en/t/mcp-01-talk.jpg" width="1372" height="870" loading="lazy" alt="The paper's conversation on the left, its PDF on the right. The answer has typeset formulas: the definitions of X, Y, Z and W, and the line with fisher.test; the paragraph below says that the extracted text for W is garbled, that it was read as the grand total minus X, Y and Z, and to check this against the PDF.">
+          <figcaption><b>Figure 1.</b> The answer gives the formulas of the four numbers, and says where it is not sure: the line for W is its own reading.</figcaption>
+        </figure>
+
+        <p>It is Fisher's exact test: how many marker groups a pair of clusters shares (X) is compared with how many each of them shares with the other clusters (Y, Z, W). Note the paragraph below the formulas: the expression for W came out of the PDF garbled, the assistant put the minus signs in by sense, and it tells you to check. Keep that for later.</p>
+        <p>Then ask “What is the significance threshold? How do the authors make sure that the similarity is not due to chance?” The answer: a corrected p value (q value) below 0.01. The method is clear now, and the next step is to write it as code.</p>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>Start the MCP server</h2>
+        <p>Open “Settings › General”, scroll down to “MCP server” and click “Start”. The line under “Local MCP server” turns green and reads “Running: http://127.0.0.1:4878/mcp”, and “Copy config” and “Stop” appear on the right:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/mcp-02-server.jpg" width="1372" height="870" loading="lazy" alt="The lower half of Settings › General. In the group “MCP server”, “Local MCP server” reads Running: http://127.0.0.1:4878/mcp, with “Copy config” and “Stop” on the right; “Start with Wisp Study” is off; the port is 4878. Below in small print: only requests from this computer that carry the token are accepted; the token is in the config you copy. The server stops when the app quits.">
+          <figcaption><b>Figure 2.</b> After the server has started. “Reopen where you left off”, further up on the same page, has to be on for the client to know what you are looking at.</figcaption>
+        </figure>
+
+        <ul>
+          <li>Only programs on this computer can connect, and they have to carry the token. It is made the first time the server starts and stays the same.</li>
+          <li>The server is off by default and stops when the app quits; with the window closed and the app left in the background it goes on serving. If you use it every day, turn on “Start with Wisp Study”.</li>
+          <li>If another program already uses port 4878, enter another one under “Port”, stop the server and start it again, and change the port in the client too.</li>
+          <li>“Reopen where you left off” on the same page is on by default. Leave it on: it is how the client knows which library, paper and conversation the window has open.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>What “Copy config” copies contains the token, and a program that has it can read and change your libraries. Do not paste it elsewhere or commit it to a repository.</aside>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Add it to Claude Code</h2>
+        <p>Click “Copy config”. This is what you get, with your token in place of <code>…</code>:</p>
+        <figure class="code">
+          <figcaption>The copied configuration</figcaption>
+<pre><code>{
+  "mcpServers": {
+    "wisp-study": {
+      "type": "http",
+      "url": "http://127.0.0.1:4878/mcp",
+      "headers": {
+        "Authorization": "Bearer …"
+      }
+    }
+  }
+}</code></pre>
+        </figure>
+        <p>Claude Code reads this form as it is: save it as <code>.mcp.json</code> in the folder you work in. Other clients have their own configuration files and may name the fields differently, so see their documentation. With Claude Code a command does it too; take the token from the configuration above:</p>
+        <figure class="code">
+          <figcaption>Command line</figcaption>
+<pre><code><span class="p">$</span> claude mcp add --transport http wisp-study http://127.0.0.1:4878/mcp --header "Authorization: Bearer …"</code></pre>
+        </figure>
+        <p>Added this way it holds for the current folder only; to have it in every folder, add <code>--scope user</code>.</p>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>Pick up the discussion</h2>
+        <p>Click “Back” in Wisp Study so that the conversation stays in the window. Then open Claude Code in the folder for your code and say what you want:</p>
+        <blockquote><cite>To Claude Code</cite><p>Pick up the discussion I just had in Study. Write that test as a Python function, the way the paper does it. Before you write it, check the original text on page 9 and compare the formulas term by term. Then make up a small example and run it.</p></blockquote>
+        <p>It was given neither the paper's name nor any pasted text. These are the tools it called, in order (the first time each is used, Claude Code asks whether you agree):</p>
+        <figure class="code">
+          <figcaption>The tools Claude Code called; what they returned is shortened</figcaption>
+<pre><code>list_libraries
+  <span class="c"># openLibrary: L-1794919865367-65179074   Plant single-cell transcriptomics</span>
+  <span class="c"># openPaper: P-1794919877582-dc124f18     the paper open in the window</span>
+  <span class="c"># openConversation: C-1796355155199-51a09a6515752558</span>
+read_conversation  C-1796355155199-51a09a6515752558
+  <span class="c"># two questions, two answers, the paper ID, page and sentence of each source</span>
+read_fulltext  P-1794919877582-dc124f18  page 9, pages 1
+  <span class="c"># the text of page 9</span>
+get_paper  P-1794919877582-dc124f18
+  <span class="c"># the record, and where the PDF is on this computer</span></code></pre>
+        </figure>
+        <p>On page 9 it met the same garbled line: the extracted text is <code>W = XN, M j, i = 1 OMG½i, j X Y Z</code>, without minus signs. So it went to the PDF file itself, at the place <code>get_paper</code> gave. Its own PDF reading needs a program this computer does not have, so it drew page 9 as a picture with a Python library that was already there, looked at it, and found the three minus signs.</p>
+        <p>Then it wrote <code>omg_test.py</code>, made up an example of three clusters against three and ran it, all in a little over a minute:</p>
+        <figure class="code">
+          <figcaption>Output of the example, excerpt</figcaption>
+<pre><code>pair                   shared          p     q (BH)  q&lt;0.01
+q_xylem / r_xylem          40   1.47e-12   6.62e-12  yes
+q_cortex / r_xylem         15   9.99e-01   1.00e+00  no
+q_cortex / r_cortex        35   5.09e-10   1.53e-09  yes
+q_hair / r_hair            30   4.66e-13   4.20e-12  yes</code></pre>
+        </figure>
+        <p>Its final answer has a table that sets the paper's formulas against the code, term by term. More worth reading is its list of “choices I made, and limits”:</p>
+        <ul>
+          <li>The paper only says that an FDR correction was applied, not which one; it used Benjamini–Hochberg.</li>
+          <li>It takes the top 200 genes first and maps them to groups afterwards; several genes of a cluster in the same orthologous group count once. Page 9 does not spell this out.</li>
+          <li>On page 9 the letter N is the number of clusters in species 2, on page 2 the number of marker genes; the code calls the latter <code>top_n</code>.</li>
+        </ul>
+        <p>It also said what it had not done: R is not installed on this computer, so the function was not compared with the <code>fisher.test</code> the paper uses. Do that once before you rely on it.</p>
+        <aside class="note"><b>Tip</b>To go on with a conversation that is not the one open, say which paper it was about and what you discussed: the client lists that paper's conversations with <code>list_note_sources</code> and picks from them. In another try the window had been reopened and the conversation was not on show, and it found it this way too.</aside>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Back to the window for a look at the page</h2>
+        <p>Both assistants said the same thing: the line for W is garbled in the extracted text. One read it by sense, the other from a picture of the page. The last look is yours. Open the PDF in the window, go to page 9 and zoom to 200%:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/mcp-03-page.jpg" width="1372" height="870" loading="lazy" alt="The reading layout, page 9, 200%: in the left column the fisher.test line of equation (1), below it four lines defining X, Y, Z and W, where W is the sum of OMG[i,j] minus X minus Y minus Z; the paragraph after them says that an FDR correction was applied and that the threshold is a q-value of 0.01.">
+          <figcaption><b>Figure 3.</b> W in the paper: the total minus X, minus Y, minus Z. The paragraph below has the FDR correction and the threshold of 0.01.</figcaption>
+        </figure>
+
+        <p>All three minus signs are there, and under the sums of Y and Z stand j ≠ J and i ≠ I, as in the code. The paragraph that follows says “an FDR correction” and indeed not which one.</p>
+      </section>
+
+      <section id="s6">
+        <h2><i>6</i>What it can read and what it can change</h2>
+        <ul>
+          <li><b>Conversations are read-only.</b> The client can read your conversations but not write into them, and what you discuss in Claude Code does not come back into a conversation in Wisp Study.</li>
+          <li><b>Libraries can be changed.</b> The server has the same tools as <code>wisp mcp</code>, including those that change data, such as creating a library, importing and writing a manuscript. When the client calls one, it is done; Wisp Study does not ask you again. When the client itself asks, read the tool's name before you agree.</li>
+          <li><b>If it should only read</b>, do not use the server the window starts but <code>wisp mcp --read-only</code>; <a href="follow.html#s6">Keep up with new papers</a> shows how to set it up. It can read conversations too.</li>
+          <li><b>What it cannot read:</b> of pictures sent with a question it gets only the number, not the picture; and a conversation on the home page that has not become a library yet is not handed over as the one open.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>The conversations and full texts the client reads go to the model provider it uses, whichever one you chose in Wisp Study.</aside>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Under “Settings › General › MCP server” click “Start”, then “Copy config”, and paste it into the client; only programs on this computer that carry the token can connect.</li>
+          <li>Tell the client “pick up the discussion I just had in Study”: it learns from <code>list_libraries</code> what the window has open, reads the conversation and its sources with <code>read_conversation</code>, and then the original text by page.</li>
+          <li>This time it wrote the paper's test as a function and said which points the paper leaves open and it decided itself.</li>
+          <li>Text extracted from a PDF loses symbols of its formulas; for a formula, go back to the window and look at the page.</li>
+          <li>The server the window starts can change libraries; for reading only, use <code>wisp mcp --read-only</code>.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="follow.html"><small>Previous · 23</small><strong>Keep up with new papers</strong></a>
+    <a class="next" href="libraries.html"><small>Next · 25</small><strong>Several topics at once</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and content are from a run on December 3, 2026 on macOS with v0.28.0 and the English interface. The model in Wisp Study is claude/claude-sonnet-5-5, called through a gateway on this machine; Claude Code is 2.1.330 with the model claude-sonnet-5-5. The Claude Code part was run from its command line (<code>claude -p</code>) with the configuration read from a file; the <code>claude mcp add</code> of section 3 was not actually run. The tools it needed were allowed beforehand, so it did not ask about each one, and the step in which it wanted to install Python packages was not allowed. Figure 3 was taken in a separate window. The run is a later one than that of the Chinese page, so the tools called and the numbers differ. Other MCP clients, Windows and “Start with Wisp Study” were not tried. A model answers differently each time: the wording and the numbers will differ when you follow along, the steps are the same.</p>
+      <p><b>The assistant can be wrong.</b> Its suggestions and answers are for you to confirm; check key numbers and conclusions against the original.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

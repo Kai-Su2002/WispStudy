@@ -38,10 +38,10 @@
   <header class="doc-head">
     <p class="kicker">Tutorial 04 · Collect</p>
     <h1>Explore a direction: a canvas that grows</h1>
-    <p class="lead">New to a direction, you cannot yet say what to do; you have a keyword. Let the model propose a few ideas and look for each in the literature; a sentence of a paper opens the next idea. It is all drawn on a canvas, and you prune it as it grows: star what is worth it, cut what is not, write down an idea of your own, and right-click where you want it to grow further. Then have the assistant summarize, and make the papers worth keeping a library.</p>
+    <p class="lead">New to a direction, you cannot yet say what to do; you have a keyword. Let the model propose a few ideas and look for each in the literature; a sentence of a paper opens the next idea. It is all drawn on a canvas, and you prune it as it grows: star what is worth it, cut what is not, write down an idea of your own, and right-click where you want it to grow further. Then have the assistant summarize, and make the papers worth keeping a library. If you have a library already, you can begin from a few of its papers (section 10). Most of what the canvas says rests on abstracts, so once the full texts are there, have the model read them and check (section 11).</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Looking for a project in plant single-cell transcriptomics, without a paper in hand.</dd></div>
-      <div><dt>Needs</dt><dd>A model provider; no library is needed first.</dd></div>
+      <div><dt>Needs</dt><dd>A model provider; no library is needed first, except for sections 10 and 11.</dd></div>
       <div><dt>Time</dt><dd>About 20 minutes for the canvas to grow (20 ideas here), which you can spend on something else; about 10 minutes of your own.</dd></div>
     </dl>
   </header>
@@ -59,6 +59,8 @@
         <li><a href="#s7">Right-click: where to grow next</a></li>
         <li><a href="#s8">Have the assistant summarize</a></li>
         <li><a href="#s9">Keep the papers, make a library</a></li>
+        <li><a href="#s10">Begin from a few papers of a library</a></li>
+        <li><a href="#s11">Find the full texts, and check against them</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -212,7 +214,7 @@
 
       <section id="s9">
         <h2><i>9</i>Keep the papers, make a library</h2>
-        <p>The papers on the canvas belong to no library yet, and those of the branches you cut should not come along. The bookshelf icon in the canvas's head takes the papers tied to ideas that were not cut into the conversation at once (those tied only to cut branches stay out); the top of the page says 67 papers were taken in, the papers on the lines get a tick, and the conversation's head shows “Papers 67”. To keep only some, take them in one by one from their cards.</p>
+        <p>The papers on the canvas belong to no library yet, and those of the branches you cut should not come along. The bookshelf icon in the canvas's head opens a list of all its papers at the right, and the bookshelf icon in the head of that list takes the papers tied to ideas that were not cut into the conversation at once (those tied only to cut branches stay out; v0.26.0 had no list yet, and the icon of the canvas took them in directly). The top of the page says 67 papers were taken in, the papers on the lines get a tick, and the conversation's head shows “Papers 67”. To keep only some, take them in one by one from their cards.</p>
         <p>Then “Make it a library” in the conversation's head. The name is the conversation's; add a topic if you like, and “Make it a library”:</p>
 
         <figure class="shot">
@@ -228,6 +230,81 @@
         </figure>
       </section>
 
+      <section id="s10">
+        <h2><i>10</i>Begin from a few papers of a library</h2>
+        <p>So far the canvas began from nothing. If you have a library, then since v0.27.0 you can begin inside it and have the papers you hold used first. There are three ways in: the branch icon in the head of “Assistant”; “Explore a direction, beginning from this library…” on the “Find papers” card of the assistant's first page; and a right click on a paper.</p>
+        <p>This example uses the third. The library has two papers on stress: Liu 2024 measured Arabidopsis root tips under osmotic stress, and Tenorio Berrío 2025 measured leaves under mild drought. Choose both, right-click, and click “Explore from these 2 papers…” (12 at most):</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-13-from.jpg" width="1372" height="870" loading="lazy" alt="The list of the library, with row 1, Multiome in the Same Cell Reveals the Impact of Osmotic Stress on Arabidopsis…, and row 9, Dual and spatially resolved drought responses…, in the color of a selection; the first two items of the right-click menu are Ask about these 2 papers and Explore from these 2 papers… (in Chinese).">
+          <figcaption><b>Figure 13.</b> Two papers chosen, to begin from them.</figcaption>
+        </figure>
+
+        <p>At the right of the conversation is the page a canvas begins on: the two papers at the top, then the direction, “First ideas” and “At once”. When you begin from papers, the direction can stay empty. Here it was “how each cell type responds to drought and osmotic stress”, with the defaults for the rest. Click “Begin”.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-14-start.jpg" width="1372" height="870" loading="lazy" alt="The Assistant page: at the left the first page of the conversation, with Explore a direction, beginning from this library… on the Find papers card; at the right the head Explore a direction, the two papers Liu 2024 and Tenorio Berrío 2025, each with an ×, an empty field for a keyword or direction, a line saying the direction can be left out, First ideas 3, 4, 6, 8 with 4 chosen, At once 1, 3, 6 with 3 chosen, and a green Begin (in Chinese).">
+          <figcaption><b>Figure 14.</b> Where the canvas begins. The first ideas come from sentences of these two papers.</figcaption>
+        </figure>
+
+        <p>From there the canvas grows by itself and is used as in the sections before. It was done in less than eight minutes: 19 ideas and 45 papers. Three things differ from beginning with nothing:</p>
+        <ul>
+          <li>Each of the four first ideas has a source. A sentence of Liu 2024 opened I1, and sentences of Tenorio Berrío 2025 opened I2 to I4. The paper stands to the left of its idea, and the card shows the sentence.</li>
+          <li>Every idea is looked for in Europe PMC and, with the same queries, in this library too. The papers with a tick on the canvas are those your libraries hold.</li>
+          <li>When a full text is to be read, the ones you have come first: this library's, then those of your other libraries, and only then an open one online. Your notes and tags are not sent to the model.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-15-grown.jpg" width="1372" height="870" loading="lazy" alt="The library's Assistant page: the first page of the conversation at the left, the grown canvas at the right, 19 ideas · 45 papers. The leftmost column is Liu 2024 and three times Tenorio Ber…, with ticks, leading to I1, I2, I3 and I4, and two more columns of ideas to their right; some of the papers on the lines have a tick, some the icon of a full text (in Chinese).">
+          <figcaption><b>Figure 15.</b> The grown canvas. The leftmost column is the two papers it began from; those with a tick are in the library.</figcaption>
+        </figure>
+
+        <p>A library can keep several canvases. After you put a canvas away, the branch icon in the head of “Assistant” brings it back. The plus in the canvas's head begins another, and the earlier ones are listed under the page it begins on; click one to open it.</p>
+      </section>
+
+      <section id="s11">
+        <h2><i>11</i>Find the full texts, and check against them</h2>
+        <p>Most of what a canvas says rests on abstracts. Of the 45 papers here, only 12 had been read in full. What an abstract leaves out may still have been done, so before you start any work, hold the papers that matter most against their full texts.</p>
+        <p>Click the bookshelf icon in the canvas's head. The list “Papers” at the right is grouped by what can be done, with the most important first, and under each paper are the ideas that rest on it and what it is to them:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-16-papers.jpg" width="1372" height="870" loading="lazy" alt="The conversation folded, and right of the canvas the column Papers 45: your libraries hold 5 of them, 12 were read in full, the rest by their abstracts; the group with a text at hand not yet checked, 1 paper, with the button Check against full texts, P2 Tenorio Berrío 2025, which gives the ground for I2 and I7 and opened I4; the group with no text, abstract only, 37 papers, with the button Find the first 10: P4 Chen 2026, P45 Colanero 2026, P1 Liu 2024 and others, each with a magnifier (in Chinese).">
+          <figcaption><b>Figure 16.</b> The list of papers. One has its full text and is not yet checked; for 37 only the abstract was read.</figcaption>
+        </figure>
+
+        <p>First click “Find the first 10”. These 10 papers are taken into the library and the app looks for their open full texts, the same search as <a href="migrate.html#s6">the one in “Missing PDF”</a>. This time it found 4, which moved up to the first group. The others say why not. Download such a PDF yourself and add it to the paper, open the list again, and it is in the first group too.</p>
+        <p>Now 5 papers can be checked. Click “Check against full texts” and the model reads the full text of each, holding it against what was said from the abstract. Each paper is one request, and its whole text is sent to the model provider.</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-17-checked.jpg" width="1372" height="870" loading="lazy" alt="The check is done: the column Papers 45 says that your libraries hold 13 of them, 14 were read in full, and that 5 full texts were read, with 8 judgements to correct, written with their ideas; under it the group with no text, 33 papers, P1, P16 and others with the reason why no full text came. On the canvas the second line of I4, I5, I6, I16 and I19 says that the full text asks for a correction (in Chinese).">
+          <figcaption><b>Figure 17.</b> 5 full texts read, 8 judgements to correct. Five ideas on the canvas say that the full text asks for a correction.</figcaption>
+        </figure>
+
+        <p>Click I4. It wanted to measure how many genes the enzymes used in single-cell work switch on by themselves, and to correct stress data for it; the abstract of Tenorio Berrío 2025 had opened it. Its card now has a part on the check against the full text:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-18-correction.jpg" width="1372" height="870" loading="lazy" alt="The card of I4, the part on the full text: P2 Tenorio Berrío 2025, the label did a part; a paragraph saying that for leaves the paper already compared undigested, digested, and fixed and digested samples under mild drought, and analyzed the interaction of treatment and growth condition (Supplementary Figure 6), so that this is no longer a gap; an English sentence of the original with a tick, found on page 6; a green box with the proposed wording, checking the bias of digestion with snRNA-seq, and the buttons Take it and look again and Leave it; below, the model's view after reading the papers (in Chinese).">
+          <figcaption><b>Figure 18.</b> I4 after the check: the paper itself had already done a part of what it proposes.</figcaption>
+        </figure>
+
+        <p>The paper's supplement already compares digested with undigested samples and analyzes how digestion and drought interact, and the abstract says nothing of it. So half of I4 is no longer a gap. What nobody has done is compare it with a method that needs no enzymes, single-nucleus sequencing. To see whether this is right, click “found on page 6”: the PDF opens at Supplementary Figure 6 with the sentence marked:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-19-page.jpg" width="1372" height="870" loading="lazy" alt="At the right the PDF of Tenorio Berrío 2025, page 6 of 28: a set of small scatter plots and under them the caption of Supp. Figure 6, with differentially expressed genes captured upon interaction analysis between the isolation method marked in yellow; at the left the canvas above and the card of I4 below (in Chinese).">
+          <figcaption><b>Figure 19.</b> Page 6 of the original. Supplementary Figure 6 is the analysis of growth condition against isolation method.</figcaption>
+        </figure>
+
+        <p>Whether the idea changes is up to you. “Leave it” keeps it as it is. “Take it and look again” gives I4 the new wording and looks for it in the literature again:</p>
+
+        <figure class="shot">
+          <img src="../../img/t/explore-20-adopted.jpg" width="1372" height="870" loading="lazy" alt="I4 now has its new wording, checking the bias of digestion with snRNA-seq, and its node on the canvas says it is tied to 6 papers; in the card, under the check against the full text, a grey box holds the earlier title and the earlier wording in full (in Chinese).">
+          <figcaption><b>Figure 20.</b> After taking it, the earlier wording stays in the card.</figcaption>
+        </figure>
+
+        <p>A check does not always narrow an idea. Colanero 2026 had stood “against the premise” of I19. After the full text the model took this back as too strong: that paper is about tomato and does not contradict the premise for Arabidopsis. Some judgements held, and their cards say “stands after the full text”.</p>
+        <aside class="note"><b>Tip</b>Both the search for full texts and the check start only when you click. The icon to the right of a paper in the list does it for that paper alone. A canvas begun on the home page can do the same; its papers are taken into that conversation.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -237,6 +314,8 @@
           <li>Right-click an idea for “Another round from it”, empty canvas for “Have the model propose one more idea”.</li>
           <li>The canvas is kept with the conversation and comes back as it was; “Have the assistant summarize” hands the whole of it over, and the summary says what is only a guess and what was not checked.</li>
           <li>Keep the papers worth keeping and make the conversation a library; the canvas goes with it.</li>
+          <li>With a library, choose a few papers and right-click “Explore from these N papers…”: the first ideas come from them, and the full texts you hold are read first.</li>
+          <li>The bookshelf icon in the canvas's head is the list of papers: find their full texts, then check what was said from the abstract against them. What a paper is to an idea changes with it; the wording of the idea is yours to decide.</li>
         </ul>
       </section>
     </article>
@@ -260,7 +339,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the run of the Chinese page, on December 2, 2026 on macOS with v0.26.0; the labels quoted here are those of the English interface, and the ideas and the summary, which the model wrote in Chinese, are given here in English. The model was claude/claude-sonnet-5-5 (thinking Default) through a model gateway on this machine; the papers came from the real Europe PMC. By the end the canvas held 26 ideas (3 of them cut), the exploration had asked the model 51 times, and 15 of the 72 papers had been read in full; the summary took a few requests of the conversation besides. The model proposes other ideas every time and Europe PMC changes every day, so your canvas will grow into something else; the steps are the same.</p>
+      <p><b>About this tutorial.</b> The screenshots show the Chinese interface: they are from the runs of the Chinese page. Figures 1–12 and their numbers are from December 2, 2026 on macOS with v0.26.0; the labels quoted here are those of the English interface, and the ideas and the summary, which the model wrote in Chinese, are given here in English. The model was claude/claude-sonnet-5-5 (thinking Default) through a model gateway on this machine; the papers came from the real Europe PMC. By the end the canvas held 26 ideas (3 of them cut), the exploration had asked the model 51 times, and 15 of the 72 papers had been read in full; the summary took a few requests of the conversation besides. The model proposes other ideas every time and Europe PMC changes every day, so your canvas will grow into something else; the steps are the same. Figures 13–20 (sections 10 and 11) are from another run on December 2, 2026 with v0.27.0, in a library with 28 papers in its list and with the same model (thinking Low). Up to the end of the check the model was asked 42 times, and taking the new wording of I4 asked it 3 times more.</p>
       <p><b>The assistant can be wrong.</b> Its ideas, views and summaries are for you to judge; check the sentences that opened ideas against the original.</p>
     </div>
   </div>

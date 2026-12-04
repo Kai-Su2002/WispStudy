@@ -54,7 +54,7 @@
         <li><a href="#s2">Leave reading: it lives in a conversation</a></li>
         <li><a href="#s3">Keep it: make a library, or move it to an existing one</a></li>
         <li><a href="#s4">Open the same file again</a></li>
-        <li><a href="#s5">Open from Finder or File Explorer</a></li>
+        <li><a href="#s5">Open from Finder or File Explorer, and make it the default</a></li>
         <li><a href="#s6">Send it on with your marks: export the PDF with annotations</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
@@ -91,7 +91,7 @@
         </figure>
 
         <p>No model is set up in this example, so the middle of the conversation says “No model configured”. With a model, you can ask about this paper here, or in the “Ask” tab, as described in section 4 of <a href="read.html#s4">Read one paper closely</a>.</p>
-        <p>Click “← Home” at the top left to go back, then click the assistant button at the bottom right of the home page. The conversation is under “Recent conversations”, with the number of papers kept and the date. Click it later to carry on reading.</p>
+        <p>If you marked something, asked a question or wrote a note while reading, the conversation stays. Click “← Home” at the top left to go back, then click the assistant button at the bottom right of the home page. The conversation is under “Recent conversations”, with the number of papers kept and the date. Click it later to carry on reading. Since v0.27.0, a PDF you only looked at goes by itself when you leave it; see <a href="#s5">section 5</a>.</p>
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-04-recent.jpg" width="1372" height="870" loading="lazy" alt="The home assistant's conversation page: an input box and four starters under it (Research an idea, Review a manuscript, Find a few papers, A library from a Word file). Under “Recent conversations” there is one row: Chromatin accessibility..., 1 papers, 2026.11.24.">
@@ -129,13 +129,34 @@
       <section id="s4">
         <h2><i>4</i>Open the same file again</h2>
         <p>A few days later you see the PDF in the Downloads folder again, renamed <code>atlas-copy.pdf</code>. Drag it onto the home page once more, and it opens this paper's reading mode directly inside “Plant single-cell transcriptomics”. The app recognizes a file by its contents, so a new name does not matter, and the annotations and reading position are there. Only a PDF that is in no library becomes a new conversation.</p>
-        <aside class="note"><b>Tip</b>This holds only on the home page and only when you drag a single PDF. If you drag several PDFs at once, or a Word manuscript, the assistant's conversation page opens with the files in the input box, waiting for you to say what to do, see <a href="home.html">Talk first, build the library later</a>. Dragging a PDF into the window inside a library imports it into that library.</aside>
+        <aside class="note"><b>Tip</b>This holds only on the home page and only when you drag a single PDF. If you drag several PDFs at once, or a Word manuscript, the assistant's conversation page opens with the files in the input box, waiting for you to say what to do, see <a href="home.html">Talk first, build the library later</a>. Dragging a PDF into the window inside a library imports it into that library. To merge, split or compress several PDFs, click “PDF” at the top right of the home page first and drag them there; see <a href="pages.html">Put your PDFs in order</a>.</aside>
       </section>
 
       <section id="s5">
-        <h2><i>5</i>Open from Finder or File Explorer</h2>
-        <p>You do not need to have Wisp Study open. In Finder or File Explorer, right-click the PDF and choose “Open With › Wisp Study”. The window comes to the front and goes into reading mode just as with a drop on the home page. It does not matter where the window was, and you do not have to go back to the home page first. If you select several PDFs at once, only the first opens, and a message at the top says the others were not opened.</p>
-        <aside class="note"><b>Tip</b>On Windows this entry is registered by the installer, and the portable version does not have it. Wisp Study does not set itself as the default app for PDFs, so double-clicking a PDF still uses your usual reader. This section has no screenshot: the Finder menu was not captured. In this example the step was simulated in a development build, and opening another PDF while the window was on a library's list went straight into its reading mode in the same way.</aside>
+        <h2><i>5</i>Open from Finder or File Explorer, and make it the default</h2>
+        <p>You do not need to have Wisp Study open. In Finder or File Explorer, right-click the PDF and choose “Open With › Wisp Study”. The window comes to the front and goes into reading mode just as with a drop on the home page. It does not matter where the window was, and you do not have to go back to the home page first.</p>
+
+        <h3>Several at once</h3>
+        <p>Open several PDFs together and they go to the “PDF” page of the home page, with every page in the grid. To read one of them, click its name and choose “Read”:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/pdf-10-several.jpg" width="1372" height="870" loading="lazy" alt="The PDF page with three files: Wang 2026 maize ligule.pdf, 17 pages; Zha 2023 rice leaf sheath.pdf, 13 pages; Chau 2025 marker groups.pdf, 11 pages. The menu under the first name: Read, Show in Finder, Remove. Below, the grid of their pages; the foot says 41 pages · originals 27.3 MB.">
+          <figcaption><b>Figure 8.</b> Three PDFs opened together. Click a file's name and choose “Read” for reading mode, or merge and split them right here.</figcaption>
+        </figure>
+
+        <p>What else this page does is in <a href="pages.html">Put your PDFs in order</a>.</p>
+
+        <h3>The default PDF reader</h3>
+        <p>If you want a double click on a PDF to open Wisp Study, find “Default PDF reader” in “Settings › General”. Installing or updating the app never changes the default; it is up to you here:</p>
+        <ul>
+          <li>On macOS, click “Make default” and the system asks you once more. To change it back, choose a PDF in Finder and use “Get Info › Open with › Change All”.</li>
+          <li>On Windows, the button opens the system's own page of default apps, where you change .pdf to Wisp Study. This needs the installer of v0.27.0 or later to have been run once. If the app updated itself from an older version, run the installer once more. The system does not know the portable version.</li>
+        </ul>
+
+        <h3>Only a look leaves nothing behind</h3>
+        <p>Once it is the default, invoices and forms open in it too. Look at such a PDF, leave, and nothing stays: the conversation the app made for it and the copy inside go when you leave, and “Recent conversations” does not list it. The original file is not touched.</p>
+        <p>In this example another paper, <code>s41467-phytohormones.pdf</code>, was opened. Its title was looked up, nothing was done with it, and back on the home page “Recent conversations” had no row for it. It was opened again and one line of its title highlighted, and this time it was there. Asking, marking, writing a note, or changing a tag or the title all count as doing something. Turning pages does not, so such a PDF starts from the beginning the next time.</p>
+        <aside class="note"><b>Tip</b>On Windows, the “Open With” entry is registered by the installer, and the portable version does not have it. For this section the step from Finder was simulated in a development build. The two points on the default reader follow the feature notes; the system's default reader was not actually changed here.</aside>
       </section>
 
       <section id="s6">
@@ -152,7 +173,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-08-marks.jpg" width="1372" height="867" loading="lazy" alt="Page 1 of the maize ligular region paper in reading mode, Fit page · 69%: one sentence of the abstract highlighted in yellow, the next underlined in blue, a sticky-note icon in the margin by the top right of the abstract, and a yellow text box in the empty left column reading BR → adaxial cell elongation → larger leaf angle. On the right the open “Annotations (4)” list: Page 1 · Highlight, Page 1 · Underline, Page 1 · Text box, Page 1 · Note (Starting point: a single-nucleus atlas of the ligular region), each with Locate, Note or Text, and Delete on its right; at the bottom of the list a green “Export PDF with annotations…”.">
-          <figcaption><b>Figure 8.</b> The four marks and the “Annotations” list. The way to export is at the bottom of the list.</figcaption>
+          <figcaption><b>Figure 9.</b> The four marks and the “Annotations” list. The way to export is at the bottom of the list.</figcaption>
         </figure>
 
         <p>Click “Export PDF with annotations…” and choose where to save it. The message at the top reads “Exported the PDF with 4 marks to …”, followed by the file's path. According to the feature description, the same entry is in the “⋯” menu when the toolbar has no room for it, and in the right-click menu of the PDF file's row; the latter was seen in this run on a file row unfolded in the list. What is exported is the file on show: the main text, or one of the attachments.</p>
@@ -160,7 +181,7 @@
 
         <figure class="shot">
           <img src="../../img/en/t/pdf-09-exported.jpg" width="1372" height="1028" loading="lazy" alt="The top half of page 1 of the exported PDF, drawn by PyMuPDF: the title and authors, the same sentence of the abstract highlighted in yellow, the next underlined in blue, a yellow sticky-note icon in the margin, and in the left column a text box with yellow fill and border reading BR → adaxial cell elongation → larger leaf angle.">
-          <figcaption><b>Figure 9.</b> The exported file opened in another program: the highlight, underline, note and text box are all there, in the colours they have in Wisp Study.</figcaption>
+          <figcaption><b>Figure 10.</b> The exported file opened in another program: the highlight, underline, note and text box are all there, in the colours they have in Wisp Study.</figcaption>
         </figure>
 
         <p>Reading the file's annotations back with PyMuPDF: page 1 holds 4 standard PDF annotations, of the types Highlight, Underline, Text (the note) and FreeText (the text box). The note's content is the sentence written in it, and the text box's content is the words in the box. The exported file still has 17 pages and all 239 links of the original; the original in the library was not touched (in the Chinese run its checksum was the same before and after).</p>
@@ -171,7 +192,8 @@
         <h2>Recap</h2>
         <ul>
           <li>Drag a PDF onto the home page, or use “Open With › Wisp Study”, and you go straight into reading mode. A DOI on the first page is looked up in the background to complete the title and authors.</li>
-          <li>A PDF that is in no library sits in a conversation named after it, which you can find under “Recent conversations”.</li>
+          <li>A PDF that is in no library sits in a conversation named after it. If you marked it or asked about it, you find it under “Recent conversations”; one you only looked at leaves nothing behind.</li>
+          <li>Several opened at once go to the “PDF” page. To open PDFs with a double click, make Wisp Study the default PDF reader in “Settings › General”.</li>
           <li>When it is worth keeping, “Make it a library” starts a new library, or “Move to library…” puts it into an existing one. The PDF, annotations and reading position go along.</li>
           <li>The app recognizes a file by its contents, so opening the same PDF again takes you back to where it lives.</li>
           <li>“Export PDF with annotations…” saves a copy of the PDF with the highlights, underlines, notes and text boxes written in as standard annotations, which other readers show too. The original file is not changed.</li>
@@ -183,7 +205,7 @@
 
   <nav class="pager" aria-label="Previous and next">
     <a class="prev" href="migrate.html"><small>Previous · 05</small><strong>Bring in the papers you already have</strong></a>
-    <a class="next" href="read.html"><small>Next · 07</small><strong>Read one paper closely</strong></a>
+    <a class="next" href="pages.html"><small>Next · 07</small><strong>Put your PDFs in order</strong></a>
   </nav>
 </main>
 
@@ -199,7 +221,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> Figures 1–7 were retaken in November 2026 on macOS with v0.18.0, with the English interface and no model set up, so the numbers in this tutorial are those of that run. Figures 8 and 9 come from a run on November 24, 2026 with v0.19.0, with the English interface, on a library of 40 papers, “Plant single-cell transcriptomics”; no model was used, and Figure 9 is page 1 of the exported file drawn by PyMuPDF. The text uses the labels of the English interface (Settings › General › Interface language).</p>
+      <p><b>About this tutorial.</b> Figures 1–7 were retaken in November 2026 on macOS with v0.18.0, with the English interface and no model set up, so the numbers in this tutorial are those of that run. Figures 9 and 10 come from a run on November 24, 2026 with v0.19.0, with the English interface, on a library of 40 papers, “Plant single-cell transcriptomics”; no model was used, and Figure 10 is page 1 of the exported file drawn by PyMuPDF. Figure 8 and the steps of section 5 come from a run on December 2, 2026 with v0.27.0; no model was used. The text uses the labels of the English interface (Settings › General › Interface language).</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>

@@ -36,9 +36,9 @@
   <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Read</nav>
 
   <header class="doc-head">
-    <p class="kicker">Tutorial 07 · Read</p>
+    <p class="kicker">Tutorial 08 · Read</p>
     <h1>Read one paper closely: read, mark, ask, note</h1>
-    <p class="lead">Next week it is your turn to present a paper at the lab meeting, so you need to understand this one thoroughly. This tutorial reads it from start to finish in Wisp Study: the abstract and the hard paragraphs next to a translation, highlights and underlines as you go, questions to the assistant about this paper wherever you are stuck with a check of the sentences it quotes, good answers saved as notes, and the figures you will present cut into the Figures page. The last two sections go back to the same paper, to try clicking a figure number in the text to see the figure, finding the text again from a figure, and writing text boxes on the page. Section 9 goes back to the split: one half widened and zoomed on its own, then three columns of original · translation · original. The last section gets around the 17 pages: the scrollbar, a jump to a page, all pages at a glance, two pages across, and an undo of a highlight removed by mistake. Section 11 goes through the 8 figures of the paper in the “Figures” column and keeps them all in Figures in one go.</p>
+    <p class="lead">Next week it is your turn to present a paper at the lab meeting, so you need to understand this one thoroughly. This tutorial reads it from start to finish in Wisp Study: the abstract and the hard paragraphs next to a translation, highlights and underlines as you go, questions to the assistant about this paper wherever you are stuck with a check of the sentences it quotes, good answers saved as notes, and the figures you will present cut into the Figures page. The last two sections go back to the same paper, to try clicking a figure number in the text to see the figure, finding the text again from a figure, and writing text boxes on the page. Section 9 goes back to the split: one half widened and zoomed on its own, then three columns of original · translation · original. Section 10 gets around the 17 pages: the scrollbar, a jump to a page, all pages at a glance, two pages across, and an undo of a highlight removed by mistake. Section 11 goes through the 8 figures of the paper in the “Figures” column and keeps them all in Figures in one go. Section 12 deals with a sentence and a table cut in two by a page break, and enlarges a figure to 800%.</p>
     <dl class="facts">
       <div><dt>Scenario</dt><dd>Close reading of a paper on cell-type-specific immune programs in the Arabidopsis leaf epidermis, in preparation for a lab meeting.</dd></div>
       <div><dt>Needs</dt><dd>A paper with its PDF, and a model provider set up in “Settings › AI”.</dd></div>
@@ -61,6 +61,8 @@
         <li><a href="#s9">Read in columns: a free split, three columns, and each column's label</a></li>
         <li><a href="#s10">Get around a long paper, and take marks back</a></li>
         <li><a href="#s11">All of a paper's figures: the Figures column</a></li>
+        <li><a href="#s12">Over a page break, and up to 800%</a></li>
+        <li><a href="#s13">Formulas in an answer</a></li>
         <li class="plain"><a href="#recap">Recap</a></li>
       </ol>
     </nav>
@@ -399,6 +401,81 @@
         <aside class="note"><b>Tip</b>A figure's box is drawn from what is painted on the page, and some layouts get it wrong: two figures side by side with only a narrow gap become one; tables are not listed. If a box looks wrong, the triangle under that figure says what is wrong (“Box too large”, “Box cuts it short”, “Not a figure”, “Wrong number or legend”), and the triangle in the column's head then makes a zip with the whole PDF and where every figure was found, to attach to a GitHub issue. The app itself sends nothing; the zip holds the whole PDF, so whether it can be made public is yours to judge.</aside>
       </section>
 
+      <section id="s12">
+        <h2><i>12</i>Select and cut over a page break, and enlarge to 800%</h2>
+        <p>The sentence you want breaks off at the foot of a page and ends on the next one. A long table is split over two pages. Since v0.27.0 you can take both in one go, and the largest zoom has gone from 500% to 1000%.</p>
+
+        <h3>Select a sentence over a page break</h3>
+        <p>Now another paper: the one in Nature Communications (2025) on marker genes across species. The last sentence of page 9 begins with “For input preparation” and says that Seurat's FindAllMarker or another method will do, and it runs on over the page. Press at its beginning, drag down past the foot of the page, and let go after “marker genes.” on page 10:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-31-over.jpg" width="1372" height="870" loading="lazy" alt="Reading mode at 130%: above, the foot of page 9, with the last two lines of the right column, For input preparation, the Seurat package's FindAllMarker function or alternative, selected in green; below, the head of page 10, with the first line of the left column, methods can be utilized to determine marker genes., selected too. Under it a row of buttons: Copy, Underline, Highlight, Add to chat, Translate, Add to map, Keep as method, Keep as introduction, Read aloud.">
+          <figcaption><b>Figure 31.</b> One sentence, selected from page 9 to page 10. The buttons apply to all of it.</figcaption>
+        </figure>
+
+        <p>The next page does not have to be in view: hold the pointer at the foot of the reading area and the pages scroll by themselves. A selection reaches over 3 pages at most.</p>
+        <p>Click “Highlight”, and each page gets a mark of its own. “Annotations” at the top right now says 2:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-32-two-marks.jpg" width="1372" height="870" loading="lazy" alt="The same place: the last two lines of page 9 and the first line of page 10 are highlighted in yellow, and the top right says Annotations (2).">
+          <figcaption><b>Figure 32.</b> A highlight over a page break is one mark on each page.</figcaption>
+        </figure>
+
+        <p>“Add to chat” takes the whole sentence as well. Its card gives pages 9–10, and “pre-” and “paration”, split at the end of a line, are joined to “preparation”.</p>
+
+        <h3>Cut out a table over a page break</h3>
+        <p>Next, a review of root cells (Frontiers in Plant Science, 2026). Its Table 2 lists single-cell studies by species; it does not fit on page 6, and the last rows are on page 7. Click “Screenshot”, press at the top left of the table on page 6, drag past the foot of the page, and let go at the bottom right of the table on page 7:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-33-table.jpg" width="1372" height="870" loading="lazy" alt="Reading mode, Fit page at 65%: the lower part of page 6 and the upper part of page 7, each with a green frame round its part of TABLE 2; under the second one the buttons Save to figures, Ask about screenshot and Cancel.">
+          <figcaption><b>Figure 33.</b> One table, with a frame on each of its two pages. A cut over pages has no “Mark”.</figcaption>
+        </figure>
+
+        <p>Click “Save to figures”. The two pieces are already stacked into one picture, and the table's number and title have been read:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-34-stacked.jpg" width="1372" height="870" loading="lazy" alt="The dialog Save to figures: at the left the whole table, the piece of page 6 above and that of page 7 below, with the foot of page 6 and the head of page 7 between them; at the right the label TABLE 2 and the caption Representative single-cell transcriptomic studies of plant root biology., with tags and notes empty; at the bottom left Page 6 · Yasmeen, Erum et al. 2026.">
+          <figcaption><b>Figure 34.</b> Table 2 as one picture. The foot and the head of the pages stay between the pieces.</figcaption>
+        </figure>
+
+        <p>It is filed under the page it begins on, page 6 here. If the frame is wrong, cut again while the dialog is open: once a cut over pages is saved, its frame on the page can no longer be resized.</p>
+
+        <h3>Enlarge to 800% and drag the page</h3>
+        <p>Back to page 3 of the maize ligular region paper. Panel b of Figure 1 has four photographs with the number of cells or nuclei under each, far too small to read when the whole page is in view. Click the percentage in the toolbar, then “Custom zoom…” at the foot of its menu, type <code>800</code> and click “Zoom”:</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-35-custom.jpg" width="1372" height="870" loading="lazy" alt="Page 3 at Fit page, 70%, dimmed; in the middle the dialog Custom zoom: the field holds 800, with %, 25% to 1000% beside it, and the buttons Cancel and Zoom.">
+          <figcaption><b>Figure 35.</b> “Custom zoom…” takes anything from 25% to 1000%.</figcaption>
+        </figure>
+
+        <p>Enlarged like this, only a small part is in view. Click the hand in the toolbar, “Move”, then press on the page and drag it any way you like, up, down and sideways at once. Click it again or press <kbd>Esc</kbd> to go back to selecting text.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-36-hand.jpg" width="1372" height="870" loading="lazy" alt="Figure 1 at 800%: a photograph with the words Ligular region, 20616 nuclei under it, a sketch of dots and the axis UMAP 2 to the right, and below a band of colors with the numbers 7, 8, 9, 10 to 31; the letters have clean edges. The hand in the toolbar is green; 3 / 17 pages, 800%.">
+          <figcaption><b>Figure 36.</b> Dragged to the photograph of stage S3: 20616 nuclei, and the dots of the sketch beside it can be told apart.</figcaption>
+        </figure>
+
+        <p>Letters and lines keep their clean edges at this size, because the part in view is drawn again as sharp as the screen can show it. The photographs themselves look coarse this large; that is the resolution they were printed with.</p>
+        <aside class="note"><b>Tip</b>There is a quicker way to zoom: hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows) and turn the wheel, and the page zooms around the pointer, a tenth at each notch. Pinching on a trackpad does the same. You can also drag with the middle mouse button without switching to “Move” (this one follows the feature notes and was not tried here).</aside>
+      </section>
+
+      <section id="s13">
+        <h2><i>13</i>Formulas in an answer</h2>
+        <p>When a paper's methods have formulas, you can have the assistant write them out and explain them. Since v0.28.0 the formulas in an answer are typeset and no longer a string of LaTeX source. Still with the paper on marker genes across species, ask under “Ask”: “How does this paper decide whether cell clusters of two species are the same cell type? Which numbers does its test compare? Write the formulas and give the page and the exact sentence.”</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/read-37-formula.jpg" width="1372" height="870" loading="lazy" alt="The paper's conversation: the answer has two typeset formulas, the definitions of X, Y, Z and W, and the fisher.test line with its two by two table; the pointer is on the second one and a copy icon stands at its right. The paragraph below says that the extracted text for W is garbled, that it was read as the grand total minus X, Y and Z, and to check this against the PDF.">
+          <figcaption><b>Figure 37.</b> A formula on a line of its own is centered; with the pointer on it, “Copy LaTeX” appears at its top right.</figcaption>
+        </figure>
+
+        <ul>
+          <li>“Copy LaTeX” copies the source with its <code>$$</code>, which can be pasted into a manuscript or another editor that takes LaTeX. The preview in “Writing” typesets a manuscript's formulas too.</li>
+          <li>A short formula inside a sentence is set as text in the sentence, with its superscripts, subscripts and Greek letters.</li>
+          <li>A formula that cannot be set shows its source and the reason. The typesetting is done on your computer, without the network.</li>
+        </ul>
+        <aside class="note warn"><b>Note</b>Neatly set does not mean correct. Formulas often lose symbols when text is extracted from a PDF: here the minus signs of W were lost, and the assistant put them in by sense, as it says. Go to the page and compare a formula term by term; how this one was checked is in <a href="mcp.html#s5">Go on in another AI client</a>.</aside>
+      </section>
+
       <section id="recap" class="recap">
         <h2>Recap</h2>
         <ul>
@@ -411,6 +488,8 @@
           <li>Switch the split to “Free” to drag the line between the halves (a double click evens them) and zoom a chosen half on its own. “Translation” while the view is split gives three columns, original · translation · original, the right one scrolled on its own. Each column's label at its top left changes what the column shows, moves it or closes it; dragging a label swaps columns too, and a translation follows the original right next to it.</li>
           <li>Dragging the scrollbar shows the page beside it, the page number jumps to a page, and “All pages” shows every page at once; “Two pages across” with “Fit page” reads like an open book; <kbd>⌘</kbd> + <kbd>Z</kbd> undoes a change to an annotation, bringing a removed highlight back as it was, and highlights have red and orange too; a page with a table printed sideways turns 90° to be read.</li>
           <li>The “Figures” column lists every figure of the paper and a click goes to it; “Figures only” shows them on one screen; “Keep all” keeps them in Figures at once, kept ones with a green tick; the “Figures” layout opens another paper on its figures too.</li>
+          <li>For a sentence or a table cut in two by a page break, drag on past the foot of the page. The zoom goes up to 1000%, and “Move” drags the page.</li>
+          <li>Formulas in an answer are typeset, and “Copy LaTeX” takes their source; whether the symbols are right is for the page of the paper to say.</li>
           <li>Next: widen the questions to the whole library, see <a href="ask.html">Ask the whole library, and check the answers</a>. To read the key information of a batch of papers into a table, see <a href="extract.html">Read a batch of papers into one table</a>.</li>
         </ul>
       </section>
@@ -418,8 +497,8 @@
   </div>
 
   <nav class="pager" aria-label="Previous and next">
-    <a class="prev" href="pdf.html"><small>Previous · 06</small><strong>Just one PDF to read</strong></a>
-    <a class="next" href="mindmap.html"><small>Next · 08</small><strong>Turn a paper into a mind map</strong></a>
+    <a class="prev" href="pages.html"><small>Previous · 07</small><strong>Put your PDFs in order</strong></a>
+    <a class="next" href="mindmap.html"><small>Next · 09</small><strong>Turn a paper into a mind map</strong></a>
   </nav>
 </main>
 
@@ -435,7 +514,7 @@
       </ol>
     </div>
     <div class="colophon">
-      <p><b>About this tutorial.</b> A model answers differently each time, so wording and numbers will differ when you follow along, but the steps are the same. Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 15 still shows the Chinese interface and the earlier run. Figures 18 to 21 are from a separate v0.18.0 run with the English interface, on the maize ligular region paper, with a real model (codex/gpt-6-luna, called through a local gateway) for the translation. Figures 22 to 26 were taken in November 2026 with v0.19.0 and the English interface, on the same maize paper; that section used no model. The folding of long abstracts (section 1) and the conversation that stays with its paper (section 4) were checked on November 29, 2026 with v0.24.0, in the run for the Chinese version of this page; Figures 1 and 6 here are from before. Figures 27 to 30 were taken on December 2, 2026 with v0.26.0 and the English interface, on the same maize paper in a library of 43 papers; that section used no model.</p>
+      <p><b>About this tutorial.</b> A model answers differently each time, so wording and numbers will differ when you follow along, but the steps are the same. Most screenshots were retaken in November 2026 on macOS with v0.18.0, with the English interface and a stand-in model that answers by fixed rules; Figure 15 still shows the Chinese interface and the earlier run. Figures 18 to 21 are from a separate v0.18.0 run with the English interface, on the maize ligular region paper, with a real model (codex/gpt-6-luna, called through a local gateway) for the translation. Figures 22 to 26 were taken in November 2026 with v0.19.0 and the English interface, on the same maize paper; that section used no model. The folding of long abstracts (section 1) and the conversation that stays with its paper (section 4) were checked on November 29, 2026 with v0.24.0, in the run for the Chinese version of this page; Figures 1 and 6 here are from before. Figures 27 to 30 were taken on December 2, 2026 with v0.26.0 and the English interface, on the same maize paper in a library of 43 papers; that section used no model. Figures 33 to 36 were taken on December 2, 2026 with v0.27.0 and the English interface, and Figures 31 and 32 again on December 3 with v0.28.0, on three papers of the library; no model was used, and the frames of Figure 33 were drawn by a script from coordinates on the page. Figure 37 was taken on December 3 with v0.28.0; its answer is from claude/claude-sonnet-5-5 through a local gateway, and the copied source was not actually pasted into another editor.</p>
       <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation. Check key numbers and conclusions against the original text.</p>
     </div>
   </div>
