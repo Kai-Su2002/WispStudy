@@ -95,8 +95,10 @@ impl Workspace {
         let asking = self.asking(window);
         // The edge at the panel's left is there to drag while something stands at its left.
         let edged = !reading && (!asking || self.ask_list_width(window) > 0.);
+        // The narrow list put away: its two top buttons stand at the head of the paper's line, where they were.
+        let folded = asking && self.ask_list_folded(window);
         // Beside the narrow list the one-line header is the title strip itself, level with the list's way back.
-        let in_strip = asking && edged && ui::custom_titlebar();
+        let in_strip = asking && (edged || folded) && ui::custom_titlebar();
         let has_pdf = lib.pdf_file(&p.id).is_some();
         let title = if lib.show_translation && let Some(Translated::Done(text)) = lib.translations.get(&translation_key(&p.title, ai::translation_prompt(&self.settings.translation_prompt))) { text } else { &p.title };
         // Asking about a paper: the conversation, and the paper's PDF to its right where the panel has room for both
@@ -167,6 +169,7 @@ impl Workspace {
                 .when(in_strip && cfg!(target_os = "windows"), |d| d.pr(px(3. * ui::CONTROL_W + 8.)))
                 .border_b_1()
                 .border_color(Theme::line())
+                .when(folded, |d| d.pl(px(10. + ui::traffic_lights_width())).child(self.corner_buttons(true, true, cx)))
                 .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title.clone()))
                 .child(tab_button("tab-info", t("信息"), Tab::Info, self, cx))
                 .child(tab_button("tab-pdf", if has_pdf { "PDF" } else { t("PDF（无）") }, Tab::Pdf, self, cx))
