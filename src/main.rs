@@ -39,6 +39,7 @@ mod chat;
 mod cite;
 mod cite_card;
 mod cite_check;
+mod cite_graph;
 mod cite_styles;
 mod comments;
 mod compare;

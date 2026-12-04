@@ -21,6 +21,7 @@
 //! - `pdftext`  that text read off a PDF's glyphs, with the breaks the page shows
 //! - `pdfpages` a new PDF out of pages of others: joined, taken apart, turned, pages left out with all they held
 //! - `citeref`  the numbers a paper's text cites its reference list by, each led to the entries it means
+//! - `citegraph` 引文图: which papers of a library cite which, and what they cite together that it has not got
 //! - `citecheck` 引文核查: a sentence held against the works it cites, waiting until their full texts are there
 //! - `pdflink`  where a PDF's links lead, and what a reader is told of an address before it is opened
 //! - `handles`  a rectangle chosen on a PDF page (a box, a mark, a frame): its eight handles, sizing and moving it
@@ -74,6 +75,7 @@ pub mod changes;
 pub mod cite;
 pub mod citefields;
 pub mod citecheck;
+pub mod citegraph;
 pub mod citeref;
 pub mod citekeys;
 pub mod collected;

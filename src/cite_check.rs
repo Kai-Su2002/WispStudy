@@ -88,9 +88,16 @@ impl CiteChecks {
 impl Workspace {
     /// 「引文核查」 was pressed over a selection (`PdfEvent::CheckCites`): 助手 is on show with the check over its box.
     pub(crate) fn cite_check_begin(&mut self, view: &Entity<PdfView>, page: usize, selected: Selected, entries: Vec<Option<Entry>>, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let Some(paper) = lib.apart(view).or_else(|| lib.selected.clone()) else { return };
+        let apart = lib.windows.iter().any(|open| open.view == *view);
+        self.cite_check_of(paper, page, selected, entries, apart, cx);
+    }
+
+    /// The same of a sentence of any paper, as 引文图 finds one. `apart`: it was asked for in a window of its own.
+    pub(crate) fn cite_check_of(&mut self, paper: String, page: usize, selected: Selected, entries: Vec<Option<Entry>>, apart: bool, cx: &mut Context<Self>) {
         if selected.cited.len() > MOST { return self.fail(tf!("选中的文字引用了 {} 条文献，一次最多核查 {MOST} 条。少选几句再试。", "The selected text cites {} works; at most {MOST} can be checked at a time. Select fewer sentences.", selected.cited.len()), cx) }
         let Some(lib) = self.lib.as_mut() else { return };
-        let Some(paper) = lib.apart(view).or_else(|| lib.selected.clone()) else { return };
         let refs = selected.cited.iter().zip(entries).map(|((number, _), entry)| Ref { number: *number, entry: entry.map(|entry| entry.text).unwrap_or_default(), ..Default::default() }).collect();
         let mut check = Check { paper, page, sentence: selected.text, refs, ..Default::default() };
         if let Err(error) = lib.store.save_cite_check(&mut check) { return self.fail(format!("{error:#}"), cx) }
@@ -99,7 +106,6 @@ impl Workspace {
         lib.cite_checks.shown = lib.info.draft.then_some(check.id);
         // A viewer says it without its window, which is in use while it does; one in a window of its own hands over to the main one.
         let (window, this) = (self.main_window, cx.weak_entity());
-        let apart = self.lib.as_ref().is_some_and(|lib| lib.windows.iter().any(|open| open.view == *view));
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 if apart { window.activate_window() }
@@ -114,7 +120,7 @@ impl Workspace {
 
     /// The library's conversation is made ready for a check: a new one, unless nothing was said in it yet or it is the one
     /// conversation of a draft. What is being written in its box stays there.
-    fn cite_check_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cite_check_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.lib.as_ref().filter(|lib| !lib.info.draft).map(|lib| &lib.library_chat) else { return };
         if chat.messages.is_empty() && chat.history.is_none() { return }
         let written = chat.input.read(cx).text().to_string();

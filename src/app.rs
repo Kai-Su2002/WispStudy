@@ -361,6 +361,8 @@ pub struct Library {
     pub references: crate::references::References,
     /// The sentences waiting to be held against what they cite (引文核查).
     pub cite_checks: crate::cite_check::CiteChecks,
+    /// The papers of the list as a graph of who cites whom, in the list's place (引文图).
+    pub graph: crate::cite_graph::CiteGraph,
     /// The references being taken into the library, by the entry's words (全库查找 and 参考文献).
     pub(crate) adding: HashMap<String, crate::library_find::Adding>,
     pub page: Page,
@@ -834,6 +836,7 @@ impl Library {
     pub(crate) fn texts_changed(&mut self) {
         self.references.stale = true;
         self.cite_checks.stale = true;
+        self.graph.stale = true;
         for chat in [&mut self.paper_chat, &mut self.library_chat, &mut self.write_chat] {
             if !chat.busy { chat.forget_context() }
         }
@@ -904,6 +907,7 @@ impl Library {
         let now = time::now_millis();
         self.shown = filter::filter_papers(&self.papers, &self.filters, now);
         self.counts = filter::counts(&self.papers, &self.filters, now);
+        self.graph.stale = true;
         self.lay_rows();
         self.scope_refilter();
     }
@@ -1431,6 +1435,7 @@ impl Workspace {
             finding: Default::default(),
             references: Default::default(),
             cite_checks: Default::default(),
+            graph: Default::default(),
             adding: Default::default(),
             page: Page::Papers,
             selected: None,

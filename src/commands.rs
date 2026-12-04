@@ -877,6 +877,8 @@ pub enum Cmd {
     LibraryFind(crate::library_find::Do),
     /// 引文核查: the checks over the box of 助手 (cite_check.rs).
     CiteCheck(crate::cite_check::Do),
+    /// 引文图.
+    CiteGraph(crate::cite_graph::Do),
     /// 参考文献 of the paper on show (references.rs).
     References(crate::references::Do),
     // The figure library (`src/figures.rs`)
@@ -1521,6 +1523,7 @@ impl Workspace {
             Cmd::Seek(what) => self.run_seek(what, window, cx),
             Cmd::LibraryFind(what) => self.run_find(what, window, cx),
             Cmd::CiteCheck(what) => self.run_cite_check(what, window, cx),
+            Cmd::CiteGraph(what) => self.run_cite_graph(what, window, cx),
             Cmd::References(what) => self.run_references(what, window, cx),
             Cmd::Agent(what) => self.run_agent(what, window, cx),
             Cmd::WriteFigures(what) => self.run_write_figures(what, window, cx),
@@ -2853,6 +2856,8 @@ impl Workspace {
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Papers && l.finding.open) {
             // The places found in the whole library give the list back.
             self.run(Cmd::LibraryFind(crate::library_find::Do::Close), window, cx);
+        } else if self.graph_escape(window, cx) {
+            // 引文图: what is picked on it is let go, then it gives the list back.
         } else if self.lib.as_ref().is_some_and(|l| l.page == Page::Screen && l.screen.mode != ScreenMode::Batch) {
             // Out of a round or the confirmation, back to the queue.
             self.run(Cmd::ScreenMode(ScreenMode::Batch), window, cx);

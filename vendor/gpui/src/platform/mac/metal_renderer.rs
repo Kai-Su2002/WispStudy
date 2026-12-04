@@ -462,8 +462,17 @@ impl MetalRenderer {
         descriptor.set_storage_mode(metal::MTLStorageMode::Managed);
         descriptor.set_usage(metal::MTLTextureUsage::RenderTarget | metal::MTLTextureUsage::ShaderRead);
         let texture = self.device.new_texture(&descriptor);
-        let mut instance_buffer = self.instance_buffer_pool.lock().acquire(&self.device);
-        let command_buffer = self.draw_primitives(scene, &mut instance_buffer, &texture, viewport_size).ok();
+        // As in `draw`: a scene the buffer has no room for is drawn again with twice the room.
+        let (instance_buffer, command_buffer) = loop {
+            let mut instance_buffer = self.instance_buffer_pool.lock().acquire(&self.device);
+            let drawn = self.draw_primitives(scene, &mut instance_buffer, &texture, viewport_size).ok();
+            let mut pool = self.instance_buffer_pool.lock();
+            let size = pool.buffer_size;
+            if drawn.is_some() || size >= 256 * 1024 * 1024 {
+                break (instance_buffer, drawn);
+            }
+            pool.reset(size * 2);
+        };
         if let Some(command_buffer) = &command_buffer {
             let blit = command_buffer.new_blit_command_encoder();
             blit.synchronize_resource(&texture);
