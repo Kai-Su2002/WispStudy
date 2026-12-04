@@ -1784,7 +1784,8 @@ pub fn slash_matches(input: &str, custom: &[Command], skills: &[Skill]) -> Vec<O
     let all: Vec<Offer> = builtin.chain(own).chain(skills).collect();
     // A skill's name may have capitals; a command's has none.
     let (mut found, rest): (Vec<Offer>, Vec<Offer>) = all.into_iter().partition(|offer| offer.name.to_lowercase().starts_with(&typed));
-    if !typed.is_empty() { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
+    // `AUDIT` typed in full is that command: one that only has the letters in its description (a skill about bacteria) does not take its Enter.
+    if !typed.is_empty() && typed != AUDIT { found.extend(rest.into_iter().filter(|offer| offer.about.to_lowercase().contains(&typed))) }
     found
 }
 
@@ -3286,6 +3287,9 @@ mod tests {
         assert!(read_input("/ria x", &[], &[]).unwrap_err().starts_with("没有 /ria 这个命令") && !read_input("/nope", &[], &[]).unwrap_err().contains("ria"));
         assert_eq!(read_input("/ria", &[Command { name: "ria".into(), about: String::new(), template: "mine".into() }], &[]).unwrap(), Input::Ask("mine".into()));
         assert!(slash_matches("/r", &[], &[]).iter().all(|offer| offer.name != AUDIT) && SLASH.iter().all(|command| command.name != AUDIT));
+        // Letters of it in the description of a command or a skill do not put that one in the way of it.
+        let bacteria = [Command { name: "strains".into(), about: "Compare bacteria".into(), template: "{}".into() }];
+        assert!(slash_matches("/ria", &bacteria, &[]).is_empty() && slash_matches("/bacteria", &bacteria, &[]).len() == 1);
         assert_eq!(read_input("/new", &[], &[]).unwrap(), Input::NewChat);
         assert_eq!(read_input("/compact", &[], &[]).unwrap(), Input::Compact);
         // A message that cannot be expanded is replayed as it was typed.

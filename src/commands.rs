@@ -536,7 +536,7 @@ pub enum Cmd {
     /// The dialog that gives a conversation of 历史 a name of the person's.
     AskRenameChat(Talk, String),
     /// Take the n-th of the slash commands on offer.
-    PickSlash(Talk, usize),
+    PickSlash(crate::mention::Place, usize),
     /// Take the n-th of what the `@` being typed in a box is offered (`mention.rs`).
     PickMention(crate::mention::Place, usize),
     /// A paper of the panel over the library's conversation dropped on it, or taken with its plus, after the first
@@ -2191,18 +2191,15 @@ impl Workspace {
             }
             Cmd::PickMention(place, at) => {
                 self.pick_mention(place, at, cx);
-                match place {
-                    crate::mention::Place::Chat(talk) => if let Some(lib) = self.lib.as_ref() { lib.chat(talk).input.read(cx).focus(window) },
-                    crate::mention::Place::Home => self.home.input.read(cx).focus(window),
-                }
+                if let Some(input) = self.mention_box(place) { input.read(cx).focus(window) }
             }
             Cmd::MentionPaper(talk, id) => self.mention_paper(talk, &id, window, cx),
             Cmd::MentionTag(tag) => self.mention_tag(tag, window, cx),
             Cmd::MentionSection(manuscript, section) => self.mention_section(manuscript, section, window, cx),
             Cmd::MentionFigure(value) => self.mention_figure(value, window, cx),
-            Cmd::PickSlash(paper, at) => {
-                self.pick_slash(paper, at, cx);
-                if let Some(lib) = self.lib.as_ref() { lib.chat(paper).input.read(cx).focus(window) }
+            Cmd::PickSlash(place, at) => {
+                self.pick_slash(place, at, cx);
+                if let Some(input) = self.mention_box(place) { input.read(cx).focus(window) }
             }
             Cmd::AttachImages(paper) => {
                 // The assistant of the library also takes a Word file, to restyle its citations, and a PowerPoint file, as the

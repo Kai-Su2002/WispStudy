@@ -2462,6 +2462,31 @@ impl Workspace {
                     .into_any_element()
     }
 
+    /// The slash commands on offer at a question box, a conversation's or the home page's: `picked` is the one Enter takes;
+    /// `left`, `gap` and `room` are where the list stands by its box (`offer::choices`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_slash(&self, place: Place, commands: &[ai::Offer], picked: usize, left: f32, gap: f32, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        let side = match place {
+            Place::Chat(talk) => talk.side(),
+            Place::Home => "home",
+        };
+        let picked = picked.min(commands.len().saturating_sub(1));
+        let rows: Vec<AnyElement> = commands.iter().enumerate().map(|(n, command)| {
+            let about = if command.custom { ui::one_line(&command.about) } else { t(&command.about).to_string() };
+            let hint = t(&command.hint).to_string();
+            choice_row(SharedString::from(format!("slash-{side}-{}", command.name)), n == picked)
+                .on_click(self.on(Cmd::PickSlash(place, n), cx))
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(Theme::accent()).child(format!("/{}", command.name)))
+                // What the command does is said whole (up to a cap, for one a person wrote at length); the example of what to write after it gives way.
+                .child(div().id(SharedString::from(format!("slash-hint-{side}-{}", command.name))).flex_1().min_w_0().truncate().text_color(Theme::text_placeholder()).when(!hint.is_empty(), |d| d.tooltip(ui::tip(hint.clone()))).child(hint))
+                .child(div().id(SharedString::from(format!("slash-about-{side}-{}", command.name))).min_w_0().max_w(px(320.)).truncate().text_right().text_color(Theme::text_secondary()).when(command.custom, |d| d.tooltip(ui::tip(about.clone()))).child(about))
+                // One the person wrote, or a skill of theirs, says so: what it asks is theirs, not the app's.
+                .when(command.custom, |d| d.child(div().flex_none().px(px(6.)).rounded(px(5.)).bg(Theme::groove()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if command.skill { t("技能") } else { t("自定义") })))
+                .into_any_element()
+        }).collect();
+        choices(&self.offer, left, gap, room, picked, rows)
+    }
+
     /// The box the next question is written in: its pictures, a button to
     /// add more, the text, and the button that sends it or stops the answer.
     /// Over it, the slash commands that match what is being typed.
@@ -2503,26 +2528,7 @@ impl Workspace {
             // What the `@` being typed can name, in the place of the commands: one list over the box at a time.
             .when_some(mentioning, |d, popup| d.child(popup))
             .when(mentioning_none && !commands.is_empty(), |d| {
-                d.child(choices(
-                    &self.offer,
-                    pad,
-                    0.,
-                    room,
-                    chat.slash.min(commands.len() - 1),
-                    commands.iter().enumerate().map(|(n, command)| {
-                        let about = if command.custom { ui::one_line(&command.about) } else { t(&command.about).to_string() };
-                        let hint = t(&command.hint).to_string();
-                        choice_row(SharedString::from(format!("slash-{side}-{}", command.name)), n == chat.slash)
-                            .on_click(self.on(Cmd::PickSlash(talk, n), cx))
-                            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(Theme::accent()).child(format!("/{}", command.name)))
-                            // What the command does is said whole (up to a cap, for one a person wrote at length); the example of what to write after it gives way.
-                            .child(div().id(SharedString::from(format!("slash-hint-{side}-{}", command.name))).flex_1().min_w_0().truncate().text_color(Theme::text_placeholder()).when(!hint.is_empty(), |d| d.tooltip(ui::tip(hint.clone()))).child(hint))
-                            .child(div().id(SharedString::from(format!("slash-about-{side}-{}", command.name))).min_w_0().max_w(px(320.)).truncate().text_right().text_color(Theme::text_secondary()).when(command.custom, |d| d.tooltip(ui::tip(about.clone()))).child(about))
-                            // One the person wrote, or a skill of theirs, says so: what it asks is theirs, not the app's.
-                            .when(command.custom, |d| d.child(div().flex_none().px(px(6.)).rounded(px(5.)).bg(Theme::groove()).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(if command.skill { t("技能") } else { t("自定义") })))
-                            .into_any_element()
-                    }),
-                ))
+                d.child(self.render_slash(Place::Chat(talk), &commands, chat.slash, pad, 0., room, cx))
             })
             .child(
                 div()
