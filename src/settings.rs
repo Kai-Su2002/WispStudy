@@ -2789,9 +2789,9 @@ impl Workspace {
     }
 }
 
-/// What 关于 says of the app under its name.
+/// What 关于 says of the app under its name: which version it is, and who made it.
 pub(crate) fn imprint() -> Vec<String> {
-    vec![tf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION"))]
+    vec![tf!("版本 {}", "Version {}", env!("CARGO_PKG_VERSION")), tf!("开发者：{}", "Developer: {}", env!("CARGO_PKG_AUTHORS"))]
 }
 
 /// One part's share of its library, for the bar beside it.
