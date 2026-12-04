@@ -269,6 +269,7 @@ impl Workspace {
                 let count = papers.len();
                 items.push(item(&tf!("就这 {count} 篇提问", "Ask about these {count} papers"), Cmd::AskPapers(ids.clone())));
                 if count <= wisp_core::explore::MOST_FROM { items.push(item(&tf!("从这 {count} 篇出发探索…", "Explore from these {count} papers…"), Cmd::Explore(crate::explore::Do::Start(ids.clone())))) }
+                items.push(item(&tf!("这 {count} 篇的引文图", "Citation graph of these {count} papers"), Cmd::CiteGraph(crate::cite_graph::Do::Of(ids.clone()))));
 
                 breaks.push(items.len());
                 let starred = papers.iter().all(|p| p.starred);
@@ -435,6 +436,8 @@ impl Workspace {
         if lib.page == Page::Trash { return self.trash_nav(nav, window, cx) }
         // The places found in the whole library, in the list's place.
         if lib.page == Page::Papers && lib.finding.open { return self.find_nav(nav, window, cx) }
+        // 引文图 is no list: there is no next paper to go to.
+        if lib.page == Page::Papers && lib.graph.open { return }
         // The papers in the order the page shows them.
         let ids: Vec<String> = match lib.page {
             Page::Papers => lib.shown.iter().map(|&i| lib.papers[i].id.clone()).collect(),

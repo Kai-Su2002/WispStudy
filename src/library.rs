@@ -543,6 +543,7 @@ impl Workspace {
         self.tend_elsewhere(cx);
         self.tend_references(cx);
         self.tend_cite_checks(cx);
+        self.tend_cite_graph(window, cx);
         // Reading mode: nothing but the paper.
         if detail_width > 0. && self.lib.as_ref().is_some_and(|l| l.reading) { return div().size_full().child(self.render_detail(detail_width, window, cx)).into_any_element() }
         // Into or out of the layout for asking, the rows change their height: the list finds its paper again.
@@ -1120,8 +1121,15 @@ impl Workspace {
                 .into_any_element()
         };
         let marked = lib.marked.len();
+        let graph_tip = if lib.graph.open { t("回到文献列表（Esc）") } else { t("引文图：列表里的文献谁引用了谁") };
         let finding = lib.finding.open;
-        let status = if finding {
+        // 引文图 is of the list: without one there is what the list itself says.
+        let graph = lib.graph.open && !finding && (shown > 0 || lib.graph.marked());
+        let graph_lit = lib.graph.open && !finding;
+        let listed = !finding && !graph;
+        let status = if graph {
+            tf!("点开一篇看它和谁相连 · 点一条线看引用处的原句 · {} 滚轮缩放 · Esc 返回列表", "Click a paper for its ties · Click a line for the sentences · {} scroll to zoom · Esc back to the list", if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" })
+        } else if finding {
             tf!("↑↓ 选择 · Enter 打开原处 · Esc 返回列表", "↑↓ Choose · Enter to open the place · Esc back to the list")
         } else if marked > 0 {
             tf!("已选 {marked} 篇 · 右键批量操作 · Esc 取消", "{marked} selected · Right-click for batch actions · Esc to cancel")
@@ -1168,12 +1176,14 @@ impl Workspace {
                             .children(self.find_offer(width, cx)),
                     )
                     .when(roomy, |d| {
-                        d.child(ui::secondary_button("sort", t("排序")).child(ui::icon("sort-down", 14., Theme::text_secondary())).on_click(self.on_menu(MenuKind::Sort, cx)))
+                        d.child(ui::secondary_button("cite-graph", t("引文图")).when(graph_lit, |d| d.bg(Theme::accent_soft()).border_color(Theme::accent_soft()).text_color(Theme::accent())).tooltip(ui::tip(graph_tip)).on_click(self.on(Cmd::CiteGraph(crate::cite_graph::Do::Toggle), cx)))
+                            .child(ui::secondary_button("sort", t("排序")).child(ui::icon("sort-down", 14., Theme::text_secondary())).on_click(self.on_menu(MenuKind::Sort, cx)))
                             .child(ui::secondary_button("list-translation", if lib.show_translation { t("显示原文") } else { t("显示译文") }).on_click(self.on(Cmd::ToggleTranslation, cx)))
                             .child(ui::secondary_button("export", t("导出")).child(ui::icon("export", 14., Theme::text_secondary())).on_click(self.on_menu(MenuKind::Export, cx)))
                     })
                     .when(!roomy, |d| {
-                        d.child(ui::tool_button("sort", "sort-down", t("排序")).on_click(self.on_menu(MenuKind::Sort, cx)))
+                        d.child(ui::tool_button("cite-graph", "waypoints", graph_tip).when(graph_lit, |d| d.bg(Theme::accent_soft()).border_color(Theme::accent_soft())).on_click(self.on(Cmd::CiteGraph(crate::cite_graph::Do::Toggle), cx)))
+                            .child(ui::tool_button("sort", "sort-down", t("排序")).on_click(self.on_menu(MenuKind::Sort, cx)))
                             // Lit while the translations are on show.
                             .child(ui::tool_button("list-translation", "languages", if lib.show_translation { t("显示原文") } else { t("显示译文") }).when(lib.show_translation, |d| d.bg(Theme::accent_soft()).border_color(Theme::accent_soft()).hover(|s| s.bg(Theme::accent_soft()))).on_click(self.on(Cmd::ToggleTranslation, cx)))
                             .child(ui::tool_button("export", "export", t("导出")).on_click(self.on_menu(MenuKind::Export, cx)))
@@ -1187,7 +1197,8 @@ impl Workspace {
             }).children(row))
             // The places found in the whole library take the list's place, their line where the column names are.
             .when(finding, |d| d.child(self.render_found_head(cx)))
-            .when(!finding, |d| d.child(div().flex().flex_none().h(text_px(32.)).px(px(8.)).border_t_1().border_b_1().border_color(Theme::line()).bg(Theme::bg_sunken()).text_size(text_px(12.)).text_color(Theme::text_tertiary())
+            .when(graph, |d| d.child(self.render_graph_head(width, cx)))
+            .when(listed, |d| d.child(div().flex().flex_none().h(text_px(32.)).px(px(8.)).border_t_1().border_b_1().border_color(Theme::line()).bg(Theme::bg_sunken()).text_size(text_px(12.)).text_color(Theme::text_tertiary())
                 // A right click on the names: which columns are on show.
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -1195,9 +1206,9 @@ impl Workspace {
                 }))
                 .children(header)))
             // The PDFs another library holds are nearer than the network: offered first.
-            .when(!finding, |d| d.children(nearer))
+            .when(listed, |d| d.children(nearer))
             // The papers without a PDF: the open ones among them can be fetched in one go.
-            .when(!finding && lib.filters.view == View::NoPdf && lookable > 0 && lib.fetching.as_ref().is_none_or(|run| !run.running()), |d| {
+            .when(listed && lib.filters.view == View::NoPdf && lookable > 0 && lib.fetching.as_ref().is_none_or(|run| !run.running()), |d| {
                 d.child(
                     div()
                         .flex()
@@ -1213,7 +1224,7 @@ impl Workspace {
                         .child(if one_offer { ui::primary_button("find-pdfs", find_label) } else { ui::secondary_button("find-pdfs", find_label) }.h(text_px(30.)).flex_none().on_click(self.on(Cmd::Elsewhere(crate::elsewhere::Do::FindRest), cx))),
                 )
             })
-            .child(if finding { self.render_found(width, cx) } else { body })
+            .child(if finding { self.render_found(width, cx) } else if graph { self.render_graph(width, cx) } else { body })
             .child(
                 div()
                     .flex()

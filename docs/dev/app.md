@@ -501,6 +501,23 @@ A number in the text shows the reference it cites (`src/pdf/cites.rs`, a module 
 - A check that is the first question of its conversation hands its works over whole: `Chat::whole` holds them until the conversation is reset, and the questions of it are asked with `Scope::Cited`. Asked in a conversation under way (a draft's), the works are read with the tools.
 - Debug steps: `pdfcheck`, `citecheck:…`. Left out: a sentence of one's own manuscript (判断 and 出处 hold that against its sources), and a list of checks already answered (they are conversations, in 历史).
 
+## 引文图 (`cite_graph.rs`)
+
+The papers on show in the list as a graph of who cites whom (`citegraph`, core.md), in the list's place: the search, the filters and the sidebar's tags choose what it is of, and with papers marked it is of those alone (`CiteGraph::of`). `Library::graph` is the state.
+
+- `tend_cite_graph` runs before a library is drawn and, with the graph open and `stale` set (`refilter`, a text read, a list come from Crossref), makes it anew in the background: the lists not read yet, `build`, and what the column says (`Said`). What was picked is found again in the new one by its paper, or by its title for a work, which may have become a paper meanwhile. `Drawn` is the graph with its layout and the lines' curves; a frame works none of it out. Closing the graph stops the reading (`Stop`, dropped with the state), and what was read is kept.
+- `GraphView` is the canvas, an entity of its own, so the pointer over it has nothing else drawn anew. Dots and names are elements, for their clicks and tooltips; the lines are paths of one canvas, and the line under the pointer is found by the points of its curve (`tie_at`). What is out of view is not built. A curve has a coarser tolerance than gpui's own: hundreds of fine ones overflowed the buffer a scene is drawn from (the screenshot's drawing now takes a larger one, `vendor/PATCHES.md`).
+- The canvas and the column talk through `Pick` (a node or a tie): a click on either side is `Do::Pick`. A node picked that is not drawn yet is drawn with its ties (`Drawn::of`, `shown`). A row under the pointer marks its dot.
+- The sentences of a tie are read out of the PDF when it is picked and kept while the graph is open (`whys`). Their page goes to the PDF as a citation's does (`Cmd::GotoFile`), and 引文核查 begins from one through `cite_check_of`, which the PDF's selection uses as well.
+- A work is taken in through `add_reference`, as the 「+」 of 参考文献 does it, with the state of it in `Library::adding`.
+- 交给助手 puts `Graph::record` at the box of 助手 as a long paste, a chip that is seen and can be taken away, with a question to change; it sends nothing.
+- Crossref is asked only on the person's click, `TOGETHER` papers at a time, with their DOIs.
+- Opened over a paper, the graph takes the width and picks that paper; a double click opens one beside it. `Esc` lets go of what is picked, then gives the list back.
+- What it draws at first is `MOST` nodes, those with the most ties; 再画出 draws `MORE` times as many. With 180 nodes and their lines a frame took 22 ms in a debug build.
+- Debug steps: `graph…` (debugging.md). A window out of sight draws only when a shot is taken, so the first shot after the graph opened or changed shows it as it was before: take two.
+
+Left out: who in the world cites a paper, works one paper alone cites, the graph saved as a picture, and the graph of papers of several libraries.
+
 ## 新手引导 (`tour.rs`)
 
 A first window is walked through the app in six steps (`wisp_core::tour::Step`): a card beside the thing to press, a ring round that thing, and the page neither dimmed nor closed off. The rules are in core and tested there: `due` (a first start begins it: nothing on the shelf, or a tour begun and not ended), `reached` (what the person did moves the first three steps on; the last three wait for 下一步), `shown` (the step on show is the earliest one whose ground is missing, so leaving the library goes back to "open a library" and coming back takes up the step reached) and `place` / `docked` (where the card stands: right of its target, else under, left, above, else the window's bottom left corner; `Step::card_under` asks for under first on the home page, where the place to the right of a library is the next library).

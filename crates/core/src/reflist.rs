@@ -19,9 +19,9 @@ use crate::retraction::bare_title;
 use crate::sources::Fetch;
 use crate::structure;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -52,7 +52,8 @@ static PLACED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d\s*[–−-]\s*
 static BROKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\p{Ll})- (\p{Ll})").unwrap());
 
 /// An entry of a paper's reference list.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Entry {
     /// The number it stands under; none in a list without numbers, or one that came from Crossref.
     pub number: Option<u32>,
@@ -534,18 +535,61 @@ fn deposit(reference: &Value) -> Option<Entry> {
     (!text.is_empty()).then_some(Entry { number: None, page: 0, text, doi })
 }
 
-/// Which of `papers` each entry names (`held`), by its place in the list: the titles are made ready once for a whole list.
+/// Which of `papers` each entry names, by its place in the list: the titles are made ready once for a whole list.
 pub fn holding(entries: &[Entry], papers: &[Paper]) -> Vec<Option<String>> {
-    let titles: Vec<(&Paper, String)> = papers.iter().map(|paper| (paper, title_key(bare_title(&paper.title)))).filter(|(_, title)| long_enough(title)).collect();
-    let dois: std::collections::HashMap<String, &Paper> = papers.iter().filter(|paper| !paper.doi.is_empty()).map(|paper| (crate::model::normalize_doi(&paper.doi), paper)).collect();
-    entries
-        .iter()
-        .map(|entry| {
-            if let Some(paper) = dois.get(&entry.doi).filter(|_| !entry.doi.is_empty()) { return Some(paper.id.clone()) }
-            let key = entry_key(&entry.text);
-            titles.iter().filter(|(_, title)| key.contains(title.as_str())).max_by_key(|(_, title)| title.len()).map(|(paper, _)| paper.id.clone())
-        })
-        .collect()
+    let shelf = Shelf::of(papers);
+    entries.iter().map(|entry| shelf.holds(entry)).collect()
+}
+
+/// A library's papers made ready to be known in the entries of many lists.
+pub struct Shelf<'a> {
+    titles: Vec<(&'a Paper, String)>,
+    /// The titles by the characters they begin with: an entry is gone through once, however many papers there are.
+    heads: HashMap<String, Vec<usize>>,
+    dois: HashMap<String, usize>,
+    /// The papers by their first author's family name.
+    families: HashMap<String, Vec<usize>>,
+}
+
+/// The characters a title is looked up by: as many as the shortest title that tells a paper has.
+const HEAD: usize = 8;
+
+impl<'a> Shelf<'a> {
+    pub fn of(papers: &'a [Paper]) -> Shelf<'a> {
+        let titles: Vec<(&Paper, String)> = papers.iter().map(|paper| (paper, title_key(bare_title(&paper.title)))).collect();
+        let (mut heads, mut dois, mut families): (HashMap<String, Vec<usize>>, HashMap<String, usize>, HashMap<String, Vec<usize>>) = Default::default();
+        for (at, (paper, title)) in titles.iter().enumerate() {
+            if long_enough(title) { heads.entry(title.chars().take(HEAD).collect()).or_default().push(at) }
+            if !paper.doi.is_empty() { dois.insert(crate::model::normalize_doi(&paper.doi), at); }
+            if let Some((family, _)) = crate::model::author_names(&paper.authors).into_iter().next() { families.entry(family.to_lowercase()).or_default().push(at) }
+        }
+        Shelf { titles, heads, dois, families }
+    }
+
+    /// The paper an entry names: by the DOI it writes, else the one whose title it says (the longest, when one title
+    /// stands in another), else the one of its author and year whose title it says nearly (a letter the page lost), or which is all of its title.
+    pub fn holds(&self, entry: &Entry) -> Option<String> {
+        if let Some(at) = self.dois.get(&entry.doi).filter(|_| !entry.doi.is_empty()) { return Some(self.titles[*at].0.id.clone()) }
+        let key = entry_key(&entry.text);
+        let starts: Vec<usize> = key.char_indices().map(|(at, _)| at).chain(std::iter::once(key.len())).collect();
+        let said = starts.windows(HEAD + 1).filter_map(|window| Some((window[0], self.heads.get(&key[window[0]..window[HEAD]])?))).flat_map(|(from, at)| at.iter().map(move |at| (from, *at)));
+        if let Some((_, at)) = said.filter(|(from, at)| key[*from..].starts_with(self.titles[*at].1.as_str())).max_by_key(|(from, at)| (self.titles[*at].1.len(), std::cmp::Reverse(*from))) { return Some(self.titles[at].0.id.clone()) }
+        let written = words(&asked(&entry.text));
+        let of = written.iter().take(12).filter_map(|word| self.families.get(word)).flatten();
+        let mut parted = None;
+        of.filter_map(|at| {
+            let paper = self.titles[*at].0;
+            let title = words(bare_title(&paper.title));
+            let year = paper.year.is_some_and(|year| (year - 1..=year + 1).any(|year| entry.text.contains(&year.to_string())));
+            let like = match year {
+                true if title.len() >= 6 => share(&title, &written),
+                // A title too short to be looked for in a text ("Centromeres"): the whole of what stands between two stops.
+                true => { let own = &self.titles[*at].1; if !own.is_empty() && parted.get_or_insert_with(|| crate::citegraph::parts(&entry.text).into_iter().map(title_key).collect::<Vec<_>>()).contains(own) { 1. } else { 0. } }
+                false => 0.,
+            };
+            (like >= ALIKE).then_some((like, paper))
+        }).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, paper)| paper.id.clone())
+    }
 }
 
 /// The entry of a reference list the place `at` of a page's text stands in, on one line; `None` where the page does
@@ -569,12 +613,10 @@ fn long_enough(title: &str) -> bool {
     title.chars().count() >= if title.chars().any(crate::structure::is_cjk) { 8 } else { 16 }
 }
 
-/// The paper of a library an entry names: by the DOI it writes, else the one whose title it says (the longest, when
-/// one title stands in another).
+/// The paper of a library an entry names (`Shelf::holds`).
 pub fn held(entry: &str, papers: &[Paper]) -> Option<Paper> {
-    if let Some(doi) = lookup::find_doi(entry) && let Some(paper) = papers.iter().find(|paper| !paper.doi.is_empty() && crate::model::normalize_doi(&paper.doi) == doi) { return Some(paper.clone()) }
-    let key = entry_key(entry);
-    papers.iter().map(|paper| (paper, title_key(bare_title(&paper.title)))).filter(|(_, title)| long_enough(title) && key.contains(title.as_str())).max_by_key(|(_, title)| title.len()).map(|(paper, _)| paper.clone())
+    let id = Shelf::of(papers).holds(&Entry { text: entry.into(), doi: lookup::find_doi(entry).unwrap_or_default(), ..Default::default() })?;
+    papers.iter().find(|paper| paper.id == id).cloned()
 }
 
 pub fn search_url(entry: &str) -> String {
@@ -835,6 +877,13 @@ mod tests {
         let entry = Entry { text: ENTRY.into(), ..Default::default() };
         assert_eq!(holding(&[entry], &[paper("d", &format!("RETRACTED: {}", papers[1].title), "")]), [Some("d".to_string())]);
         assert!(held("Durrett R. Probability: theory and examples. 5th ed. Cambridge: Cambridge University Press; 2019.", &papers).is_none());
+        // A title of one word is told when the author, the year and the whole of it agree; a long one when a letter was lost.
+        let by = |id: &str, title: &str, year: i32| Paper { authors: "Kursel, L. E.; Malik, H. S.".into(), year: Some(year), ..paper(id, title, "") };
+        let papers = vec![by("e", "Centromeres", 2016), by("f", "Recurrent gene duplication leads to diverse repertoires of centromeric histones in Drosophila and close relatives", 2017)];
+        assert_eq!(held("Kursel, L. E. & Malik, H. S. Centromeres. Curr. Biol. 26, R487–R490 (2016).", &papers).unwrap().id, "e");
+        assert!(held("Kursel, L. E. & Malik, H. S. Centromeres and their drive. Curr. Biol. 26, R487–R490 (2016).", &papers).is_none());
+        assert!(held("Malik, H. S. Centromeres. Curr. Biol. 26, R487–R490 (2009).", &papers).is_none());
+        assert_eq!(held("Kursel, L. E. & Malik, H. S. Recurrent gene duplication leads to diverse repertoires of centromeric histnes in Drosophila and close relatives. Mol. Biol. Evol. 34, 1445 (2017).", &papers).unwrap().id, "f");
     }
 
     #[test]
