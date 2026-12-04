@@ -114,10 +114,11 @@ wisp search_fulltext --help             # 一个工具的参数
 | `find_metadata` | 为缺 DOI 或题目的文献按题目到 Crossref、Europe PMC 和 arXiv 查找可能对应的记录，不写入；返回各来源的情况和候选（相似度、一致与不一致之处、是否已是库里的另一篇）。`--paper-id` 必填，`--title`、`--author`、`--year` 可选。写入由人在窗口里核对后确认 |
 | `check_search` | 拿一个检索式的命中结果和已经做出的收录判断对照，不写入：已纳入的文献检出多少（`included`）、排除的带进多少（`irrelevant`）、待判断的命中多少（`waiting`）、文献库里没有的有多少（`new`），每项是 `found` / `of`；`missed` 是它没检出的已纳入文献（最多 20 篇，`missedCount` 是总数）。`--source`、`--query` 必填。PubMed 按 PMID 对照全部命中；Europe PMC 只看最新的 1000 条，arXiv 600 条，Crossref 相关度最高的 200 条，这时 `whole` 为 `false`，数字是下限 |
 | `screening_signals` | 从已经做出的收录判断里统计能把待判断文献分开的特征：作者（`authors`）、总在一起发表的合作者（`teams`）、题目和摘要里的主题词（`terms`）、期刊（`journals`），每条有它在已纳入、排除、待判断文献中各出现在几篇和偏向（`leans`：`include` / `exclude`）。不确定的文献不当作依据；已纳入或排除不足 3 篇时各项为空，`note` 说明原因 |
+| `check_retractions` | 按 DOI 到 Crossref 核对文献有没有被撤稿、有没有关注声明或更正（其中有 Retraction Watch 的记录），只发送 DOI；结果记在文献库里，不改题录（会改动文献库）。`--paper-ids` 只核对这几篇，省略时核对整个文献库。返回核对了几篇（`checked`）、Crossref 里没有的（`unknown`）、没有 DOI 的（`noDoi`）、有更正的（`corrected`），以及已撤稿（`notice` 为 `retracted`）和有关注声明（`concern`）的每一篇和它的声明（`papers`，`new` 是这次才发现的）；中途断网时 `stopped` 写明原因，已经核对的留着。没有记录不等于没有问题：Crossref 收到的撤稿并不完整。此后 `list_papers` 里这两种文献带着 `notice` |
 | `list_searches` / `save_search` / `remove_search` | 查看、保存、删除检索式（后两个会改动文献库） |
 | `run_search` | 运行一个保存的检索式并导入，已有的文献跳过，返回批次号（会改动文献库）。新文献先放在「筛选」里等用户判断（结果里的 `inbox` 是篇数），判断之前不在文献列表里：`list_papers` 只在 `--screening pending`（或 `uncertain`：判为不确定、留到下一轮的）时列出它们（带 `inbox: true`），`library_status` 的 `inbox` 是这样的篇数。还没建成文献库的首页对话里，收进来的文献直接是对话的文献 |
 | `list_imports` / `undo_import` | 导入记录；整批撤销一次导入：处理过的文献保留，没动过的移出文献库（不进回收站，以后的检索还能再导入），它们的记录另存为文献库文件夹里的 `removed/undone-import-<批次号>.bib`，路径在结果的 `setAside` 里（撤销会改动文献库） |
-| `sync_searches` | 运行到期的检索式（所有开启了自动更新的文献库，或指定的一个），新文献同样先进入「筛选」。「自动更新」关着的文献库不会运行，用 `-l` 指定它也一样，结果里 `runs` 为空；`--force` 不看间隔，也不看这个开关，运行所有已启用的检索式（会改动文献库） |
+| `sync_searches` | 运行到期的检索式（所有开启了自动更新的文献库，或指定的一个），新文献同样先进入「筛选」。「自动更新」关着的文献库不会运行，用 `-l` 指定它也一样，结果里 `runs` 为空；`--force` 不看间隔，也不看这个开关，运行所有已启用的检索式（会改动文献库）。开启了自动更新的文献库还会到 Crossref 核对撤稿，每篇文献一个月一次，新发现的列在 `retractions` 里（没有就没有这一项） |
 | `suggest_screening` | 为一篇文献提出收录建议（结论、理由、逐字引文、把握）；结论只有三种：`included`（确定该纳入）、`irrelevant`（确定不该纳入）、`uncertain`（现在定不了，留给用户下一轮）。不改变收录判断，由用户在筛选页确认 |
 | `suggest_field` | 为一篇文献的一个自定义词条提出取值（附逐字引文）；不改动词条，由用户在提取页确认。单选词条只接受它的选项 |
 | `organise_papers` | 整理已有的文献：`changes` 是一个 JSON 数组，每项给出文献 `id` 和要改的方面（`addTags`、`removeTags`、`starred`、`reading`、`note`）；全部写入或全部不写。标签按文献库已有的写法写入：开头的 `#` 不算名字，和已有标签只差大小写或全角半角的写成已有的那一个。不能改收录判断和自定义词条 |

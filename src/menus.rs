@@ -673,6 +673,7 @@ impl Workspace {
                         FilterKey::Screening => (f.screening.clone(), fixed(&SCREENINGS)),
                         FilterKey::Fulltext => (f.fulltext.clone(), fixed(&FULLTEXTS)),
                         FilterKey::Preprint => (f.preprint.clone(), fixed(&[("yes", t("只看预印本")), ("no", t("不含预印本"))])),
+                        FilterKey::Notice => (f.notice.clone(), [("yes", t("只看有撤稿或关注声明的")), ("no", t("不含有撤稿或关注声明的"))].map(|(value, label)| (value.to_string(), label.to_string(), kept(&|f| f.notice = value.into()))).into()),
                         FilterKey::Field(id) => (f.fields.get(id).cloned().unwrap_or_default(), counted(filter::field_counts(&lib.papers, id))),
                         FilterKey::Tag => unreachable!("the tags are listed above"),
                     };
@@ -701,6 +702,11 @@ impl Workspace {
                             for (value, label) in wisp_core::journals::ZONES {
                                 items.push(MenuItem { label: tf!("分区表：{}", "Partition: {}", t(label)).into(), checked: value == which, note: None, cmd: Cmd::SetJournalZone(if value == "cas" { String::new() } else { value.to_string() }) });
                             }
+                        }
+                        // Where the filter is, what it goes by is brought up to date.
+                        FilterKey::Notice => {
+                            breaks.push(items.len());
+                            items.push(MenuItem { label: t("到 Crossref 核对这个文献库").into(), checked: false, note: Some(t("只发送 DOI").into()), cmd: Cmd::Retractions(crate::retractions::Do::Check(vec![])) });
                         }
                         _ => {}
                     }

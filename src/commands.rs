@@ -37,6 +37,8 @@ pub enum FilterKey {
     Fulltext,
     Source,
     Preprint,
+    /// Retracted, or under an expression of concern (`Filters::notice`).
+    Notice,
     Field(String),
 }
 
@@ -407,6 +409,8 @@ pub enum Cmd {
     Immersed(crate::immersed::Do),
     /// 收进文献库, of a PDF read from outside (shelve.rs).
     Shelve(crate::shelve::Do),
+    /// 核对撤稿 and what comes of it (`retractions.rs`).
+    Retractions(crate::retractions::Do),
     /// Put the library's sidebar away, or bring it back.
     ToggleSidebar,
     /// Draw the pages of the PDF on show larger, smaller, or at a given size.
@@ -962,6 +966,7 @@ impl Workspace {
             }
             Cmd::Draft(what) => self.run_draft(what, window, cx),
             Cmd::Shelve(what) => self.shelve_do(what, window, cx),
+            Cmd::Retractions(what) => self.run_retractions(what, window, cx),
             Cmd::Explore(what) => self.run_explore(what, window, cx),
             Cmd::Referee(what) => self.run_referee(what, window, cx),
             Cmd::Audit(what) => self.run_audit(what, window, cx),
@@ -1533,6 +1538,7 @@ impl Workspace {
                         FilterKey::Fulltext => f.fulltext = value,
                         FilterKey::Source => f.source = value,
                         FilterKey::Preprint => f.preprint = value,
+                        FilterKey::Notice => f.notice = value,
                         FilterKey::Field(id) => {
                             if value.is_empty() { f.fields.remove(&id); } else { f.fields.insert(id, value); }
                         }

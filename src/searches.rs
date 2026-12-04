@@ -212,7 +212,7 @@ impl Workspace {
                     .child(name)
                     .on_click(self.on(Cmd::SetAutoSync(value), cx))
             }))
-            .child(div().pl(px(6.)).min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if hours == 0 { t("只在点「运行」时访问数据库。") } else { t("应用开着时按这个间隔运行已启用的检索式；关着时错过的，下次打开时补上。") }));
+            .child(div().pl(px(6.)).min_w_0().truncate().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if hours == 0 { t("只在点「运行」时访问数据库。") } else { t("应用开着时按这个间隔运行已启用的检索式；关着时错过的，下次打开时补上。每篇文献每月核对一次撤稿。") }));
         div()
             .flex()
             .flex_col()
@@ -422,6 +422,7 @@ impl Workspace {
                 let outcome = cx.background_executor().spawn(async move { tools::call(&root, "sync_searches", &serde_json::json!({}), &wisp_net::get_text, &wisp_net::download) }).await;
                 let alive = this.update(cx, |this, cx| {
                     let Ok(outcome) = outcome else { return };
+                    this.note_retractions(&outcome["retractions"], cx);
                     let runs = outcome["runs"].as_array().cloned().unwrap_or_default();
                     if runs.is_empty() { return }
                     this.libraries = libraries::list(&this.root);

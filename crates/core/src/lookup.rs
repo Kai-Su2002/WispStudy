@@ -124,6 +124,7 @@ pub fn crossref_work(work: &Value) -> Option<Paper> {
         abstract_text: strip_markup(&text(&work["abstract"])).trim_start_matches("Abstract ").to_string(),
         publication_status: if kind == "posted-content" { "preprint" } else { "published" }.into(),
         source: "Crossref".into(),
+        notice: crate::retraction::of_work(work).into(),
         ..Default::default()
     })
 }

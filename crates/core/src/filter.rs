@@ -45,6 +45,8 @@ pub struct Filters {
     pub source: String,
     /// "yes" keeps preprints only, "no" leaves them out.
     pub preprint: String,
+    /// "yes" keeps the papers retracted or under an expression of concern only, "no" leaves them out (`retraction::grave`).
+    pub notice: String,
     /// Custom field id → the value a paper must hold.
     pub fields: BTreeMap<String, String>,
     /// newest, or `<key>-asc` / `<key>-desc` with key title, year, journal or authors.
@@ -54,7 +56,7 @@ pub struct Filters {
 impl Filters {
     /// How many filters (not counting the search and the view) are set.
     pub fn active(&self) -> usize {
-        [&self.year, &self.impact, &self.zone, &self.screening, &self.reading, &self.fulltext, &self.source, &self.preprint].iter().filter(|v| !v.is_empty()).count() + self.fields.len() + self.tags.len() + self.not_tags.len()
+        [&self.year, &self.impact, &self.zone, &self.screening, &self.reading, &self.fulltext, &self.source, &self.preprint, &self.notice].iter().filter(|v| !v.is_empty()).count() + self.fields.len() + self.tags.len() + self.not_tags.len()
     }
 
     /// Whether a paper holds every chosen tag and none of the excluded ones. A tag stands for its branch
@@ -243,6 +245,11 @@ fn matches_in(p: &Paper, f: &Filters, chosen: &Chosen, now_ms: i64) -> bool {
     match f.preprint.as_str() {
         "yes" if p.publication_status != "preprint" => return false,
         "no" if p.publication_status == "preprint" => return false,
+        _ => {}
+    }
+    match f.notice.as_str() {
+        "yes" if !crate::retraction::grave(&p.notice) => return false,
+        "no" if crate::retraction::grave(&p.notice) => return false,
         _ => {}
     }
     for (field, wanted) in &f.fields {
@@ -765,6 +772,7 @@ mod tests {
         assert_eq!(f(|f| f.year = "2024".into()), ["Maize root cells"]);
         assert_eq!(f(|f| f.preprint = "yes".into()), ["apple genome"]);
         assert_eq!(f(|f| f.preprint = "no".into()).len(), 2);
+        assert_eq!((f(|f| f.notice = "yes".into()).len(), f(|f| f.notice = "no".into()).len()), (0, 3));
         assert_eq!(f(|f| f.view = View::Starred), ["apple genome"]);
         assert_eq!(f(|f| f.view = View::Unread).len(), 2);
         assert_eq!(f(|f| { f.fields.insert("F1".into(), "Danio rerio".into()); }), ["Zebra fish atlas"]);

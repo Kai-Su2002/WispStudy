@@ -144,6 +144,7 @@ pub mod quoting;
 pub mod referee;
 pub mod reflist;
 pub mod restyle;
+pub mod retraction;
 pub mod retrieval;
 pub mod review;
 pub mod revise;

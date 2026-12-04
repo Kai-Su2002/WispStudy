@@ -932,11 +932,16 @@ impl Workspace {
             let entry_row = |entry: &Entry, mark: &'static str, colour: Hsla, detail: Option<String>, this: &Self, cx: &mut Context<Self>| {
                 let n = entry.n;
                 div().flex().flex_col().gap(px(3.)).py(px(6.)).border_b_1().border_color(Theme::line())
-                    .child(div().flex().items_center().gap(px(6.)).child(ui::chip(t(mark), colour, Theme::bg_sunken()).flex_none()).child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(referee::entry_name(entry))).child(div().flex_1()).child(page_chip(format!("referee-entry-page-{n}").into(), entry.page, entry.text.chars().take(80).collect(), this, cx)))
+                    .child(div().flex().items_center().gap(px(6.)).child(ui::chip(t(mark), colour, Theme::bg_sunken()).flex_none()).child(div().flex_none().text_size(text_px(12.)).text_color(Theme::text_secondary()).child(referee::entry_name(entry))).child(div().flex_1()).child(page_chip(format!("referee-entry-page-{mark}-{n}").into(), entry.page, entry.text.chars().take(80).collect(), this, cx)))
                     .children(detail.map(|detail| line(div()).child(detail)))
-                    .child(quoted(this.selectable(format!("referee-entry-{n}"), entry.text.clone(), cx)))
+                    .child(quoted(this.selectable(format!("referee-entry-{mark}-{n}"), entry.text.clone(), cx)))
                     .children(entry.record.as_ref().filter(|_| entry.looked == Looked::Differs).map(|record| quiet(tf!("查到的记录：{} ({}) {}. {}", "The record found: {} ({}) {}. {}", ui::one_line(&record.authors).chars().take(60).collect::<String>(), record.year.map_or(String::new(), |year| year.to_string()), record.title, record.journal))))
             };
+            for (entry, record) in run.retracted() {
+                let found = if record.doi.is_empty() { record.title.clone() } else { format!("{} doi:{}", record.title, record.doi) };
+                let retracted = record.notice == "retracted";
+                rows.push(entry_row(entry, if retracted { "已撤稿" } else { "关注声明" }, if retracted { Theme::danger() } else { Theme::warning() }, Some(found), self, cx).into_any_element());
+            }
             for entry in run.refs.entries.iter().filter(|entry| entry.looked == Looked::Differs) {
                 rows.push(entry_row(entry, "与记录不符", Theme::warning(), Some(entry.differs.iter().map(differ_words).collect::<Vec<_>>().join(if crate::i18n::is_english() { "; " } else { "；" })), self, cx).into_any_element());
             }

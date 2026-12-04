@@ -927,6 +927,11 @@ impl Refereeing {
         self.refs.entries.iter().filter(|entry| entry.looked == Looked::Short).count()
     }
 
+    /// The entries whose work was retracted or stands under an expression of concern, with the record that says so.
+    pub fn retracted(&self) -> Vec<(&Entry, &Paper)> {
+        self.refs.entries.iter().filter_map(|entry| Some((entry, entry.record.as_ref().filter(|record| crate::retraction::grave(&record.notice))?))).collect()
+    }
+
     /// The entries the text never cites, when the way it cites can be read and the list was cut whole.
     pub fn uncited(&self) -> Vec<&Entry> {
         if self.refs.style == Style::Unknown { return vec![] }
@@ -961,6 +966,10 @@ impl Refereeing {
             words.push_str("参考文献表：没有在稿件里认出参考文献表，未核对。\n");
         } else if looked + failed > 0 {
             words.push_str(&format!("参考文献表：核对了 {looked} 条（按题目在 Crossref 里查），{found} 条查到且相符，{differs} 条查到但与记录不符，{missing} 条没有查到{}{}。\n", if failed > 0 { format!("，{failed} 条因为网络没有查成") } else { String::new() }, if self.refs.more + self.short() > 0 { format!("；另有 {} 条没有核对", self.refs.more + self.short()) } else { String::new() }));
+            for (entry, record) in self.retracted() {
+                let about = if record.doi.is_empty() { String::new() } else { format!("（doi:{}）", record.doi) };
+                words.push_str(&format!("- {} {}{about}：{}\n", if record.notice == "retracted" { "已被撤稿" } else { "有关注声明" }, entry_name(entry), entry.text));
+            }
             for entry in self.refs.entries.iter().filter(|entry| entry.looked == Looked::Differs) {
                 words.push_str(&format!("- 与记录不符 {}：{}。稿件写的是：{}\n", entry_name(entry), entry.differs.iter().map(differ_words).collect::<Vec<_>>().join("；"), entry.text));
             }
@@ -1925,7 +1934,7 @@ fn earlier(job: &Job, script: &Script, outside: &Outside, ask: &dyn Fn(&str) -> 
     // Whether the manuscript's list has a hit: by its title standing in an entry.
     let keys: Vec<String> = job.entries.iter().map(|entry| title_key(&entry.text)).collect();
     let listed: Vec<bool> = hits.iter().map(|paper| {
-        let title = title_key(&paper.title);
+        let title = title_key(crate::retraction::bare_title(&paper.title));
         title.chars().count() >= 16 && keys.iter().any(|key| key.contains(&title))
     }).collect();
     report(Progress::Judging(hits.len()));
@@ -2106,8 +2115,8 @@ mod tests {
             if url.contains("europepmc") && !url.contains("pangenome") { return Err("not asked".into()) }
             if url.contains("europepmc") { return Ok(json!({"hitCount": 1, "resultList": {"result": [{"id": "1", "source": "MED", "pmid": "1", "title": "Graph pangenome captures missing heritability and empowers tomato breeding", "authorString": "Zhou Y", "pubYear": "2022", "journalTitle": "Nature", "abstractText": "A graph pangenome of tomato captures missing heritability and improves genomic prediction of fruit traits."}]}}).to_string()) }
             if !url.contains("query.bibliographic") { return Err("not asked".into()) }
-            // The first entry is found under another year and another first author; the second is found; the rest are unknown.
-            Ok(if url.contains("Alonge") { record("Major impacts of widespread structural variation on gene expression and crop improvement in tomato", "Smith", 2014) } else if url.contains("Liu") { record("Transcriptional landscape of rice roots at the single-cell resolution", "Liu", 2021) } else { json!({"message": {"items": []}}).to_string() })
+            // The first entry is found under another year and another first author; the second is found, retracted since; the rest are unknown.
+            Ok(if url.contains("Alonge") { record("Major impacts of widespread structural variation on gene expression and crop improvement in tomato", "Smith", 2014) } else if url.contains("Liu") { record("RETRACTED: Transcriptional landscape of rice roots at the single-cell resolution", "Liu", 2021) } else { json!({"message": {"items": []}}).to_string() })
         };
         let ask = |system: &str, prompt: &str| -> Result<String, String> {
             Ok(if system == EDITOR {
@@ -2118,7 +2127,7 @@ mod tests {
                 assert!(prompt.contains("已引用"), "the hit stands in the manuscript's list");
                 json!({"papers": [{"n": 1, "role": "partial", "quote": "A graph pangenome of tomato captures missing heritability", "note": "做了相近的预测。"}]}).to_string()
             } else if prompt.contains("写总评") {
-                assert!(prompt.contains("C1 [major][论证与结论]") && prompt.contains("没有查到 [3]") && prompt.contains("年份写的是 2020，查到的记录是 2014") && prompt.contains("正文引用了、参考文献表里没有的：[9]"));
+                assert!(prompt.contains("C1 [major][论证与结论]") && prompt.contains("没有查到 [3]") && prompt.contains("- 已被撤稿 [2]（doi:10.1/2021）：") && prompt.contains("年份写的是 2020，查到的记录是 2014") && prompt.contains("正文引用了、参考文献表里没有的：[9]"));
                 json!({"summary": "结论站不住。", "strengths": [], "drop": ["C2", 4], "verdict": "reject", "reason": "证据不足"}).to_string()
             } else {
                 json!({"comments": [{"severity": "major", "title": "证据不足", "body": "没有对照。", "quote": "The hybrid kernel raised correlation by 0.045 in 320 accessions", "page": 2, "ask": "补对照。"}]}).to_string()
@@ -2139,6 +2148,7 @@ mod tests {
         assert_eq!(run.refs.entries.iter().map(|entry| entry.looked).collect::<Vec<_>>(), vec![Looked::Differs, Looked::Found, Looked::Missing, Looked::Missing]);
         assert_eq!(run.refs.entries[0].differs, vec![Differ::Year(2020, 2014), Differ::Author("Smith".into())]);
         assert_eq!(run.looked(), (4, 1, 1, 2, 0));
+        assert_eq!(run.retracted().iter().map(|(entry, record)| (entry.number, record.notice.as_str())).collect::<Vec<_>>(), [(Some(2), "retracted")]);
         // Four readings noted one comment each; the verdict dropped two that said the same.
         let report = &run.referees[0].report;
         assert_eq!((report.comments.iter().map(|comment| (comment.id, comment.lens.as_str())).collect::<Vec<_>>(), report.verdict), (vec![(1, "argument"), (3, "numbers")], Verdict::Reject));

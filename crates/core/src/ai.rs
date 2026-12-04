@@ -270,6 +270,8 @@ fn record(label_text: &str, p: &Paper, fields: &[FieldDef]) -> String {
     line("DOI", &p.doi);
     line("PMID", &p.pmid);
     if p.publication_status != "unknown" { line("发表状态", label(&PUBLICATION_STATUSES, &p.publication_status)) }
+    // Only what bears on relying on it, so a paper nothing is said of reads as before.
+    if crate::retraction::grave(&p.notice) { line("撤稿与关注", label(&crate::retraction::STANDINGS, &p.notice)) }
     line("标签", &p.tags.join("、"));
     for field in fields {
         if let Some(values) = p.fields.get(&field.id) { line(&field.name, &values.join("、")) }
