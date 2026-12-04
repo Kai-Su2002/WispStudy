@@ -177,8 +177,9 @@ pub fn printed_references(store: &mut Store, paper: &str) -> Result<std::result:
     })
 }
 
-/// `list_references`: what a paper cites, by the list its PDF prints, else the one its publisher handed to Crossref,
-/// a stretch at a time, each entry with the paper of the library it is.
+/// `list_references`: how many works a paper cites and which, by the list its PDF prints, else the one its publisher
+/// handed to Crossref: all of them, those under `numbers` or those that say `query`, a stretch at a time, each entry
+/// with the paper of the library it is.
 pub fn list_references(store: &mut Store, args: &Value, fetch: Fetch) -> Result<Value> {
     let paper = store.get_paper(text(args, "paperId")?)?;
     let (entries, source) = match printed_references(store, &paper.id)? {
@@ -191,10 +192,22 @@ pub fn list_references(store: &mut Store, args: &Value, fetch: Fetch) -> Result<
         }
     };
     let from = number(args, "from", 1, usize::MAX)?.max(1);
-    let limit = number(args, "limit", 50, 200)?.max(1);
-    if from > entries.len() { bail!("这篇文献的参考文献只有 {} 条。", entries.len()) }
+    let limit = number(args, "limit", 50, 200)?;
+    // One number is meant as a list of one.
+    let wanted: Vec<u64> = args["numbers"].as_array().map_or(std::slice::from_ref(&args["numbers"]), Vec::as_slice).iter().filter_map(|number| number.as_u64().or_else(|| number.as_str()?.trim().parse().ok())).collect();
+    if wanted.is_empty() && !args["numbers"].is_null() && args["numbers"] != json!([]) { bail!("参数 numbers 应为编号的列表，如 [12, 15]。") }
+    let words: Vec<String> = args["query"].as_str().unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
+    // The number an entry is cited by; where the list has none, its place.
+    let numbered = entries.iter().any(|entry| entry.number.is_some());
+    let cited_by = |at: usize, entry: &crate::reflist::Entry| if numbered { entry.number.map(u64::from) } else { Some(at as u64 + 1) };
+    let asked: Vec<usize> = (0..entries.len())
+        .filter(|&at| wanted.is_empty() || cited_by(at, &entries[at]).is_some_and(|number| wanted.contains(&number)))
+        .filter(|&at| { let said = entries[at].text.to_lowercase(); words.iter().all(|word| said.contains(word.as_str())) })
+        .collect();
+    if from > 1 && from > asked.len() { bail!("这样的参考文献只有 {} 条。", asked.len()) }
     let held = crate::reflist::holding(&entries, &store.list_papers()?);
-    let rows: Vec<Value> = entries.iter().zip(&held).enumerate().skip(from - 1).take(limit).map(|(at, (entry, held))| {
+    let rows: Vec<Value> = asked.iter().skip(from - 1).take(limit).map(|&at| {
+        let (entry, held) = (&entries[at], &held[at]);
         let mut row = json!({"at": at + 1, "text": entry.text});
         if let Some(number) = entry.number { row["number"] = json!(number) }
         if entry.page > 0 { row["page"] = json!(entry.page) }
@@ -203,7 +216,8 @@ pub fn list_references(store: &mut Store, args: &Value, fetch: Fetch) -> Result<
         row
     }).collect();
     let mut out = json!({"paperId": paper.id, "title": paper.title, "source": source, "total": entries.len(), "inLibrary": held.iter().flatten().count(), "references": rows});
-    if from - 1 + limit < entries.len() { out["next"] = json!(from + limit) }
+    if !wanted.is_empty() || !words.is_empty() { out["matched"] = json!(asked.len()) }
+    if limit > 0 && from - 1 + limit < asked.len() { out["next"] = json!(from + limit) }
     let missing = crate::reflist::missing(&entries);
     if !missing.is_empty() { out["notRead"] = json!(missing) }
     Ok(out)

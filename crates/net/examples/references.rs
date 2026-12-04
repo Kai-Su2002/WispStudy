@@ -5,12 +5,14 @@
 //! counting how many of a paper's references are found. With `--list` it prints the whole list as the window's
 //! 参考文献 shows it (`reflist::list`, entries that run over a page's end in one piece), each with its number and
 //! page, and the numbers that could not be cut; `--deposited` beside it asks Crossref, by the DOI on the paper's
-//! first pages, how long the list its publisher handed in is.
+//! first pages, how long the list its publisher handed in is. With `--body` it prints the pages as a model is
+//! handed them, without the list (`reflist::body`), what that comes to in tokens, and every stretch of the paper's
+//! own paragraphs that went with it.
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(path) = args.iter().find(|arg| !arg.starts_with("--") && arg.parse::<usize>().is_err()) else {
-        eprintln!("usage: references FILE.pdf [--find [N]]");
+        eprintln!("usage: references FILE.pdf [--find [N] | --list [--deposited] | --body]");
         std::process::exit(2);
     };
     let find = args.iter().position(|arg| arg == "--find");
@@ -31,6 +33,29 @@ fn main() {
             }
         });
         return eprintln!("{} entries, {} not cut {missing:?}{}", list.len(), missing.len(), deposited.unwrap_or_default());
+    }
+    if args.iter().any(|arg| arg == "--body") {
+        let started = std::time::Instant::now();
+        let body = wisp_core::reflist::body(&pages);
+        let took = started.elapsed().as_millis();
+        for (n, page) in body.pages.iter().enumerate() { println!("===== page {}\n{page}", n + 1) }
+        // What the paper says and is no longer there, by eight words of its paragraphs at a time.
+        let bare = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let (whole, read) = (bare(&pages.join("\n")), bare(&body.pages.join("\n")));
+        let blocks = wisp_core::structure::blocks(&pages);
+        let labels = wisp_core::structure::assign_sure(&blocks, "").0;
+        let (mut said, mut lost) = (0, vec![]);
+        for paragraph in wisp_core::structure::paragraphs(&blocks, &labels) {
+            for words in paragraph.text.split_whitespace().collect::<Vec<_>>().chunks(8) {
+                let wanted = bare(&words.join(" "));
+                if wanted.chars().count() < 20 || !whole.contains(&wanted) { continue }
+                said += 1;
+                if !read.contains(&wanted) { lost.push(format!("p{} {}", paragraph.page, words.join(" "))) }
+            }
+        }
+        for words in &lost { eprintln!("  lost: {words}") }
+        let tokens = |pages: &[String]| pages.iter().map(|page| wisp_core::compact::text_tokens(page)).sum::<usize>();
+        return eprintln!("{} left out; {} tokens of {}; {} of {said} stretches of the text lost; {took} ms", body.left_out, tokens(&body.pages), tokens(&pages), lost.len());
     }
     let (mut entries, mut asked, mut found) = (0, 0, 0);
     for (number, page) in pages.iter().enumerate() {

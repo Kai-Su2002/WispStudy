@@ -11,10 +11,12 @@
 
 use crate::fulltext::{bare, score, terms};
 use crate::model::{FieldDef, PUBLICATION_STATUSES, Paper, PaperFile, READINGS, SCREENINGS, label};
+use crate::reflist;
 use crate::skill::{self, Skill};
 use crate::tools::ToolDef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,7 +294,7 @@ const RULES: &str = "回答时遵循：\n\
 - 「我的笔记」是用户自己写的，可以引用，但要与论文本身的结论区分开。\n\
 - 只列出题目的文献没有摘要，对它们的内容不要下结论。\n\
 - 有的文献存了 PDF 却没读出文字，工具会给出读取时得到的原因。照原因转述即可，不要自己推测它是扫描件、加了密或者损坏了；全文检索看不到这些文献的正文，没有命中不等于文中没有。\n\
-- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。工具查的是整个文献库，不限于上面列出的文献。\n\
+- 上面的材料不够时使用工具：search_fulltext 在已保存的全文里找短语或关键词，read_fulltext_section 读一篇文献全文的一个部分（导言、方法、结果、讨论、图注），read_fulltext 按页读原文、核对某一页的上下文，list_papers 和 get_paper 查文献记录。只找一个具体的数值或说法时先用 search_fulltext 定位，再读那一页；要了解一篇文献做了什么、怎么做的，按部分读，只读回答用得上的部分，不要从头到尾逐页读。这次对话里已经给出或读过、还在上文的页面和段落直接用，不要再读一遍。给出的全文和 read_fulltext 读到的页面都略去了参考文献表，原处写着略去几条：问到一篇文献引了多少、引了哪些，或正文里的 [12] 是哪一篇时，用 list_references 查。工具查的是整个文献库，不限于上面列出的文献。\n\
 - search_online 可以在 PubMed、Europe PMC、Crossref、arXiv 里试检索，不写入文献库。保存或删除检索式、运行导入、撤销导入会改动文献库：只在用户明确要求时使用，并说明做了什么。收录判断由用户本人做出：你可以用 suggest_screening 提出建议，它会出现在筛选页等用户确认。自定义词条也一样由用户写入：你可以用 suggest_field 为一篇文献的一个词条提出取值和原文依据，它会出现在提取页等用户确认。\n\
 - 用户要求整理文献（打标签、加星标、改阅读状态、记一段笔记）时用 organise_papers，一次调用写全所有要改的文献；用户会先看到每一篇要改什么再决定是否允许。标签优先用文献库已有的。没有被要求时不要整理。\n\
 - list_pdf_annotations 读取用户在 PDF 上的下划线、高亮、方框、便签、文本框和笔记；用户提到划线、标注、阅读重点时主动读取。quote 是用户选中的原文，note 是用户自己的理解，不能把笔记当作论文结论。用 resourceId 区分同一文献的不同附件，页码属于该附件；引用前核对原文上下文。\n\
@@ -473,7 +475,8 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                 match fulltext.get(id) {
                     Some((file, pages)) => {
                         documents.push_str("\n## 全文（逐页）\n");
-                        ctx.files.push(give(&mut documents, file, None, pages));
+                        // Without its reference list, as `read_fulltext` gives it: `list_references` has that.
+                        ctx.files.push(give(&mut documents, file, None, &reflist::body(pages).pages));
                     }
                     None => documents.push_str("\n（这篇文献没有可读取的全文，只有上面的记录。）\n"),
                 }
@@ -501,6 +504,7 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
                         documents.push_str(&format!("\n### {tag} 的全文（逐页）\n"));
                         let mut given = GivenFile { file_id: file.id.clone(), title: file.title.clone(), attachment: None, pages: 0, pages_omitted: 0 };
                         let mut used = 0;
+                        let pages = reflist::body(pages).pages;
                         for (i, page) in pages.iter().enumerate() {
                             if used + page.len() > each {
                                 given.pages_omitted = pages.len() - i;
@@ -577,8 +581,22 @@ pub fn build_context_with(library_name: &str, topic: &str, papers: &[&Paper], fi
             }
             hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
             let mut used = 0;
-            let mut chosen: Vec<(&str, usize, &str)> = vec![];
-            for (_, id, n, page) in hits.into_iter().take(MAX_LIBRARY_PAGES) {
+            let mut chosen: Vec<(&str, usize, Cow<str>)> = vec![];
+            // A page of references names the question's words many times and says nothing of them: what matches is asked
+            // of the page without its entries. Most pages hit have none, and only a page that has is read so.
+            let mut bodies: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            let mut hits: Vec<(f32, &str, usize, Cow<str>)> = hits
+                .into_iter()
+                .take(MAX_LIBRARY_PAGES)
+                .filter_map(|(s, id, n, page)| {
+                    if reflist::entries(page).is_empty() { return Some((s, id, n, Cow::Borrowed(page))) }
+                    let body = bodies.entry(id).or_insert_with(|| reflist::body(&fulltext[id].1).pages)[n].clone();
+                    let s = score(&body.to_lowercase(), &words);
+                    (s > 0.).then_some((s, id, n, Cow::Owned(body)))
+                })
+                .collect();
+            hits.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            for (_, id, n, page) in hits {
                 if used + page.len() > room.pages { continue }
                 used += page.len();
                 chosen.push((id, n, page));
@@ -2329,8 +2347,8 @@ pub fn paper_to_read(paper: &Paper, pages: Option<&[String]>) -> (String, &'stat
         if !value.trim().is_empty() { prompt.push_str(&format!("{name}：{}\n", value.trim())) }
     }
     if !paper.abstract_text.trim().is_empty() { prompt.push_str(&format!("摘要：{}\n", paper.abstract_text.trim())) }
-    let pages = pages.filter(|pages| pages.iter().any(|page| !page.trim().is_empty()));
-    if let Some(pages) = pages {
+    let pages = pages.filter(|pages| pages.iter().any(|page| !page.trim().is_empty())).map(|pages| reflist::body(pages).pages);
+    if let Some(pages) = &pages {
         prompt.push_str("\n## 全文（逐页）\n");
         let mut used = 0;
         for (n, page) in pages.iter().enumerate() {
@@ -2631,6 +2649,22 @@ mod tests {
         assert!(without_held("read_fulltext_section", &longer, "", &[&longer]).is_some());
         assert_eq!(without_held("get_paper", &read(vec![page(1, &one)]), &ctx.documents, &[]), None);
         assert_eq!(ranges(&[1, 2, 3, 5, 8, 9]), "1–3、5、8–9");
+    }
+
+    #[test]
+    fn a_paper_is_handed_over_without_its_reference_list() {
+        let a = paper("a", "Root atlas", "");
+        let list = "References\n\n1. Liu Q, Liang Z. Auxin in rice roots. Mol Plant. 2021;14(3):384–94.\n2. Denyer T, Ma X. Auxin in the Arabidopsis root. Dev Cell. 2019;48(6):840–52.\n3. Shaw R, Tian X. Auxin analysis in plants. Mol Plant. 2021;14(1):115–26.";
+        let text = fulltext("a", &["Roots grow toward water [2].", "They branch there.", list]);
+        for scope in [Scope::Paper("a".into()), Scope::Papers(vec!["a".into()])] {
+            let ctx = build_context("L", "", &[&a], &[], &text, &[], &scope, "q", &[]);
+            assert!(ctx.documents.contains("They branch there.") && ctx.documents.contains("（此处略去参考文献 3 条）") && !ctx.documents.contains("Denyer"), "{}", ctx.documents);
+            assert_eq!((ctx.pages, ctx.pages_omitted), (3, 0));
+        }
+        assert!(!paper_to_read(&a, Some(&text["a"].1)).0.contains("Denyer"));
+        // Asked about the library, a page that says the question's words only in its references is not one that matches.
+        assert_eq!(build_context("L", "", &[&a], &[], &text, &[], &Scope::Library, "auxin", &[]).pages, 0);
+        assert_eq!(build_context("L", "", &[&a], &[], &text, &[], &Scope::Library, "branch", &[]).pages, 1);
     }
 
     #[test]

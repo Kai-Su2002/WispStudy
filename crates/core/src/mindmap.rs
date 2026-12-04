@@ -33,7 +33,7 @@ pub fn source(paper: &Paper, pages: &[String]) -> String {
     if !paper.authors.trim().is_empty() { out.push_str(&format!("作者：{}\n", paper.authors.trim())) }
     if !paper.abstract_text.trim().is_empty() { out.push_str(&format!("\n摘要：\n{}\n", paper.abstract_text.trim())) }
     let mut left = SOURCE;
-    for (n, page) in pages.iter().enumerate() {
+    for (n, page) in crate::reflist::body(pages).pages.iter().enumerate() {
         let page = page.trim();
         if page.is_empty() { continue }
         let cut: String = page.chars().take(left).collect();

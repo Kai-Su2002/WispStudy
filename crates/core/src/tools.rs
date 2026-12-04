@@ -274,11 +274,12 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_fulltext",
             "阅读全文",
-            "按页读取一篇文献的全文，用于核对上下文和逐字引用。一次最多 8 页。",
+            "按页读取一篇文献的全文，用于核对上下文和逐字引用。一次最多 8 页。参考文献表默认略去，原处写着略去几条：要查引了哪些文献用 list_references。",
             json!({
                 "paperId": {"type": "string", "description": "文献 ID。"},
                 "page": {"type": "integer", "description": "从第几页开始，默认 1。"},
                 "pages": {"type": "integer", "description": "读几页，默认 4，最大 8。"},
+                "references": {"type": "boolean", "description": "填 true 时连同参考文献表一起给出，默认不给。只在要核对参考文献在页面上的原样时用。"},
             }),
             &["paperId"],
         ),
@@ -441,11 +442,13 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "list_references",
             "一篇文献的参考文献",
-            "列出文献库里一篇文献引用了哪些文献：从它的 PDF 里解析参考文献表，逐条给出；PDF 里没有认出、或没有 PDF 时，用它的 DOI 取出版商登记在 Crossref 的那一份（结果的 source 说明来自哪里）。每条有原文（text），有的带编号（number，正文里引用它的数字）、所在页（page）、DOI；文献库里已有的带 paperId。要知道一篇论文引了什么、正文里的 [12] 是哪一篇、它引的哪些还没收进文献库时用它，不要用 read_fulltext 翻最后几页。没有切分出来的编号列在 notRead 里，不要当作没有这几条。一次给出一段，没列完时 next 是接着列的位置，填进 from。",
+            "查一篇文献引用了多少篇、引用了哪些：total 是条数，inLibrary 是其中文献库里已有的篇数，references 逐条给出原文（text），有的带编号（number，正文里引用它的数字）、所在页（page）、DOI；文献库里已有的带 paperId。numbers 只取这几个编号（正文里的 [12] 是哪一篇），query 只取含这些词的（作者、期刊、题目里的词、年份），只问数量时 limit 填 0；都不给时从头逐批列，next 是接着列的位置，填进 from。列表从它的 PDF 里解析；没有 PDF 或没认出来时，用它的 DOI 取出版商登记在 Crossref 的那一份（source 说明来自哪里）。没有切分出来的编号在 notRead 里，不要当作没有这几条。",
             json!({
                 "paperId": {"type": "string", "description": "文献 ID。"},
+                "numbers": {"type": "array", "items": {"type": "integer"}, "description": "只取这几条：参考文献的编号；列表没有编号时是第几条。"},
+                "query": {"type": "string", "description": "只取原文里含有这些词的，几个词用空格分开，都要有，不分大小写。"},
                 "from": {"type": "integer", "description": "从第几条列起，默认 1。"},
-                "limit": {"type": "integer", "description": "最多列多少条，默认 50，最多 200。"},
+                "limit": {"type": "integer", "description": "最多列多少条，默认 50，最多 200；填 0 只给数量。"},
             }),
             &["paperId"],
         ),
@@ -939,7 +942,7 @@ pub const TAKING_UP: [&str; 1] = ["read_conversation"];
 
 /// The tools a conversation of the home page may point at a library on the shelf with `library` (跨库提问, #275):
 /// those that read papers and what is kept with them. None of them writes, and none asks for a yes.
-pub const ACROSS: [&str; 12] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_fulltext_section", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
+pub const ACROSS: [&str; 13] = ["library_status", "list_papers", "get_paper", "search_fulltext", "read_fulltext", "read_fulltext_section", "list_references", "read_table", "find_passages", "list_pdf_annotations", "list_figures", "list_methods", "list_introductions"];
 
 /// The tools of the home page's assistant, whose conversation is a library of its own that is not on the shelf
 /// yet: those of a library, bound to the conversation's own papers, and beside them `list_libraries` and a
@@ -976,7 +979,7 @@ pub const GROUPS: [Group; 7] = [
     Group { key: "slides", title: "幻灯片", about: "把文献做成汇报用的幻灯片（.pptx），读用户给的参考 PowerPoint", tools: &["make_slides", "read_slides"] },
     Group { key: "word", title: "Word 与引用格式", about: "Word 文件里的引用：读出它们、换一种引用格式重排、把引用的文献收进文献库，把 Word 稿件收进写作页；引用格式（CSL）的列出、查看、试排和保存", tools: &["restyle_docx", "import_docx_references", "read_docx_citations", "import_manuscript", "list_cite_styles", "read_cite_style", "try_cite_style", "save_cite_style"] },
     Group { key: "notes", title: "笔记导出", about: "把一篇文献的笔记和问答整理成 Markdown，导出到本地或保存到 Notion", tools: &["list_note_sources", "prepare_note", "export_note", "save_note_to_notion", "resolve_note_save"] },
-    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，列出一篇文献引用的文献，导出文献库", tools: &["list_references", "save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
+    Group { key: "import", title: "检索与导入", about: "把文献收进文献库：检索式的保存、核对、运行和删除，导入记录的列出和撤销，导入 PDF、BibTeX/RIS、Zotero 和文献网页，为文献查找开放全文，导出文献库", tools: &["save_search", "check_search", "run_search", "list_searches", "remove_search", "screening_signals", "check_retractions", "list_imports", "undo_import", "import_pdf", "import_references", "import_zotero", "list_zotero_libraries", "import_url", "find_pdf", "export_library"] },
     Group { key: "pdf", title: "PDF 文件", about: "压缩 PDF，为扫描的 PDF 做文字识别", tools: &["compress_pdf", "ocr_pdf"] },
 ];
 
@@ -1144,7 +1147,9 @@ pub fn describe_call(name: &str, args: &Value) -> String {
             ("paragraph", Value::Number(n)) if name == "write_translation" => numbers.push((key, if n.as_u64() == Some(0) { "节名".to_string() } else { format!("第 {n} 段") })),
             ("text", Value::String(text)) if name == "write_translation" => numbers.push((key, format!("译文 {}", crate::manuscript::length_said(text)))),
             (_, Value::String(text)) if !text.trim().is_empty() => words.push((key, text.split_whitespace().collect::<Vec<_>>().join(" "))),
+            ("limit", Value::Number(n)) if name == "list_references" && n.as_u64() == Some(0) => numbers.push((key, "数量".into())),
             (_, Value::Number(n)) => numbers.push((key, format!("{key} {n}"))),
+            ("numbers", Value::Array(items)) if name == "list_references" => numbers.push((key, format!("[{}]", items.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")))),
             ("changes", Value::Array(items)) => numbers.push((key, format!("{} 篇", items.len()))),
             ("edits", Value::Array(items)) => numbers.push((key, format!("{} 处", items.len()))),
             ("remarks", Value::Array(items)) => numbers.push((key, format!("{} 条", items.len()))),
@@ -1164,7 +1169,7 @@ pub fn describe_result(result: &Result<Value, String>) -> String {
     match result {
         Err(error) => error.clone(),
         Ok(value) => {
-            if let Some(total) = value["total"].as_u64() {
+            if let Some(total) = value["matched"].as_u64().or(value["total"].as_u64()) {
                 format!("{total} 条结果")
             } else if let (Some(engine), Some(results)) = (value["engine"].as_str(), value["results"].as_array()) {
                 format!("{engine}：{} 个网页", results.len())
@@ -2104,6 +2109,7 @@ fn read_fulltext(store: &mut Store, args: &Value) -> Result<Value> {
     let from = number(args, "page", 1, usize::MAX)?.max(1);
     let count = number(args, "pages", 4, 8)?.max(1);
     if from > pages.len() { bail!("这篇文献的全文只有 {} 页。", pages.len()) }
+    let pages = if truth(args, "references", false)? { pages } else { crate::reflist::body(&pages).pages };
     let read: Vec<Value> = pages.iter().enumerate().skip(from - 1).take(count).map(|(n, page)| json!({"page": n + 1, "text": page})).collect();
     Ok(json!({"paperId": paper.id, "title": paper.title, "pageCount": pages.len(), "pages": read}))
 }
@@ -4515,6 +4521,36 @@ pub(crate) mod tests {
         // A paper in the trash takes no file.
         store.trash_paper(&waiting).unwrap();
         assert!(call(&root, "add_files", &json!({"paperId": waiting, "files": [{"path": pdf, "kind": "fulltext"}]})).unwrap_err().contains("回收站"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_paper_is_read_without_its_references_and_those_are_asked_for() {
+        let (root, id) = sample();
+        let mut store = Store::open(&find_library(&root, "").unwrap().dir).unwrap();
+        let file = store.paper_files(&id).unwrap().remove(0);
+        let cited = ["Liu Q, Liang Z. Transcriptional landscape of rice roots. Mol Plant. 2021;14(3):384–94.", "Denyer T, Ma X. Spatiotemporal trajectories in the Arabidopsis root. Dev Cell. 2019;48(6):840–52.", "Shaw R, Tian X. Single-cell transcriptome analysis in plants. Mol Plant. 2021;14(1):115–26.", "Grün D. Design and analysis of single-cell experiments. Cell. 2015;163:799–810."];
+        let list: Vec<String> = cited.iter().enumerate().map(|(n, entry)| format!("{}. {entry}", n + 1)).collect();
+        let pages = vec!["Introduction\nRoots grow toward water [2].".to_string(), format!("They branch there.\n\nReferences\n\n{}\n\nAcknowledgements\n\nWe thank the growers.", list.join("\n"))];
+        store.save_fulltext_pages(&file.id, &Ok(pages.clone())).unwrap();
+        // The pages keep everything but the entries, and say how many stood there; with `references` they are as they were.
+        let text = |args: Value| call(&root, "read_fulltext", &args).unwrap()["pages"].as_array().unwrap().iter().map(|page| page["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(text(json!({"paperId": id})), [pages[0].as_str(), "They branch there.\n\nReferences\n\n（此处略去参考文献 4 条）\n\nAcknowledgements\n\nWe thank the growers."]);
+        assert_eq!(text(json!({"paperId": id, "references": "true"})), pages);
+        // How many, which one a number is, and those that say some words.
+        let ask = |args: Value| call(&root, "list_references", &args).unwrap();
+        let at = |found: &Value| found["references"].as_array().unwrap().iter().map(|entry| entry["number"].as_u64().unwrap()).collect::<Vec<_>>();
+        let count = ask(json!({"paperId": id, "limit": 0}));
+        assert_eq!((count["total"].as_u64(), count["inLibrary"].as_u64(), count["references"].as_array().map(Vec::len), count.get("next")), (Some(4), Some(0), Some(0), None));
+        let second = ask(json!({"paperId": id, "numbers": [2]}));
+        assert_eq!((second["total"].as_u64(), second["matched"].as_u64(), second["references"][0]["text"].as_str()), (Some(4), Some(1), Some(cited[1])));
+        assert_eq!(at(&ask(json!({"paperId": id, "numbers": "3"}))), [3]);
+        assert_eq!(at(&ask(json!({"paperId": id, "query": "mol plant 2021"}))), [1, 3]);
+        assert_eq!(ask(json!({"paperId": id, "query": "zebrafish"}))["matched"], 0);
+        let first = ask(json!({"paperId": id, "limit": 3}));
+        assert_eq!((at(&first), first["next"].as_u64(), at(&ask(json!({"paperId": id, "from": 4})))), (vec![1, 2, 3], Some(4), vec![4]));
+        assert!(call(&root, "list_references", &json!({"paperId": id, "from": 5})).unwrap_err().contains("只有 4 条"));
+        assert_eq!(describe_call("list_references", &json!({"numbers": [2, 3]})), "一篇文献的参考文献：[2, 3]");
         std::fs::remove_dir_all(root).ok();
     }
 

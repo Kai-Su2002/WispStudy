@@ -21,6 +21,7 @@ use crate::structure;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -313,41 +314,144 @@ fn mended(lines: &[Line], found: Vec<(u32, Range<usize>)>) -> Vec<(u32, Range<us
 /// The reference list of a paper, from its pages as `fulltext` gives them: its entries in the order they stand.
 /// An entry the rules cannot cut is left out, not cut wrong (`missing` says which numbers of a numbered list).
 pub fn list(pages: &[String]) -> Vec<Entry> {
-    let Some((first, offset)) = begins(pages) else { return vec![] };
-    let furniture = structure::furniture(pages);
-    // The pages from there as one text, what each has at its head and foot left out: an entry goes on over it.
-    let (mut text, mut starts) = (String::new(), vec![]);
-    for (at, page) in pages.iter().enumerate().skip(first) {
-        starts.push((text.len(), at + 1));
-        for line in page[if at == first { offset } else { 0 }..].split('\n') {
-            let bare = line.trim();
-            let number = !bare.is_empty() && bare.len() <= 4 && bare.bytes().all(|b| b.is_ascii_digit());
-            if number || (bare.chars().any(char::is_alphabetic) && furniture.contains(&structure::shape(bare))) { continue }
-            text.push_str(line);
-            text.push('\n');
-        }
+    let Some(text) = Following::of(pages) else { return vec![] };
+    let mut lines = lines(&text.text);
+    let found = cut(&text, &mut lines);
+    let lexicon = structure::lexicon(pages);
+    let page = |line: usize| text.place(lines[line].at).0;
+    // The last entry of a page has the page's foot after it, where that is no line that comes back on other pages: it
+    // ended before, when it reads as whole there. One that goes on over the page's end has not, and an address set
+    // apart is still its own.
+    let ended = |n: usize, range: &Range<usize>| {
+        let here = page(range.start);
+        if page(range.end - 1) != here || found.get(n + 1).is_some_and(|(_, next)| page(next.start) == here) { return range.end }
+        closes(&lines, range.start).filter(|&to| to < range.end && reads_as_entry(&joined(&lines[range.start..to])) && !["http", "doi", "10."].iter().any(|head| lines[to].text.to_lowercase().starts_with(head))).unwrap_or(range.end)
+    };
+    found
+        .iter()
+        .enumerate()
+        .map(|(n, (number, range))| {
+            let (number, range) = (*number, range.start..ended(n, range));
+            let mut entry = String::new();
+            for (n, line) in lines[range.clone()].iter().enumerate() {
+                let words = if n == 0 { line.text[opening(line.text, number)..].trim_start() } else { line.text };
+                if entry.is_empty() { entry.push_str(words) } else { structure::join_text(&mut entry, words, &lexicon) }
+            }
+            let words = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+            Entry { number, page: text.place(lines[range.start].at).0 + 1, doi: lookup::find_doi(&words).unwrap_or_default(), text: words }
+        })
+        .collect()
+}
+
+/// A paper's pages as they are read for what they say: without the entries of its reference list.
+pub struct Body {
+    /// As many as the paper has, each with a word where entries stood.
+    pub pages: Vec<String>,
+    /// How many entries were left out.
+    pub left_out: usize,
+}
+
+/// The pages of a paper without its reference list, which is a fifth to a third of many: what a model is handed to
+/// read the paper. Only lines known for an entry's go, so the heading, an entry the rules did not cut and everything
+/// between stay. `list` has what was left out.
+pub fn body(pages: &[String]) -> Body {
+    let whole = || Body { pages: pages.to_vec(), left_out: 0 };
+    let Some(text) = Following::of(pages) else { return whole() };
+    let mut lines = lines(&text.text);
+    let found = cut(&text, &mut lines);
+    if found.is_empty() { return whole() }
+    // The lines that go, by page and where they begin in it; and how many entries begin on each page.
+    let (mut gone, mut begun) = (HashSet::new(), vec![0; pages.len()]);
+    for (_, range) in &found {
+        begun[text.place(lines[range.start].at).0] += 1;
+        // An entry may have been cut as far as the next one opens: what follows after it has ended is no part of it.
+        let end = closes(&lines, range.start).map_or(range.end, |to| to.min(range.end));
+        for line in &lines[range.start..end] { gone.insert(text.place(line.at)); }
     }
-    let mut lines = lines(&text);
-    let beside = numbers_apart(&mut lines);
-    let page_of = |line: usize| starts.iter().rev().find(|(start, _)| *start <= lines[line].at).map_or(first + 1, |(_, page)| *page);
-    let (by_number, by_author) = (kept(&lines, numbered(&lines)), kept(&lines, by_author(&lines)));
+    let read = pages.iter().enumerate().map(|(at, page)| {
+        let (mut out, mut offset, mut said, mut after) = (String::with_capacity(page.len()), 0, false, false);
+        for line in page.split('\n') {
+            let goes = gone.contains(&(at, offset));
+            offset += line.len() + 1;
+            if goes && !said {
+                out.push_str(&if begun[at] > 0 { format!("（此处略去参考文献 {} 条）\n", begun[at]) } else { "（此处略去参考文献）\n".to_string() });
+                said = true;
+            }
+            // The blank lines between entries go with them, and their numbers where those have lines of their own.
+            if goes || (after && (line.trim().is_empty() || ALONE.is_match(line.trim()))) {
+                after = true;
+                continue;
+            }
+            // What stood apart from the entry before it still does.
+            if after { out.push('\n') }
+            after = false;
+            out.push_str(line);
+            out.push('\n');
+        }
+        if said { out.trim_end().to_string() } else { page.clone() }
+    }).collect();
+    Body { pages: read, left_out: found.len() }
+}
+
+/// The pages of a paper from where its reference list begins, as one text, what each has at its head and foot left
+/// out: an entry goes on over it.
+struct Following {
+    text: String,
+    /// Where each line begins: in the text, and the page (from 0) and the place in it that it was taken from.
+    from: Vec<(usize, usize, usize)>,
+}
+
+impl Following {
+    fn of(pages: &[String]) -> Option<Following> {
+        let (first, begin) = begins(pages)?;
+        let furniture = structure::furniture(pages);
+        let mut out = Following { text: String::new(), from: vec![] };
+        for (at, page) in pages.iter().enumerate().skip(first) {
+            let mut offset = if at == first { begin } else { 0 };
+            for line in page[offset..].split('\n') {
+                let (bare, here) = (line.trim(), offset);
+                offset += line.len() + 1;
+                let number = !bare.is_empty() && bare.len() <= 4 && bare.bytes().all(|b| b.is_ascii_digit());
+                if number || (bare.chars().any(char::is_alphabetic) && furniture.contains(&structure::shape(bare))) { continue }
+                out.from.push((out.text.len(), at, here));
+                out.text.push_str(line);
+                out.text.push('\n');
+            }
+        }
+        Some(out)
+    }
+
+    /// The line a place of the text stands in: its page, from 0, and where it begins there.
+    fn place(&self, at: usize) -> (usize, usize) {
+        let line = self.from.partition_point(|(start, ..)| *start <= at).saturating_sub(1);
+        self.from.get(line).map_or((0, 0), |&(_, page, offset)| (page, offset))
+    }
+}
+
+/// The entries of the list in `lines`, those of `text`: each with its number and its lines. Numbers on lines of their
+/// own are taken out of `lines`.
+fn cut(text: &Following, lines: &mut Vec<Line>) -> Vec<(Option<u32>, Range<usize>)> {
+    let beside = numbers_apart(lines);
+    let lines = &*lines;
+    let page_of = |line: usize| text.place(lines[line].at).0 + 1;
+    let (by_number, by_author) = (kept(lines, numbered(lines)), kept(lines, by_author(lines)));
     // Steps and tables after a list without numbers are numbered too: the list is the way most entries are cut by.
-    let found: Vec<(Option<u32>, Range<usize>)> = if by_number.len() >= by_author.len() {
+    if by_number.len() >= by_author.len() {
         let numbers: Vec<u32> = by_number.iter().map(|range| label(lines[range.start].text).map_or(0, |(number, _)| number)).collect();
         let counted = counting(&numbers).into_iter().map(|at| (numbers[at], by_number[at].clone())).collect();
-        let mut whole = mended(&lines, counted);
+        let mut whole = mended(lines, counted);
         // The last ones may stand over the page's end with none beside them, among what closes the paper: the number
         // wanted, on that page or the next, opens one when it reads as an entry.
         while let Some((number, range)) = whole.last() {
             let (wanted, page) = (number + 1, page_of(range.start));
-            let next = (range.start + 1..lines.len()).take_while(|&at| page_of(at) <= page + 1).filter(|&at| numbered_so(lines[at].text, wanted)).find_map(|at| closes(&lines, at).map(|to| at..to).filter(|range| reads_as_entry(&joined(&lines[range.clone()]))));
+            let next = (range.start + 1..lines.len()).take_while(|&at| page_of(at) <= page + 1).filter(|&at| numbered_so(lines[at].text, wanted)).find_map(|at| closes(lines, at).map(|to| at..to).filter(|range| reads_as_entry(&joined(&lines[range.clone()]))));
             let Some(next) = next else { break };
             whole.push((wanted, next));
         }
         whole.into_iter().map(|(number, range)| (Some(number), range)).collect()
     } else {
         // Without numbers nothing says that a list goes on after pages of other things: it ends where a page has none of it.
-        let mut last = first + 1;
+        let mut last = text.from.first().map_or(1, |(_, page, _)| page + 1);
         // One cut in the middle of its authors ("…, M., and") is the rest of an entry whose own first name was not known for one.
         let whole = |range: &Range<usize>| range.start == 0 || !(lines[range.start - 1].text.ends_with([',', '&', ';']) || lines[range.start - 1].text.ends_with(" and"));
         let found: Vec<Range<usize>> = by_author.into_iter().filter(whole).take_while(|range| {
@@ -362,20 +466,7 @@ pub fn list(pages: &[String]) -> Vec<Entry> {
         let numbers: Vec<Option<u32>> = found.iter().map(|range| beside.iter().find(|(line, _)| if before { *line == range.start } else { *line > range.start && *line <= range.end }).map(|(_, number)| *number)).collect();
         let counts = numbers.iter().flatten().zip(numbers.iter().flatten().skip(1)).all(|(one, next)| one < next);
         found.into_iter().zip(numbers).map(|(range, number)| (number.filter(|_| counts), range)).collect()
-    };
-    let lexicon = structure::lexicon(pages);
-    found
-        .into_iter()
-        .map(|(number, range)| {
-            let mut entry = String::new();
-            for (n, line) in lines[range.clone()].iter().enumerate() {
-                let words = if n == 0 { line.text[opening(line.text, number)..].trim_start() } else { line.text };
-                if entry.is_empty() { entry.push_str(words) } else { structure::join_text(&mut entry, words, &lexicon) }
-            }
-            let text = entry.split_whitespace().collect::<Vec<_>>().join(" ");
-            Entry { number, page: page_of(range.start), doi: lookup::find_doi(&text).unwrap_or_default(), text }
-        })
-        .collect()
+    }
 }
 
 /// How much of an entry's first line its number takes, when it stands there.
