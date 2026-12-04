@@ -21,7 +21,7 @@ const LINK_TALL: f32 = 320.;
 
 /// About how many lines a text of the card's body takes in `room` pixels: a Chinese character is as wide as two
 /// letters. The card's height is guessed from it, so it hangs under the link wherever it fits there.
-fn lines_in(text: &str, room: f32) -> f32 {
+pub(super) fn lines_in(text: &str, room: f32) -> f32 {
     let wide: f32 = text.chars().map(|c| if wisp_core::structure::is_cjk(c) { 12. } else { 6.8 }).sum::<f32>() * f32::from(text_px(1.));
     (wide / room.max(1.)).ceil().max(1.)
 }
@@ -53,6 +53,8 @@ impl PdfView {
         let tips = self.selection.is_none() && !self.selecting;
         let mut boxes = vec![];
         for (n, (link, verdict)) in self.links_on(page).iter().enumerate() {
+            // A publisher's link on a citation's number: the citation's card has the click (`cites.rs`).
+            if link.boxes.iter().any(|b| self.cite_over(page, b)) { continue }
             for (line, b) in link.boxes.iter().enumerate() {
                 let b = self.shown_rect(page, *b);
                 // Unique in the view: the same page may be drawn in both halves.

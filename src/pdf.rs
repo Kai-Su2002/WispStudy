@@ -13,15 +13,19 @@ use crate::ui;
 use crate::input::{InputEvent, TextInput};
 use gpui::{prelude::FluentBuilder, *};
 use wisp_core::annotation::{Annotation, COLORS, Kind, TextPart, TextStyle};
+use wisp_core::citeref::{self, Cited};
 use wisp_core::figfind;
 use wisp_core::figref;
 use wisp_core::handles::{self, Grab};
 use wisp_core::pdflink::{self, Goes, Link, Verdict, Warning};
 use wisp_core::pdftext::{self, Mark};
 
+mod cites;
 mod gallery;
 mod links;
 mod theirs;
+use cites::CiteCard;
+pub use cites::Held;
 use links::LinkCard;
 
 actions!(pdf, [CopySelection, FindInPdf, RemoveChosen, UndoMark, RedoMark]);
@@ -106,6 +110,10 @@ pub enum PdfEvent {
     /// 返回刚才位置 to a place in another PDF of the paper: show that file again and `PdfView::restore` it
     /// there, with the places left before it.
     FigureReturn { back: Return, trail: Vec<Return> },
+    /// A citation's card opened (`cites.rs`): the owner says what the library has of what it lists (`PdfView::hold_cited`).
+    Cites,
+    /// The entry of the reference list in these words: the paper it is opened, when the library has it, else taken in.
+    TakeCited(String),
     /// The file has been read through for its figures (`figure_places`), and what was read is kept for `file_figures`.
     FiguresRead,
     /// 图片 (`gallery.rs`): figures of the file to keep in 图片库. The owner answers with `gallery_kept`.
@@ -1254,6 +1262,8 @@ pub(crate) enum Reply {
     /// each with its 0-based page; and the page to read on from, none when the file is read through.
     /// With them, where those pages' text speaks of figures, each with its paragraph (`figref::spoken`).
     Figures(Vec<(usize, Vec<figref::Shown>, Vec<[f32; 4]>)>, Vec<figref::Spoken>, Option<usize>),
+    /// The file's reference list and the places of its text that cite it by number, once its text is read through.
+    Cited(Arc<Cited>),
 }
 
 /// Collects the glyphs of a page as it is interpreted: what each one says
@@ -1334,6 +1344,8 @@ pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: 
     // read, and the frame once all are. A page's figures are looked for only then.
     let mut text_boxes: Vec<((f32, f32), Option<[f32; 4]>)> = vec![];
     let mut frame: Option<Option<figfind::Frame>> = None;
+    // Read off the same glyphs on the way: what the text cites.
+    let mut cites = citeref::Reader::default();
     let glyphs_of = |index: usize, read: &mut HashMap<usize, Arc<Glyphs>>| -> Option<Arc<Glyphs>> {
         if let Some(known) = read.get(&index) { return Some(known.clone()) }
         let page = pages.get(index)?;
@@ -1492,8 +1504,15 @@ pub(crate) fn worker(path: PathBuf, requests: mpsc::Receiver<Request>, replies: 
             // First what the file sets its text in, some pages at a time as well: no page says by itself what
             // on it is the running head. Until that is known nothing is read, and the same page is asked for again.
             let Some(frame) = &frame else {
-                for page in pages.iter().skip(text_boxes.len()).take(FRAME_CHUNK) { text_boxes.push((page.render_dimensions(), figfind::text_box(&pdftext::page_marks(page, &text_cache)))) }
-                if text_boxes.len() >= last { frame = Some(figfind::Frame::of(&text_boxes)) }
+                for page in pages.iter().skip(text_boxes.len()).take(FRAME_CHUNK) {
+                    let marks = pdftext::page_marks(page, &text_cache);
+                    text_boxes.push((page.render_dimensions(), figfind::text_box(&marks)));
+                    cites.page(&marks);
+                }
+                if text_boxes.len() >= last {
+                    frame = Some(figfind::Frame::of(&text_boxes));
+                    if replies.send_blocking(Reply::Cited(Arc::new(std::mem::take(&mut cites).cited()))).is_err() { return }
+                }
                 if replies.send_blocking(Reply::Figures(vec![], vec![], Some(from))).is_err() { return }
                 continue;
             };
@@ -1706,6 +1725,12 @@ pub struct PdfView {
     pressed_figure: Option<(FigureCard, Point<Pixels>)>,
     /// The figure whose number was clicked, shown by the number.
     figure_card: Option<FigureCard>,
+    /// The file's reference list and the places of its text that cite it by number (`cites.rs`), read with `figure_places`.
+    cited: Arc<Cited>,
+    /// The citation the pointer went down on, and where in the window: a release close by is a click on it.
+    pressed_cite: Option<(CiteCard, Point<Pixels>)>,
+    /// The citation clicked: what it cites, shown by its number.
+    cite_card: Option<CiteCard>,
     /// Each page's links to addresses, with what a reader is told of each: kept as `marks` is.
     links: HashMap<usize, Arc<Vec<(Link, Verdict)>>>,
     /// The link the pointer went down on, and where in the window: a release close by is a click on it.
@@ -1891,6 +1916,9 @@ impl PdfView {
             links: HashMap::new(),
             pressed_link: None,
             link_card: None,
+            cited: Arc::default(),
+            pressed_cite: None,
+            cite_card: None,
             returns: vec![],
             label: String::new(),
             main: true,
@@ -3190,7 +3218,7 @@ impl PdfView {
                 }
                 // Read for its figures before (the paper was on show a while ago): they are there at once.
                 if let Some(known) = known_figures(&self.path).filter(|known| known.sizes.len() == self.sizes.len()) {
-                    (self.figure_places, self.figure_spoken) = (known.index.clone(), known.spoken.clone());
+                    (self.figure_places, self.figure_spoken, self.cited) = (known.index.clone(), known.spoken.clone(), known.cited.clone());
                     (self.figures_asked, self.figures_settled) = (true, true);
                     self.want_gallery(cx);
                     cx.emit(PdfEvent::FiguresRead);
@@ -3282,6 +3310,7 @@ impl PdfView {
                 // A selection over this page reads it now.
                 self.picked = None;
             }
+            Reply::Cited(cited) => self.cited = cited,
             Reply::Figures(read, said, next) => {
                 self.figure_spoken.extend(said);
                 for (index, shown, loose) in read {
@@ -3296,7 +3325,7 @@ impl PdfView {
                         self.figure_places.settle();
                         self.figures_settled = true;
                         self.want_gallery(cx);
-                        keep_file_figures(&self.path, Arc::new(figref::Read { index: self.figure_places.clone(), spoken: self.figure_spoken.clone(), sizes: self.sizes.clone() }));
+                        keep_file_figures(&self.path, Arc::new(figref::Read { index: self.figure_places.clone(), spoken: self.figure_spoken.clone(), sizes: self.sizes.clone(), cited: self.cited.clone() }));
                         cx.emit(PdfEvent::FiguresRead);
                     }
                 }
@@ -3619,6 +3648,8 @@ impl PdfView {
         let refs: Vec<Div> = if free { self.figure_mentions(index).into_iter().flat_map(|(_, boxes)| boxes.iter().copied()).map(on).map(|line| div().absolute().left(px(line[0] * scale)).top(px(line[1] * scale)).w(px((line[2] - line[0]) * scale)).h(px((line[3] - line[1]) * scale + 1.)).cursor_pointer().border_b_1().border_color(gpui::transparent_black()).hover(|s| s.border_color(Theme::accent()))).collect() } else { vec![] };
         // The page's links, the same way; where one leads is said on hover and asked by a click (`links.rs`).
         let links = if free { self.link_boxes(pane, index, scale) } else { vec![] };
+        // The numbers the text cites the reference list by, over a link the publisher set on one (`cites.rs`).
+        let cites = if free { self.cite_boxes(index, scale) } else { vec![] };
         // What the find bar found on this page: the place gone to stronger.
         let found: Vec<Div> = self
             .finder
@@ -3660,7 +3691,7 @@ impl PdfView {
             return div().w_full().flex().pb(px(PAGE_GAP)).child(sheet).into_any_element();
         }
         let sheet = match image {
-            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, exact, sharp)).children(refs).children(links).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
+            Some((image, _)) => sheet.when(cutting || !free, |d| d.cursor_crosshair()).when(free, |d| d.cursor_text()).child(sheet_picture(image, width, height, exact, sharp)).children(refs).children(links).children(cites).children(annotations).children(spoken).children(selected).children(marks).children(found).children(kept).children(collecting).children(cut).children(shapes).children(texts).children(drawing).children(notes).children(grips).children(writing).children(hand),
             None => sheet.flex().items_center().justify_center().text_size(text_px(12.)).text_color(Theme::text_placeholder()).child(if self.broken.contains(&index) { tf!("第 {} 页无法渲染", "Cannot render page {}", index + 1) } else { tf!("第 {} 页", "Page {}", index + 1) }),
         };
         // Draw over the image without changing its size or covering the text.
@@ -3730,6 +3761,7 @@ impl PdfView {
         (self.selection, self.selecting, self.translation, self.pressed_mark, self.shape_drag, self.frame_drag, self.mark_menu) = (None, false, None, None, None, None, None);
         (self.figure_card, self.pressed_figure, self.link_card, self.pressed_link) = (None, None, None, None);
         self.theirs = None;
+        (self.cite_card, self.pressed_cite) = (None, None);
         (self.pressed_at, self.reaching, self.edge_scroll, self.stretched) = (Some(event.position), None, None, false);
         // The half pressed in is the one worked in; a drag stays in it. The line between the two is neither.
         let Some(pane) = self.pane_under(event.position) else {
@@ -3799,8 +3831,10 @@ impl PdfView {
         self.pressed_mark = self.highlight_at(page, x, y).map(|(id, line)| MarkMenu { id, page, x, line }).or_else(|| self.cut_mark_at(page, x, y)).map(|menu| (menu, event.position));
         // A figure's number in the text: a click on it shows the figure. A highlight over it has the click.
         if self.pressed_mark.is_none() && event.click_count == 1 { self.pressed_figure = self.figure_at(page, x, y).map(|card| (card, event.position)) }
-        // A link: a click on it shows where it leads, and opens nothing yet. A highlight or a figure's number has the click.
-        if self.pressed_mark.is_none() && self.pressed_figure.is_none() && event.click_count == 1 { self.pressed_link = self.link_at(page, x, y).map(|card| (card, event.position)) }
+        // A number that cites: a click on it shows what.
+        if self.pressed_mark.is_none() && self.pressed_figure.is_none() && event.click_count == 1 { self.pressed_cite = self.cite_at(page, x, y).map(|card| (card, event.position)) }
+        // A link: a click on it shows where it leads, and opens nothing yet. A highlight, a figure's number or a citation has the click.
+        if self.pressed_mark.is_none() && self.pressed_figure.is_none() && self.pressed_cite.is_none() && event.click_count == 1 { self.pressed_link = self.link_at(page, x, y).map(|card| (card, event.position)) }
         if let Some((marks, at)) = self.marks.get(&page).and_then(|marks| Some((marks, pdftext::mark_at(marks, x, y)?))) {
             self.selection = Some(Selection::at(page, at));
             self.selecting = true;
@@ -3980,8 +4014,9 @@ impl PdfView {
     /// selected nothing, and one that went down on a highlight and came up close by clicked it.
     fn release(&mut self, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         let (pressed, figure, link) = (self.pressed_mark.take(), self.pressed_figure.take(), self.pressed_link.take());
+        let cite = self.pressed_cite.take();
         (self.pressed_at, self.reaching, self.edge_scroll) = (None, None, None);
-        if !std::mem::take(&mut self.selecting) && pressed.is_none() && figure.is_none() && link.is_none() { return }
+        if !std::mem::take(&mut self.selecting) && pressed.is_none() && figure.is_none() && cite.is_none() && link.is_none() { return }
         // The dialog's frame let go of: the piece it frames now goes to the dialog.
         if let Some(held) = self.frame_drag.take() {
             // Sized down to nothing, it was a slip of the hand: the frame is as it was.
@@ -4036,6 +4071,10 @@ impl PdfView {
         // A figure's number clicked, not dragged across: its figure is shown by it.
         if let (Some((card, from)), Some(at)) = (figure, at) && self.selection.is_none() && self.cut.is_none() && f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) <= 4. {
             self.figure_card = Some(card);
+        }
+        // A citation clicked, not dragged across: what it cites is shown by it.
+        if let (Some((card, from)), Some(at)) = (cite, at) && self.selection.is_none() && self.cut.is_none() && f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) <= 4. {
+            self.show_cites(card, cx);
         }
         // A link clicked, not dragged across: where it leads is shown by it, to be opened from there.
         if let (Some((card, from)), Some(at)) = (link, at) && self.selection.is_none() && self.cut.is_none() && f32::from((at.x - from.x).abs()).max(f32::from((at.y - from.y).abs())) <= 4. {
@@ -5595,6 +5634,7 @@ impl Render for PdfView {
         let card = self.translation_card(cx);
         let figure_card = self.figure_card(cx);
         let link_card = self.link_card(cx);
+        let cite_card = self.cite_card(cx);
         let return_chip = self.return_chip(cx);
         let mark_menu = self.mark_menu(cx);
         let note_card = self.note_card(window, cx);
@@ -5646,7 +5686,7 @@ impl Render for PdfView {
                     this.overview = false;
                 } else if this.text_edit.is_some() {
                     this.finish_text(true, cx);
-                } else if this.figure_card.take().is_some() || this.link_card.take().is_some() || this.view_menu.take().is_some() || this.mark_menu.take().is_some() || this.text_palette.take().is_some() || this.chosen.take().is_some() {
+                } else if this.figure_card.take().is_some() || this.link_card.take().is_some() || this.cite_card.take().is_some() || this.view_menu.take().is_some() || this.mark_menu.take().is_some() || this.text_palette.take().is_some() || this.chosen.take().is_some() {
                 } else if this.note_open.is_some() || this.note_draft.is_some() {
                     this.close_note();
                 } else if this.finder.is_some() {
@@ -5722,6 +5762,7 @@ impl Render for PdfView {
             // Over the notice and 标注's button: it is looked at and put away again.
             .children(figure_card)
             .children(link_card)
+            .children(cite_card)
             .children(self.drag_layer(window, cx))
             // Over all of it: the pages are not read while one of them is looked for.
             .children(self.overview_layer(cx))

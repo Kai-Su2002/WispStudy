@@ -1442,6 +1442,20 @@ impl Workspace {
                     }
                     return;
                 }
+                // `pdfcite:<page>;<n>` shows what the n-th citation (from 0) of a 1-based page of the PDF on show cites, as a click on
+                // its number does (once the file is read through); `pdfcite:go;<n>` goes to the n-th entry the card lists
+                // (`pdffig:back` comes back), `pdfcite:take;<n>` is the button at its end.
+                "pdfcite" => {
+                    let Some(pdf) = self.lib.as_ref().and_then(|l| l.pdf.clone()) else { return };
+                    let (what, n) = arg.split_once(';').unwrap_or((arg, "0"));
+                    let n = n.parse().unwrap_or(0);
+                    match what {
+                        "go" => pdf.update(cx, |pdf, cx| pdf.go_to_cited(n, cx)),
+                        "take" => pdf.update(cx, |pdf, cx| pdf.take_cited(n, cx)),
+                        page => if !pdf.update(cx, |pdf, cx| pdf.open_cite_card(page.parse::<usize>().unwrap_or(0).saturating_sub(1), n, cx)) { eprintln!("pdfcite: page {page} has no such citation, or the file is not read through yet") }
+                    }
+                    return;
+                }
                 // `pdfview:<n>;pages|theirs|map|figures|before|after|close|menu`: the label of the n-th view (from 0) of the PDF on show:
                 // it shows the pages / their translation, changes places with the view before / after it, is closed, or opens its menu.
                 // `pdfmap`: 导图 on the PDF's bar. `pdfmap:add` makes what is selected a node (after `pdfpick:`), `pdfmap:draft`

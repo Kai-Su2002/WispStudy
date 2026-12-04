@@ -10,6 +10,7 @@
 use crate::app::{Cmd, Tab, Workspace};
 use crate::i18n::t;
 use crate::library_find::Adding;
+use crate::pdf::{Held, PdfView};
 use crate::rows::Rows;
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
@@ -143,6 +144,45 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// Every viewer with a citation's card open is told what the library has of what the card lists (`pdf/cites.rs`).
+    pub(crate) fn tell_cited(&mut self, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let views: Vec<Entity<PdfView>> = lib.pdf.iter().chain(lib.beside.as_ref().map(|beside| &beside.view)).chain(lib.pins.iter().map(|pin| &pin.view)).chain(lib.windows.iter().map(|w| &w.view)).cloned().collect();
+        for view in views {
+            let Some(shown) = view.read(cx).cites_shown() else { continue };
+            let entries: Vec<Entry> = shown.iter().flatten().cloned().collect();
+            let mut held = reflist::holding(&entries, &lib.papers).into_iter();
+            let held = shown.iter().map(|entry| entry.as_ref().map(|entry| match (held.next().flatten(), lib.adding.get(&entry.text)) {
+                (Some(_), _) | (None, Some(Adding::Done(_))) => Held::Yes,
+                (None, Some(Adding::Working)) => Held::Working,
+                (None, None) => Held::No,
+            })).collect();
+            view.update(cx, |pdf, cx| pdf.hold_cited(held, cx));
+        }
+    }
+
+    /// `tell_cited` once what is being done now is done.
+    pub(crate) fn tell_cited_soon(&mut self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| { let _ = this.update(cx, |this, cx| this.tell_cited(cx)); });
+    }
+
+    /// The button at the end of an entry in a citation's card: the paper it is, else it is taken in.
+    pub(crate) fn take_cited(&mut self, entry: String, cx: &mut Context<Self>) {
+        let Some(lib) = self.lib.as_ref() else { return };
+        let cited = Entry { doi: wisp_core::lookup::find_doi(&entry).unwrap_or_default(), text: entry.clone(), ..Default::default() };
+        let held = reflist::holding(&[cited], &lib.papers).pop().flatten();
+        // A viewer says it without its window, which is in use while it does.
+        let (window, this) = (self.main_window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| this.update(cx, |this, cx| match held {
+                Some(id) => this.run(Cmd::OpenPaper(id, Tab::Info), window, cx),
+                // A DOI read off the page may have been printed in pieces: the entry is looked up by its words.
+                None => this.add_reference(entry, String::new(), window, cx),
+            }));
+        });
     }
 
     pub(crate) fn render_cited(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
