@@ -1603,7 +1603,7 @@ impl Workspace {
             SettingsPage::Network => self.network_page(window, cx),
             SettingsPage::Storage => self.storage_page(cx),
             SettingsPage::Guide => self.guide_page(cx),
-            SettingsPage::About => self.about_page(cx),
+            SettingsPage::About => self.about_page(&mut |line| div().text_color(Theme::text_secondary()).child(line), cx),
         };
         crate::settings_find::marking(None);
         // The page's column in pixels, not as a share under a `max_w`: Taffy measures wrapped text at the
@@ -2758,7 +2758,8 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `line` draws each of the lines under the app's name.
+    fn about_page(&self, line: &mut dyn FnMut(String) -> Div, cx: &mut Context<Self>) -> AnyElement {
         let open = |id: &'static str, label: &'static str, url: String, this: &Self, cx: &mut Context<Self>| button(id, label).on_click(this.on(Cmd::OpenUrl(url), cx));
         div()
             .flex()
@@ -2774,7 +2775,7 @@ impl Workspace {
                     .pt(px(8.))
                     .child(img(about_icon()).size(px(88.)))
                     .child(div().pt(px(4.)).text_size(text_px(20.)).line_height(text_px(26.)).font_weight(FontWeight::SEMIBOLD).child("Wisp Study"))
-                    .children(imprint().into_iter().map(|line| div().text_color(Theme::text_secondary()).child(line)))
+                    .children(imprint().into_iter().map(line))
                     .child(div().text_color(Theme::text_tertiary()).child(t("本地优先的文献库：收集文献、整理、预览 PDF、对文献库提问。"))),
             )
             .child(group(None, vec![self.update_row(cx)]))
