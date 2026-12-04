@@ -394,6 +394,10 @@ pub struct Library {
     pub float_drag: Option<crate::floating::Drag>,
     /// The size of the area the floating conversation keeps within, as last drawn.
     pub float_area: (f32, f32),
+    /// A pane of the reading area while the pointer holds it by its head (carry.rs).
+    pub carry: Option<crate::carry::Carry>,
+    /// The conversation and the papers' panes as they were last drawn, which a pane carried changes places in (`render_detail`, `render_paper_area`).
+    pub row: crate::carry::Row,
     pub notes: Entity<TextInput>,
     pub note_links: BTreeMap<String, String>,
     /// The viewer of the file worked in: the toolbar, the keys and a citation followed speak of it.
@@ -1401,6 +1405,8 @@ impl Workspace {
             float_drag: None,
             float_area: (0., 0.),
             immersed: Default::default(),
+            carry: None,
+            row: crate::carry::Row::default(),
             notes,
             pdf: None,
             aloud: None,

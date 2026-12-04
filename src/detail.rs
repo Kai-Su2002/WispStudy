@@ -3,6 +3,7 @@
 
 use crate::i18n::{label, t};
 use crate::app::{Cmd, Edge, Fold, MenuKind, Tab, Talk, Translated, Workspace};
+use crate::carry::Held;
 use crate::folds::{self, FOLDED_LINES};
 use crate::read_aloud::Kind;
 use crate::pdf::{Split, Tool, Zoom, ZoomTo};
@@ -87,6 +88,8 @@ fn bar_need(parts: &[(AnyElement, f32)]) -> f32 {
 
 impl Workspace {
     pub fn render_detail(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Where the conversation and the papers stand is noted as they are drawn (carry.rs).
+        if let Some(lib) = self.lib.as_mut() { lib.row = crate::carry::Row::default() }
         let lib = self.lib.as_ref().unwrap();
         let Some(p) = lib.selected_paper() else { return div().into_any_element() };
         let tab = lib.tab;
@@ -113,7 +116,7 @@ impl Workspace {
         // each order: the tooltip under the pointer is made anew after the click, saying what the next click does.
         let swap = (split && !(has_pdf && self.settings.floating.on)).then(|| {
             ui::ghost_button(if pdf_first { "split-swap-back" } else { "split-swap" }, Some("arrow-left-right"), None).h(text_px(26.)).min_w(text_px(26.)).occlude()
-                .tooltip(ui::tip(if pdf_first { t("把 PDF 移回右边") } else { t("把 PDF 移到左边") }))
+                .tooltip(ui::tip(if pdf_first { t("把 PDF 移回右边；也可以按住一栏的顶栏拖过去") } else { t("把 PDF 移到左边；也可以按住一栏的顶栏拖过去") }))
                 .on_click(self.on(Cmd::SwapPanes, cx))
         });
         // 版面: how the papers on show are read. In the header row the panes share, like the swap, so it stays where
@@ -242,11 +245,13 @@ impl Workspace {
             Tab::Ask if split => {
                 // The conversation keeps its width on either side; the PDF has the rest.
                 let chat_width = self.chat_width(width, window);
+                // Either is carried to the other's side by its head (carry.rs): where they stand, for that.
+                if let Some(lib) = self.lib.as_mut() { (lib.row.chat, lib.row.area) = (Some((if pdf_first { width - chat_width } else { 0. }, chat_width)), if pdf_first { 0. } else { chat_width }) }
                 let chat = self.render_chat(Talk::Paper, window, cx);
                 let pdf = self.render_paper_area(width - chat_width, window, cx);
                 let between = self.render_split_edge(if pdf_first { width - chat_width } else { chat_width }, cx);
                 // Swapped, only the order changes: the PDF and the conversation are the same entities, drawn at the other side.
-                let chat = div().flex_none().w(px(chat_width)).h_full().border_color(Theme::line()).map(|d| if pdf_first { d.border_l_1() } else { d.border_r_1() }).child(chat);
+                let chat = div().relative().flex_none().w(px(chat_width)).h_full().border_color(Theme::line()).map(|d| if pdf_first { d.border_l_1() } else { d.border_r_1() }).child(chat).children(self.carry_mark(&Held::Chat));
                 let pdf = div().flex_1().min_w_0().h_full().child(pdf);
                 div().relative().flex().size_full().map(|d| if pdf_first { d.child(pdf).child(chat) } else { d.child(chat).child(pdf) }).child(between).into_any_element()
             }
@@ -674,7 +679,10 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return div().into_any_element() };
         if lib.pins.is_empty() {
             (lib.main_at, lib.panes_from, lib.panes_shown) = (0, 0, 1);
-            return self.render_pdf_tab(width, &[], window, cx);
+            let paper = lib.selected.clone().unwrap_or_default();
+            lib.row.panes = vec![(paper.clone(), width)];
+            let pane = self.render_pdf_tab(width, &[], window, cx);
+            return div().relative().size_full().child(pane).children(self.carry_mark(&Held::Paper(paper))).into_any_element();
         }
         lib.main_at = lib.main_at.min(lib.pins.len());
         // How many papers the width has room for side by side, and which: those from `panes_from` on, moved only as far as the paper on show needs.
@@ -706,6 +714,9 @@ impl Workspace {
         let hidden = lib.panes_behind();
         let last = (0..columns.len()).rev().find(|&i| columns[i].pane == Pane::Paper && placed[i].shown());
         let views: Vec<Option<Entity<crate::pdf::PdfView>>> = panes.iter().map(|pane| match pane { None => lib.pdf.clone(), Some(n) => Some(lib.pins[*n].view.clone()) }).collect();
+        // Each pane's paper and, noted as it is drawn, its width: a pane carried by its bar changes places among them (carry.rs).
+        let papers: Vec<String> = panes.iter().map(|pane| match pane { None => lib.selected.clone().unwrap_or_default(), Some(n) => lib.pins[*n].paper.clone() }).collect();
+        let mut drawn = vec![];
         let mut row = div().flex().size_full().overflow_hidden();
         let mut first = true;
         for (i, placement) in placed.iter().enumerate() {
@@ -728,8 +739,10 @@ impl Workspace {
             let worked_in = panes[k].is_none();
             if !first { row = row.child(div().flex_none().w(px(1.)).h_full().bg(Theme::line())) }
             first = false;
-            row = row.child(div().relative().flex_none().w(px(own)).h_full().overflow_hidden().child(pane).when(worked_in, |d| d.child(div().absolute().top_0().left_0().w_full().h(px(2.)).bg(Theme::accent()))));
+            row = row.child(div().relative().flex_none().w(px(own)).h_full().overflow_hidden().child(pane).when(worked_in, |d| d.child(div().absolute().top_0().left_0().w_full().h(px(2.)).bg(Theme::accent()))).children(self.carry_mark(&Held::Paper(papers[k].clone()))));
+            drawn.push((papers[k].clone(), own));
         }
+        if let Some(lib) = self.lib.as_mut() { lib.row.panes = drawn }
         row.into_any_element()
     }
 
@@ -764,8 +777,9 @@ impl Workspace {
         let pages = tf!("{page} / {count} 页", "{page} / {count} pages");
         // What the bar holds beside the translation: the title, the page, the papers with no room, the close.
         let fixed = |facing: Vec<(AnyElement, f32)>, cx: &mut Context<Self>| -> Vec<(AnyElement, f32)> {
-            let mut parts = vec![(div().id(SharedString::from(format!("pin-title-{paper}"))).flex_shrink().min_w_0().truncate().cursor_pointer().text_color(Theme::text_secondary()).hover(|s| s.text_color(Theme::text())).child(title.clone()).tooltip(ui::tip(title.clone())).on_click(self.on(Cmd::WorkInPane(paper.clone()), cx)).into_any_element(), BAR_TITLE_MIN)];
-            parts.push((div().flex_1().into_any_element(), 0.));
+            // The title and the room after it are what the pane is held by, to carry it to another place (carry.rs); a press on the title that does not move is still its click.
+            let mut parts = vec![(self.held_by(div().id(SharedString::from(format!("pin-title-{paper}"))).flex_shrink().min_w_0().truncate().cursor_pointer().text_color(Theme::text_secondary()).hover(|s| s.text_color(Theme::text())).child(title.clone()).tooltip(ui::tip(title.clone())).on_click(self.on(Cmd::WorkInPane(paper.clone()), cx)), Held::Paper(paper.clone()), false, cx).into_any_element(), BAR_TITLE_MIN)];
+            parts.push((self.held_by(div().flex_1().h_full(), Held::Paper(paper.clone()), true, cx).into_any_element(), 0.));
             if count > 0 { parts.push((div().flex_none().child(pages.clone()).into_any_element(), wide(&pages))) }
             parts.extend(facing);
             if !hidden.is_empty() { parts.push(self.panes_behind(hidden, window, cx)) }
@@ -948,14 +962,17 @@ impl Workspace {
         let mut parts: Vec<(AnyElement, f32)> = vec![];
         let mut put = |part: (Stateful<Div>, f32)| parts.push((part.0.into_any_element(), part.1));
         // Which file is read, and the way to the others: 正文 and each attachment.
-        put((if bar.others {
+        // The title and the room after it are also what the pane is held by, to carry it to the other side of the
+        // conversation or among the papers beside it (carry.rs). A title that is a menu keeps its own pointer.
+        let held = || Held::Paper(bar.paper_id.clone());
+        put((self.held_by(if bar.others {
             div().id("pdf-files").flex().flex_shrink().min_w_0().max_w(px(320.)).items_center().gap(px(4.)).cursor_pointer().rounded(px(5.)).hover(|s| s.text_color(Theme::text_secondary())).child(div().min_w_0().truncate().child(bar.file_title.clone())).child(ui::icon("chevron-down", 11., Theme::text_tertiary())).on_click(self.on_menu(MenuKind::PdfFiles, cx))
         } else {
             div().id("pdf-files").flex_shrink().min_w_0().truncate().child(bar.file_title.clone()).tooltip(ui::tip(bar.file_title.clone()))
         // Among several panes, the one worked in has its title in the colour of what is read.
-        }.when(bar.paned, |d| d.text_color(Theme::text()).font_weight(FontWeight::MEDIUM)), BAR_TITLE_MIN));
+        }.when(bar.paned, |d| d.text_color(Theme::text()).font_weight(FontWeight::MEDIUM)), held(), !bar.others, cx), BAR_TITLE_MIN));
         // The title is only as wide as it reads; the space after it is no button.
-        put((div().id("pdf-bar-space").flex_1(), 0.));
+        put((self.held_by(div().id("pdf-bar-space").flex_1().h_full(), held(), true, cx), 0.));
         if has {
             let pages = tf!("{} / {} 页", "{} / {} pages", bar.page, bar.count);
             let width = wide(&pages);

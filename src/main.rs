@@ -33,6 +33,7 @@ mod viewers;
 mod dev;
 mod background;
 mod bell;
+mod carry;
 mod chat;
 mod cite;
 mod cite_card;
