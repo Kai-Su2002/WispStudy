@@ -46,7 +46,34 @@ pub const PRESETS: [Preset; 9] = [
 /// The providers a new settings file starts with.
 pub const DEFAULT_PRESETS: [&str; 3] = ["deepseek", "kimi", "glm"];
 
+/// Where the service set up by hand first goes for chat completions and Responses.
+const OPENAI_BASE: &str = "https://api.openai.com/v1";
+
 impl Preset {
+    /// The service's address for an interface, as its documentation gives it (December 2026); `None` where it has no such
+    /// interface. The path of the interface itself (`/v1/messages`, `/chat/completions`, `/responses`) comes after it.
+    pub fn base(&self, protocol: Protocol) -> Option<&'static str> {
+        match (self.key, protocol) {
+            ("opencode-go", _) => Some(opencode_go_base(protocol)),
+            ("deepseek", Protocol::Anthropic) => Some("https://api.deepseek.com/anthropic"),
+            ("kimi", Protocol::Anthropic) => Some("https://api.moonshot.cn/anthropic"),
+            ("glm", Protocol::Anthropic) => Some("https://open.bigmodel.cn/api/anthropic"),
+            // Not under the address of its chat completions, which its documentation says in as many words.
+            ("glm", Protocol::Responses) => Some("https://open.bigmodel.cn/api/v1"),
+            ("ark", Protocol::Anthropic) => Some("https://ark.cn-beijing.volces.com/api/compatible"),
+            ("claude", Protocol::OpenAI) => Some("https://api.anthropic.com/v1"),
+            ("claude", Protocol::Responses) | ("openai", Protocol::Anthropic) | ("gemini", Protocol::Anthropic | Protocol::Responses) => None,
+            _ => Some(self.base_url),
+        }
+    }
+
+    /// Whether an address is one of the service's own, for any interface. Another path of its host is not: a plan paid
+    /// by the month (`…/api/coding/…`) has addresses of its own, and leaving one for these is paid for by use.
+    fn at(&self, address: &str) -> bool {
+        let address = address.trim().trim_end_matches('/');
+        [Protocol::Anthropic, Protocol::OpenAI, Protocol::Responses].iter().any(|protocol| self.base(*protocol) == Some(address)) || (self.key == "deepseek" && address == "https://api.deepseek.com/v1") || (self.key == "opencode-go" && is_opencode_go(address))
+    }
+
     /// The model name a box for adding one suggests: one that answers in words, a judge only where the
     /// service has nothing else by nature. 火山方舟 names its chat models per account: its documentation's example.
     pub fn example(&self) -> Option<&'static str> {
@@ -65,6 +92,29 @@ pub fn preset_of_address(base_url: &str) -> Option<&'static Preset> {
     let host = base_url.split("://").nth(1).unwrap_or(base_url).split(['/', ':']).next().unwrap_or("").to_lowercase();
     let key = if host.ends_with("deepseek.com") { "deepseek" } else if host.contains("moonshot") { "kimi" } else if host.ends_with("bigmodel.cn") { "glm" } else if host.ends_with("anthropic.com") { "claude" } else if host == "api.openai.com" { "openai" } else if host == "generativelanguage.googleapis.com" { "gemini" } else if host.starts_with("ark.") && host.ends_with("volces.com") { "ark" } else if host == "api.typesafe.ai" { "typesafe" } else if is_opencode_go(base_url) { "opencode-go" } else { return None };
     preset(key)
+}
+
+/// The service one of whose own addresses this is (`Preset::at`).
+fn service_at(address: &str) -> Option<&'static Preset> {
+    preset_of_address(address).filter(|service| service.at(address))
+}
+
+/// The address to go to when a provider at `address` is to be asked through another interface. A service known here has one
+/// for each interface, or the interface is refused with the service. Any other address stays the person's, so that its key
+/// is never sent to someone else: only the `/v1` is taken off for Claude's interface, whose path begins with it, and put
+/// back after a bare host for the others.
+pub fn moved(preset_key: &str, address: &str, protocol: Protocol) -> Result<String, &'static Preset> {
+    let address = address.trim().trim_end_matches('/');
+    let blank = address.is_empty() || matches!(address, "https:" | "http:");
+    if let Some(service) = service_at(address).or_else(|| preset(preset_key).filter(|_| blank)) { return service.base(protocol).map(str::to_string).ok_or(service) }
+    Ok(match protocol {
+        Protocol::Anthropic if blank => ANTHROPIC_BASE.to_string(),
+        _ if blank => OPENAI_BASE.to_string(),
+        _ if preset_of_address(address).is_some() => address.to_string(),
+        Protocol::Anthropic => address.strip_suffix("/v1").unwrap_or(address).to_string(),
+        _ if address.split("://").nth(1).is_some_and(|rest| !rest.contains('/')) => format!("{address}/v1"),
+        _ => address.to_string(),
+    })
 }
 
 /// Whether an address is OpenCode Go's: `opencode.ai/inference/go/…`, or `opencode.ai/zen/go/…` as it was first given.
@@ -173,12 +223,38 @@ impl Provider {
         if host.is_empty() { "未命名服务".into() } else { host.to_string() }
     }
 
+    /// Put right an address kept by a build before 0.28, which knew one address for each service: choosing Claude's interface
+    /// put Anthropic's own address in its place (and going back, OpenAI's), or left that of another interface. An address
+    /// that may be the person's own doing, with that maker's models or key, stays. True when something changed.
+    pub fn mend_address(&mut self) -> bool {
+        let address = self.base_url.trim().trim_end_matches('/').to_string();
+        let (protocol, base) = match (service_at(&address), self.preset()) {
+            (Some(there), Some(own)) if there.key != own.key => {
+                let filled_in = if self.protocol == Protocol::Anthropic { address == ANTHROPIC_BASE } else { address == OPENAI_BASE };
+                let theirs = self.api_key.trim().starts_with("sk-ant-") || self.api_key.trim().starts_with("sk-proj-") || self.models.iter().any(|model| model.model.contains("claude") || model.model.contains("gpt"));
+                if !filled_in || theirs { return false }
+                own.base(self.protocol).map_or((own.protocol, own.base_url), |base| (self.protocol, base))
+            }
+            (Some(there), _) => match there.base(self.protocol) {
+                // Both are DeepSeek's, and OpenCode Go's older addresses still answer.
+                Some(_) if there.key == "opencode-go" || (address.ends_with("deepseek.com/v1") && self.protocol != Protocol::Anthropic) => return false,
+                Some(base) => (self.protocol, base),
+                None => return false,
+            },
+            _ => return false,
+        };
+        if (self.protocol, address.as_str()) == (protocol, base) { return false }
+        (self.protocol, self.base_url) = (protocol, base.into());
+        self.models.iter_mut().for_each(|model| model.told = 0);
+        true
+    }
+
     /// The environment variable a key is read from when none is stored.
     pub fn key_env(&self) -> &'static str {
         match self.preset() {
-            // A preset moved to another interface of the same service keeps its variable, and OpenCode Go's
-            // key is the same at all three of its addresses,
-            Some(preset) if preset.protocol == self.protocol || (preset.protocol != Protocol::Anthropic && self.protocol != Protocol::Anthropic) || preset.key == "opencode-go" => preset.key_env,
+            // A preset moved to another interface of the same service keeps its variable: a service's key is the same
+            // at all of its addresses.
+            Some(preset) if preset_of_address(&self.base_url) == Some(preset) || preset.protocol == self.protocol || (preset.protocol != Protocol::Anthropic && self.protocol != Protocol::Anthropic) || preset.key == "opencode-go" => preset.key_env,
             _ => match self.protocol {
                 Protocol::Anthropic => "ANTHROPIC_API_KEY",
                 Protocol::OpenAI | Protocol::Responses => "OPENAI_API_KEY",
@@ -188,7 +264,10 @@ impl Provider {
 
     /// What a request with one of its models is made with.
     pub fn profile(&self, model: &Model) -> Profile {
-        Profile { id: model.id.clone(), name: String::new(), provider: self.title(), protocol: self.protocol, base_url: self.base_url.clone(), api_key: self.api_key.clone(), key_env: self.key_env().into(), model: model.model.clone(), effort: model.effort.clone(), proxy: self.proxy.clone(), interface: model.interface.clone(), kind: model.kind.clone(), context: model.context, told: model.told }
+        // Pictures and judgements are asked for beside chat completions, whichever interface is chosen for chat.
+        let beside = service_at(&self.base_url).filter(|_| !model.speaks()).and_then(|service| service.base(Protocol::OpenAI));
+        let base_url = beside.map_or_else(|| self.base_url.clone(), str::to_string);
+        Profile { id: model.id.clone(), name: String::new(), provider: self.title(), protocol: self.protocol, base_url, api_key: self.api_key.clone(), key_env: self.key_env().into(), model: model.model.clone(), effort: model.effort.clone(), proxy: self.proxy.clone(), interface: model.interface.clone(), kind: model.kind.clone(), context: model.context, told: model.told }
     }
 
     /// The key it would send now, stored or from the environment.
@@ -239,7 +318,77 @@ mod tests {
         assert_eq!(preset_of_address("https://opencode.ai/zen/go/v1").map(|p| p.key), Some("opencode-go"));
         assert_eq!(preset_of_address("https://opencode.ai/zen/v1").map(|p| p.key), None);
         assert_eq!(preset_of_address("https://notopencode.ai/inference/go").map(|p| p.key), None);
+        // Pictures are asked for at the same address whichever interface chat has.
+        let ark = Provider { protocol: Protocol::Anthropic, base_url: "https://ark.cn-beijing.volces.com/api/compatible".into(), ..Provider::from_preset(preset("ark").unwrap()) };
+        assert_eq!((ark.profile(&ark.models[0]).base_url.as_str(), ark.profile(&Model::default()).base_url.as_str()), ("https://ark.cn-beijing.volces.com/api/v3", "https://ark.cn-beijing.volces.com/api/compatible"));
         // A model that answers in words is written as before: no kind, no interface.
         assert_eq!(serde_json::to_string(&Model { id: "m1".into(), model: "x".into(), ..Default::default() }).unwrap(), r#"{"id":"m1","model":"x","effort":""}"#);
+    }
+
+    /// The address a request really goes to, for a service moved to an interface from its own address.
+    #[test]
+    fn every_interface_of_a_service_has_its_address() {
+        let asked = |key: &str, protocol: Protocol| {
+            let from = Provider::from_preset(preset(key).unwrap());
+            let to = Provider { protocol, base_url: moved(key, &from.base_url, protocol).map_err(|service| service.name)?, api_key: "k".into(), ..from };
+            assert_eq!(to.key_env(), preset(key).unwrap().key_env, "{key} {protocol:?}");
+            // And back again.
+            assert_eq!(moved(key, &to.base_url, preset(key).unwrap().protocol).unwrap(), preset(key).unwrap().base_url);
+            Ok::<_, &str>(crate::ai::plain_request(&to.profile(&Model { model: "m".into(), ..Default::default() }), "s", "p").unwrap().url)
+        };
+        use Protocol::*;
+        for (key, protocol, url) in [
+            ("deepseek", Anthropic, "https://api.deepseek.com/anthropic/v1/messages"),
+            ("deepseek", OpenAI, "https://api.deepseek.com/chat/completions"),
+            ("deepseek", Responses, "https://api.deepseek.com/responses"),
+            ("kimi", Anthropic, "https://api.moonshot.cn/anthropic/v1/messages"),
+            ("kimi", Responses, "https://api.moonshot.cn/v1/responses"),
+            ("glm", Anthropic, "https://open.bigmodel.cn/api/anthropic/v1/messages"),
+            ("glm", OpenAI, "https://open.bigmodel.cn/api/paas/v4/chat/completions"),
+            ("glm", Responses, "https://open.bigmodel.cn/api/v1/responses"),
+            ("claude", OpenAI, "https://api.anthropic.com/v1/chat/completions"),
+            ("openai", OpenAI, "https://api.openai.com/v1/chat/completions"),
+            ("ark", Anthropic, "https://ark.cn-beijing.volces.com/api/compatible/v1/messages"),
+            ("ark", Responses, "https://ark.cn-beijing.volces.com/api/v3/responses"),
+            ("opencode-go", Anthropic, "https://opencode.ai/inference/go/anthropic/v1/messages"),
+            ("opencode-go", Responses, "https://opencode.ai/inference/go/openai/v1/responses"),
+        ] { assert_eq!(asked(key, protocol).as_deref(), Ok(url)) }
+        for (key, protocol, name) in [("gemini", Anthropic, "Gemini"), ("gemini", Responses, "Gemini"), ("openai", Anthropic, "OpenAI"), ("claude", Responses, "Claude")] { assert_eq!(asked(key, protocol), Err(name)) }
+        // An address of one's own stays where it is, under any preset; a plan's is not left for one paid by use.
+        for (address, protocol, to) in [
+            ("https://relay.example/v1/", Anthropic, "https://relay.example"),
+            ("https://relay.example", OpenAI, "https://relay.example/v1"),
+            ("https://relay.example/v1", Responses, "https://relay.example/v1"),
+            ("https://relay.example/claude", OpenAI, "https://relay.example/claude"),
+            ("https://ark.cn-beijing.volces.com/api/coding/v3", Anthropic, "https://ark.cn-beijing.volces.com/api/coding/v3"),
+            ("https://open.bigmodel.cn/api/coding/paas/v4", Responses, "https://open.bigmodel.cn/api/coding/paas/v4"),
+        ] { for key in ["", "openai", "deepseek"] { assert_eq!(moved(key, address, protocol).as_deref(), Ok(to)) } }
+        // Nothing typed yet: the preset's, else the maker's of the interface.
+        assert_eq!((moved("", "https://", Anthropic).unwrap().as_str(), moved("", "", OpenAI).unwrap().as_str(), moved("kimi", "", Anthropic).unwrap().as_str()), (ANTHROPIC_BASE, OPENAI_BASE, "https://api.moonshot.cn/anthropic"));
+    }
+
+    #[test]
+    fn an_address_an_earlier_build_filled_in_is_put_right() {
+        use Protocol::*;
+        let mended = |key: &str, protocol: Protocol, address: &str, api_key: &str| {
+            let mut provider = Provider { protocol, base_url: address.into(), api_key: api_key.into(), ..preset(key).map(Provider::from_preset).unwrap_or_default() };
+            let changed = provider.mend_address();
+            assert!(!provider.clone().mend_address(), "once is enough");
+            (changed, provider.protocol, provider.base_url)
+        };
+        for (key, protocol, address, to) in [
+            ("deepseek", Anthropic, ANTHROPIC_BASE, "https://api.deepseek.com/anthropic"),
+            ("deepseek", Anthropic, "https://api.deepseek.com/", "https://api.deepseek.com/anthropic"),
+            ("deepseek", OpenAI, OPENAI_BASE, "https://api.deepseek.com"),
+            ("kimi", Anthropic, ANTHROPIC_BASE, "https://api.moonshot.cn/anthropic"),
+            ("glm", Responses, "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/v1"),
+            ("", Anthropic, "https://api.deepseek.com", "https://api.deepseek.com/anthropic"),
+        ] { assert_eq!(mended(key, protocol, address, "sk-1"), (true, protocol, to.into()), "{key} {address}") }
+        // A service without the interface goes back to its own.
+        assert_eq!(mended("gemini", Anthropic, ANTHROPIC_BASE, "k"), (true, OpenAI, preset("gemini").unwrap().base_url.into()));
+        // What is right, and what may be the person's own, stays: Anthropic's key is not sent to DeepSeek.
+        for (key, protocol, address, api_key) in [("deepseek", OpenAI, "https://api.deepseek.com/v1", "k"), ("deepseek", Anthropic, ANTHROPIC_BASE, "sk-ant-1"), ("deepseek", Anthropic, "https://relay.example", "k"), ("claude", Anthropic, ANTHROPIC_BASE, "k"), ("opencode-go", OpenAI, "https://opencode.ai/zen/go/v1", "k"), ("", OpenAI, OPENAI_BASE, "k"), ("glm", OpenAI, "https://open.bigmodel.cn/api/coding/paas/v4", "k")] { assert_eq!(mended(key, protocol, address, api_key), (false, protocol, address.into())) }
+        let mut theirs = Provider { protocol: Anthropic, base_url: ANTHROPIC_BASE.into(), models: vec![Model { model: "claude-haiku-5-5".into(), ..Default::default() }], ..Provider::from_preset(preset("deepseek").unwrap()) };
+        assert!(!theirs.mend_address());
     }
 }

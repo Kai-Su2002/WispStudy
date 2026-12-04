@@ -698,6 +698,8 @@ impl Settings {
                     if let Some(id) = chat.filter(|_| settings.tasks.chat.is_empty()) { settings.tasks.chat = id }
                 }
                 settings.legacy_profiles.clear();
+                // Here and not in `tidy`: an address being typed is nobody's to put right.
+                for provider in &mut settings.providers { provider.mend_address(); }
                 settings.tidy();
                 Ok(settings)
             }

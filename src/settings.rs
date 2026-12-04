@@ -1176,21 +1176,17 @@ impl Workspace {
     pub fn pick_protocol(&mut self, protocol: Protocol, cx: &mut Context<Self>) {
         let Some(view) = self.settings_view.as_mut() else { return };
         if view.protocol == protocol { return }
-        let same_service = view.protocol != Protocol::Anthropic && protocol != Protocol::Anthropic;
-        view.protocol = protocol;
-        // OpenCode Go speaks all three, each at its own address: go there, models and key untouched.
-        if provider::is_opencode_go(view.fields.base_url.read(cx).text()) {
-            view.fields.base_url.update(cx, |input, cx| input.set_text(provider::opencode_go_base(protocol), cx));
-            return self.save_provider(cx);
-        }
-        // Chat completions and Responses are two interfaces of one service: its address and models stay.
-        if same_service { return self.save_provider(cx) }
-        // The other protocol's address would only fail: offer this one's default.
-        let url = match protocol {
-            Protocol::Anthropic => ai::ANTHROPIC_BASE,
-            Protocol::OpenAI | Protocol::Responses => "https://api.openai.com/v1",
+        let preset = self.settings.providers.get(view.provider).map(|provider| provider.preset.clone()).unwrap_or_default();
+        // A service has an address for each of its interfaces; its models and key stay.
+        let url = match provider::moved(&preset, view.fields.base_url.read(cx).text(), protocol) {
+            Ok(url) => url,
+            Err(service) => {
+                let (name, interface) = (t(service.name), match protocol { Protocol::Anthropic => "Claude API", Protocol::OpenAI => t("OpenAI 兼容"), Protocol::Responses => "Responses" });
+                return self.say(tf!("{name} 没有 {interface} 接口。用的是中转服务时，先改服务地址，再换接口。", "{name} has no {interface} interface. If you use a relay, change the address first, then the interface."), cx);
+            }
         };
-        view.fields.base_url.update(cx, |input, cx| input.set_text(url, cx));
+        view.protocol = protocol;
+        view.fields.base_url.update(cx, |input, cx| input.set_text(&url, cx));
         self.save_provider(cx);
     }
 
