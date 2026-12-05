@@ -9,6 +9,7 @@
 //!                                                                      third paragraph changed since, as tracked changes
 //!     cargo run -p wisp_core --example docx -- a.docx guessed out.docx written again with the headings guessed in a file
 //!                                                                      without heading styles as the sections' names, as an export does
+//!     cargo run -p wisp_core --example docx -- a.docx lines            the lines `read_text_file` reads of it (`wordxml::lines`)
 //!
 //! In a file without heading styles the listing marks the headings guessed
 //! by their look (`?h1` ticked beforehand, `?h2` offered) and why, and the
@@ -21,6 +22,10 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(path) = args.first() else { anyhow::bail!("which file?") };
     let bytes = std::fs::read(path)?;
+    if args.get(1).map(String::as_str) == Some("lines") {
+        for (n, line) in wisp_core::wordxml::lines(&bytes)?.iter().enumerate() { println!("{:>5}  {line}", n + 1) }
+        return Ok(());
+    }
     let read = docx::read(&bytes)?;
     let draft = manuscript::from_word(&read, path);
     let Some(mode) = args.get(1) else {

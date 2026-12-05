@@ -254,6 +254,149 @@ pub fn holds(xml: &str) -> Vec<(&'static str, usize)> {
     ].into_iter().filter(|(_, n)| *n > 0).collect()
 }
 
+// ---- a Word file as lines of text
+
+/// A Word file as the lines `read_text_file` and `search_text_file` read it (#567: a paper's supplement, its
+/// figure legends and tables, kept as a `.docx`): a paragraph to a line, a heading with as many `#` as its
+/// level; a table is a line `[表格 n]` and a line to each of its rows, the cells parted by ` | `; a picture
+/// stands where it is as `[图片 n]` with what it is said to show, since the picture itself is not read; a
+/// note is in brackets in its mark, and a text box's words are where the box is. Raised and lowered words are
+/// `^72^` and `~2~`, as a manuscript writes them: `MYB28/29` with a raised `72` would read `MYB28/2972`. The
+/// text is as Word shows it, its tracked changes accepted: what was struck is not there, nor a field's code.
+pub fn lines(bytes: &[u8]) -> Result<Vec<String>> {
+    let body = docx::body(bytes)?;
+    let read = docx::read(bytes)?;
+    let levels: std::collections::HashMap<usize, u8> = body.paragraphs.iter().zip(&read.paragraphs).filter_map(|(block, para)| Some((*block, para.level.or(para.title.then_some(1))?))).collect();
+    let parts = Parts { footnotes: &body.footnotes, endnotes: &body.endnotes, rels: &body.rels };
+    let mut count = Count::default();
+    let mut out = vec![];
+    for (n, xml) in body.blocks.iter().enumerate() {
+        // The two ends of a content control around paragraphs say nothing.
+        if xml.starts_with("</") || (xml.starts_with("<w:sdt") && !xml.ends_with("</w:sdt>")) { continue }
+        let at = out.len();
+        block(xml, &parts, &mut count, &mut out);
+        if let (Some(level), true) = (levels.get(&n), out.len() == at + 1) { out[at] = format!("{} {}", "#".repeat(*level as usize), out[at]) }
+    }
+    Ok(out)
+}
+
+/// The tables and pictures met so far, to number the next.
+#[derive(Default)]
+struct Count {
+    tables: usize,
+    pictures: usize,
+}
+
+/// A block of the body as lines: a paragraph, a table, the paragraphs and tables in a content control.
+fn block(xml: &str, parts: &Parts, count: &mut Count, out: &mut Vec<String>) {
+    let name = match docx::node(xml, 0) {
+        Some((docx::Node::Open(name, _) | docx::Node::Empty(name, _), _)) => name,
+        _ => return,
+    };
+    match name {
+        "w:p" => {
+            let line = line_of(xml, parts, count);
+            if !line.trim().is_empty() { out.push(line.trim().to_string()) }
+        }
+        "w:tbl" => {
+            count.tables += 1;
+            out.push(format!("[表格 {}]", count.tables));
+            for (_, row) in children(inside(xml)).into_iter().filter(|(kid, _)| *kid == "w:tr") {
+                let cells: Vec<String> = children(inside(row)).into_iter().filter(|(kid, _)| *kid == "w:tc").map(|(_, cell)| {
+                    let mut lines = vec![];
+                    for (_, piece) in children(inside(cell)) { block(piece, parts, count, &mut lines) }
+                    lines.join(" ")
+                }).collect();
+                if cells.iter().any(|cell| !cell.is_empty()) { out.push(cells.join(" | ")) }
+            }
+        }
+        "w:sdt" | "w:sdtContent" | "w:customXml" => {
+            for (kid, piece) in children(inside(xml)) {
+                if kid != "w:sdtPr" && kid != "w:sdtEndPr" { block(piece, parts, count, out) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What a paragraph says, on one line.
+fn line_of(xml: &str, parts: &Parts, count: &mut Count) -> String {
+    let mut out = String::new();
+    words(inside(xml), parts, count, None, &mut out);
+    // Raised words of runs side by side are one: `^7^^2^` is `^72^`.
+    out.replace("^^", "").replace("~~", "")
+}
+
+/// A mark put among the words (a picture, a note), a space on each side and no more.
+fn aside(out: &mut String, mark: &str) {
+    if !out.is_empty() && !out.ends_with(char::is_whitespace) { out.push(' ') }
+    out.push_str(mark);
+    out.push(' ');
+}
+
+/// The words of a stretch of a paragraph; `mark` is `^` or `~` inside a run set raised or lowered.
+fn words(inner: &str, parts: &Parts, count: &mut Count, mark: Option<char>, out: &mut String) {
+    for (name, piece) in children(inner) {
+        match name {
+            "w:t" | "m:t" => {
+                let text = docx::unescape(inside(piece));
+                if text.is_empty() { continue }
+                match mark {
+                    Some(mark) => out.push_str(&format!("{mark}{text}{mark}")),
+                    None => out.push_str(&text),
+                }
+            }
+            "w:tab" | "w:ptab" => out.push('\t'),
+            "w:br" | "w:cr" => out.push(' '),
+            "w:noBreakHyphen" => out.push('-'),
+            "w:r" => {
+                let rpr = children(inside(piece)).into_iter().find(|(kid, _)| *kid == "w:rPr").map_or("", |(_, rpr)| rpr);
+                let set = rpr.find("<w:vertAlign").and_then(|at| attr(open_tag(&rpr[at..]), "w:val"));
+                let mark = match set.as_deref() {
+                    Some("superscript") => Some('^'),
+                    Some("subscript") => Some('~'),
+                    _ => None,
+                };
+                words(inside(piece), parts, count, mark, out);
+            }
+            // A picture is said where it is; a text box is its words.
+            "w:drawing" | "w:pict" | "w:object" => match piece.find("<w:txbxContent") {
+                Some(at) => {
+                    let mut lines = vec![];
+                    for (_, kid) in children(inside(&piece[at..element_end(piece, at)])) { block(kid, parts, count, &mut lines) }
+                    if !lines.is_empty() { aside(out, &format!("[文本框：{}]", lines.join(" "))) }
+                }
+                None => {
+                    count.pictures += 1;
+                    let tag = piece.find("<wp:docPr").map_or("", |at| open_tag(&piece[at..]));
+                    let about = ["descr", "title"].iter().filter_map(|name| attr(tag, name).map(|value| docx::unescape(&value).trim().to_string())).find(|value| !value.is_empty());
+                    match about {
+                        Some(about) => aside(out, &format!("[图片 {}：{about}]", count.pictures)),
+                        None => aside(out, &format!("[图片 {}]", count.pictures)),
+                    }
+                }
+            },
+            // What Word of another year would show instead is the same thing again.
+            "mc:AlternateContent" => {
+                for (_, choice) in children(inside(piece)).into_iter().filter(|(kid, _)| *kid == "mc:Choice").take(1) { words(inside(choice), parts, count, mark, out) }
+            }
+            "w:footnoteReference" | "w:endnoteReference" => {
+                let (notes, note) = if name == "w:footnoteReference" { (parts.footnotes, "w:footnote") } else { (parts.endnotes, "w:endnote") };
+                let id = attr(open_tag(piece), "w:id").unwrap_or_default();
+                let found = notes.find(&format!("<{note}s")).and_then(|at| children(inside(&notes[at..])).into_iter().find(|(kid, xml)| *kid == note && attr(open_tag(xml), "w:id").as_deref() == Some(id.as_str())));
+                if let Some((_, xml)) = found {
+                    let mut lines = vec![];
+                    for (_, kid) in children(inside(xml)) { block(kid, parts, count, &mut lines) }
+                    if !lines.is_empty() { aside(out, &format!("[注：{}]", lines.join(" "))) }
+                }
+            }
+            // Struck words, a field's code and the settings say nothing here.
+            "w:del" | "w:moveFrom" | "w:delText" | "w:instrText" | "w:delInstrText" | "w:pPr" | "w:rPr" | "w:fldData" | "mc:Fallback" | "" => {}
+            _ => words(inside(piece), parts, count, mark, out),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +421,38 @@ mod tests {
         // An empty paragraph and the page set-up say nothing; a table is its cells, and which of them span others.
         assert_eq!((lean.blocks[2].as_str(), lean.blocks[3].as_str(), lean.blocks.len()), ("", "<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t>Gene</w:t></w:r></w:p></w:tc></w:tr></w:tbl>", 5));
         assert_eq!(holds(&lean.blocks.join("")), [("tables", 1), ("notes", 1), ("links", 1), ("coloured", 1), ("highlighted", 1), ("italic", 1)]);
+    }
+
+    #[test]
+    fn a_supplement_in_a_word_file_is_lines_of_its_text() {
+        let up = "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>";
+        let picture = "<w:drawing><wp:inline><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"Gut sections &amp; staining\"/></wp:inline></w:drawing>";
+        let body = format!("<w:p><w:pPr><w:pStyle w:val=\"1\"/></w:pPr><w:r><w:t>Supplementary Figures</w:t></w:r></w:p>\
+<w:p><w:r><mc:AlternateContent><mc:Choice Requires=\"wps\">{picture}</mc:Choice><mc:Fallback><w:pict><v:shape/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>\
+<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">Figure S1. </w:t></w:r><w:r><w:t>Villus length of</w:t></w:r><w:del w:id=\"1\" w:author=\"A\"><w:r><w:delText> old</w:delText></w:r></w:del><w:r><w:t xml:space=\"preserve\"> MYB28/29</w:t></w:r><w:r>{up}<w:t>7</w:t></w:r><w:r>{up}<w:t>2</w:t></w:r><w:r><w:t xml:space=\"preserve\"> in H</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"subscript\"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t>O</w:t></w:r><w:r><w:footnoteReference w:id=\"1\"/></w:r><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> ADDIN EN.CITE x</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>(1)</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>\
+<w:p/>\
+<w:tbl><w:tblPr/><w:tr><w:tc><w:p><w:r><w:t>Gene</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Primer</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Muc2</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>ACGT</w:t></w:r></w:p><w:p><w:r><w:t>TGCA</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>\
+<w:p><w:r><w:drawing><wp:anchor><wp:docPr id=\"2\" name=\"Text Box 2\"/><wps:txbx><w:txbxContent><w:p><w:r><w:t>Scale bar 50 µm</w:t></w:r></w:p></w:txbxContent></wps:txbx></wp:anchor></w:drawing></w:r><w:r><w:t>Figure S2. </w:t></w:r><w:r>{picture}</w:r></w:p>");
+        let file = docx::tests::with_notes(&docx::tests::file(&body, ""), "<w:footnote w:id=\"1\"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>Mice of 8 weeks.</w:t></w:r></w:p></w:footnote>", "");
+        assert_eq!(lines(&file).unwrap(), [
+            "# Supplementary Figures",
+            "[图片 1：Gut sections & staining]",
+            "Figure S1. Villus length of MYB28/29^72^ in H~2~O [注：Mice of 8 weeks.] (1)",
+            "[表格 1]",
+            "Gene | Primer",
+            "Muc2 | ACGT TGCA",
+            "[文本框：Scale bar 50 µm] Figure S2. [图片 2：Gut sections & staining]",
+        ]);
+        // Read through the tools as a text file, and searched; an old .doc is told apart.
+        let dir = std::env::temp_dir().join(format!("wisp-word-lines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("gut sup.docx"), &file).unwrap();
+        let read = crate::pasted::read_file(&dir, "gut sup.docx", 1, 100, 0, 12_000).unwrap();
+        assert_eq!(read["totalLines"].as_u64(), Some(7));
+        let found = crate::pasted::search_file(&dir, "gut sup.docx", "muc2", false, false, 0, 30, 1).unwrap();
+        assert_eq!(found["hunks"][0]["matchedLines"][0].as_u64(), Some(6));
+        std::fs::write(dir.join("old.doc"), b"\xD0\xCF\x11\xE0").unwrap();
+        assert!(crate::pasted::read_file(&dir, "old.doc", 1, 100, 0, 12_000).unwrap_err().to_string().contains(".docx"));
+        std::fs::remove_dir_all(dir).ok();
     }
 }

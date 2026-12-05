@@ -271,6 +271,9 @@ pub(crate) fn reading_pad(width: f32) -> f32 {
     ((width - column_width(width, reading_width())) / 2.).max(16.)
 }
 
+// The conversation's scrollbar stands in its padding, beside what was said and never over it.
+const _: () = assert!(crate::scrollbar::STRIP <= 16.);
+
 /// A file that goes, or went, with a question (a Word file, or a PowerPoint file as the reference for slides): its name, quiet.
 /// The line a search found in a conversation, under its row in a list of conversations: the words about the ones
 /// looked for on one line, those lit as a search's are (`library_find`).
@@ -1113,7 +1116,9 @@ impl Workspace {
                 .into_any_element()
         } else {
             // The scroll is the page's (the wheel works anywhere over it, the bar is at its edge); what was said keeps to the reading column in it.
-            div().id(SharedString::from(format!("chat-{side}"))).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&chat.scroll).px(px(side_pad)).py(px(14.)).gap(px(14.)).children(self.render_messages(talk, chat, review, cx)).into_any_element()
+            let said = div().id(SharedString::from(format!("chat-{side}"))).flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&chat.scroll).px(px(side_pad)).py(px(14.)).gap(px(14.)).children(self.render_messages(talk, chat, review, cx));
+            // A long conversation is gone through by its bar (#567), in the margin: the padding at its sides is never less than the bar's strip.
+            div().relative().flex().flex_col().flex_1().min_h_0().child(said).child(crate::scrollbar::scrollbar(SharedString::from(format!("chat-bar-{side}")), chat.scroll.clone())).into_any_element()
         };
 
         // The papers behind the scope line can be looked through: in a conversation whose material was built, or before the first question.

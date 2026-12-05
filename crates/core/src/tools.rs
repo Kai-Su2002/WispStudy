@@ -312,9 +312,9 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "search_text_file",
             "检索文本文件",
-            "在本地文本文件（例如用户粘贴的长文本转换成的本地文件，或 .txt、.md、.log、.json 等纯文本文件）中按关键词或正则表达式检索（类似 grep），返回总行数、命中数、命中行号和带前后上下文行的片段（相邻命中的上下文会自动合并，标有 * 的是命中行）。很长的文本优先用它定位相关位置，避免把整份文件读进上下文。默认不区分大小写、按字面文字匹配；regex 为 true 时按正则表达式匹配。只读，不改文件。",
+            "在本地文本文件（例如用户粘贴的长文本转换成的本地文件，或 .txt、.md、.log、.json 等纯文本文件，也可以是 Word 的 .docx 文件）中按关键词或正则表达式检索（类似 grep），返回总行数、命中数、命中行号和带前后上下文行的片段（相邻命中的上下文会自动合并，标有 * 的是命中行）。很长的文本优先用它定位相关位置，避免把整份文件读进上下文。默认不区分大小写、按字面文字匹配；regex 为 true 时按正则表达式匹配。只读，不改文件。",
             json!({
-                "path": {"type": "string", "description": "本地文本文件的路径（绝对路径，或文献库内的相对路径如 pasted/...）。"},
+                "path": {"type": "string", "description": "本地文本文件或 .docx 文件的路径（绝对路径，或文献库内的相对路径如 pasted/...）。"},
                 "query": {"type": "string", "description": "要检索的关键词或正则表达式。"},
                 "regex": {"type": "boolean", "description": "为 true 时把 query 当作正则表达式；默认 false（按普通字面文字匹配）。"},
                 "caseSensitive": {"type": "boolean", "description": "是否区分大小写，默认 false。"},
@@ -327,9 +327,9 @@ pub fn catalog() -> Vec<ToolDef> {
         scoped(
             "read_text_file",
             "读取文本文件",
-            "按行分段读取本地文本文件（例如用户粘贴的长文本转换成的本地文件，或 .txt、.md、.log、.json 等纯文本文件），返回文件总行数、总字符数和这一段带行号的文字。文件很长时先用 search_text_file（grep）定位行号，再只读需要的区间；需要连续阅读时按 from 和 lines 逐段翻阅。单行特别长时（例如压缩成一行的 JSON）用 charOffset 和 maxChars 按字符切片读取。只读，不改文件。",
+            "按行分段读取本地文本文件（例如用户粘贴的长文本转换成的本地文件，或 .txt、.md、.log、.json 等纯文本文件），返回文件总行数、总字符数和这一段带行号的文字。Word 的 .docx 文件也能读（例如文献的补充材料附件，path 用 get_paper 的 files 里的 path）：读出的是它的文字，一段一行，标题前有 #，表格先是一行 [表格 n]、再一行一行、单元格用 | 隔开，图片在原处写作 [图片 n]；图片本身读不到，图注是文字，读得到。文件很长时先用 search_text_file（grep）定位行号，再只读需要的区间；需要连续阅读时按 from 和 lines 逐段翻阅。单行特别长时（例如压缩成一行的 JSON）用 charOffset 和 maxChars 按字符切片读取。只读，不改文件。",
             json!({
-                "path": {"type": "string", "description": "本地文本文件的路径（绝对路径，或文献库内的相对路径如 pasted/...）。"},
+                "path": {"type": "string", "description": "本地文本文件或 .docx 文件的路径（绝对路径，或文献库内的相对路径如 pasted/...）。"},
                 "from": {"type": "integer", "description": "从第几行开始读（从 1 起），默认 1。"},
                 "lines": {"type": "integer", "description": "最多读多少行，默认 100，最大 500。"},
                 "charOffset": {"type": "integer", "description": "单行特别长时，从该行第几个字符起读（从 0 起），默认 0。"},
