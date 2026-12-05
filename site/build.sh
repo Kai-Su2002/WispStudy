@@ -36,6 +36,9 @@ done
 for shot in "$root"/docs/images/tutorials/*.jpg; do
   [ -e "$shot" ] && cp "$shot" "$out/img/t/"
 done
+# Generate search indexes, tutorial navigation trees, sitemap, robots.txt,
+# llms.txt and per-page SEO metadata (canonical, Open Graph, JSON-LD).
+python3 "$root/site/build_index.py" "$root" "$out"
 # No Jekyll: the files are served as they are.
 : > "$out/.nojekyll"
 echo "site: $out"
