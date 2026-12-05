@@ -172,6 +172,8 @@ pub enum Modal {
     FileInto { papers: Vec<String>, query: Entity<TextInput>, to: Option<String> },
     /// Full-size preview of a picture attached to or sent in a conversation.
     ImagePreview { image: std::sync::Arc<Image>, width: u32, height: u32 },
+    /// 小游戏: one of the games the researcher offers, being played (`play.rs`).
+    Play(Box<crate::play::Playing>),
 }
 
 impl Workspace {
@@ -576,6 +578,7 @@ impl Workspace {
             Modal::Excerpt(_) => self.submit_excerpt(window, cx),
             Modal::WriteFigures => {}
             Modal::Credits(_) => self.run(Cmd::CloseModal, window, cx),
+            Modal::Play(_) => self.play_enter(window, cx),
             Modal::Server { url, token } => {
                 let (url, token) = (text(url, cx), text(token, cx));
                 if url.trim().is_empty() || token.trim().is_empty() { self.modal_error = t("请填上服务器的地址和你的令牌。").to_string(); return cx.notify() }

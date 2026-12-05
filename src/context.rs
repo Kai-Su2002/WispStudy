@@ -410,6 +410,8 @@ impl Workspace {
             }
             return cx.notify();
         }
+        // A game of the researcher's has them all (`play.rs`).
+        if self.play_nav(nav, window, cx) { return }
         // The list of citation styles, in its dialog or on 设置 › 写作.
         if self.style_nav(nav, window, cx) { return }
         if self.move_nav(nav, window, cx) { return }

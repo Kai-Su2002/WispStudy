@@ -142,6 +142,7 @@ pub mod pasted;
 pub mod pptx;
 pub mod preview;
 pub mod pdflink;
+pub mod play;
 pub mod pdfnav;
 pub mod pdfpages;
 pub mod pdftext;
