@@ -66,10 +66,22 @@ pub fn list(dir: &Path) -> Vec<Skill> {
     skills
 }
 
-/// Copy a skill into `dir`: a folder holding a `SKILL.md`, or one Markdown
-/// file, which becomes the `SKILL.md` of a folder named after it. A skill
-/// already there under that folder name is left alone.
-pub fn import(dir: &Path, from: &Path) -> Result<String, String> {
+/// Copy skills into `dir`, one result for each: a folder holding a
+/// `SKILL.md`; one Markdown file, which becomes the `SKILL.md` of a folder
+/// named after it; or an archive (`.zip`, or the `.skill` file Claude packs a
+/// skill into), each folder of which holding a `SKILL.md` is a skill (`unpack`).
+/// A skill already there under that folder name is left alone.
+pub fn import(dir: &Path, from: &Path) -> Vec<Result<String, String>> {
+    if from.is_file() && archive(from) { return unpack(dir, from) }
+    vec![import_one(dir, from)]
+}
+
+/// Whether a file is one a skill comes packed in.
+pub fn archive(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("skill"))
+}
+
+fn import_one(dir: &Path, from: &Path) -> Result<String, String> {
     let file = if from.is_dir() { from.join(FILE) } else { from.to_path_buf() };
     if !file.is_file() { return Err(format!("{} 里没有 {FILE}。", from.display())) }
     let name = from.file_stem().map(|stem| stem.to_string_lossy().into_owned()).filter(|stem| !stem.is_empty()).ok_or("这个路径没有名字。")?;
@@ -81,6 +93,62 @@ pub fn import(dir: &Path, from: &Path) -> Result<String, String> {
         std::fs::copy(&file, to.join(FILE)).map_err(failed)?;
     }
     Ok(name)
+}
+
+/// The skills an archive holds, taken out into `dir`. A folder with a
+/// `SKILL.md` is one, with everything under it; one inside another is part of
+/// that one. Its folder is named by the `name` of its `SKILL.md`, which Claude
+/// keeps the same as the folder's (an archive's own folder may be called
+/// anything, `-main` of a download among them), else by its folder, else, when
+/// the `SKILL.md` is at the top, by the archive. Nothing is written from an
+/// archive with a path that would leave the skill's folder.
+fn unpack(dir: &Path, from: &Path) -> Vec<Result<String, String>> {
+    let file = from.file_name().map_or_else(|| from.display().to_string(), |name| name.to_string_lossy().into_owned());
+    let zip = match std::fs::read(from).map_err(|err| format!("无法读取 {file}：{err}")).and_then(|bytes| crate::docx::Zip::read(&bytes).map_err(|_| format!("{file} 不是能打开的 zip 文件。"))) {
+        Ok(zip) => zip,
+        Err(err) => return vec![Err(err)],
+    };
+    // Paths as they are meant: `/` between names, whatever wrote the archive; macOS's
+    // copies of the resource forks and the folders themselves are no files of a skill.
+    let entries: Vec<(String, String)> = zip.names().map(|name| (name.to_string(), name.replace('\\', "/"))).filter(|(_, path)| !path.ends_with('/') && !path.split('/').any(|part| part == "__MACOSX" || part == ".DS_Store")).collect();
+    let safe = |path: &str| !path.starts_with('/') && path.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'));
+    if let Some((_, bad)) = entries.iter().find(|(_, path)| !safe(path)) { return vec![Err(format!("{file} 里有指向别处的路径（{bad}），没有安装。"))] }
+    let mut roots: Vec<&str> = entries.iter().filter_map(|(_, path)| {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        name.eq_ignore_ascii_case(FILE).then_some(folder)
+    }).collect();
+    roots.sort_by_key(|root| (root.split('/').count(), root.to_string()));
+    let mut kept: Vec<&str> = Vec::new();
+    for root in roots {
+        if !kept.iter().any(|outer| outer.is_empty() || root.starts_with(&format!("{outer}/"))) { kept.push(root) }
+    }
+    if kept.is_empty() { return vec![Err(format!("{file} 里没有 {FILE}。"))] }
+    let stem = from.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    kept.into_iter().map(|root| {
+        let under = |path: &str| if root.is_empty() { Some(path.to_string()) } else { path.strip_prefix(&format!("{root}/")).map(str::to_string) };
+        let files: Vec<(&str, String)> = entries.iter().filter_map(|(name, path)| under(path).map(|rel| (name.as_str(), if rel.eq_ignore_ascii_case(FILE) { FILE.to_string() } else { rel }))).collect();
+        let said = files.iter().find(|(_, rel)| rel == FILE).and_then(|(name, _)| zip.text(name).ok()).map(|text| parse(&text).0).unwrap_or_default();
+        let folder = root.rsplit('/').next().filter(|last| !last.is_empty()).unwrap_or(&stem);
+        let name = [said.as_str(), folder].into_iter().find(|name| folder_name(name)).ok_or_else(|| format!("{file} 里的技能没有能用作文件夹的名字。"))?.to_string();
+        let to = dir.join(&name);
+        if to.exists() { return Err(format!("已经有名为 {name} 的技能文件夹。")) }
+        let written = files.iter().try_for_each(|(entry, rel)| {
+            let target = to.join(rel);
+            if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).map_err(|err| err.to_string())? }
+            let bytes = zip.get(entry).map_err(|_| format!("{file} 里的 {rel} 读不出来"))?.unwrap_or_default();
+            std::fs::write(&target, bytes).map_err(|err| err.to_string())
+        });
+        if let Err(err) = written {
+            let _ = std::fs::remove_dir_all(&to);
+            return Err(format!("无法保存技能 {name}：{err}"));
+        }
+        Ok(name)
+    }).collect()
+}
+
+/// Whether a name can be a skill's folder: one name, nothing hidden, and none a system would refuse.
+fn folder_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= 64 && !name.starts_with('.') && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) && name.trim() == name
 }
 
 fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -261,9 +329,9 @@ mod tests {
         std::fs::write(from.join("review-notes/SKILL.md"), "---\nname: review-notes\ndescription: 整理读书笔记\n---\n按题目分组。").unwrap();
         std::fs::write(from.join("review-notes/refs/a.md"), "x").unwrap();
         std::fs::write(from.join("plain.md"), "只说结论。").unwrap();
-        assert_eq!(import(&dir, &from.join("review-notes")), Ok("review-notes".into()));
-        assert_eq!(import(&dir, &from.join("plain.md")), Ok("plain".into()));
-        assert!(import(&dir, &from.join("plain.md")).is_err() && import(&dir, &from).is_err());
+        assert_eq!(import(&dir, &from.join("review-notes")), [Ok("review-notes".into())]);
+        assert_eq!(import(&dir, &from.join("plain.md")), [Ok("plain".into())]);
+        assert!(import(&dir, &from.join("plain.md"))[0].is_err() && import(&dir, &from)[0].is_err());
         assert!(dir.join("review-notes/refs/a.md").is_file());
         let skills = list(&dir);
         assert_eq!(skills.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(), ["plain", "review-notes"]);
@@ -271,6 +339,41 @@ mod tests {
         assert!(tool.description.contains("- review-notes：整理读书笔记") && tool.input_schema["properties"]["name"]["enum"][0] == "plain");
         assert_eq!(read(&skills, "review-notes"), Ok("按题目分组。".into()));
         assert!(read(&skills, "none").is_err() && super::tool(&[]).is_none() && list(&root.join("nowhere")).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn skills_are_unpacked_from_archives() {
+        let root = std::env::temp_dir().join(format!("wisp-skill-zips-{}", crate::model::new_id("T")));
+        let dir = root.join("skills");
+        std::fs::create_dir_all(&root).unwrap();
+        let pack = |name: &str, entries: &[(&str, &str)]| {
+            let mut zip = crate::docx::Zip::default();
+            for (path, text) in entries { zip.set(path, text.as_bytes()) }
+            let path = root.join(name);
+            std::fs::write(&path, zip.write()).unwrap();
+            path
+        };
+        // A folder in a zip, as Windows' 发送到压缩文件夹 makes it, with macOS's leftovers beside it.
+        let slides = pack("wjwslide-ppt-skill.zip", &[("wjwslide-ppt-skill/SKILL.md", "---\nname: wjwslide-ppt\ndescription: 做幻灯片\n---\n先列提纲。"), ("wjwslide-ppt-skill/references/style.md", "字要大"), ("wjwslide-ppt-skill\\scripts\\build.py", "print(1)"), ("__MACOSX/wjwslide-ppt-skill/._SKILL.md", "x")]);
+        assert_eq!(import(&dir, &slides), [Ok("wjwslide-ppt".into())]);
+        assert!(dir.join("wjwslide-ppt/references/style.md").is_file() && dir.join("wjwslide-ppt/scripts/build.py").is_file() && !dir.join("__MACOSX").exists());
+        assert_eq!(import(&dir, &slides), [Err("已经有名为 wjwslide-ppt 的技能文件夹。".into())]);
+        // Claude's .skill file; a SKILL.md at the top with no name is named by the archive.
+        let packed = pack("notes.SKILL", &[("skill.md", "只说结论。"), ("examples/a/SKILL.md", "part of it")]);
+        assert_eq!(import(&dir, &packed), [Ok("notes".into())]);
+        assert!(dir.join("notes/SKILL.md").is_file() && dir.join("notes/examples/a/SKILL.md").is_file());
+        // Several skills in one archive, each on its own.
+        let many = pack("repo-main.zip", &[("repo-main/README.md", "x"), ("repo-main/skills/one/SKILL.md", "---\nname: one\n---\n1"), ("repo-main/skills/two/SKILL.md", "---\nname: two\n---\n2")]);
+        assert_eq!(import(&dir, &many), [Ok("one".into()), Ok("two".into())]);
+        assert!(!dir.join("one/README.md").exists());
+        // Nothing is written from an archive that would write outside, nor from one with no skill.
+        let escaping = pack("evil.zip", &[("x/SKILL.md", "hi"), ("x/../../outside.txt", "no")]);
+        assert!(import(&dir, &escaping)[0].as_ref().is_err_and(|err| err.contains("outside.txt")) && !dir.join("x").exists() && !root.join("outside.txt").exists());
+        assert!(import(&dir, &pack("empty.zip", &[("README.md", "x")]))[0].is_err());
+        std::fs::write(root.join("broken.zip"), "not a zip").unwrap();
+        assert!(import(&dir, &root.join("broken.zip"))[0].is_err());
+        assert_eq!(list(&dir).iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(), ["notes", "one", "two", "wjwslide-ppt"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
