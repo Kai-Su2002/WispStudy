@@ -19,7 +19,7 @@ macro_rules! pages {
 /// Every page of the tutorials, in both languages: the shelf (`index`) and one per tutorial. A page added to
 /// the site is added here too (the test `every_page_of_the_site_is_built_in` says which is missing).
 const PAGES: &[(&str, &str, &str)] = pages!(
-    "index", "start", "learn", "home", "explore", "migrate", "pdf", "pages", "read", "mindmap", "compare", "listen", "slides", "ask",
+    "index", "start", "learn", "home", "explore", "migrate", "pdf", "pages", "read", "mindmap", "compare", "cited", "listen", "slides", "ask",
     "rank", "extract", "review", "write", "compare-writing", "revise", "coauthor", "translate", "referee", "follow", "mcp", "libraries", "share",
 );
 

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/cited.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/cited.html">
+<title>顺着参考文献读 · Wisp Study 教程</title>
+<meta name="description" content="点正文里的引用编号看它引的是哪几篇，把缺的收进文献库，核查一句话的引用对不对，再用引文图看一批文献谁引用了谁、还缺哪几篇，交给助手梳理脉络。">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../app-icon.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">跳到正文</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="站点">
+      <a href="index.html" aria-current="page">教程</a>
+      <a href="../index.html#ideas">理念</a>
+      <a href="../index.html#tools">工具</a>
+      <a href="../index.html#download">下载</a>
+    </nav>
+    <a class="lang" href="../en/tutorials/cited.html" lang="en" hreflang="en">English</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="位置"><a href="index.html">教程</a><span>›</span>阅读</nav>
+
+  <header class="doc-head">
+    <p class="kicker">教程 11　·　阅读</p>
+    <h1>顺着参考文献读：从一个编号到一张引文图</h1>
+    <p class="lead">读到「已有多项研究 [1–6]」，想知道是哪六篇；读到一句关键的话，想知道它引的文章是不是真这么说；读了一批，想知道它们共同从哪几篇来、自己漏了哪几篇。本篇从一篇文献的引用编号开始，一步步走到整个文献库的引文图。</p>
+    <dl class="facts">
+      <div><dt>场景</dt><dd>读一篇跨物种比较细胞类型的方法论文，顺着它的参考文献补齐文献库。</dd></div>
+      <div><dt>需要</dt><dd>一篇带 PDF 的文献，最好有一个二三十篇的文献库；第 3 节和第 5 节的最后一步要一个在「设置 › AI」里配置好的模型服务。</dd></div>
+      <div><dt>用时</dt><dd>约 15 分钟。</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="本篇的小节">
+      <h2>本篇</h2>
+      <ol>
+        <li><a href="#s1">点一个引用编号</a></li>
+        <li><a href="#s2">「参考文献」：全文引的都在这里</a></li>
+        <li><a href="#s3">引文核查：这句话引得对吗</a></li>
+        <li><a href="#s4">引文图：谁引用了谁</a></li>
+        <li><a href="#s5">顺着图往下走</a></li>
+        <li class="plain"><a href="#recap">回顾</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>点一个引用编号</h2>
+        <p>打开 Chau 等 2025 年发在 Nature Communications 上的「Orthologous marker groups reveal broad cell identity conservation across plant single-cell transcriptomes」，切到「PDF」，进入阅读模式。引言第一句说单细胞测序已经广泛用在植物上，后面一个上标 <code>1–6</code>。把鼠标移上去，变成手形，下面出一道线；点一下，旁边出来一张卡片「引用了 6 条参考文献」，六条的作者、题目、期刊都在，不用翻到文末。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-01-card.jpg" width="1372" height="870" loading="lazy" alt="第 1 页下半：正文里的上标 1–6 下面有一道绿线，下方一张卡片「引用了 6 条参考文献」，列出第 1 到第 4 条，每条下面一行「前往第 10 页的这一条」，右端一个「+」。">
+          <figcaption><b>图 1</b>　点 <code>1–6</code>，六条参考文献在原地列出。连号中间的也在里面。</figcaption>
+        </figure>
+        <p>点一条（或它下面的「前往第 10 页的这一条」），页面跳到文末参考文献表，把这一条标黄。左下角留着「返回刚才位置　第 1 页」，点它回到刚才读的那一行。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-02-entry.jpg" width="1372" height="870" loading="lazy" alt="第 10 页的参考文献表，第 2 条 Zhang 等 2021 标成黄色；左下角一个小按钮「返回刚才位置 第 1 页」。">
+          <figcaption><b>图 2</b>　跳到第 10 页的第 2 条，左下角可以回去。</figcaption>
+        </figure>
+        <p>行尾的「+」把这一条收进文献库。点第 2 条的「+」，它变成转圈，不到半分钟，窗口顶上提示「已加入文献库，并取到了全文」，「+」变成对勾：这篇讲水稻根的文章（Zhang 等，2021）题录和 PDF 都进来了。点对勾打开它。看完按 <kbd>Esc</kbd> 收起卡片。</p>
+
+        <aside class="note"><b>提示</b>认编号在本机完成，不联网、不用模型；点「+」时才把这一条的文字发给 Crossref。按作者和年份引用的论文（<code>Zhang et al., 2024</code>）没有编号可点，扫描件没有文字也不行。</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>「参考文献」：全文引的都在这里</h2>
+        <p>想一次看完它引了什么，退出阅读模式，点详情里「图库」右边的「参考文献」。第一次打开要先读一下参考文献表。顶上写着「66 条 · 文献库里有 2 条」：一条是刚收进来的第 2 条，另一条是原来就有的 Tao 等 2022。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-03-references.jpg" width="1372" height="870" loading="lazy" alt="文献列表右侧的详情，「参考文献」标签：顶上「66 条 · 文献库里有 2 条」，下面逐条列出，第 2 条右端是绿色对勾，其余是「+」。">
+          <figcaption><b>图 3</b>　「参考文献」标签。对勾是文献库里已有，「+」是可以收进来。</figcaption>
+        </figure>
+        <p>行尾的记号和卡片上一样：对勾点开就是那一篇，「+」收进来并找开放全文。收进来的文献还没有筛选过，也会出现在「筛选」里，等你决定收不收。</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>引文核查：这句话引得对吗</h2>
+        <p>第 2 页有一段讲别人的办法：SAMap [15] 怎样在物种之间比对单细胞图谱，另一个改进的方法 [16] 怎样给水稻和玉米的整合提供更好的锚点。这两句要是写进自己的稿子，先得知道引的文章是不是这么说的。把它们选中，选区下面的工具条上多出绿色的「引文核查」；选中的文字里没有引用时，不出现这个按钮。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-04-select.jpg" width="1372" height="870" loading="lazy" alt="第 2 页左栏的一段被选中，从 To address the limitations 到 single-cell data；下面的工具条：复制、下划线、高亮、添加到对话、引文核查、翻译、加到导图、收藏为方法、收藏为导言、朗读。">
+          <figcaption><b>图 4</b>　选中带引用的句子，工具条上有「引文核查」。</figcaption>
+        </figure>
+        <p>点它，窗口转到「助手」，输入框上方出现一张卡片：选中的原句，和它引的两条文献。文献库里没有的自动收进来，并去找开放全文。约一分钟后两条都有了结果：</p>
+        <ul>
+          <li>[16] Passalacqua 和 Gillis 2024（Nature Plants）打了勾，全文拿到了。</li>
+          <li>[15] Tarashansky 等 2021（eLife）写着「没找到公开全文」，行尾有「打开网页」和「添加 PDF」。</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../img/t/cited-05-wait.jpg" width="1372" height="870" loading="lazy" alt="助手页，输入框上方的「引文核查」卡片：第 2 页和文献题目，选中的原句，[15] Tarashansky 等 2021 没找到公开全文，右边是「打开网页」「添加 PDF」；[16] Passalacqua 等 2024 打着勾；右下角按钮「不等了，先核查」。">
+          <figcaption><b>图 5</b>　卡片等着缺的那一篇。</figcaption>
+        </figure>
+        <p>这时有两个办法。一是点「打开网页」自己下载，再点「添加 PDF」交给它，全文齐了会自动开始核查；卡片一直留着，关掉应用再打开也在。二是点「不等了，先核查」，没有全文的那篇只看摘要。本例选了第二个。</p>
+        <p>不到 20 秒就答完了。它先给总判断「基本合理，但两处的把握不同」，再一篇一篇说：</p>
+        <ul>
+          <li>Passalacqua 2024：<strong>支持</strong>。引出第 1 页和第 4 页的三句原文，其中一句说用共表达代理整合玉米和水稻，准确整合了 36% 的细胞，只用一对一基因对是 14%。还提醒一处容易写过头的地方：原文的「improved」是和一对一基因对比，不是和 SAMap 比。</li>
+          <li>Tarashansky 2021：<strong>部分支持（仅依据摘要）</strong>。摘要说了跨物种映射细胞图谱，没有提「基因对基因二部图」和「迭代细化」，这部分它「不能判断，也不等于文中没有」。</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../img/t/cited-06-answer.jpg" width="1372" height="870" loading="lazy" alt="助手的回答：「[P1] Passalacqua 等 2024 支持」，下面是这句话要它支持的三点、三条绿色的原文摘录、差异两条；「[P2] Tarashansky 等 2021 部分支持（仅依据摘要）」，下面是两条摘要原文和说明。">
+          <figcaption><b>图 6</b>　逐篇的结论、原句和差异。绿色的原句点开就到那一页。</figcaption>
+        </figure>
+        <p>最后是「修改建议」：要保留那些机制细节，先查全文的方法部分；不想查，就收窄到摘要撑得住的说法。绿色的原句都核对过在原文里，点一下到那篇的 PDF 里看。</p>
+
+        <aside class="note warn"><b>注意</b>查找文献时，参考文献那一条的文字发给 Crossref；核查时，选中的句子和被引文献的全文发给你配置的模型服务。结论请对照原文再定。</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>引文图：谁引用了谁</h2>
+        <p>一篇的参考文献看完了，换成整批来看。回到「全部文献」，点列表右上角的「引文图」。列表的位置换成一张图：一篇文献是一个点，年份从左到右，一条线是一篇引用了另一篇，点越大，这批文献里引用它的越多。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-07-graph.jpg" width="1372" height="870" loading="lazy" alt="引文图：上方一行「31 篇文献，17 条引用」和「再画出 105 篇」「库外文献」「交给助手」；中间从 2003 到 2026 分七列，实心绿点和空心圈用灰线相连；右栏「被引最多 3」第一条是 Zhang 等 2021 被引 7，下面是「连接不同部分 4」。">
+          <figcaption><b>图 7</b>　整个文献库的引文图。实心的是这些文献，空心的是文献库里没有的。</figcaption>
+        </figure>
+        <p>图上方写着「31 篇文献，17 条引用」。右栏先说整张图。「被引最多」的第一篇，就是第 1 节顺手收进来的那篇水稻根，这批里有 7 篇引用它；第三篇是核查时收进来的 Tarashansky 2021。「连接不同部分」的几篇把图上的几块连在一起，常常是综述，或者把两个方向接起来的工作。</p>
+        <p>空心圈更值得看：文献库里没有，而这批文献里至少有两篇引用。右栏把它们列在「多篇引用，文献库里没有」下面。嫌图上太密，点上方的「库外文献」收起来。</p>
+
+        <aside class="note"><b>提示</b>图画的就是列表现在显示的文献，所以搜索、筛选和侧栏的标签都能先把范围缩小。「被引」只数这批文献里有几篇引用它，不是它在全世界的被引次数。</aside>
+        <h3>引用未知的几篇</h3>
+        <p>引用关系从每篇自己的参考文献表里读，在本机完成，所以第一次打开要等一会儿，之后存在文献库里。没有全文的读不出来，列在右栏最下面的「引用未知」。它们有 DOI 的话，可以点「从 Crossref 获取」，改用出版商登记的那一份，这时才发送它们的 DOI。第 5 节里会用到。</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>顺着图往下走</h2>
+        <h3>把缺的那篇收进来</h3>
+        <p>在图上点空心圈「Zhang 2019」。别的都淡下去，只留下和它相连的；右栏写着它的题目「A single-cell RNA sequencing profiles the developmental landscape of Arabidopsis root」，「被引 10 · 文献库里没有」，下面是引用它的 10 篇。一个做植物单细胞的文献库，有 10 篇都引用同一篇而自己没有，这篇就该补上。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-08-outside.jpg" width="1372" height="870" loading="lazy" alt="引文图上点中了空心圈 Zhang 2019，绿线连到引用它的 10 篇，其余变淡；右栏是它的题目、「被引 10 · 文献库里没有」、按钮「加入文献库」和「引用它的 10」。">
+          <figcaption><b>图 8</b>　点一个库外的点，看是谁在引用它。</figcaption>
+        </figure>
+        <p>点「加入文献库」。题录进来了，空心圈变成实心，上方的数字变成「32 篇文献，27 条引用」：一篇文献多带来 10 条线。没有找到它的开放全文，所以它也列在「引用未知」里，一共 11 篇。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-09-unknown.jpg" width="1372" height="870" loading="lazy" alt="引文图，上方「32 篇文献，27 条引用」，Zhang 2019 已是实心绿点；右栏滚到底，「引用未知 11」，说明「其中 11 篇可以改用出版商登记在 Crossref 的参考文献表，查询时会发送它们的 DOI」，按钮「从 Crossref 获取」。">
+          <figcaption><b>图 9</b>　「引用未知」的 11 篇，都可以到 Crossref 取参考文献表。</figcaption>
+        </figure>
+        <p>点「从 Crossref 获取」，几秒后提示「取到了 11 篇的参考文献表」，图重新画过，变成 34 条引用。</p>
+        <h3>一条线背后的原句</h3>
+        <p>点一条线，右栏列出引用处的原句。点 Chau 2025 和 Zhang 2021 之间的那条，一共 4 句：第 1 页那句带 <code>[1–6]</code> 的，正是第 1 节点开的；第 2 页和第 5 页的两句说的是另一件事，作者拿它的水稻根数据来做比较。同样是引用，一句带过和用了它的数据，分量不一样。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-10-tie.jpg" width="1372" height="870" loading="lazy" alt="引文图上只亮着 Zhang 2021 到 Chau 2025 的一条绿线；右栏写着 Chau 等 2025 引用了 Zhang 等 2021，「引用处的原句 4」，每句下面是页码和「引文核查」。">
+          <figcaption><b>图 10</b>　一条线的 4 句原文。页码到 PDF 里看，「引文核查」接着核查这一句。</figcaption>
+        </figure>
+        <p>点页码，到 PDF 里看这一句；点「引文核查」，就是第 3 节的做法。</p>
+        <h3>交给助手</h3>
+        <p>点图上方的「交给助手」。图写成文字，作为一个小标签放进助手的输入框，连同一个可以改的问题，还没有发出去：</p>
+        <blockquote><cite>提问</cite><p>根据这张引文图，说说这批文献的脉络：分成哪几个方向，各自从哪几篇来，之间靠哪些文献连着，还缺哪些该读的。</p></blockquote>
+        <p>发出去，半分钟内答完。它把这批文献分成三条线：根的发育图谱，从 Zhang 2019 和 Zhang 2021 来；跨物种整合与细胞类型注释，从 Tarashansky 2021 到 Passalacqua 2024 再到 Chau 2025；综述与方法资源。还缺的，它排在最前面的是 Denyer 2019（15 篇引用）、Jean-Baptiste 2019（14 篇）和 Ryu 2019（12 篇）三篇拟南芥根图谱。</p>
+
+        <figure class="shot">
+          <img src="../img/t/cited-11-asked.jpg" width="1372" height="870" loading="lazy" alt="助手的回答：问题气泡上方是「粘贴文本 · 13360 字 · 98 行」的标签；回答开头说大致分成三条线，中间靠 Zhang2019 和 Zhang2021 连着，然后是「一、根的发育图谱线（中心枢纽）」「二、跨物种整合与细胞类型注释线」。">
+          <figcaption><b>图 11</b>　助手按引文图梳理的脉络。</figcaption>
+        </figure>
+        <p>回答开头自己说明了：归类和「缺什么」是从引用关系和题目推出来的，没有逐篇核对全文。把它当成下一步读什么的清单，回到图上一篇篇点「加入文献库」。</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>回顾</h2>
+        <ul>
+          <li>点正文里的引用编号，原地看它引的是哪几条；「前往第 N 页的这一条」和「返回刚才位置」来回。</li>
+          <li>「参考文献」标签列出全文引的每一条，对勾是已有，「+」收进文献库并找开放全文。</li>
+          <li>选中带引用的句子点「引文核查」，逐篇看结论和原句；缺全文的可以自己添加，也可以「不等了，先核查」。</li>
+          <li>列表右上角的「引文图」看一批文献谁引用了谁；空心圈是多篇引用而自己没有的，往往最该补。</li>
+          <li>点一条线看引用处的原句；「从 Crossref 获取」补上读不出参考文献表的；「交给助手」梳理脉络。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="上一篇和下一篇">
+    <a class="prev" href="compare.html"><small>上一篇 · 10</small><strong>对照着读几篇文献</strong></a>
+    <a class="next" href="listen.html"><small>下一篇 · 12</small><strong>把一篇论文听一遍</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>参考</h2>
+      <ol>
+        <li><a href="index.html">全部教程</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">功能详解：每个页面能做什么</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">数据与隐私：文件放在哪里，哪些数据会离开本机</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">问题与想法：Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>关于这篇教程</b>　截图和数字来自 2026 年 12 月 4 日在 macOS 上用 v0.29.0 的一次实际操作，为了截图分几次打开应用，用的是「植物单细胞转录组」的副本。核查和梳理脉络用的模型是经本机网关调用的 <code>claude/claude-sonnet-5-5</code>。模型每次的回答不一样，哪篇找得到开放全文也会变，步骤是一样的。没有试的：「添加 PDF」之后自动开始核查，双击点打开文献，选中几篇再点「引文图」，照的是功能说明。</p>
+      <p><b>助手可能出错</b>　它的建议和回答都要你确认；关键的数字和结论请对照原文。</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
