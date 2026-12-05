@@ -233,6 +233,8 @@ impl Render for LibraryDrag {
 
 /// How far the assistant's button stands from the window's bottom right corner.
 const CORNER_GAP: f32 = 24.;
+/// How far left of the assistant's button the researcher calling at it comes up and walks.
+const CALLER_ROOM: f32 = 240.;
 /// The invitation to star the project in the other corner, and the room left under the cards to scroll past it.
 const STAR_WIDTH: f32 = 340.;
 const STAR_ROOM: f32 = 120.;
@@ -613,6 +615,9 @@ impl Workspace {
             .child(ui::title_strip())
             .child(page)
             .child(div().absolute().right(px(CORNER_GAP)).bottom(px(CORNER_GAP)).rounded_full().shadow(theme::shadow_panel()).child(assistant))
+            // Now and then the researcher comes up, walks to the button and goes in by it, so it is seen to be a way in (`mascot::caller`).
+            // Drawn over the button and taking no pointer: the button under it is what a click reaches.
+            .child(div().absolute().right(px(CORNER_GAP)).bottom(px(CORNER_GAP)).child(crate::mascot::caller("home-assistant", wisp_core::floating::BUTTON, CORNER_GAP, CALLER_ROOM, wisp_core::floating::BUTTON + 24.)))
             // The free corner: the assistant has the right one, a toast the top.
             .children(star.map(|card| div().absolute().left(px(CORNER_GAP)).bottom(px(CORNER_GAP)).child(card)))
             .into_any_element()
