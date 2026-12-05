@@ -543,26 +543,43 @@ impl Workspace {
                 .child(body().child(ui::field(name, window, cx)).child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("留空，就用第一个问题作标题。"))).child(error))
                 .child(footer(t("改名"), false, self, cx)),
 
-            Modal::Library { editing, name, topic, color, proposing } => {
+            Modal::Library { editing, name, topic, color, hex, proposing } => {
                 // A conversation of the home page being made a library: it says so, and a model can name it from what was said.
                 let promoting = editing.as_ref().is_some_and(|id| self.lib.as_ref().is_some_and(|lib| lib.info.id == *id && lib.info.draft));
                 // One PDF being read, taken into a library of its own (shelve.rs).
                 let shelving = promoting && self.shelvable().is_some();
-                let swatches: Vec<Stateful<Div>> = theme::ACCENTS.iter().map(|accent| {
-                    let chosen = accent.key == color;
-                    div()
-                        .id(accent.key)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(28.))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .border_2()
-                        .border_color(if chosen { accent.strong() } else { gpui::transparent_black() })
-                        .on_click(self.on(Cmd::PickColor(accent.key.to_string()), cx))
-                        .child(div().size(px(18.)).rounded_full().bg(accent.strong()))
+                // The seven colours of the app, then the person's own (`own_colors.rs`): a right click takes one of those out.
+                let swatch = |id: SharedString, fill: Hsla, chosen: bool| div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .border_2()
+                    .border_color(if chosen { fill } else { gpui::transparent_black() })
+                    .child(div().size(px(18.)).rounded_full().bg(fill));
+                let mut swatches: Vec<Stateful<Div>> = theme::ACCENTS.iter().map(|accent| {
+                    swatch(accent.key.into(), accent.strong(), accent.key == color).tooltip(ui::tip(crate::tag_list::color_name(accent.key))).on_click(self.on(Cmd::PickColor(accent.key.to_string()), cx))
                 }).collect();
+                for own in &self.settings.palette {
+                    swatches.push(swatch(SharedString::from(format!("own-{own}")), theme::accent_of(own).strong(), own == color)
+                        .tooltip(ui::tip(tf!("{own}（右键移出调色板）", "{own} (right-click to take it out of the palette)")))
+                        .on_click(self.on(Cmd::PickColor(own.clone()), cx))
+                        .on_mouse_down(MouseButton::Right, cx.listener({ let own = own.clone(); move |this, _, window, cx| this.run(Cmd::ForgetColor(own.clone()), window, cx) })));
+                }
+                // A colour of one's own typed as #RRGGBB: the dot beside the field is what it reads as, and 加入调色板 keeps it.
+                let typed = wisp_core::libraries::hex_color(hex.read(cx).text());
+                let keepable = typed.as_ref().is_some_and(|typed| !self.settings.palette.contains(typed));
+                let own_row = div().flex().items_center().gap(px(8.))
+                    .child(match &typed {
+                        Some(typed) => div().flex_none().size(px(18.)).rounded_full().bg(theme::accent_of(typed).strong()),
+                        None => div().flex_none().size(px(18.)).rounded_full().border_1().border_color(Theme::line_strong()),
+                    })
+                    .child(div().w(px(120.)).child(ui::field(hex, window, cx)))
+                    .when(keepable, |d| d.child(ui::ghost_button("keep-color", Some("plus"), Some(t("加入调色板").into())).on_click(self.on(Cmd::KeepColor, cx))));
                 // By the name, the sparkle that has the model propose the name and the topic; a spinner while it does. No words: the fields say what.
                 let sparkle = promoting.then(|| {
                     div()
@@ -584,7 +601,7 @@ impl Workspace {
                         body()
                             .child(if promoting { name_row } else { ui::form_row(t("名称"), ui::field(name, window, cx)) })
                             .child(ui::form_row(t("主题"), ui::field(topic, window, cx)))
-                            .child(ui::form_row(t("标识色"), div().flex().gap(px(6.)).children(swatches)))
+                            .child(ui::form_row(t("标识色"), div().flex().flex_col().gap(px(8.)).child(div().flex().flex_wrap().gap(px(6.)).children(swatches)).child(own_row)))
                             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if shelving { t("这篇和它的标注、提问是其中的第一篇，收好后接着读。文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。") } else if promoting { t("对话、收进的文献和交来的稿件都留在原处，成为这个文献库的内容。文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。") } else { t("每个文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。") }))
                             .child(error),
                     )

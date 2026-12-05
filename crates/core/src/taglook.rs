@@ -5,7 +5,7 @@
 //! A tag is known here by its `filter::branch_key`, as it is in the tree: case and width aside.
 
 use crate::filter::{branch_key, moved, tag_under};
-use crate::libraries::COLORS;
+use crate::libraries::is_color;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -18,7 +18,7 @@ pub struct TagLook {
     /// The tags kept over the others of their branch, in this order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pinned: Vec<String>,
-    /// The colour of a tag that has one: a key of `libraries::COLORS`.
+    /// The colour of a tag that has one: a key of `libraries::COLORS`, or `#RRGGBB`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, String>,
 }
@@ -32,13 +32,13 @@ impl TagLook {
     /// The colour given to a tag, if one was.
     pub fn color(&self, tag: &str) -> Option<&str> {
         if self.colors.is_empty() { return None }
-        self.colors.get(&branch_key(tag)).map(String::as_str).filter(|color| COLORS.contains(color))
+        self.colors.get(&branch_key(tag)).map(String::as_str).filter(|color| is_color(color))
     }
 
-    /// A tag in a colour of `COLORS`; with anything else it has none.
+    /// A tag in a colour of `COLORS` or `#RRGGBB`; with anything else it has none.
     pub fn paint(&mut self, tag: &str, color: &str) {
         let key = branch_key(tag);
-        if COLORS.contains(&color) { self.colors.insert(key, color.to_string()); } else { self.colors.remove(&key); }
+        if is_color(color) { self.colors.insert(key, color.to_string()); } else { self.colors.remove(&key); }
     }
 
     /// Where a branch key stands among those kept at the top.
@@ -142,6 +142,8 @@ mod tests {
         assert!(look.colors.is_empty());
         look.colors.insert("x".into(), "plaid".into());
         assert_eq!(look.color("x"), None);
+        look.paint("x", "#12AB5F");
+        assert_eq!(look.color("x"), Some("#12AB5F"));
     }
 
     #[test]
