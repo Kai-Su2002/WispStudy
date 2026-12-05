@@ -1,0 +1,35 @@
+{
+  "name": "execute_code",
+  "description": "让助手写一段代码，在这台电脑上运行，并读到它的输出：计算、统计、处理数据文件、画图。",
+  "tools": [
+    {
+      "name": "execute_code",
+      "description": "在用户的电脑上运行一段代码，返回它的标准输出和标准错误。用于计算、统计、处理数据文件、画图这类光靠推理做不准、要真算一遍的事。代码在一个工作文件夹里运行（环境变量 WISP_WORK_DIR），上一次写下的文件下一次还在；要给用户看的文件写在那里，并在回答里说出完整路径。python 用的是用户自己装的 Python 3 和其中的包：缺包时说明需要装什么，不要自行安装。需要读文献库时可以调用 wisp 命令（环境变量 WISP_CLI 是它的路径，WISP_LIBRARY 是当前文献库的 ID，`wisp help` 列出用法）。每次运行前用户都会看到代码并决定是否允许：代码要短，只做这一件事，不删除、不改动工作文件夹之外的文件。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": ["python", "shell", "r"],
+            "description": "python：Python 3；shell：macOS 和 Linux 上是 sh，Windows 上是 PowerShell；r：Rscript。"
+          },
+          "code": {
+            "type": "string",
+            "description": "要运行的完整代码。"
+          }
+        },
+        "required": ["language", "code"]
+      },
+      "command": {
+        "default": "python3 run.py",
+        "windows": "python run.py"
+      },
+      "timeout": 300,
+      "confirm": true,
+      "example": {
+        "language": "python",
+        "code": "print(sum(range(101)))"
+      }
+    }
+  ]
+}

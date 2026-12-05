@@ -2067,8 +2067,18 @@ impl Workspace {
                         _ => Do::SelectSkill(what.parse().unwrap_or(0)),
                     }))
                 }
-                // `plugin` opens Wisp Bridge's page on 设置 › 自定义 (after `settings:plugins`), `plugin:back` is the list again.
-                "plugin" => Some(Cmd::Custom(if arg == "back" { crate::custom::Do::BackToPlugins } else { crate::custom::Do::SelectPlugin(crate::plugins::Plugin::Bridge) })),
+                // `plugin` opens Wisp Bridge's page on 设置 › 自定义 (after `settings:plugins`), `plugin:back` is the list again, and
+                // `plugin:<folder>` the page of a plugin that is a tool (`plugin:execute_code`). `plugin-on:<folder>` turns its
+                // switch (on asks first: `submit` answers), `plugin-new` makes one from the template, `plugin-try:<folder>`
+                // runs the example of its first tool.
+                "plugin" => Some(Cmd::Custom(match arg {
+                    "back" => crate::custom::Do::BackToPlugins,
+                    "" => crate::custom::Do::SelectPlugin(crate::plugins::Page::Program(crate::plugins::Program::Bridge)),
+                    folder => crate::custom::Do::SelectPlugin(crate::plugins::Page::Tool(folder.to_string())),
+                })),
+                "plugin-on" => Some(Cmd::Custom(crate::custom::Do::TogglePlugin(arg.to_string()))),
+                "plugin-new" => Some(Cmd::Custom(crate::custom::Do::NewPlugin)),
+                "plugin-try" => self.plugins.iter().find(|plugin| plugin.folder == arg).and_then(|plugin| plugin.tools.first()).map(|tool| Cmd::Custom(crate::custom::Do::TryPlugin { folder: arg.to_string(), tool: tool.name.clone() })),
                 // `signin:0` signs in to the first connector in the browser (a scripted run prints the address instead of opening it); `signout:0` signs out.
                 "signin" => Some(Cmd::Custom(crate::custom::Do::SignIn(arg.parse().unwrap_or(0)))),
                 "signout" => Some(Cmd::Custom(crate::custom::Do::SignOut(arg.parse().unwrap_or(0)))),

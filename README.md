@@ -129,6 +129,7 @@ Asking, the library wizard, screening, translation and the model's sectioning on
 - **Figures**: frame a figure or a table on a PDF and save it to Figures, under Favorites; the figure number and caption are read off the page, or a model can look at the picture and write a caption, tags and a reading of it. Find figures by tag and keyword, and go back to the page they came from in one click.
 - **Find open full text**: look up open-access full texts in bulk for papers that have no PDF, and attach the downloads to their records; paywalls are not bypassed.
 - **Command line and MCP**: without opening a window, `wisp` creates libraries, imports local PDFs / folders, reference files and Zotero, and reads and writes the same data folder; `wisp mcp` hands the same set of tools to an outside AI client, and so does the MCP server the app itself can run (Settings › General). See [docs/CLI.md](docs/CLI.md) and [SKILL.md](SKILL.md).
+- **Plugins**: give the assistant tools of your own, each a folder with a `plugin.json` and a script. The built-in `execute_code` lets the assistant write code and run it on your computer (calculations, statistics, plots); it is off by default, and every run shows you the code and waits for your yes. It is also the template a new plugin starts from.
 - **Settings**: light / dark, rebindable shortcuts, a global proxy and one per model provider. Changes are saved as you make them.
 
 The detail of each is in [docs/FEATURES.md](docs/FEATURES.md) (in Chinese).
@@ -215,6 +216,7 @@ Apart from the tutorials, the documents below are in Chinese.
 | [Features in detail](docs/FEATURES.md) | What each page can do |
 | [Data and privacy](docs/DATA.md) | Where the files are, and what leaves your computer |
 | [Command line and MCP](docs/CLI.md) | How to use `wisp`, the list of tools, MCP configuration |
+| [Writing plugins](docs/PLUGINS.md) | Tools of your own for the assistant: `plugin.json`, what a call is given and answers, the built-in `execute_code` |
 | [Agent skill](SKILL.md) | The `SKILL.md` for outside agents: what is supported, the steps of building a library and importing, command examples |
 | [Development](docs/DEVELOPMENT.md) | Building, testing, code structure |
 

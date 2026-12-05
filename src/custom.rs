@@ -6,12 +6,13 @@
 //! it runs, like the tools that change the library. A remote connector that
 //! wants a sign-in is signed in to in the browser (`wisp_net::oauth`): 连接
 //! asked for by the person goes on to the sign-in by itself, a connection at
-//! start only says it is wanted.
+//! start only says it is wanted. 插件 are in `plugins.rs`: tools that are
+//! programs on this computer (`wisp_core::plugin`), off until switched on.
 
 use crate::app::{Choose, Cmd, Modal, Pick, Workspace};
 use crate::i18n::t;
 use crate::input::{InputEvent, TextInput};
-use crate::plugins::Plugin;
+use crate::plugins::Page;
 use crate::settings::{button, group, note, row, switch};
 use crate::theme::{self, Theme, text_px};
 use crate::ui;
@@ -29,7 +30,7 @@ pub enum Tab {
     #[default]
     Connectors,
     Skills,
-    /// 插件: programs beside the app, and how they are set up (`plugins.rs`).
+    /// 插件: tools that are programs on this computer, and programs beside the app (`plugins.rs`).
     Plugins,
 }
 
@@ -80,6 +81,17 @@ pub enum Outside {
     Connector(Connector, String),
     /// Answered already: a skill's instructions.
     Said(Result<String, String>),
+    /// A plugin's tool: the command that runs it (`wisp_net::plugin::run`).
+    Plugin(wisp_core::plugin::Run),
+}
+
+/// Where a tool from outside the catalog comes from.
+#[derive(Clone, Debug)]
+pub enum From {
+    Connector(Connector),
+    /// `use_skill`.
+    Skill,
+    Plugin(wisp_core::plugin::Run),
 }
 
 /// Every command of the page, as `Cmd::Custom`.
@@ -123,8 +135,24 @@ pub enum Do {
     /// Put a skill just taken out back: where its folder went, the name it had, and whether it was switched off.
     RestoreSkill { removed: PathBuf, folder: String, off: Option<String> },
     /// Open a plugin's page.
-    SelectPlugin(Plugin),
+    SelectPlugin(Page),
     BackToPlugins,
+    /// Switch a plugin, by its folder: off at once, on only after the question that says what switching it on means.
+    TogglePlugin(String),
+    /// The answer to that question: switch it on.
+    EnablePlugin(String),
+    /// A new plugin from the template (`plugin::create`), and its page.
+    NewPlugin,
+    OpenPlugins,
+    RevealPlugin(String),
+    /// Open the folder a plugin keeps its files in.
+    OpenPluginWork(String),
+    /// Run a tool of a plugin with the example its manifest gives, and show what it answers.
+    TryPlugin { folder: String, tool: String },
+    /// Take a plugin out: its folder moves to `removed/`.
+    RemovePlugin(String),
+    /// Put a plugin just taken out back: where its folder went, the name it had, and whether it was switched on.
+    RestorePlugin { removed: PathBuf, folder: String, on: bool },
     /// Ask again whether the receiver of Wisp Bridge runs.
     AskBridge,
     CopyOfBridge(crate::plugins::Copied),
@@ -401,17 +429,22 @@ impl Workspace {
     }
 
     /// The tools the assistant has beside the library's: those of the
-    /// connectors switched on and connected, and the one that reads a skill.
-    pub fn outside_tools(&self) -> Vec<(Tool, Option<Connector>)> {
-        let mut tools: Vec<(Tool, Option<Connector>)> = vec![];
+    /// connectors switched on and connected, the one that reads a skill,
+    /// and those of the plugins switched on. In that order, and the
+    /// plugins' last: a conversation's table only grows at its end.
+    pub fn outside_tools(&self) -> Vec<(Tool, From)> {
+        let mut tools: Vec<(Tool, From)> = vec![];
         for connector in self.settings.connectors.iter().filter(|c| !c.off) {
             let Some(Connection::Ready { tools: listed, .. }) = self.connection(connector) else { continue };
             for tool in listed {
                 // Two connectors of one name: the first one's tool keeps the name.
-                if tools.iter().all(|(known, _)| known.name != tool.name) { tools.push((tool.clone(), Some(connector.clone()))) }
+                if tools.iter().all(|(known, _)| known.name != tool.name) { tools.push((tool.clone(), From::Connector(connector.clone()))) }
             }
         }
-        tools.extend(skill::tool(&self.skills_on()).map(|tool| (tool, None)));
+        tools.extend(skill::tool(&self.skills_on()).map(|tool| (tool, From::Skill)));
+        for (tool, run) in wisp_core::plugin::tools(&self.plugins, &self.settings.plugins_on) {
+            if tools.iter().all(|(known, _)| known.name != tool.name) { tools.push((tool, From::Plugin(run))) }
+        }
         tools
     }
 
@@ -423,13 +456,21 @@ impl Workspace {
     /// What a call of an outside tool runs as, whether the person is asked
     /// first, its line for the window and what the card that asks shows.
     pub fn outside_call(&self, name: &str, args: &Result<serde_json::Value, String>) -> Option<(Outside, bool, String, Vec<String>)> {
-        let (tool, connector) = self.outside_tools().into_iter().find(|(tool, _)| tool.name == name)?;
+        let (tool, from) = self.outside_tools().into_iter().find(|(tool, _)| tool.name == name)?;
         let empty = serde_json::Value::Null;
         let given = args.as_ref().unwrap_or(&empty);
-        let Some(connector) = connector else {
-            let wanted = given["name"].as_str().unwrap_or("");
-            // The line is kept with the conversation as a tool's is, in Chinese, and drawn in the interface's language (`i18n::tool_call`).
-            return Some((Outside::Said(skill::read(&self.skills_on(), wanted)), false, format!("使用技能：{wanted}"), vec![]));
+        let connector = match from {
+            From::Connector(connector) => connector,
+            From::Skill => {
+                let wanted = given["name"].as_str().unwrap_or("");
+                // The line is kept with the conversation as a tool's is, in Chinese, and drawn in the interface's language (`i18n::tool_call`).
+                return Some((Outside::Said(skill::read(&self.skills_on(), wanted)), false, format!("使用技能：{wanted}"), vec![]));
+            }
+            // The card that asks shows what will run as it was written: the code, line by line.
+            From::Plugin(run) => {
+                let (asks, line, details) = (args.is_ok() && run.confirm, wisp_core::plugin::line(&run, given), wisp_core::plugin::details(given));
+                return Some((Outside::Plugin(run), asks, line, details));
+            }
         };
         let line = format!("{} · {}", connector.name.trim(), wisp_core::tools::describe_call(&tool.tool, given));
         // The arguments as they will be sent, for the card that asks.
@@ -442,6 +483,22 @@ impl Workspace {
             Do::Tab(tab) => self.open_custom_tab(tab, window, cx),
             Do::SelectPlugin(plugin) => self.show_plugin(Some(plugin), cx),
             Do::BackToPlugins => self.show_plugin(None, cx),
+            Do::TogglePlugin(folder) => self.toggle_plugin(folder, cx),
+            Do::EnablePlugin(folder) => {
+                self.run(Cmd::CloseModal, window, cx);
+                self.enable_plugin(folder, cx);
+            }
+            Do::NewPlugin => self.new_plugin(cx),
+            Do::OpenPlugins => {
+                let dir = self.plugins_folder();
+                let _ = std::fs::create_dir_all(&dir);
+                cx.open_with_system(&dir);
+            }
+            Do::RevealPlugin(folder) => self.reveal_plugin(&folder, false, cx),
+            Do::OpenPluginWork(folder) => self.reveal_plugin(&folder, true, cx),
+            Do::TryPlugin { folder, tool } => self.try_plugin(folder, tool, cx),
+            Do::RemovePlugin(folder) => self.remove_plugin(folder, cx),
+            Do::RestorePlugin { removed, folder, on } => self.restore_plugin(removed, folder, on, cx),
             Do::AskBridge => self.ask_bridge(cx),
             Do::CopyOfBridge(what) => self.copy_of_bridge(what, cx),
             Do::AddConnector => {
@@ -722,7 +779,7 @@ impl Workspace {
         let body = match view.custom_tab {
             Tab::Connectors => self.connectors_tab(window, cx),
             Tab::Skills => self.skills_tab(window, cx),
-            Tab::Plugins => self.plugins_tab(cx),
+            Tab::Plugins => self.plugins_tab(window, cx),
         };
         // One connector's or one skill's page says where it is by its way back: the tabs are for the lists.
         let detail = match view.custom_tab {

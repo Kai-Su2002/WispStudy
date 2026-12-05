@@ -29,6 +29,7 @@
 | 服务器发出的令牌（只存散列）| `settings.json` 旁边的 `serve-tokens.json`；不进文献库、改动记录、日志和任何导出的文件 |
 | 设置 | 系统配置目录下的 `WispStudy/settings.json`；其中 `servers` 是你连的小组服务器的地址和你的令牌（和 API Key 一样明文存放），`mcpToken`、`mcpPort` 是 MCP 服务的令牌（同样明文）和端口；`member`、`memberColor` 是你作为署名人的编号和颜色，第一次启动时生成；`places` 是各类选文件、存文件的窗口上次选的文件或文件夹的完整路径（Zotero 数据库、导入、导出……），下次从那里打开，只在本机读，不随文献库或导出的文件走；这台电脑的设备编号不写在这里，在旁边的 `this-device.json`（把设置拷到另一台电脑，两台是同一位署名人、不同的设备；早先版本写在 `settings.json` 里的 `device` 第一次启动时搬过去，编号不变）；某个文献库发现别的副本也用这个编号写过时，这个库改用的编号记在它的 `device_renewals` 表 |
 | 告诉扩展 `wisp` 命令在哪里（`wisp` 的绝对路径，找不到时为 null；应用版本；约定版本） | `settings.json` 旁边的 `cli.json`，应用每次启动时写；内容没变就不重写。字段见[写扩展](EXTENSIONS.md) |
+| 插件（助手的工具：`plugin.json` 和它运行的程序；每个插件的工作文件夹 `work/`，助手让代码写下的文件在那里；移除的插件在 `removed/`） | `settings.json` 旁边的 `plugins/`；启用了哪些记在 `settings.json` 的 `pluginsOn`。插件默认关闭；启用后它的程序以你的身份在本机运行，能访问网络，它把什么发到哪里由它的代码决定，见[写插件](PLUGINS.md) |
 | 上次的界面（打开的文献库、页面、选中的文献、正显示着的对话的 ID） | `settings.json` 旁边的 `session.json`；在「设置 › 通用 › 启动」关闭后即删除 |
 
 数据目录可以在「设置 › 通用」里更改。环境变量 `WISP_STUDY_HOME` 可把数据和设置一起指到别处（测试用）。

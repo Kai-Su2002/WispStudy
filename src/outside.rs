@@ -17,6 +17,8 @@ impl Workspace {
             if window.is_window_active() && this.settings_view.is_some() { this.read_default_reader(cx) }
             // Back from the terminal or the browser the steps of a plugin lead to.
             if window.is_window_active() { this.ask_bridge(cx) }
+            // Or from the editor a plugin's manifest was changed in.
+            if window.is_window_active() { this.reload_plugins(cx) }
         })
         .detach();
     }

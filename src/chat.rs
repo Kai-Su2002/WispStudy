@@ -1996,10 +1996,15 @@ impl Workspace {
                     .border_1()
                     .border_color(Theme::line_strong())
                     .bg(Theme::bg_sunken())
-                    .child(div().flex().items_center().gap(px(6.)).font_weight(FontWeight::MEDIUM).child(ui::icon("info", 14., Theme::accent())).child(if pending.calls.iter().any(|call| call.confirm && call.outside.is_some()) { t("助手想执行下面的操作，等你同意") } else if pending.calls.iter().filter(|call| call.confirm).all(|call| wisp_core::facing::WRITES.contains(&call.name.as_str())) { t("助手想改动译稿，等你同意") } else if pending.calls.iter().filter(|call| call.confirm).all(|call| wisp_core::tools::MANUSCRIPT.contains(&call.name.as_str()) || wisp_core::facing::WRITES.contains(&call.name.as_str())) { t("助手想改动稿件，等你同意") } else if draft { t("助手想收进或改动这次对话里的文献，等你同意") } else { t("助手想改动文献库，等你同意") }))
+                    .child(div().flex().items_center().gap(px(6.)).font_weight(FontWeight::MEDIUM).child(ui::icon("info", 14., Theme::accent())).child(if pending.calls.iter().any(|call| call.confirm && call.every_time()) { t("助手想在这台电脑上运行下面的程序，等你同意") } else if pending.calls.iter().any(|call| call.confirm && call.outside.is_some()) { t("助手想执行下面的操作，等你同意") } else if pending.calls.iter().filter(|call| call.confirm).all(|call| wisp_core::facing::WRITES.contains(&call.name.as_str())) { t("助手想改动译稿，等你同意") } else if pending.calls.iter().filter(|call| call.confirm).all(|call| wisp_core::tools::MANUSCRIPT.contains(&call.name.as_str()) || wisp_core::facing::WRITES.contains(&call.name.as_str())) { t("助手想改动稿件，等你同意") } else if draft { t("助手想收进或改动这次对话里的文献，等你同意") } else { t("助手想改动文献库，等你同意") }))
                     .children(pending.calls.iter().enumerate().filter(|(_, call)| call.confirm).map(|(n, call)| {
                         let line = div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_secondary()).child(crate::i18n::tool_call(&call.line));
                         if call.details.is_empty() { return div().pl(px(20.)).child(line) }
+                        // What a plugin would run, as it was written: every line of the code, in the letters of code, none cut at the edge.
+                        if call.every_time() {
+                            let rows = call.details.iter().map(|detail| div().flex_none().w_full().min_h(text_px(18.)).child(detail.clone()));
+                            return div().pl(px(20.)).flex().flex_col().gap(px(4.)).child(line).child(div().id(SharedString::from(format!("consent-code-{side}-{n}"))).flex().flex_col().max_h(px(320.)).overflow_y_scroll().px(px(10.)).py(px(6.)).rounded(px(8.)).bg(Theme::bg_body()).border_1().border_color(Theme::line()).font_family(theme::MONO_FONT).text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text()).children(rows));
+                        }
                         // What it would change, paper by paper: all of it, in a box that scrolls when it is long.
                         let rows = call.details.iter().map(|detail| {
                             // A title may hold a colon of its own: the line is cut where the title's bracket closes.
@@ -2015,7 +2020,8 @@ impl Workspace {
                             .gap(px(8.))
                             .pl(px(20.))
                             .child(button("once", t("允许"), Consent::Once, self, cx))
-                            .child(button("always", t("这次对话里都允许"), Consent::Always, self, cx))
+                            // A program is read before each yes: no yes for the ones to come.
+                            .when(!pending.calls.iter().any(|call| call.confirm && call.every_time()), |d| d.child(button("always", t("这次对话里都允许"), Consent::Always, self, cx)))
                             .child(button("deny", t("不允许"), Consent::Deny, self, cx)),
                     )
                     .into_any_element(),

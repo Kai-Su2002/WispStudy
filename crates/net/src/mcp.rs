@@ -330,11 +330,11 @@ fn remote(target: &str, token: &str) -> Result<Link, Failure> {
     Ok(Link::Http(http))
 }
 
-/// Start a command the way a terminal would, so that it finds what the
-/// person's shell finds (`npx`, `uvx`): an app started from the Dock has a bare PATH.
-fn spawn(line: &str) -> Result<Link, String> {
+/// A command line as a terminal would start it, so that it finds what the
+/// person's shell finds (`npx`, `uvx`, `python3`): an app started from the Dock has a bare PATH.
+pub(crate) fn shell(line: &str) -> Command {
     #[cfg(windows)]
-    let mut command = {
+    {
         use std::os::windows::process::CommandExt;
         let mut command = Command::new("cmd");
         // No console window flashes up behind the app.
@@ -352,13 +352,17 @@ fn spawn(line: &str) -> Result<Link, String> {
         // Command::arg would escape it as one executable name, spaces included.
         command.args(["/D", "/S", "/C"]).raw_arg(format!("\"{line}\"")).creation_flags(0x0800_0000);
         command
-    };
+    }
     #[cfg(not(windows))]
-    let mut command = {
+    {
         let mut command = Command::new(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
         command.args(["-lc", line]);
         command
-    };
+    }
+}
+
+fn spawn(line: &str) -> Result<Link, String> {
+    let mut command = shell(line);
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|err| format!("无法启动连接器的命令：{err}"))?;
     let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else { return Err("无法启动连接器的命令。".into()) };
     let (sender, lines) = channel();

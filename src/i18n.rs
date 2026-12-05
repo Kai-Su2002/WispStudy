@@ -57,6 +57,8 @@ const PHRASES: &[(&str, &str)] = &[
     ("全文 {n} 字", "{0} {0|character|characters} in all"),
     ("全文 {n} 词", "{0} {0|word|words} in all"),
     ("{n} 篇", "{0} {0|paper|papers}"),
+    // A plugin's call (`plugin::line`): how much code it would run.
+    ("{n} 行", "{0} {0|line|lines}"),
     ("{n} 处", "{0} {0|edit|edits}"),
     ("{n} 条", "{0} {0|comment|comments}"),
     ("{n} 节", "{0} {0|section|sections}"),
@@ -194,6 +196,19 @@ const PHRASES: &[(&str, &str)] = &[
     ("{} 不在这项技能的文件夹里。", "{0} is not in this skill’s folder."),
     ("无法移除技能：{}", "The skill could not be removed: {0}"),
     ("无法恢复技能：{}", "The skill could not be put back: {0}"),
+    // 插件 (`wisp_core::plugin`): what is wrong with a manifest, why a folder was not made or moved, how a run ended.
+    ("plugin.json 不是合法的 JSON：{}", "plugin.json is not valid JSON: {0}"),
+    ("工具名「{}」不能用：只能是小写字母、数字和下划线，以字母开头，最多 48 个字符。", "The tool name “{0}” cannot be used: lower-case letters, digits and underscores only, starting with a letter, 48 characters at most."),
+    ("工具名「{}」和 Wisp Study 自己的工具同名，换一个名字。", "The tool name “{0}” is that of one of Wisp Study’s own tools: give it another."),
+    ("工具名「{}」写了两次，只用第一个。", "The tool name “{0}” is there twice; only the first is used."),
+    ("工具「{}」没有写这个系统上的 command。", "The tool “{0}” has no command for this system."),
+    ("已经有名为 {} 的插件文件夹。", "There is already a plugin folder named {0}."),
+    ("无法写入插件 {}", "The plugin could not be written: {0}"),
+    ("无法新建插件：{}", "The plugin could not be made: {0}"),
+    ("无法移除插件：{}", "The plugin could not be removed: {0}"),
+    ("无法恢复插件：{}", "The plugin could not be put back: {0}"),
+    ("程序以退出码 {n} 结束。", "The program ended with exit code {0}."),
+    ("运行超过 {n} 秒，已被终止。", "It ran for more than {0} seconds and was stopped."),
     // Why a paper could not be moved or copied into another library (`transfer`).
     ("「{}」在这个文献库的回收站里：先把它恢复，再移过来。", "“{0}” is in this library’s trash: restore it first, then move it."),
     ("「{}」在这个文献库的回收站里：先把它恢复，再复制过来。", "“{0}” is in this library’s trash: restore it first, then copy it."),

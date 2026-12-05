@@ -67,6 +67,7 @@ WISP_STUDY_HOME=/tmp/wisp-demo cargo run
 | `settings` | settings.json，以及它和数据目录的位置 |
 | `tools` | agent 能对文献库做的事：命令行、MCP 和应用内助手共用的一张工具表 |
 | `mcp` | 这些工具的 MCP（JSON-RPC）应答 |
+| `plugin` | 插件：`plugins/` 下带 `plugin.json` 的文件夹，它们给助手的工具，一次运行的环境和输出怎么读；自带的 `execute_code` 的文件在 `crates/core/plugins/` |
 | `update` | 最新发布的版本号，是否比当前版本新 |
 
 ### `crates/net`（`wisp_net`）
