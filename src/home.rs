@@ -57,6 +57,8 @@ impl Render for Workspace {
             .text_color(Theme::text())
             // Only while 设置 › 快捷键 waits for a new key.
             .on_key_down(cx.listener(Self::record_key))
+            // The space bar of a game the researcher offers (`play.rs`).
+            .on_key_down(cx.listener(Self::play_key))
             // A press anywhere else ends the selection in an answer, and the bar beside it goes with it (one in an answer is begun before this hears of it).
             // A comment being written beside the manuscript read through is kept, or let go when it says nothing (write_read.rs).
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {

@@ -2041,6 +2041,19 @@ impl Workspace {
                 // `pet` is a click on the researcher on the box of the library's conversation, `pet:paper` / `pet:write` on a paper's /
                 // the one that writes: it says its next line now.
                 "pet" => Some(Cmd::Pet(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
+                // `games` is the menu of a double click on the researcher; `play:trail` / `play:leap` / `play:pairs` opens that
+                // game (`play:` alone, one at random); `playstep:<n>` steps it n times as its clock would, even in a window not in
+                // front, and Leap jumps over what comes; `playflip:<n>` turns the n-th card of Pairs.
+                "games" => {
+                    self.open_menu(MenuKind::Games, point(px(40.), px(700.)), cx);
+                    None
+                }
+                "play" => Some(Cmd::Play(crate::play::Do::Start(wisp_core::play::Kind::ALL.into_iter().find(|kind| kind.key() == arg)))),
+                "playstep" => {
+                    self.play_steps(arg.parse().unwrap_or(1), cx);
+                    None
+                }
+                "playflip" => Some(Cmd::Play(crate::play::Do::Flip(arg.parse().unwrap_or(0)))),
                 "stopchat" => Some(Cmd::StopChat(match arg { "paper" => Talk::Paper, "write" => Talk::Write, _ => Talk::Library })),
                 // `sendnow:<n>` / `unqueue:<n>`: 立刻发送 / 撤回 of the n-th question that waits over the library's box, from 0
                 // (`sendnow:paper;0`, `unqueue:write;0` in a paper's conversation or the one that writes).

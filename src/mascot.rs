@@ -351,7 +351,7 @@ fn palette_color(glyph: u8) -> Option<Hsla> {
 /// that ends between two of them is drawn with soft edges, and pixel art of soft edges is a blur: at 125 % two
 /// logical pixels are two and a half of the screen's. `grow` takes the nearer whole number, for a sprite that may
 /// reach a little past its box; without it the cell only gets smaller, for one that has to stay inside.
-fn whole_cell(nominal: f32, scale_factor: f32, grow: bool) -> f32 {
+pub(crate) fn whole_cell(nominal: f32, scale_factor: f32, grow: bool) -> f32 {
     let device = nominal * scale_factor;
     (if grow { device.round() } else { device.floor() }).max(1.) / scale_factor
 }
@@ -362,7 +362,7 @@ fn on_pixel(at: f32, scale_factor: f32) -> f32 {
 }
 
 /// A rectangle of the grid, each edge on a pixel of the screen: neighbours share their edges, so no line shows between them.
-fn paint_rect(origin: Point<Pixels>, scale: f32, gx: f32, gy: f32, gw: f32, gh: f32, color: Hsla, window: &mut Window) {
+pub(crate) fn paint_rect(origin: Point<Pixels>, scale: f32, gx: f32, gy: f32, gw: f32, gh: f32, color: Hsla, window: &mut Window) {
     let scale_factor = window.scale_factor();
     let edge = |from: Pixels, cells: f32| px(on_pixel(f32::from(from) + cells * scale, scale_factor));
     let rect = Bounds::from_corners(point(edge(origin.x, gx), edge(origin.y, gy)), point(edge(origin.x, gx + gw), edge(origin.y, gy + gh)));
@@ -1476,6 +1476,27 @@ fn face_color(glyph: u8) -> Option<Hsla> {
         b'#' => Some(Theme::text()),
         _ => None,
     }
+}
+
+/// The face as the games of `play.rs` draw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Running ahead, to the right, which foot down.
+    Run(bool),
+    /// In the air, pleased.
+    Air,
+    /// Fallen over: eyes shut, in grey.
+    Down,
+}
+
+/// The face of `look` with its top left corner at `origin`, `cell` a whole number of the screen's pixels.
+pub(crate) fn paint_face(origin: Point<Pixels>, cell: f32, look: Look, window: &mut Window) {
+    let (pose, body) = match look {
+        Look::Run(left) => (Pose { eyes: Eyes::At(2, false), feet: [left, !left], ..STANDING }, b'*'),
+        Look::Air => (Pose { eyes: Eyes::Glad, ..STANDING }, b'*'),
+        Look::Down => (Pose { eyes: Eyes::Shut, ..STANDING }, b'+'),
+    };
+    paint_grid(origin, cell, &frame_of(pose, body), face_color, window);
 }
 
 fn paint_inline(bounds: Bounds<Pixels>, cell: f32, activity: Activity, beat: usize, window: &mut Window) {

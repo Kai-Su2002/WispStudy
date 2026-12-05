@@ -217,6 +217,8 @@ pub enum Cmd {
     TogglePetTalk,
     /// A click on the researcher on a conversation's box: its next line now (`reflect::Pet::poke`).
     Pet(Talk),
+    /// 小游戏, from a double click on the researcher (`play.rs`).
+    Play(crate::play::Do),
     /// 设置 › 外观: long abstracts and notes in 信息 start folded, or whole (`Settings::fold_long`).
     ToggleFoldLong,
     ResetAppearance,
@@ -1171,6 +1173,7 @@ impl Workspace {
                 self.save_settings(cx);
             }
             Cmd::Pet(talk) => self.poke_pet(talk),
+            Cmd::Play(what) => self.play(what, window, cx),
             Cmd::ToggleFoldLong => self.toggle_fold_long(cx),
             Cmd::ResetAppearance => {
                 self.settings.reset_appearance();

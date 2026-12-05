@@ -75,6 +75,8 @@ pub enum MenuKind {
     Section(String),
     ManuscriptExport,
     WriteLanguage,
+    /// 小游戏: what a double click on the researcher offers (`play.rs`).
+    Games,
     /// 译文对照: the language the manuscript is read beside.
     WriteFacingLanguage,
     /// 术语: the language of the glossary's other side.
@@ -377,6 +379,7 @@ impl Workspace {
             MenuKind::Figure(id) => (items, breaks) = self.figure_menu(&id),
             MenuKind::Shelve(from) => (items, breaks) = self.shelve_menu(&from),
             MenuKind::TagOrder => items = self.tag_order_menu(),
+            MenuKind::Games => (items, breaks) = self.games_menu(),
             MenuKind::AuditExport => items = self.audit_export_menu(),
             MenuKind::PdfExport | MenuKind::PdfFile(_) | MenuKind::PdfPages => (items, breaks) = self.pdf_mode_menu(&kind),
             MenuKind::Excerpt(id) => (items, breaks) = self.excerpt_menu(&id),
