@@ -412,7 +412,7 @@ const FIGURE_CUT_SCALE: f32 = 2.5;
 pub(crate) fn figure_picture(path: &Path, pieces: &[(usize, [f32; 4])]) -> Option<Vec<u8>> {
     let mut cut: Vec<(image::RgbImage, f32)> = vec![];
     for &(page, rect) in pieces {
-        cut.extend(cut_from(&page_picture(path, page, FIGURE_CUT_SCALE)?, rect).map(|piece| (piece, FIGURE_CUT_SCALE)));
+        cut.extend(cut_from(&page_picture(path, page, FIGURE_CUT_SCALE)?, FIGURE_CUT_SCALE, rect).map(|piece| (piece, FIGURE_CUT_SCALE)));
     }
     png_of(stacked(cut)?)
 }
@@ -421,19 +421,20 @@ pub(crate) fn figure_picture(path: &Path, pieces: &[(usize, [f32; 4])]) -> Optio
 /// of a page 图片 keeps (`pdf_figures.rs`). `None` for a piece that comes to nothing, all of them when the page
 /// cannot be drawn.
 pub(crate) fn page_pieces(path: &Path, page: usize, rects: &[[f32; 4]]) -> Vec<Option<Vec<u8>>> {
-    page_cuts(path, page, rects).into_iter().map(|cut| cut.and_then(png_of)).collect()
+    page_cuts(path, page, rects, FIGURE_CUT_SCALE).into_iter().map(|cut| cut.and_then(png_of)).collect()
 }
 
-/// `page_pieces` as pictures, before they are made PNGs: what 图片 shows of each figure (`gallery.rs`).
-fn page_cuts(path: &Path, page: usize, rects: &[[f32; 4]]) -> Vec<Option<image::RgbImage>> {
-    let Some(drawn) = page_picture(path, page, FIGURE_CUT_SCALE) else { return vec![None; rects.len()] };
-    rects.iter().map(|rect| cut_from(&drawn, *rect)).collect()
+/// `page_pieces` as pictures, before they are made PNGs, the page drawn at `scale` pixels to the point: what 图片
+/// shows of each figure (`gallery.rs`), drawn for the screen it is shown on.
+fn page_cuts(path: &Path, page: usize, rects: &[[f32; 4]], scale: f32) -> Vec<Option<image::RgbImage>> {
+    let Some(drawn) = page_picture(path, page, scale) else { return vec![None; rects.len()] };
+    rects.iter().map(|rect| cut_from(&drawn, scale, *rect)).collect()
 }
 
-/// A box of a page drawn by `page_picture` at `FIGURE_CUT_SCALE` (its size in pixels and its BGRA bytes), as RGB.
-fn cut_from((width, height, bytes): &(u32, u32, Vec<u8>), [x0, y0, x1, y1]: [f32; 4]) -> Option<image::RgbImage> {
+/// A box of a page drawn by `page_picture` at `scale` (its size in pixels and its BGRA bytes), as RGB.
+fn cut_from((width, height, bytes): &(u32, u32, Vec<u8>), scale: f32, [x0, y0, x1, y1]: [f32; 4]) -> Option<image::RgbImage> {
     let (width, height) = (*width, *height);
-    let edge = |at: f32, most: u32| ((at * FIGURE_CUT_SCALE).round().max(0.) as u32).min(most);
+    let edge = |at: f32, most: u32| ((at * scale).round().max(0.) as u32).min(most);
     let (left, right, top, bottom) = (edge(x0.min(x1), width), edge(x0.max(x1), width), edge(y0.min(y1), height), edge(y0.max(y1), height));
     if right <= left || bottom <= top { return None }
     // The page is drawn as BGRA.

@@ -11,8 +11,9 @@
 //! figures are kept; one the library holds already (`figure::same_piece` with a figure of the library cut from
 //! this file, `KeptFigure`) shows a tick instead and is not kept again.
 //!
-//! The pictures are cut from the pages drawn off the main thread (`page_cuts`, page by page), kept small
-//! (`PICTURE_EDGE`), and let go of once no view shows the column; only the rows in view are built in a frame
+//! The pictures are cut from the pages drawn off the main thread (`page_cuts`, page by page) at the screen's density
+//! (`SHOWN_SCALE`), kept no larger than they are shown (`PICTURE_EDGE`), and never shown larger than their own pixels
+//! give: a picture stretched over more of the screen's pixels than it has is soft, its text most of all. They are let go of once no view shows the column; only the rows in view are built in a frame
 //! (`uniform_list`).
 //!
 //! 只看图片 (the expand mark at the end of the column's head) shows the same figures over the whole viewer, several
@@ -31,8 +32,14 @@ use super::*;
 use wisp_core::figref::Keep;
 use wisp_core::figreport::{Own, Wrong};
 
-/// The longest edge a figure's picture is kept at, in pixels: enough to tell one figure from the next.
-const PICTURE_EDGE: u32 = 720;
+/// The longest edge a figure is shown at, in logical pixels, and so kept at, times the screen's density: past this
+/// a wide column or 只看图片 leaves room round it rather than keep more of every figure.
+const PICTURE_EDGE: f32 = 720.;
+/// The most logical pixels to a point of the page a figure is shown at (150 % of the page): a figure of one column
+/// is not blown up to the width of the column. Its page is drawn at this times the screen's density, at most
+/// `DRAWN_MOST` pixels to the point.
+const SHOWN_SCALE: f32 = 2.;
+const DRAWN_MOST: f32 = 5.;
 /// The room around a figure, the head's height, the height of the words under a picture.
 const GAP: f32 = 12.;
 const HEAD_H: f32 = 40.;
@@ -48,8 +55,9 @@ const ANNOTATIONS_W: f32 = 104.;
 pub(super) struct Gallery {
     /// The file's figures, once it is read through for them and the column has been shown.
     found: Option<Arc<Vec<Keep>>>,
-    /// Their pictures as drawn, by place in `found`: `None` for one that could not be drawn.
-    pictures: HashMap<usize, Option<Arc<RenderImage>>>,
+    /// Their pictures as drawn, by place in `found`, each with the screen's density it was drawn for: `None` for one
+    /// that could not be drawn.
+    pictures: HashMap<usize, Option<(Arc<RenderImage>, f32)>>,
     /// A drawing is under way. `run` tells it apart from one started before the pictures were let go of.
     drawing: bool,
     run: u64,
@@ -84,14 +92,16 @@ impl Gallery {
     pub(super) fn drain(&mut self) -> Vec<Arc<RenderImage>> {
         self.run += 1;
         self.drawing = false;
-        self.pictures.drain().filter_map(|(_, picture)| picture).collect()
+        self.pictures.drain().filter_map(|(_, picture)| picture.map(|(picture, _)| picture)).collect()
     }
 }
 
-/// A piece cut from a page as GPUI draws it (BGRA), its longest edge `PICTURE_EDGE` at most.
-fn small(cut: image::RgbImage) -> image::RgbaImage {
+/// A piece cut from a page as GPUI draws it (BGRA), for a screen of `density` device pixels to the logical one: its
+/// longest edge `PICTURE_EDGE` logical pixels at most.
+fn small(cut: image::RgbImage, density: f32) -> image::RgbaImage {
     let picture = image::DynamicImage::ImageRgb8(cut);
-    let picture = if picture.width().max(picture.height()) > PICTURE_EDGE { picture.resize(PICTURE_EDGE, PICTURE_EDGE, image::imageops::FilterType::Triangle) } else { picture };
+    let edge = (PICTURE_EDGE * density).round() as u32;
+    let picture = if picture.width().max(picture.height()) > edge { picture.resize(edge, edge, image::imageops::FilterType::Lanczos3) } else { picture };
     let mut pixels = picture.into_rgba8();
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
@@ -142,16 +152,18 @@ impl PdfView {
         }
         if pages.is_empty() { return }
         self.gallery.drawing = true;
-        let (run, path) = (self.gallery.run, self.path.clone());
+        // Drawn for the screen it is shown on: a picture of fewer pixels than it covers is soft.
+        let (run, path, density) = (self.gallery.run, self.path.clone(), self.device_scale.max(1.));
+        let scale = (SHOWN_SCALE * density).min(DRAWN_MOST);
         cx.spawn(async move |this, cx| {
             for (page, pieces) in pages {
                 let (path, rects) = (path.clone(), pieces.iter().map(|(_, rect)| *rect).collect::<Vec<_>>());
-                let drawn = cx.background_executor().spawn(async move { page_cuts(&path, page - 1, &rects).into_iter().map(|cut| cut.map(small)).collect::<Vec<_>>() }).await;
+                let drawn = cx.background_executor().spawn(async move { page_cuts(&path, page - 1, &rects, scale).into_iter().map(|cut| cut.map(|cut| small(cut, density))).collect::<Vec<_>>() }).await;
                 let going = this.update(cx, |this, cx| {
                     // Let go of since: what was drawn is for nobody.
                     if this.gallery.run != run { return false }
                     for ((at, _), picture) in pieces.into_iter().zip(drawn) {
-                        this.gallery.pictures.insert(at, picture.map(|picture| Arc::new(RenderImage::new(vec![image::Frame::new(picture)]))));
+                        this.gallery.pictures.insert(at, picture.map(|picture| (Arc::new(RenderImage::new(vec![image::Frame::new(picture)])), density)));
                     }
                     cx.notify();
                     true
@@ -353,10 +365,11 @@ impl PdfView {
         let held = self.gallery_held(&keep);
         let id = |name: &'static str| ElementId::from((if only { SharedString::from(format!("{name}-only")) } else { SharedString::from(name) }, at));
         let picture = match self.gallery.pictures.get(&at) {
-            Some(Some(image)) => {
-                let (w, h) = (image.size(0).width.0 as f32, image.size(0).height.0 as f32);
-                // As large as the room allows, whichever way the figure runs.
-                let scale = (inner / w.max(1.)).min(tall / h.max(1.));
+            Some(Some((image, density))) => {
+                // Its own size on the screen: a pixel of the picture to a pixel of the screen.
+                let (w, h) = (image.size(0).width.0 as f32 / density, image.size(0).height.0 as f32 / density);
+                // As large as the room allows, whichever way the figure runs, and no larger than its own size.
+                let scale = (inner / w.max(1.)).min(tall / h.max(1.)).min(1.);
                 div().bg(gpui::white()).shadow(crate::theme::shadow_card()).child(img(image.clone()).w(px(w * scale)).h(px(h * scale))).into_any_element()
             }
             Some(None) => ui::icon("image-broken", 24., Theme::text_placeholder()).into_any_element(),
