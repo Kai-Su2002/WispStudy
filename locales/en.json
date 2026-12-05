@@ -3606,5 +3606,22 @@
   "清华": "Tsinghua",
   "中科大": "USTC",
   "阿里云": "Aliyun",
-  "设了镜像后，助手会被告知从这些地址下载包和数据，install_packages 也自动使用它们；网络从官方地址下载很慢时选一个近的。": "With a mirror set, the assistant is told to download packages and data from it, and install_packages uses it by itself: pick a near one when the official addresses are slow from here."
+  "设了镜像后，助手会被告知从这些地址下载包和数据，install_packages 也自动使用它们；网络从官方地址下载很慢时选一个近的。": "With a mirror set, the assistant is told to download packages and data from it, and install_packages uses it by itself: pick a near one when the official addresses are slow from here.",
+  "随便玩一个": "Surprise me",
+  "捡文献": "Paper trail",
+  "跳纸堆": "Paper hurdles",
+  "翻牌配对": "Matching pairs",
+  "方向键转向，捡起文献；别撞墙，也别撞上自己。": "Arrow keys turn. Pick up the papers; don't hit a wall or yourself.",
+  "↑、空格、Enter 或点一下起跳，越过纸堆。": "↑, Space, Enter or a click jumps over the piles.",
+  "点牌翻开，或用方向键和空格；两张一样就留下。": "Click a card, or use the arrow keys and Space; two alike stay up.",
+  "按方向键开始": "Press an arrow key to start",
+  "按 ↑ 或空格开始": "Press ↑ or Space to start",
+  "都配上了！": "All matched!",
+  "铺满了！": "The board is full!",
+  "撞上了": "Crashed",
+  "绊倒了": "Tripped",
+  "换一个": "Another game",
+  "再来一局": "Play again",
+  "双击，玩个小游戏": "Double-click for a little game",
+  "点一下，听它说下一句；双击，玩个小游戏": "Click for its next line; double-click for a little game"
 }

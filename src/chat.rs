@@ -361,11 +361,14 @@ impl Workspace {
         // its feet are on the box's border. Past the box's round corner at the left.
         let strip = div().absolute().left(px(14.)).right_0().bottom(px(-5.)).h(px(27.)).flex().items_center().gap(px(8.)).text_color(Theme::text_tertiary());
         if activity != Activity::Idle {
+            // At work too a double click has a game to pass the time with (`play.rs`).
+            let home = div().id(SharedString::from(format!("pet-working-{side}"))).absolute().left_0().top_0().w(px(36.)).h(px(27.)).on_click(self.face_clicks(None, cx)).tooltip(ui::tip(t("双击，玩个小游戏")));
             return div().relative().flex_none().h(px(22.)).child(
                 strip
                     .child(crate::mascot::inline_large(format!("working-{side}"), activity))
                     .children(words.map(|words| div().min_w_0().truncate().child(words)))
-                    .children(time.map(|time| div().flex_none().text_size(text_px(12.)).child(time))),
+                    .children(time.map(|time| div().flex_none().text_size(text_px(12.)).child(time)))
+                    .child(home),
             );
         }
         let lines = if writing { vec![] } else { self.pet_lines(talk, chat) };
@@ -392,10 +395,21 @@ impl Workspace {
             };
             Some(ui::fade_in(SharedString::from(format!("pet-said-{side}-{turn}-{n}")), div().flex().min_w_0().child(said)).into_any_element())
         };
-        // The face's own place answers a click, wherever on the box it is just then: its next line.
-        let home = div().id(SharedString::from(format!("pet-{side}"))).absolute().left_0().top_0().w(px(36.)).h(px(27.));
-        let home = if count > 0 { home.cursor_pointer().on_click(self.on(Cmd::Pet(talk), cx)).tooltip(ui::tip(t("点一下，听它说下一句"))) } else { home };
+        // The face's own place answers a click, wherever on the box it is just then: its next line; and a double click, a game.
+        let home = div().id(SharedString::from(format!("pet-{side}"))).absolute().left_0().top_0().w(px(36.)).h(px(27.)).cursor_pointer();
+        let home = if count > 0 { home.on_click(self.face_clicks(Some(talk), cx)).tooltip(ui::tip(t("点一下，听它说下一句；双击，玩个小游戏"))) } else { home.on_click(self.face_clicks(None, cx)).tooltip(ui::tip(t("双击，玩个小游戏"))) };
         div().relative().flex_none().h(px(22.)).child(strip.child(crate::mascot::idler(format!("working-{side}-{turn}"), 3., chat.pet.calls(count), says)).child(home))
+    }
+
+    /// A click on the researcher: its next line, where it has one to say (`talk`); a double click, the menu of games (`play.rs`).
+    fn face_clicks(&self, talk: Option<Talk>, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if event.click_count() >= 2 {
+                this.open_menu(MenuKind::Games, event.position(), cx);
+            } else if let Some(talk) = talk {
+                this.run(Cmd::Pet(talk), window, cx);
+            }
+        })
     }
 
     /// What the researcher on a conversation's box has to say while nothing is asked of it (`reflect.rs`); nothing with
