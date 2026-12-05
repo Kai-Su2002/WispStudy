@@ -87,7 +87,7 @@ wisp search_fulltext --help             # 一个工具的参数
 | `add_paper` | 按 DOI / PMID 建一条文献，可带页面上的题录（`--title`、`--authors`、`--journal`、`--year`、`--abstract`、`--url`）：联网查到的优先，页面题录只填空白，离线时用页面题录；已有时原样返回，回收站里的只报告；新条目直接进文献列表（会改动文献库） |
 | `add_files` | 把本机的一个或多个文件挂到一篇文献上：`--paper-id`，`--files` 是 JSON 数组（`path`、`kind`，可选 `name`、`note`、`url`、`source`），一次写完；同内容的文件跳过，所有 PDF 抽逐页文字，不改变筛选状态（会改动文献库） |
 | `list_pdf_annotations` | 只读查询 PDF 下划线、高亮、方框、便签、截图标记（`cut`）及笔记；可按 `--paper-id`、`--resource-id`、`--page`、`--kind`、`--query` 筛选，用 `--limit`、`--offset` 分页。返回 `quote`（原文）、`note`（用户笔记）、1-based 页码、页面左上角起的点坐标 `boxes`、附件 ID 和时间；`get_paper` 的 `pdfAnnotationCount` 给出总数。内置助手与只读 MCP 也可使用 |
-| `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选，返回新库 ID（会创建文件和数据库） |
+| `create_library` | 新建文献库；`--name` 必填，`--topic`、`--color` 可选（`blue`、`green` 等自带的颜色，或 `#RRGGBB`），返回新库 ID（会创建文件和数据库） |
 | `export_library` | 把整个文献库导出为 `.wispstudy` 文件，`--path` 必填，已有文件不覆盖；`--attachments false` 不带 PDF 等附件 |
 | `import_library` | 把另一个 Wisp Study 导出的 `.wispstudy` 文件（或改名前的 `.wisppaper` 文件）导入为新文献库，`--path` 必填（会创建文件和数据库） |
 | `import_pdf` | 复制本地 PDF 或递归导入文件夹，`--path` 必填；单文件可用 `--paper-id` 附到已有条目（会改动文献库） |

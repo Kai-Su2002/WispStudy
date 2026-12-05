@@ -11,8 +11,33 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const INFO_FILE: &str = "library.json";
-/// The accent colours a library can take; the app maps the key to a colour.
+/// The accent colours a library can take by name; the app maps the key to a colour. A library (or a tag) may
+/// also have a colour of its own, written `#RRGGBB` (`hex_color`).
 pub const COLORS: [&str; 7] = ["blue", "green", "amber", "rose", "violet", "teal", "slate"];
+/// How many colours of their own a person keeps in the palette (`Settings::palette`).
+pub const PALETTE_MAX: usize = 12;
+
+/// A colour as typed (`#123456`, `123456`, `#abc`, spaces around) in the one form it is kept in: `#RRGGBB`.
+pub fn hex_color(text: &str) -> Option<String> {
+    let digits = text.trim().trim_start_matches('#');
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) { return None }
+    let full: String = match digits.len() {
+        6 => digits.into(),
+        3 => digits.chars().flat_map(|c| [c, c]).collect(),
+        _ => return None,
+    };
+    Some(format!("#{}", full.to_ascii_uppercase()))
+}
+
+/// The value of a colour kept as `#RRGGBB`; a key of `COLORS` is none.
+pub fn hex_value(color: &str) -> Option<u32> {
+    color.strip_prefix('#').filter(|digits| digits.len() == 6).and_then(|digits| u32::from_str_radix(digits, 16).ok())
+}
+
+/// A colour a library or a tag can have: a key of `COLORS`, or `#RRGGBB` as `hex_color` writes it.
+pub fn is_color(color: &str) -> bool {
+    COLORS.contains(&color) || (hex_value(color).is_some() && hex_color(color).as_deref() == Some(color))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -73,7 +98,7 @@ fn check(name: &str, topic: &str, criteria: &str, color: &str) -> Result<()> {
     if name.chars().count() > 60 { bail!("文献库名称不能超过 60 个字符。") }
     if topic.chars().count() > 2000 { bail!("主题描述不能超过 2000 个字符。") }
     if criteria.chars().count() > 4000 { bail!("筛选标准不能超过 4000 个字符。") }
-    if !COLORS.contains(&color) { bail!("不支持的颜色：{color}") }
+    if !is_color(color) { bail!("不支持的颜色：{color}（可以是 {} 之一，或 #RRGGBB）", COLORS.join("、")) }
     Ok(())
 }
 
@@ -305,6 +330,24 @@ pub fn purge_removed(root: &Path, folder: &str) -> Result<LibraryInfo> {
 mod tests {
     use super::*;
     use crate::model::Paper;
+
+    #[test]
+    fn a_colour_of_ones_own() {
+        assert_eq!(hex_color(" #12ab5f "), Some("#12AB5F".into()));
+        assert_eq!(hex_color("12ab5f"), Some("#12AB5F".into()));
+        assert_eq!(hex_color("#abc"), Some("#AABBCC".into()));
+        for wrong in ["", "#", "#12345", "#1234567", "#12345g", "blue", "#+12345"] { assert_eq!(hex_color(wrong), None, "{wrong}") }
+        assert_eq!(hex_value("#12AB5F"), Some(0x12AB5F));
+        assert_eq!(hex_value("blue"), None);
+        assert!(is_color("teal") && is_color("#12AB5F"));
+        // Only the form it is kept in: a library's file never holds two spellings of one colour.
+        assert!(!is_color("#12ab5f") && !is_color("12AB5F") && !is_color("pink"));
+        let root = std::env::temp_dir().join(format!("wisp-libs-{}", new_id("T")));
+        let made = create(&root, "自己的颜色", "", "#12AB5F").unwrap();
+        assert_eq!(list(&root)[0].color, made.color);
+        assert!(create(&root, "x", "", "#12ab5").is_err());
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     #[test]
     fn libraries_are_independent() {

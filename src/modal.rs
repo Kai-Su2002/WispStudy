@@ -88,7 +88,8 @@ pub enum Modal {
     ExportNote(Box<crate::notes::Form>),
     /// A library new or edited; one that is a conversation not yet made a library is made one (建成文献库).
     /// `proposing` while the model proposes its name and topic (the sparkle).
-    Library { editing: Option<String>, name: Entity<TextInput>, topic: Entity<TextInput>, color: String, proposing: bool },
+    /// `hex` is where a colour of one's own is typed (`#RRGGBB`): one that reads becomes `color` as it is typed.
+    Library { editing: Option<String>, name: Entity<TextInput>, topic: Entity<TextInput>, color: String, hex: Entity<TextInput>, proposing: bool },
     /// Another name for a conversation of the home page.
     Rename { id: String, name: Entity<TextInput> },
     /// Another name for a conversation of a library's 历史, in that place's list.
@@ -392,8 +393,15 @@ impl Workspace {
         };
         let name = self.modal_input("例如：植物根尖单细胞", &name, false, window, cx);
         let topic = self.modal_input("这个文献库收集什么？关注哪些问题？（会作为 AI 提问的背景）", &topic, true, window, cx);
+        let hex = self.modal_input("#RRGGBB", if libraries::hex_value(&color).is_some() { &color } else { "" }, false, window, cx);
+        let typed = cx.subscribe_in(&hex, window, |this, input, event: &InputEvent, _, cx| {
+            if *event != InputEvent::Changed { return }
+            let Some(typed) = libraries::hex_color(input.read(cx).text()) else { return };
+            if let Some(Modal::Library { color, .. }) = this.modal.as_mut() { *color = typed; cx.notify() }
+        });
+        self.modal_subscriptions.push(typed);
         name.read(cx).focus(window);
-        self.modal = Some(Modal::Library { editing, name, topic, color, proposing: false });
+        self.modal = Some(Modal::Library { editing, name, topic, color, hex, proposing: false });
     }
 
     pub(crate) fn paper_dialog(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -592,8 +600,14 @@ impl Workspace {
             Modal::FetchReport => self.run(Cmd::CloseModal, window, cx),
             // What is written is the button's alone: Enter does not write rows the person has not looked over.
             Modal::CompleteMany => {}
-            Modal::Library { editing, name, topic, color, .. } => {
+            Modal::Library { editing, name, topic, color, hex, .. } => {
                 let (name, topic, color) = (text(name, cx), text(topic, cx), color.clone());
+                // Something typed in the colour's field that is no colour is said, not passed over for the swatch chosen before.
+                let typed = text(hex, cx);
+                if !typed.is_empty() && libraries::hex_color(&typed).is_none() {
+                    self.modal_error = t("颜色要写成 #RRGGBB，例如 #2F6BDE。").into();
+                    return;
+                }
                 let mut created = None;
                 let shelving = self.lib.as_ref().is_some_and(|lib| editing.as_ref() == Some(&lib.info.id) && crate::shelve::read_alone(lib).is_some());
                 let result = match editing.clone() {
@@ -603,7 +617,7 @@ impl Workspace {
                         let Some(mut info) = self.lib.as_ref().filter(|l| l.info.id == id).map(|l| l.info.clone()).or_else(|| self.libraries.iter().find(|l| l.id == id).cloned()) else { return };
                         // 建成文献库: the conversation is the library from now on, in place (`draft.rs`).
                         let made = if info.draft { libraries::promote(&mut info, &name, &topic, &color) } else {
-                            (info.name, info.topic, info.color) = (name, topic, color);
+                            (info.name, info.topic, info.color) = (name, topic, color.clone());
                             libraries::save(&info)
                         };
                         made.map(|_| {
@@ -620,6 +634,8 @@ impl Workspace {
                 };
                 match result {
                     Ok(()) => {
+                        // A colour of one's own that a library took stays in the palette, to be chosen again.
+                        if libraries::hex_value(&color).is_some() { self.remember_color(&color, cx) }
                         self.libraries = libraries::list(&self.root);
                         self.run(Cmd::CloseModal, window, cx);
                         if shelving { self.shelved_new(cx) }

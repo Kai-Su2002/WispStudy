@@ -931,6 +931,10 @@ pub enum Cmd {
     /// 批量补全: the run over the papers chosen, and its table (`complete_many.rs`).
     CompleteMany(crate::complete_many::Do),
     PickColor(String),
+    /// 加入调色板: the colour typed in 新建 / 编辑文献库 kept in the palette (`own_colors.rs`).
+    KeepColor,
+    /// A colour of one's own taken out of the palette.
+    ForgetColor(String),
     PickKind(FieldKind),
     PickOption(String, String),
     ToggleInTable,
@@ -2758,9 +2762,9 @@ impl Workspace {
                     None => form.fields.push(key),
                 }
             }
-            Cmd::PickColor(value) => {
-                if let Some(Modal::Library { color, .. }) = self.modal.as_mut() { *color = value }
-            }
+            Cmd::PickColor(value) => self.pick_library_color(value, cx),
+            Cmd::KeepColor => self.keep_typed_color(cx),
+            Cmd::ForgetColor(value) => self.forget_color(&value, cx),
             Cmd::PickKind(value) => {
                 if let Some(Modal::Fields { kind, .. }) = self.modal.as_mut() { *kind = value }
             }

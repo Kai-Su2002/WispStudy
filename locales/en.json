@@ -565,6 +565,8 @@
   "名称": "Name",
   "主题": "Topic",
   "标识色": "Accent color",
+  "加入调色板": "Add to palette",
+  "颜色要写成 #RRGGBB，例如 #2F6BDE。": "Write the colour as #RRGGBB, for example #2F6BDE.",
   "每个文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。": "Each library is a separate folder containing its database, PDFs and custom fields. Back it up or copy it independently.",
   "保存": "Save",
   "创建": "Create",
