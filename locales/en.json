@@ -2475,6 +2475,7 @@
   "一分钟内没有答完，没有再等。": "No answer within a minute; gave up waiting.",
   "没有连上服务器（连接超时），请检查网络和代理设置": "could not connect to the server (the connection timed out), check the network and the proxy settings",
   "连接被拒绝，请检查服务地址和代理设置": "the connection was refused, check the service address and the proxy settings",
+  "连接被中途断开（网络不稳，或被服务器、代理、防火墙切断），请稍后再试，反复出现时检查网络和代理设置": "the connection was cut off midway (an unsteady network, or the server, a proxy or a firewall cut it), try again later and check the network and the proxy settings if it keeps happening",
   "找不到服务器（域名解析失败），请检查网络和服务地址": "the server was not found (its name did not resolve), check the network and the service address",
   "服务器迟迟没有应答，没有再等": "the server took too long to answer, gave up waiting",
   "服务有回应，但不是模型的回答，请检查服务地址和接口。": "The service answered, but not as a model does: check the address and the interface.",

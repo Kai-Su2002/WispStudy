@@ -90,11 +90,20 @@ pub const NOT_CONNECTED: &str = "没有连上服务器（连接超时），请�
 pub const REFUSED: &str = "连接被拒绝，请检查服务地址和代理设置";
 pub const NO_SUCH_HOST: &str = "找不到服务器（域名解析失败），请检查网络和服务地址";
 pub const NO_ANSWER: &str = "服务器迟迟没有应答，没有再等";
+/// A connection that was made and then cut (Windows' 10054, "connection reset by peer"): by the server, or by
+/// a proxy or firewall on the way.
+pub const DROPPED: &str = "连接被中途断开（网络不稳，或被服务器、代理、防火墙切断），请稍后再试，反复出现时检查网络和代理设置";
 
 /// Whether a request ran out of time before its server was reached: waiting for an address or a connection,
 /// not for an answer.
 fn unreached(err: &ureq::Error) -> bool {
     matches!(err, ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect))
+}
+
+/// Whether a connection was cut once it stood, in the system's words of whatever language it speaks.
+fn dropped(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(kind, ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof)
 }
 
 fn network_error(err: ureq::Error) -> String {
@@ -103,6 +112,7 @@ fn network_error(err: ureq::Error) -> String {
         ureq::Error::Timeout(_) => NO_ANSWER.to_string(),
         ureq::Error::HostNotFound => NO_SUCH_HOST.to_string(),
         ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused => REFUSED.to_string(),
+        ureq::Error::Io(io) if dropped(io.kind()) => DROPPED.to_string(),
         other => other.to_string(),
     };
     format!("网络请求失败：{said}")
@@ -1170,6 +1180,8 @@ event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{
         assert_eq!((network_error(Error::Timeout(Timeout::RecvResponse)), network_error(Error::Timeout(Timeout::Global))), (format!("网络请求失败：{NO_ANSWER}"), format!("网络请求失败：{NO_ANSWER}")));
         assert_eq!(network_error(Error::HostNotFound), format!("网络请求失败：{NO_SUCH_HOST}"));
         assert_eq!(network_error(Error::Io(std::io::ErrorKind::ConnectionRefused.into())), format!("网络请求失败：{REFUSED}"));
+        // Cut once connected (10054 on Windows): said, not the system's own words.
+        for kind in [std::io::ErrorKind::ConnectionReset, std::io::ErrorKind::ConnectionAborted, std::io::ErrorKind::UnexpectedEof] { assert_eq!(network_error(Error::Io(kind.into())), format!("网络请求失败：{DROPPED}")) }
         // Anything else stays in the library's words.
         assert_eq!(network_error(Error::TooManyRedirects), "网络请求失败：too many redirects");
         // All of them are of the moment for a run of many steps, which waits and tries again (探索, 审稿).
