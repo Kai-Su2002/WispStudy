@@ -291,6 +291,22 @@ impl Workspace {
         if self.skills.iter().any(|skill| skill.dir == shown.dir) { shown.read() } else { view.skill = None }
     }
 
+    /// Whether files let go over the window are skills to install: 自定义 › SKILL is on show.
+    pub(crate) fn skills_take_drop(&self) -> bool {
+        self.modal.is_none() && self.settings_view.as_ref().is_some_and(|view| view.page == crate::settings::SettingsPage::Customize && view.custom_tab == Tab::Skills)
+    }
+
+    /// Copy skills in, from folders, Markdown files and archives (`skill::import`), and show the list with them.
+    pub(crate) fn install_skills(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let dir = self.skills_folder();
+        let (done, failed): (Vec<_>, Vec<_>) = paths.iter().flat_map(|path| skill::import(&dir, path)).partition(Result::is_ok);
+        let done: Vec<String> = done.into_iter().flatten().collect();
+        self.load_skills();
+        if let Some(view) = self.settings_view.as_mut() && !done.is_empty() { view.skill = None }
+        if !failed.is_empty() { self.fail(failed.into_iter().filter_map(Result::err).collect::<Vec<_>>().join(" "), cx) } else if !done.is_empty() { self.say(tf!("已安装技能：{}", "Skill installed: {}", done.join("、")), cx) }
+        cx.notify();
+    }
+
     /// The skill whose page is on show.
     fn skill_on_show(&mut self) -> Option<&mut SkillView> {
         self.settings_view.as_mut().and_then(|view| view.skill.as_mut())
@@ -615,17 +631,10 @@ impl Workspace {
                 cx.notify();
             }
             Do::ImportSkill { folder } => {
-                let picked = self.pick_paths(Pick::Skill, if folder { Choose::Folders } else { Choose::Files }, t("导入"), (!folder).then(|| vec!["md".into()]), cx);
+                let picked = self.pick_paths(Pick::Skill, if folder { Choose::Folders } else { Choose::Files }, t("导入"), (!folder).then(|| vec!["zip".into(), "skill".into(), "md".into()]), cx);
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(paths))) = picked.await else { return };
-                    this.update(cx, |this, cx| {
-                        let dir = this.skills_folder();
-                        let failed: Vec<String> = paths.iter().filter_map(|path| skill::import(&dir, path).err()).collect();
-                        this.load_skills();
-                        if !failed.is_empty() { this.fail(failed.join(" "), cx) }
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update(cx, |this, cx| this.install_skills(paths, cx)).ok();
                 })
                 .detach();
             }
@@ -970,17 +979,26 @@ impl Workspace {
                 .child(switch(("skill-on", i), !self.settings.skills_off.contains(&skill.name)).on_click(self.on(Cmd::Custom(Do::ToggleSkill(skill.name.clone())), cx)))
                 .into_any_element()
         }).collect();
-        div().flex().flex_col().flex_none().w_full().gap(px(18.))
+        // Files let go anywhere over the page are installed (`Workspace::drop_paths`); while they are dragged over the list, it says so
+        // (the list hears of a drag only with a drop of its own, the sign over it only with a group of its own).
+        div().group("skills-tab").relative().flex().flex_col().flex_none().w_full().gap(px(18.))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                this.install_skills(paths.paths().to_vec(), cx)
+            }))
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
                 .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(format!("SKILL ({})", skills.len())))
                 .child(ui::secondary_button("skill-open", t("打开技能文件夹")).on_click(self.on(Cmd::Custom(Do::OpenSkills), cx)))
-                .child(ui::secondary_button("skill-import-file", t("导入 Markdown 文件…")).on_click(self.on(Cmd::Custom(Do::ImportSkill { folder: false }), cx)))
+                .child(ui::secondary_button("skill-import-file", t("导入文件…")).tooltip(ui::tip(t("压缩包（.zip、.skill）或一份 Markdown 文件"))).on_click(self.on(Cmd::Custom(Do::ImportSkill { folder: false }), cx)))
                 .child(ui::primary_button("skill-import-folder", t("导入技能文件夹…")).on_click(self.on(Cmd::Custom(Do::ImportSkill { folder: true }), cx))))
             .when(skills.is_empty(), |d| d.child(div().flex().flex_col().gap(px(6.)).p(px(24.)).rounded(px(12.)).bg(Theme::bg_sunken())
                 .child(t("还没有技能"))
-                .child(note(t("导入一个带 SKILL.md 的文件夹，或一份写着做法的 Markdown 文件。")))))
+                .child(note(t("把技能拖到这里：带 SKILL.md 的文件夹、装着它的压缩包（.zip，或 Claude 的 .skill 文件），或一份写着做法的 Markdown 文件。")))))
             .when(!skills.is_empty(), |d| d.child(group(None, skills)))
-            .child(note(t("技能是一个带 SKILL.md 的文件夹，写法和 Claude 的技能相同：开头的 name 和 description 告诉助手它做什么，正文是做法。助手只在请求符合描述时读它；也可以在对话框里输入 / 加技能的名称，直接让助手按它来做。技能只是文字：文件夹里的脚本不会被运行。在文件夹里增删改以后，重新打开这一页就会读到。")))
+            .child(note(t("技能是一个带 SKILL.md 的文件夹，写法和 Claude 的技能相同：开头的 name 和 description 告诉助手它做什么，正文是做法。助手只在请求符合描述时读它；也可以在对话框里输入 / 加技能的名称，直接让助手按它来做。技能只是文字：文件夹里的脚本不会被运行。文件夹、压缩包和 .skill 文件都可以直接拖进这一页安装。在文件夹里增删改以后，重新打开这一页就会读到。")))
+            .child(div().group("skills-dropping").absolute().top_0().left_0().size_full().invisible().group_drag_over::<ExternalPaths>("skills-tab", |style| style.visible())
+                .child(div().absolute().top(px(-6.)).left(px(-6.)).right(px(-6.)).bottom(px(-6.)).flex().items_center().justify_center().rounded(px(12.)).border_2().border_dashed().border_color(Theme::accent()).bg(Theme::bg_body().opacity(0.85))
+                    .child(div().flex().items_center().gap(px(8.)).px(px(16.)).py(px(10.)).rounded(px(10.)).bg(Theme::bg_body()).shadow(theme::shadow_panel()).text_size(text_px(14.)).font_weight(FontWeight::MEDIUM).text_color(Theme::accent()).child(skill_icon()).child(t("松开，安装技能")))))
             .into_any_element()
     }
 
