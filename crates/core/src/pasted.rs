@@ -26,6 +26,8 @@ pub const FILE_LINES: usize = 120;
 
 /// Largest local text file `read_text_file` / `search_text_file` will open (20 MB).
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+/// Largest Word file they open: its pictures make most of it, and only its text is read (#567).
+pub const MAX_WORD_BYTES: u64 = 200 * 1024 * 1024;
 /// Byte budget of one tool response, matching `read_table`.
 const BUDGET: usize = 36_000;
 /// Maximum characters shown per line in a grep hunk before windowing around the match.
@@ -298,6 +300,14 @@ fn load_text_file(library_dir: &Path, raw_path: &str) -> Result<(PathBuf, String
     let path = resolve(library_dir, trimmed);
     let meta = std::fs::metadata(&path).with_context(|| format!("找不到文件：{}", path.display()))?;
     if !meta.is_file() { bail!("这不是一个普通文件：{}", path.display()) }
+    let extension = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    // A Word file is read as its text (`wordxml::lines`): a paper's supplement often is one (#567).
+    if extension == "docx" {
+        if meta.len() > MAX_WORD_BYTES { bail!("Word 文件过大（{:.1} MB，上限 {} MB），读不了。", meta.len() as f64 / (1024.0 * 1024.0), MAX_WORD_BYTES / (1024 * 1024)) }
+        let bytes = std::fs::read(&path).with_context(|| format!("无法读取文件 {}", path.display()))?;
+        return Ok((path, crate::wordxml::lines(&bytes)?.join("\n")));
+    }
+    if extension == "doc" { bail!("旧的 Word .doc 文件读不了，只能读 .docx：请用户在 Word 里另存为 .docx 再挂到文献上。") }
     if meta.len() > MAX_FILE_BYTES {
         bail!("文件过大（{:.1} MB，上限 {} MB），无法直接作为文本读取。", meta.len() as f64 / (1024.0 * 1024.0), MAX_FILE_BYTES / (1024 * 1024));
     }
