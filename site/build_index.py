@@ -403,7 +403,7 @@ def build_lang_data(
             lead_el = main.find(lambda n: n.tag == "p" and n.has_class("lead"))
             lead_text = clean_ws(lead_el.get_text()) if lead_el else entry["summary"]
 
-            # Page-level entry
+            # Page-level entry (lead_text first so quotes match verbatim on the tutorial page)
             search_items.append({
                 "k": "p",
                 "u": f"{prefix}tutorials/{slug}.html",
@@ -411,7 +411,7 @@ def build_lang_data(
                 "n": entry["num"],
                 "p": part_name,
                 "t": entry["title"],
-                "b": clean_ws(f"{entry['summary']} {lead_text}"),
+                "b": clean_ws(f"{lead_text} {entry['summary']}"),
             })
 
             article = main.find(lambda n: n.tag == "article")
