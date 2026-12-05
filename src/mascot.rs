@@ -478,19 +478,29 @@ fn paint_paper_stack(origin: Point<Pixels>, scale: f32, x: f32, base_y: f32, she
     }
 }
 
+/// The steam over the mug, beat by beat: the column of the mug its lower puff is over, and the one the puff above has
+/// drifted to. A dot is a beat without any.
+const PUFF: &[u8; DESK_BEATS] = b"11221112211221.122112221.2211221";
+const DRIFTED: &[u8; DESK_BEATS] = b"22221112122222.212122111.1212222";
+/// Both puffs of a beat, the lower one first; 0 is none.
+static STEAM: [[u8; 2]; DESK_BEATS] = {
+    let mut steam = [[0; 2]; DESK_BEATS];
+    let mut beat = 0;
+    while beat < DESK_BEATS {
+        if PUFF[beat] != b'.' { steam[beat] = [PUFF[beat] - b'0', DRIFTED[beat] - b'0'] }
+        beat += 1;
+    }
+    steam
+};
+
 fn paint_desk_mug(origin: Point<Pixels>, scale: f32, x: f32, beat: usize, window: &mut Window) {
     // Mug body + rim + handle
     paint_rect(origin, scale, x, 16., 3., 1., Theme::bg_body(), window);
     paint_rect(origin, scale, x, 17., 3., 2., Theme::text_secondary(), window);
     paint_rect(origin, scale, x + 3., 17., 1., 2., Theme::text_tertiary(), window);
-    // Gentle curling steam
-    let phase = beat % 4;
-    if phase == 0 || phase == 1 {
-        paint_rect(origin, scale, x + 1., 14., 1., 1., Theme::text_tertiary(), window);
-        paint_rect(origin, scale, x + 2., 13., 1., 1., Theme::line_strong(), window);
-    } else {
-        paint_rect(origin, scale, x + 2., 14., 1., 1., Theme::text_tertiary(), window);
-        paint_rect(origin, scale, x + 1., 13., 1., 1., Theme::line_strong(), window);
+    // Steam: straight up or curling, and now and then none.
+    for (column, y, color) in [(STEAM[beat % DESK_BEATS][0], 14., Theme::text_tertiary()), (STEAM[beat % DESK_BEATS][1], 13., Theme::line_strong())] {
+        if column > 0 { paint_rect(origin, scale, x + f32::from(column), y, 1., 1., color, window) }
     }
 }
 
@@ -1795,7 +1805,7 @@ mod tests {
         DESK_READ_LEFT, DESK_READ_MID, DESK_READ_RIGHT, DESK_SEARCH_LEFT, DESK_SEARCH_MID, DESK_SEARCH_RIGHT, DESK_SPRITE_H,
         DESK_STRETCH, DESK_THINK_A, DESK_THINK_B, DESK_THINK_C, DESK_WAIT_A, DESK_WAIT_B, DESK_WIPE_BROW, DESK_WRITE_A,
         DESK_WRITE_B, DESK_WRITE_C, Eyes, FACE, held, INLINE_BEATS, inline_frame, INLINE_H, INLINE_W, LENS_TOP, LENSES, on_pixel,
-        paper_stacks, pose, SPRITE_W, whole_cell, ACT, ACTS, Act, BALL, BALL_SIZE, Form, HALF_ROLL, IDLE_TICKS, ROLL, ROUND, SAYING, STANDING, Shape, Stance, WAY, ball, eased, frame_of, idle_stance, saying, shaped,
+        paper_stacks, pose, SPRITE_W, whole_cell, ACT, ACTS, Act, BALL, BALL_SIZE, Form, HALF_ROLL, IDLE_TICKS, ROLL, ROUND, SAYING, STANDING, Shape, Stance, WAY, ball, eased, frame_of, idle_stance, saying, shaped, DESK_BEATS, STEAM,
     };
 
     const VALID_GLYPHS: &[u8] = b". #@+-wp*sgy";
@@ -2051,6 +2061,16 @@ mod tests {
         let scene = |tick: usize| (idle_stance(tick, false), saying(tick));
         assert_eq!(held(0, IDLE_TICKS, false, |one, other| scene(one) == scene(other)), Some(SAYING.start));
         assert_eq!(held(62, IDLE_TICKS, false, |one, other| scene(one) == scene(other)), Some(SAYING.end - 62));
+    }
+
+    #[test]
+    fn the_steam_stays_over_the_mug() {
+        let beats = |is: fn([u8; 2]) -> bool| (0..DESK_BEATS).filter(|&beat| is(STEAM[beat])).collect::<Vec<_>>();
+        // Over one of the two columns right of the rim's edge, both puffs or neither.
+        assert!(STEAM.iter().all(|puffs| *puffs == [0, 0] || puffs.iter().all(|column| matches!(column, 1 | 2))));
+        // The beats it is gone in, and those it curls in; in the others it goes straight up.
+        assert_eq!(beats(|puffs| puffs == [0, 0]), [14, 24]);
+        assert_eq!(beats(|[low, high]| low != high), [0, 1, 8, 9, 10, 13, 15, 16, 19, 21, 22, 25, 28, 31]);
     }
 
     #[test]
