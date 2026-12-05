@@ -22,6 +22,7 @@ mod menus;
 mod modal;
 mod paper_files;
 mod places;
+mod plugin_runtime;
 mod plugins;
 mod screen_run;
 mod roundtrip;

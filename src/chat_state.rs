@@ -46,8 +46,9 @@ pub enum ChatItem {
     User { text: String, images: Vec<ChatImage>, prompt: String, files: Vec<String> },
     /// Text of the model; one answer may come in several pieces with tool calls between them.
     Answer(String),
-    /// A tool the model called, and what came back (summary, failed) once it has run.
-    Tool { call: String, result: Option<(String, bool)> },
+    /// A tool the model called, and what came back (summary, failed) once it has run, with the pictures shown under
+    /// it: the figures a plugin's run drew in its work folder.
+    Tool { call: String, result: Option<(String, bool)>, images: Vec<ChatImage> },
 }
 
 /// What the person says to the assistant wanting to change the library.
@@ -378,9 +379,9 @@ pub(crate) fn said(item: &ChatItem) -> Option<ai::Said> {
         ChatItem::User { text, images, prompt, files } => Some(ai::Said::User { text: text.clone(), images: images.iter().map(|picture| picture.id.clone()).collect(), files: files.clone(), prompt: prompt.clone() }),
         ChatItem::Answer(text) if !text.is_empty() => Some(ai::Said::Answer { text: text.clone() }),
         ChatItem::Answer(_) => None,
-        ChatItem::Tool { call, result } => {
+        ChatItem::Tool { call, result, images } => {
             let (result, failed) = result.clone().unwrap_or_default();
-            Some(ai::Said::Tool { call: call.clone(), result, failed })
+            Some(ai::Said::Tool { call: call.clone(), result, failed, images: images.iter().map(|picture| picture.id.clone()).collect() })
         }
     }
 }

@@ -1,11 +1,13 @@
 //! Running a plugin's tool (`wisp_core::plugin`): its command is started in the plugin's folder the way a terminal
 //! would start it, given the call's arguments on its standard input as one JSON object, and what it prints is read
 //! until it ends. It ends by itself, when it has run as long as it may, or when the person stops the answer it runs
-//! for (`stop`); ended from here, everything it started goes with it. How the output is read is core's (`outcome`).
+//! for (`stop`); ended from here, everything it started goes with it. How the output is read is core's (`outcome`),
+//! and so is telling which pictures it drew in its work folder (`plugin::drawn`).
 
 use crate::mcp::shell;
 use serde_json::Value;
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -63,19 +65,32 @@ fn keep(mut stream: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, std::th
 /// Run a plugin's tool for the call `call` with `args`, in the environment `env` (`Run::env`): what it says to the
 /// model, or why it failed with what it had printed.
 pub fn run(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Result<String, String> {
-    if !run.dir.is_dir() { return Err(format!("插件的文件夹 {} 不在了。", run.dir.display())) }
-    std::fs::create_dir_all(run.work_dir()).map_err(|err| format!("无法建立插件的工作文件夹：{err}"))?;
-    let mut command = shell(&run.command);
+    drawing(run, args, env, call).0
+}
+
+/// `run`, and the pictures the run wrote into its work folder, whether it succeeded or not: a figure saved before a
+/// later line failed is still the figure.
+pub fn drawing(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> (Result<String, String>, Vec<PathBuf>) {
+    if !run.dir.is_dir() { return (Err(format!("插件的文件夹 {} 不在了。", run.dir.display())), vec![]) }
+    if let Err(err) = std::fs::create_dir_all(run.work_dir()) { return (Err(format!("无法建立插件的工作文件夹：{err}")), vec![]) }
+    let before = plugin::pictures_in(&run.work_dir());
+    let said = started(run, args, env, call);
+    (said, plugin::drawn(&before, &plugin::pictures_in(&run.work_dir())))
+}
+
+fn started(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Result<String, String> {
+    let line = run.command_line();
+    let mut command = shell(&line);
     command.current_dir(&run.dir).envs(env.iter().map(|(name, value)| (name, value))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(|err| format!("无法启动插件的命令「{}」：{err}", run.command))?;
+    let mut child = command.spawn().map_err(|err| format!("无法启动插件的命令「{line}」：{err}"))?;
     let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         end(&mut child);
-        return Err(format!("无法启动插件的命令「{}」。", run.command));
+        return Err(format!("无法启动插件的命令「{line}」。"));
     };
     // Written beside the reading: a program that prints before it reads does not hold both up.
     let input = args.to_string();
@@ -110,6 +125,47 @@ pub fn run(run: &Run, args: &Value, env: &[(String, String)], call: &str) -> Res
     plugin::outcome(&output, run.timeout)
 }
 
+/// What an interpreter says it is (`python3 --version`, `Rscript --version`): its first line, or why it could not be
+/// asked. Started the way a plugin's command is, so it finds what a run would; given a few seconds.
+pub fn probe(program: &str) -> Result<String, String> {
+    let line = format!("{program} --version");
+    let mut command = shell(&line);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(|err| err.to_string())?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        end(&mut child);
+        return Err("无法读取它的输出。".into());
+    };
+    let ((printed, printing), (errors, erring)) = (keep(stdout), keep(stderr));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(LOOK),
+            _ => break None,
+        }
+    };
+    let waited = Instant::now();
+    while !(printing.is_finished() && erring.is_finished()) && waited.elapsed() < LINGER { std::thread::sleep(LOOK) }
+    end(&mut child);
+    let text = |kept: &Arc<Mutex<Vec<u8>>>| kept.lock().map(|kept| String::from_utf8_lossy(&kept).to_string()).unwrap_or_default();
+    // Python 2 and R write it on the error stream.
+    let said = format!("{}\n{}", text(&printed), text(&errors));
+    let first = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("").to_string();
+    match status {
+        None => Err("十五秒内没有回答。".into()),
+        Some(status) if status.success() && !first.is_empty() => Ok(first),
+        // A shell's word for a command it has not found: 127, and 9009 from `cmd`.
+        Some(status) if first.is_empty() || matches!(status.code(), Some(127 | 9009)) => Err("没有找到这个程序：它不在 PATH 里，或者路径写错了。".into()),
+        Some(_) => Err(first),
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -118,7 +174,7 @@ mod tests {
     fn tool(command: &str, timeout: u64) -> (Run, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("wisp-plugin-run-{}", wisp_core::model::new_id("T")));
         std::fs::create_dir_all(&dir).unwrap();
-        (Run { plugin: "p".into(), dir: dir.clone(), tool: "t".into(), command: command.into(), timeout, confirm: true }, dir)
+        (Run { plugin: "p".into(), dir: dir.clone(), tool: "t".into(), command: command.into(), timeout, confirm: true, ..Run::default() }, dir)
     }
 
     #[test]
@@ -157,6 +213,24 @@ mod tests {
     }
 
     #[test]
+    fn the_pictures_a_run_draws_come_back_with_it() {
+        let (run, dir) = tool("mkdir -p work/figs && printf old > work/old.png", 20);
+        assert_eq!(drawing(&run, &json!({}), &[], "d").1, [dir.join("work/old.png")]);
+        // The next run drew one and failed after: the new one is shown, the one already there is not.
+        let again = Run { command: "printf v > work/figs/v.png; echo saved; exit 1".into(), ..run.clone() };
+        let (said, drawn) = drawing(&again, &json!({}), &[], "e");
+        assert!(said.is_err() && drawn == [dir.join("work/figs/v.png")]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_interpreter_says_what_it_is() {
+        assert_eq!(probe("printf 'Python 3.12.1\\n'; true"), Ok("Python 3.12.1".into()));
+        assert_eq!(probe("echo 'R scripting front-end version 4.4.0' >&2; true"), Ok("R scripting front-end version 4.4.0".into()));
+        assert_eq!(probe("/no/such/python"), Err("没有找到这个程序：它不在 PATH 里，或者路径写错了。".into()));
+    }
+
+    #[test]
     fn a_tool_that_leaves_something_running_still_answers() {
         // It ended; what it left behind holds its output open and is not waited for.
         let (run, dir) = tool("echo done; sleep 30 &", 20);
@@ -173,7 +247,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wisp-plugin-builtin-{}", wisp_core::model::new_id("T")));
         plugin::install_builtin(&root).unwrap();
         let plugins = plugin::list(&root);
-        let run = Run::of(&plugins[0], &plugins[0].tools[0]);
+        let run = Run::of(&plugins[0], &plugins[0].tools[0], &plugin::Runtime::default());
         let call = |args: Value| super::run(&run, &args, &run.env(None, None), "builtin");
         assert_eq!(call(plugins[0].tools[0].example.clone().unwrap()), Ok("5050".into()));
         // It runs in the work folder, where what one run wrote the next one finds.
@@ -185,6 +259,14 @@ mod tests {
         assert!(traced.contains("ZeroDivisionError"), "{traced}");
         assert!(call(json!({"language": "cobol", "code": "x"})).unwrap_err().contains("language"));
         assert!(call(json!({"language": "python", "code": " "})).unwrap_err().contains("code"));
+        // A picture it writes is drawn by the run.
+        let png = "import base64\nopen('fig.png', 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='))";
+        let (said, drawn) = drawing(&run, &json!({"language": "python", "code": png}), &run.env(None, None), "fig");
+        assert!(said.is_ok() && drawn == [run.work_dir().join("fig.png")], "{said:?} {drawn:?}");
+        // A package name that is no name is refused before anything is installed.
+        let install = Run::of(&plugins[0], &plugins[0].tools[1], &plugin::Runtime::default());
+        let refused = super::run(&install, &json!({"language": "python", "packages": ["--index-url=https://x"]}), &install.env(None, None), "i").unwrap_err();
+        assert!(refused.contains("不是包名"), "{refused}");
         // The scripts it wrote are gone again.
         assert_eq!(std::fs::read_dir(run.work_dir().join(".runs")).unwrap().count(), 0);
         std::fs::remove_dir_all(root).unwrap();

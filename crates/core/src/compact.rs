@@ -369,7 +369,7 @@ fn record(items: &[Said], cap: usize) -> String {
                 if !files.is_empty() { out.push_str(&format!("\n（附文件：{}）", files.join("、"))) }
             }
             Said::Answer { text } => out.push_str(&format!("【助手】{}", clip(text, cap))),
-            Said::Tool { call, result, failed } => out.push_str(&format!("【工具】{call} → {}{}", if *failed { "失败：" } else { "" }, clip(result, cap.min(400)))),
+            Said::Tool { call, result, failed, .. } => out.push_str(&format!("【工具】{call} → {}{}", if *failed { "失败：" } else { "" }, clip(result, cap.min(400)))),
         }
         out.push_str("\n\n");
     }
@@ -708,7 +708,7 @@ mod tests {
     fn the_record_to_summarise() {
         let items = vec![
             Said::User { text: "/review 根系".into(), images: vec![], files: vec![], prompt: "围绕下面的主题撰写综述：根系\n\n1. 确认写作要求".into() },
-            Said::Tool { call: "检索全文：auxin".into(), result: "3 篇命中".into(), failed: false },
+            Said::Tool { call: "检索全文：auxin".into(), result: "3 篇命中".into(), failed: false, images: vec![] },
             Said::Answer { text: "要求如下 [P3 p.5]。".into() },
             Said::User { text: "这张图说明什么？".into(), images: vec!["I1".into()], files: vec!["/tmp/a.docx".into()], prompt: "这张图说明什么？\n\n[当前综述记录]".into() },
             Said::Answer { text: long("长") },

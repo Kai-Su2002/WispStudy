@@ -1913,13 +1913,16 @@ pub enum Said {
         prompt: String,
     },
     Answer { text: String },
-    /// A tool the assistant called, as the window described it, and what came back.
+    /// A tool the assistant called, as the window described it, and what came back: with the ids of the pictures
+    /// shown under it (a figure a plugin's run drew), kept as a question's are.
     Tool {
         call: String,
         #[serde(default)]
         result: String,
         #[serde(default)]
         failed: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
     },
 }
 
@@ -3640,7 +3643,7 @@ mod tests {
         assert_eq!(ligule, "P47");
         let items = vec![
             Said::User { text: "两个库里关于根毛的研究".into(), images: vec![], files: vec![], prompt: String::new() },
-            Said::Tool { call: "读取文献：P30 · 文献库「植物单细胞转录组」".into(), result: "完成".into(), failed: false },
+            Said::Tool { call: "读取文献：P30 · 文献库「植物单细胞转录组」".into(), result: "完成".into(), failed: false, images: vec![] },
             Said::Answer { text: format!("只在 {ligule}（玉米叶舌区）里命中，**P72** 讲 SOMBRERO；本库见 [P1]。MP3 和 P2X7 不是标签。") },
         ];
         let kept = Transcript::of(items, &sources, None);
@@ -3673,7 +3676,7 @@ mod tests {
         let transcript = Transcript {
             items: vec![
                 Said::User { text: "这张图\n说明了什么？".into(), images: vec!["I-1".into()], files: vec![], prompt: String::new() },
-                Said::Tool { call: "检索全文：WOX5".into(), result: "3 条结果".into(), failed: false },
+                Said::Tool { call: "检索全文：WOX5".into(), result: "3 条结果".into(), failed: false, images: vec![] },
                 Said::Answer { text: "见 [P1]。".into() },
             ],
             sources: vec![Source { label: "P1".into(), paper_id: "a".into(), title: "Alpha".into(), ..Default::default() }],

@@ -57,6 +57,8 @@ impl Program {
 pub enum Page {
     Program(Program),
     Tool(String),
+    /// Python 与 R: the interpreters and mirrors plugins run with (`plugin_runtime.rs`).
+    Runtime,
 }
 
 /// A tool tried from its plugin's page: which one, and what it answered once it has.
@@ -118,8 +120,10 @@ impl Workspace {
     /// A plugin's page, or the list again.
     pub(crate) fn show_plugin(&mut self, plugin: Option<Page>, cx: &mut Context<Self>) {
         let Some(view) = self.settings_view.as_mut() else { return };
+        let runtime = plugin == Some(Page::Runtime);
         (view.plugin, view.trial) = (plugin, None);
         view.reset_scroll();
+        if runtime { self.open_runtime(cx) }
         cx.notify();
     }
 
@@ -201,7 +205,7 @@ impl Workspace {
     /// the plugin's page. The click is the yes: the page says what the tool runs.
     pub(crate) fn try_plugin(&mut self, folder: String, tool: String, cx: &mut Context<Self>) {
         let Some(found) = self.plugins.iter().find(|plugin| plugin.folder == folder) else { return };
-        let Some((run, example)) = found.tools.iter().find(|known| known.name == tool).and_then(|known| Some((Run::of(found, known), known.example.clone()?))) else { return };
+        let Some((run, example)) = found.tools.iter().find(|known| known.name == tool).and_then(|known| Some((Run::of(found, known, &self.settings.plugin_runtime), known.example.clone()?))) else { return };
         if found.builtin && let Err(why) = plugin::install_builtin(&self.plugins_folder()) { return self.fail(why, cx) }
         let library = self.lib.as_ref().filter(|lib| !lib.info.draft).map(|lib| lib.info.id.clone());
         let Some(view) = self.settings_view.as_mut() else { return };
@@ -289,6 +293,7 @@ impl Workspace {
         match self.settings_view.as_ref().and_then(|view| view.plugin.as_ref()) {
             Some(Page::Program(Program::Bridge)) => return self.bridge_page(cx),
             Some(Page::Tool(folder)) => if let Some(plugin) = self.plugins.iter().find(|plugin| plugin.folder == *folder) { return self.tool_page(plugin, window, cx) },
+            Some(Page::Runtime) => return self.runtime_page(window, cx),
             None => {}
         }
         // The plugins that are tools: each with its switch, off until it is turned.
@@ -332,6 +337,7 @@ impl Workspace {
                 .child(ui::primary_button("plugin-new", t("从模板新建插件")).on_click(self.on(Cmd::Custom(Do::NewPlugin), cx))))
             .child(group(Some(t("助手的工具")), tools))
             .child(note(t("这类插件是这台电脑上的程序：启用后，助手可以把它当工具调用。它们以你的身份运行，没有沙箱，所以默认关闭，要用哪个就打开哪个。execute_code 是自带的一个，让助手运行自己写的代码；它也是模板，「从模板新建插件」得到它的一份副本，改成你自己的工具。")))
+            .child(group(Some(t("运行环境")), vec![self.runtime_row(cx)]))
             .child(group(Some(t("配合使用的程序")), programs))
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
                 .child(note(t("这类插件是 Wisp Study 之外的独立程序，由各自的作者编写和维护，通过 wisp 命令读写文献库。点击查看怎么安装。")).flex_1().min_w(px(240.)))
@@ -360,10 +366,13 @@ impl Workspace {
             .child(div().flex_1().min_w_0().text_size(text_px(12.)).line_height(text_px(19.)).text_color(Theme::text_secondary()).child(caution(plugin)));
         let tools: Vec<AnyElement> = plugin.tools.iter().enumerate().map(|(i, tool)| self.tool_row(plugin, tool, i, trial, column, cx)).collect();
         let reveal = ui::reveal_label();
-        let mut files = vec![
+        let mut files = vec![];
+        // The interpreters and mirrors its runs use are set on a page of their own.
+        if plugin.builtin { files.push(row(t("Python 与 R"), Some(t("运行代码和安装包用哪个 Python、哪个 R，从哪个镜像下载。").into()), button("tool-plugin-runtime", t("设置")).on_click(self.on(Cmd::Custom(Do::SelectPlugin(Page::Runtime)), cx))).into_any_element()) }
+        files.extend([
             row(t("插件文件夹"), Some(plugin.dir.display().to_string().into()), button("tool-plugin-reveal", reveal).on_click(self.on(Cmd::Custom(Do::RevealPlugin(folder.clone())), cx))).into_any_element(),
-            row(t("工作文件夹"), Some(t("工具运行时存放文件的地方，助手让代码写下的文件也在这里。").into()), button("tool-plugin-work", t("打开")).on_click(self.on(Cmd::Custom(Do::OpenPluginWork(folder.clone())), cx))).into_any_element(),
-        ];
+            row(t("工作文件夹"), Some(t("工具运行时存放文件的地方，助手让代码写下的文件也在这里；运行时写进这里的图片会显示在对话里。").into()), button("tool-plugin-work", t("打开")).on_click(self.on(Cmd::Custom(Do::OpenPluginWork(folder.clone())), cx))).into_any_element(),
+        ]);
         if !plugin.builtin {
             files.push(row(t("移除插件"), Some(t("文件夹移到插件文件夹的 removed 里，不会删除。").into()), button("tool-plugin-remove", t("移除")).text_color(Theme::danger()).on_click(self.on(Cmd::Custom(Do::RemovePlugin(folder.clone())), cx))).into_any_element());
         }

@@ -153,6 +153,12 @@ pub enum Do {
     RemovePlugin(String),
     /// Put a plugin just taken out back: where its folder went, the name it had, and whether it was switched on.
     RestorePlugin { removed: PathBuf, folder: String, on: bool },
+    /// Ask Python and `Rscript` again what they are (插件 › Python 与 R).
+    ProbeRuntime,
+    /// A mirror chosen by its name; empty for none of the app's.
+    SetMirror(crate::plugin_runtime::Mirror, String),
+    /// Whether an install of packages that names packages and nothing else runs unasked.
+    InstallUnasked,
     /// Ask again whether the receiver of Wisp Bridge runs.
     AskBridge,
     CopyOfBridge(crate::plugins::Copied),
@@ -442,7 +448,7 @@ impl Workspace {
             }
         }
         tools.extend(skill::tool(&self.skills_on()).map(|tool| (tool, From::Skill)));
-        for (tool, run) in wisp_core::plugin::tools(&self.plugins, &self.settings.plugins_on) {
+        for (tool, run) in wisp_core::plugin::tools(&self.plugins, &self.settings.plugins_on, &self.settings.plugin_runtime) {
             if tools.iter().all(|(known, _)| known.name != tool.name) { tools.push((tool, From::Plugin(run))) }
         }
         tools
@@ -466,9 +472,10 @@ impl Workspace {
                 // The line is kept with the conversation as a tool's is, in Chinese, and drawn in the interface's language (`i18n::tool_call`).
                 return Some((Outside::Said(skill::read(&self.skills_on(), wanted)), false, format!("使用技能：{wanted}"), vec![]));
             }
-            // The card that asks shows what will run as it was written: the code, line by line.
+            // The card that asks shows what will run as it was written: the code, line by line. An install of packages
+            // and nothing else runs unasked once the person allowed that (`Run::asks`).
             From::Plugin(run) => {
-                let (asks, line, details) = (args.is_ok() && run.confirm, wisp_core::plugin::line(&run, given), wisp_core::plugin::details(given));
+                let (asks, line, details) = (args.is_ok() && run.asks(given), wisp_core::plugin::line(&run, given), wisp_core::plugin::details(given));
                 return Some((Outside::Plugin(run), asks, line, details));
             }
         };
@@ -499,6 +506,9 @@ impl Workspace {
             Do::TryPlugin { folder, tool } => self.try_plugin(folder, tool, cx),
             Do::RemovePlugin(folder) => self.remove_plugin(folder, cx),
             Do::RestorePlugin { removed, folder, on } => self.restore_plugin(removed, folder, on, cx),
+            Do::ProbeRuntime => self.probe_runtime(true, cx),
+            Do::SetMirror(mirror, url) => self.set_mirror(mirror, url, cx),
+            Do::InstallUnasked => self.toggle_install_unasked(cx),
             Do::AskBridge => self.ask_bridge(cx),
             Do::CopyOfBridge(what) => self.copy_of_bridge(what, cx),
             Do::AddConnector => {

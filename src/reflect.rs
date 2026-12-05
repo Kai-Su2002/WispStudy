@@ -61,7 +61,7 @@ impl Just {
         for item in &messages[asked + 1..] {
             match item {
                 ChatItem::Answer(text) => answered |= !text.trim().is_empty(),
-                ChatItem::Tool { call, result } => {
+                ChatItem::Tool { call, result, .. } => {
                     match Activity::from_tool_call(call) {
                         Activity::Searching => just.searches += 1,
                         Activity::Reading => just.reads += 1,
@@ -286,7 +286,7 @@ mod tests {
     }
 
     fn tool(call: &str, failed: bool) -> ChatItem {
-        ChatItem::Tool { call: call.into(), result: Some((String::new(), failed)) }
+        ChatItem::Tool { call: call.into(), result: Some((String::new(), failed)), images: vec![] }
     }
 
     #[test]

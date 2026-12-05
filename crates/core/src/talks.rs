@@ -284,7 +284,7 @@ impl Names<'_> {
                 row
             }
             // What the window wrote of it: which tool, on what, and a line of what came back. One stopped has no result.
-            Said::Tool { call, result, failed } => {
+            Said::Tool { call, result, failed, .. } => {
                 let mut row = json!({"role": "tool", "call": call});
                 if !result.is_empty() { row["result"] = json!(result) }
                 if *failed { row["failed"] = json!(true) }
@@ -511,8 +511,8 @@ mod tests {
         ];
         let id = kept(&mut store, &paper.id, vec![
             Said::User { text: "[P1 p.2 \"Hairs grow.\"]\n[@Zhang2024] 的这句怎么看？".into(), images: vec!["I1".into(), "I2".into()], files: vec![pasted.relative.clone(), "/elsewhere/draft.docx".into()], prompt: "发给模型的话".into() },
-            Said::Tool { call: "检索全文：root hair".into(), result: "3 条结果".into(), failed: false },
-            Said::Tool { call: "阅读全文：P2".into(), result: "没有保存全文".into(), failed: true },
+            Said::Tool { call: "检索全文：root hair".into(), result: "3 条结果".into(), failed: false, images: vec![] },
+            Said::Tool { call: "阅读全文：P2".into(), result: "没有保存全文".into(), failed: true, images: vec![] },
             Said::Answer { text: "它们会长 [P1 p.5 \"They elongate.\"]，补充材料也说 [P1 S1 p.4]，另见 [P2] 和 [P1 p.0]、[P9]。".into() },
             asked("那叶子呢？"),
             Said::Answer { text: "没有提到。".into() },
@@ -570,7 +570,7 @@ mod tests {
         assert!(numbers(&rest) == [1, 2] && rest["omitted"] == json!([]) && rest.get("note").is_none());
         assert_eq!((numbers(&read(&store, &info, &id, &[4, 1, 3], 1300).unwrap()), read(&store, &info, &id, &[4, 1, 3], 1300).unwrap()["omitted"].clone()), (vec![1, 3], json!([4])));
         // One question longer than that by itself: its tools' lines go, then the end of its text, and both are counted.
-        let one = kept(&mut store, "", vec![asked("问"), Said::Tool { call: "检索全文".into(), result: String::new(), failed: false }, Said::Answer { text: long("甲") }, Said::Answer { text: long("乙") }], vec![]);
+        let one = kept(&mut store, "", vec![asked("问"), Said::Tool { call: "检索全文".into(), result: String::new(), failed: false, images: vec![] }, Said::Answer { text: long("甲") }, Said::Answer { text: long("乙") }], vec![]);
         let cut = read(&store, &info, &one, &[], 1000).unwrap();
         let messages = cut["messages"].as_array().unwrap();
         assert_eq!(messages.iter().map(|m| m["text"].as_str().unwrap().chars().count()).collect::<Vec<_>>(), [1, 600, 399]);
