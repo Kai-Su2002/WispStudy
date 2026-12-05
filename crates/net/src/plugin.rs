@@ -38,9 +38,14 @@ fn end(child: &mut Child) {
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("taskkill.exe").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
-    // It was started as the head of a process group of its own: the group goes.
+    // It was started as the head of a process group of its own: the group goes. Signalled here, not through a `kill`
+    // program, whose reading of a negative number is not the same everywhere: one that reads more than the group
+    // (`-1` is every process the user may signal) took a Linux runner down with it. Never 0 or 1, whatever the id.
     #[cfg(unix)]
-    let _ = std::process::Command::new("kill").args(["-9", &format!("-{}", child.id())]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if let Ok(group) = i32::try_from(child.id()) && group > 1 {
+        // SAFETY: `kill` only sends a signal; a negative id names the process group the run heads.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
