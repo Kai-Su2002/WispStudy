@@ -1816,6 +1816,215 @@ pub(crate) fn idler(id: impl std::fmt::Display, cell: f32, calls: bool, says: im
     Beats::new(format!("{id}-idler"), IDLE_TICKS, draw).every(TICK_MS).resting(move |one, other| scene(one) == scene(other)).into_any_element()
 }
 
+// ---- the face calling at the assistant's door, in the home page's corner
+//
+// The assistant of the home page is a round button in the window's corner, and a button nobody has pressed says little
+// of what is behind it. With nothing done for a while the face comes up from the window's lower edge, walks to the
+// button, knocks, and the button is a door for as long as it takes the face to go in: it swings open on a lit room,
+// the face jumps in, looks back at the reader, and the door shuts and is the button again, with a twinkle. It is the
+// idler's face and moves by its rules (squash and stretch, a look before it goes, eased ways), and it is drawn in
+// ticks only when the picture changes, so the minutes in between ask for nothing.
+
+/// Ticks from the home page being shown to the first call at the door, and from one call to the next.
+const CALL_AFTER: usize = 80;
+const CALLS_EVERY: usize = 1200;
+/// How wide the door is (as wide as the face) and how tall, in cells; where its floor is under the button's middle.
+const DOOR_W: u8 = 12;
+const DOOR_H: usize = 13;
+const DOOR_FLOOR: f32 = 7.;
+/// Between where it stands before the door and the button, and from where it comes up to there, in cells.
+const DOORSTEP: f32 = 1.;
+const WALK: f32 = 24.;
+/// The twinkles round the button once the door is the button again, as hours on a clock face round it: the first
+/// at nine, the side the face came from, and each next one so many hours on round the clock, so that two in a row
+/// are not on one side. They come one a tick, a tick apart where `AFTER` leaves one out.
+const FIRST_HOUR: u8 = 9;
+const HOURS_ON: [u8; 9] = [7, 2, 2, 8, 11, 3, 10, 5, 11];
+const AFTER: [u8; 10] = [0, 1, 2, 3, 5, 6, 7, 8, 10, 11];
+static TWINKLE_HOURS: [u8; 10] = {
+    let mut hours = [FIRST_HOUR; 10];
+    let mut n = 1;
+    while n < 10 {
+        hours[n] = (hours[n - 1] + HOURS_ON[n - 1]) % 12;
+        n += 1;
+    }
+    hours
+};
+/// How far out of the button's edge the twinkles are, in cells, in turn.
+const TWINKLE_OUT: [f32; 2] = [6., 9.];
+/// The ticks the twinkles take: the last comes `AFTER` its own and lasts five.
+const TWINKLING: u8 = 16;
+
+/// The face at the door in a tick: what it looks like and where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Caller {
+    pose: Pose,
+    shape: Shape,
+    /// How far along: none where it comes up, `WAY` before the door, twice that in the doorway.
+    along: i16,
+    /// A cell nearer the door: a knock.
+    nudge: bool,
+    /// Cells over its ground (the button's lower edge, then the door's floor).
+    lift: u8,
+    /// How far up the step to the door's floor, in sixths.
+    step: u8,
+    /// How far under the window's edge, in eighths of the way it comes up.
+    deep: u8,
+}
+
+/// The corner in a tick: the face, the door (how many cells of its leaf are across the doorway, from the hinge at
+/// its right), whether the leaf is in front of the face (shutting it in), and the twinkles' stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Visit {
+    caller: Option<Caller>,
+    leaf: Option<u8>,
+    shut_in: bool,
+    twinkle: u8,
+}
+
+/// What the corner shows in a tick: mostly nothing.
+fn visit(tick: usize) -> Visit {
+    use Eyes::{At, Glad, Out, Shut};
+    use Shape::{Even, Squashed, Stretched};
+    let t = tick % CALLS_EVERY;
+    if t < CALL_AFTER { return Visit::default() }
+    let a = t - CALL_AFTER;
+    let calls = |eyes: Eyes, shape: Shape, along: i16| Caller { pose: Pose { eyes, ..STANDING }, shape, along, nudge: false, lift: 0, step: 0, deep: 0 };
+    let only = |caller: Caller| Visit { caller: Some(caller), ..Visit::default() };
+    let door = |caller: Caller, leaf: u8| Visit { caller: Some(caller), leaf: Some(leaf), ..Visit::default() };
+    let at_door = |eyes: Eyes| calls(eyes, Even, WAY);
+    let inside = |eyes: Eyes, shape: Shape| Caller { step: 6, ..calls(eyes, shape, 2 * WAY) };
+    match a {
+        // Up from under the window's edge: narrow on the way, itself at the top, where it hangs, and a landing.
+        0..=2 => only(Caller { deep: [8, 5, 2][a], ..calls(Glad, Stretched, 0) }),
+        3..=6 => only(Caller { lift: [2, 3, 3, 1][a - 3], ..calls(Glad, if a == 6 { Stretched } else { Even }, 0) }),
+        7 => only(calls(Out, Squashed, 0)),
+        8 => only(calls(Out, Stretched, 0)),
+        // It looks at the reader, blinks, and looks at the button.
+        9..=24 => only(calls(match a { 14 | 15 => Shut, 18.. => At(2, false), _ => Out }, Even, 0)),
+        // On foot to the door, a bob with each step, slow at both ends.
+        25..=56 => {
+            let k = a - 25;
+            only(Caller { pose: Pose { eyes: At(2, false), feet: [(k / 2).is_multiple_of(2), !(k / 2).is_multiple_of(2)], ..STANDING }, lift: (k % 2) as u8, ..calls(At(2, false), Even, eased(k + 1, 32, WAY)) })
+        }
+        57..=60 => only(at_door(At(2, false))),
+        // Two knocks.
+        61..=64 => only(Caller { nudge: a % 2 == 1, ..at_door(At(2, false)) }),
+        // The button is a door; it looks at the reader while nobody comes, and the door swings open.
+        65..=67 => door(at_door(Out), DOOR_W),
+        68..=72 => door(at_door(if a < 71 { At(2, false) } else { Glad }), [10, 7, 4, 2, 2][a - 68]),
+        // It gathers itself and jumps in, up the step and over an arc.
+        73 | 74 => door(calls(At(2, false), Squashed, WAY), 2),
+        75..=80 => {
+            let k = a - 75;
+            door(Caller { lift: [2, 3, 3, 3, 2, 1][k], step: k as u8 + 1, ..calls(Glad, if matches!(k, 0 | 5) { Stretched } else { Even }, WAY + WAY * (k as i16 + 1) / 6) }, 2)
+        }
+        81 => door(inside(Out, Squashed), 2),
+        82 => door(inside(Out, Stretched), 2),
+        // In the doorway it looks back at the reader, pleased, and the door shuts it in.
+        83..=90 => door(inside(match a { 86 => Shut, 88.. => Glad, _ => Out }, Even), 2),
+        91..=95 => Visit { shut_in: true, ..door(inside(Glad, Even), [2, 4, 7, 10, DOOR_W][a - 91]) },
+        96..=101 => Visit { leaf: Some(DOOR_W), ..Visit::default() },
+        // The button again, and a twinkle round it.
+        102.. if a - 101 <= usize::from(TWINKLING) => Visit { twinkle: (a - 101) as u8, ..Visit::default() },
+        _ => Visit::default(),
+    }
+}
+
+/// The cells of the doorway's row `y` (from its top): rounded at the top.
+fn door_row(y: usize) -> (u8, u8) {
+    match y {
+        0 => (2, DOOR_W - 2),
+        1 => (1, DOOR_W - 1),
+        _ => (0, DOOR_W),
+    }
+}
+
+/// Paints the corner, `bounds` having the button's lower right corner as its own; `button` is how wide the button is,
+/// `below` how far the window's edge is under it.
+fn paint_visit(bounds: Bounds<Pixels>, button: f32, below: f32, visit: Visit, window: &mut Window) {
+    let scale_factor = window.scale_factor();
+    // The lower whole number: the door has to stay inside the button.
+    let cell = whole_cell(2., scale_factor, false);
+    let snap = |at: f32| on_pixel(at, scale_factor);
+    let (right, ground) = (f32::from(bounds.origin.x + bounds.size.width), f32::from(bounds.origin.y + bounds.size.height));
+    let (mid_x, mid_y) = (right - button / 2., ground - button / 2.);
+    let door_left = snap(mid_x - f32::from(DOOR_W) / 2. * cell);
+    let floor = snap(mid_y + DOOR_FLOOR * cell);
+    let door_top = floor - DOOR_H as f32 * cell;
+    // The leaf is the sparkle's colour and the room behind it lit, so the door is seen to open.
+    let (white, wall, room) = (Theme::on_accent(), Theme::accent(), Theme::star());
+    if visit.leaf.is_some() {
+        let disc = Bounds::new(point(px(right - button), px(ground - button)), size(px(button), px(button)));
+        window.paint_quad(fill(disc, wall).corner_radii(px(button / 2.)));
+        let origin = point(px(door_left), px(door_top));
+        for y in 0..DOOR_H {
+            let (from, to) = door_row(y);
+            paint_rect(origin, cell, f32::from(from), y as f32, f32::from(to - from), 1., room, window);
+        }
+    }
+    let paint_leaf = |window: &mut Window| {
+        let Some(leaf) = visit.leaf else { return };
+        let origin = point(px(door_left), px(door_top));
+        for y in 0..DOOR_H {
+            let (from, to) = door_row(y);
+            let from = from.max(DOOR_W - leaf);
+            if from < to { paint_rect(origin, cell, f32::from(from), y as f32, f32::from(to - from), 1., white, window) }
+        }
+        // The knob, while the leaf is across enough of the doorway to show it.
+        if leaf >= 6 { paint_rect(origin, cell, f32::from(DOOR_W - leaf + 1), DOOR_H as f32 - 6., 1., 1., room, window) }
+    };
+    if visit.shut_in { paint_leaf(window) }
+    if let Some(caller) = visit.caller {
+        let stand = right - button - DOORSTEP * cell - INLINE_W as f32 * cell;
+        let start = stand - WALK * cell;
+        let along = f32::from(caller.along) / f32::from(WAY);
+        let x = if along <= 1. { start + (stand - start) * along } else { stand + (door_left - stand) * (along - 1.) } + if caller.nudge { cell } else { 0. };
+        let bottom = ground - f32::from(caller.lift) * cell - (ground - floor) * f32::from(caller.step) / 6. + (below + (INLINE_H as f32 + 1.) * cell) * f32::from(caller.deep) / 8.;
+        let rows = shaped(caller.pose, caller.shape);
+        let (wide, tall) = (rows[0].len() as f32, rows.len() as f32);
+        let origin = point(px(snap(x + (INLINE_W as f32 - wide) / 2. * cell)), px(snap(bottom - tall * cell)));
+        // Over the button it is the button's colour: an edge of the sparkle's colour keeps it in sight.
+        if visit.leaf.is_some() && x + INLINE_W as f32 * cell > right - button {
+            for (y, row) in rows.iter().enumerate() {
+                for (x, glyph) in row.iter().enumerate() {
+                    if *glyph != b'.' { paint_rect(origin, cell, x as f32 - 1., y as f32 - 1., 3., 3., white, window) }
+                }
+            }
+        }
+        paint_grid(origin, cell, &rows, face_color, window);
+        // A knock is heard: two short strokes between its head and the button.
+        if caller.nudge {
+            let at = point(px(snap(right - button - DOORSTEP * cell)), px(snap(ground - (INLINE_H as f32 + 3.) * cell)));
+            for (x, y) in [(0., 0.), (2., -1.)] { paint_rect(at, cell, x, y, 1., 2., Theme::text_tertiary(), window) }
+        }
+    }
+    if !visit.shut_in { paint_leaf(window) }
+    // Each twinkle a dot, a small cross, a larger one, and back, one after the other.
+    for (n, (hour, after)) in TWINKLE_HOURS.iter().zip(AFTER).enumerate() {
+        let stage = usize::from(visit.twinkle).wrapping_sub(usize::from(after));
+        if !(1..=5).contains(&stage) { continue }
+        let (angle, out) = (f32::from(*hour) * std::f32::consts::PI / 6., button / 2. + TWINKLE_OUT[n % 2] * cell);
+        let (cx, cy) = (mid_x + out * angle.sin(), mid_y - out * angle.cos());
+        let origin = point(px(snap(cx)), px(snap(cy)));
+        let arm = [0., 1., 2., 1., 0.][stage - 1];
+        paint_rect(origin, cell, -arm, 0., 2. * arm + 1., 1., Theme::accent(), window);
+        paint_rect(origin, cell, 0., -arm, 1., 2. * arm + 1., Theme::accent(), window);
+    }
+}
+
+/// The face calling at the assistant's door: an element as wide as `room` and as tall as `high`, to stand with its
+/// lower right corner on the button's, which is `button` wide with the window's edge `below` it. Nothing without the
+/// work animation.
+pub(crate) fn caller(id: impl std::fmt::Display, button: f32, below: f32, room: f32, high: f32) -> AnyElement {
+    if !theme::work_animation() { return div().into_any_element() }
+    let draw = move |tick: usize| {
+        let visit = visit(tick);
+        canvas(|_, _, _| (), move |bounds, _, window, _| paint_visit(bounds, button, below, visit, window)).size_full().into_any_element()
+    };
+    div().w(px(room)).h(px(high)).child(Beats::new(format!("{id}-caller"), CALLS_EVERY, draw).every(TICK_MS).resting(|one, other| visit(one) == visit(other))).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     // Do not `use super::*;` here: `gpui::*` in the parent module brings in gpui's own `#[test]` attribute.
@@ -1826,7 +2035,7 @@ mod tests {
         DESK_READ_LEFT, DESK_READ_MID, DESK_READ_RIGHT, DESK_SEARCH_LEFT, DESK_SEARCH_MID, DESK_SEARCH_RIGHT, DESK_SPRITE_H,
         DESK_STRETCH, DESK_THINK_A, DESK_THINK_B, DESK_THINK_C, DESK_WAIT_A, DESK_WAIT_B, DESK_WIPE_BROW, DESK_WRITE_A,
         DESK_WRITE_B, DESK_WRITE_C, Eyes, FACE, held, INLINE_BEATS, inline_frame, INLINE_H, INLINE_W, LENS_TOP, LENSES, on_pixel,
-        paper_stacks, pose, SPRITE_W, whole_cell, ACT, ACTS, Act, BALL, BALL_SIZE, Form, HALF_ROLL, IDLE_TICKS, ROLL, ROUND, SAYING, STANDING, Shape, Stance, WAY, ball, eased, frame_of, idle_stance, saying, shaped, DESK_BEATS, STEAM,
+        paper_stacks, pose, SPRITE_W, whole_cell, CALL_AFTER, CALLS_EVERY, DOOR_FLOOR, AFTER, TWINKLE_HOURS, TWINKLING, DOOR_H, DOOR_W, door_row, visit, Visit, ACT, ACTS, Act, BALL, BALL_SIZE, Form, HALF_ROLL, IDLE_TICKS, ROLL, ROUND, SAYING, STANDING, Shape, Stance, WAY, ball, eased, frame_of, idle_stance, saying, shaped, DESK_BEATS, STEAM,
     };
 
     const VALID_GLYPHS: &[u8] = b". #@+-wp*sgy";
@@ -2148,4 +2357,60 @@ mod tests {
         assert_eq!(paper_stacks(10, 10, 6), (0, 6));
         assert_eq!(paper_stacks(12, 10, 6), (0, 6));
     }
+
+    #[test]
+    fn the_door_is_the_button_again_after_every_call() {
+        let visits: Vec<Visit> = (0..CALLS_EVERY).map(visit).collect();
+        // Nothing before the call and long after it: the button as it is, and nothing drawn in those ticks.
+        assert!(visits[..CALL_AFTER].iter().all(|v| *v == Visit::default()));
+        assert!(visits[CALL_AFTER + 120..].iter().all(|v| *v == Visit::default()));
+        assert_eq!(visit(CALLS_EVERY + CALL_AFTER), visit(CALL_AFTER));
+        for (tick, pair) in visits.windows(2).enumerate() {
+            let (before, after) = (pair[0], pair[1]);
+            // The door comes and goes shut: the button is never an open doorway from one tick to the next.
+            if before.leaf.is_none() && after.leaf.is_some() { assert_eq!(after.leaf, Some(DOOR_W), "tick {}", tick + 1) }
+            if before.leaf.is_some() && after.leaf.is_none() { assert_eq!(before.leaf, Some(DOOR_W), "tick {tick}") }
+            // It is gone only behind the shut door.
+            if before.caller.is_some() && after.caller.is_none() { assert!(before.shut_in && after.leaf == Some(DOOR_W), "tick {tick}") }
+        }
+        for (tick, v) in visits.iter().enumerate() {
+            if let Some(caller) = v.caller {
+                // Over the button only while it is a door: up the step and in the doorway it is on the lit room.
+                if caller.step > 0 || caller.along > super::WAY { assert!(v.leaf.is_some(), "tick {tick}") }
+                assert!(caller.step <= 6 && caller.deep <= 8);
+            }
+            if v.shut_in { assert!(v.caller.is_some()) }
+            if v.twinkle > 0 { assert!(v.caller.is_none() && v.leaf.is_none()) }
+        }
+        // Every twinkle is seen whole: the last one's five ticks are within the ticks they take.
+        assert_eq!(visits.iter().map(|v| v.twinkle).max(), Some(TWINKLING));
+        assert_eq!(AFTER[AFTER.len() - 1] + 5, TWINKLING);
+        assert!(visits.iter().any(|v| v.caller.is_some_and(|c| c.step == 6)), "it goes in");
+    }
+
+    #[test]
+    fn the_doorway_is_inside_the_button() {
+        // The largest cell the door is drawn in is two pixels, in a button of 48.
+        let (cell, radius) = (2., 24.);
+        for y in 0..DOOR_H {
+            let (from, to) = door_row(y);
+            let top = DOOR_FLOOR - DOOR_H as f32 + y as f32;
+            for x in [from, to] {
+                for dy in [top, top + 1.] {
+                    let (dx, dy) = ((f32::from(x) - f32::from(DOOR_W) / 2.) * cell, dy * cell);
+                    assert!(dx.hypot(dy) < radius, "row {y}: corner {x} outside the button");
+                }
+            }
+        }
+    }
+
+
+    #[test]
+    fn the_twinkles_go_round_the_clock() {
+        // Where each twinkle comes up, in the order they come: never twice on one hour in a row.
+        assert_eq!(TWINKLE_HOURS, [9, 4, 6, 8, 4, 3, 6, 4, 9, 8]);
+        assert!(TWINKLE_HOURS.windows(2).all(|pair| pair[0] != pair[1]));
+        assert!(AFTER.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
 }
