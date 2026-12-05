@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="alternate" hreflang="zh-CN" href="https://xuzhougeng.github.io/WispStudy/tutorials/cited.html">
+<link rel="alternate" hreflang="en" href="https://xuzhougeng.github.io/WispStudy/en/tutorials/cited.html">
+<title>Follow the references · Wisp Study tutorials</title>
+<meta name="description" content="Click a citation number in the text to see which works it stands for, add the missing ones to the library, check whether a sentence cites them correctly, then use the citation graph to see who cites whom in a set of papers and what is missing, and hand it to the assistant.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F4F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1A1B1D" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../../app-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../../app-icon.png">
+<link rel="stylesheet" href="../../style.css">
+<link rel="stylesheet" href="../../tutorial.css">
+</head>
+<body class="doc">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="../index.html" aria-label="Wisp Study"><img src="../../app-icon.svg" width="26" height="26" alt=""><span>Wisp Study</span></a>
+    <nav aria-label="Site">
+      <a href="index.html" aria-current="page">Tutorials</a>
+      <a href="../index.html#ideas">Ideas</a>
+      <a href="../index.html#tools">Tools</a>
+      <a href="../index.html#download">Download</a>
+    </nav>
+    <a class="lang" href="../../tutorials/cited.html" lang="zh-CN" hreflang="zh-CN">中文</a>
+    <a class="gh" href="https://github.com/xuzhougeng/WispStudy">GitHub<span aria-hidden="true"> ↗</span></a>
+  </div>
+</header>
+
+<main id="main" class="wrap doc-wrap">
+  <nav class="crumbs" aria-label="Location"><a href="index.html">Tutorials</a><span>›</span>Read</nav>
+
+  <header class="doc-head">
+    <p class="kicker">Tutorial 11 · Read</p>
+    <h1>Follow the references: from one number to a citation graph</h1>
+    <p class="lead">You read “has been widely used [1–6]” and want to know which six papers those are. You read a sentence that matters and want to know whether the cited paper really says so. You have read a set of papers and want to know which few they all go back to, and which of those you missed. This tutorial starts from one citation number in one paper and ends with the citation graph of a whole library.</p>
+    <dl class="facts">
+      <div><dt>Scenario</dt><dd>Read a methods paper that compares cell types across species, and fill the gaps in the library from its references.</dd></div>
+      <div><dt>Needs</dt><dd>A paper with a PDF, and preferably a library of twenty or thirty papers. Section 3 and the last step of section 5 need a model provider set up in “Settings › AI”.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes.</dd></div>
+    </dl>
+  </header>
+
+  <div class="doc-cols">
+    <nav class="toc" aria-label="Sections of this tutorial">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#s1">Click a citation number</a></li>
+        <li><a href="#s2">“References”: everything the paper cites</a></li>
+        <li><a href="#s3">Check citations: is this sentence right?</a></li>
+        <li><a href="#s4">The citation graph: who cites whom</a></li>
+        <li><a href="#s5">Keep following the graph</a></li>
+        <li class="plain"><a href="#recap">Recap</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <section id="s1">
+        <h2><i>1</i>Click a citation number</h2>
+        <p>Open “Orthologous marker groups reveal broad cell identity conservation across plant single-cell transcriptomes” (Chau et al., 2025, Nature Communications), switch to “PDF” and enter reading mode. The first sentence of the introduction says that single-cell sequencing is widely used in plants, followed by a superscript <code>1–6</code>. Move the pointer over it: it turns into a hand and a line appears underneath. Click, and a card beside it says “6 references cited”, with the authors, title and journal of all six. No need to turn to the end of the paper.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-01-card.jpg" width="1372" height="870" loading="lazy" alt="The lower half of page 1: the superscript 1–6 in the text has a green line under it, and below it a card “6 references cited” lists entries 1 to 4, each with a line “Go to this entry on page 10” and a “+” at its right end.">
+          <figcaption><b>Figure 1.</b> Click <code>1–6</code> and the six references are listed on the spot, including those in the middle of the range.</figcaption>
+        </figure>
+        <p>Click an entry (or “Go to this entry on page 10” below it) and the page jumps to the reference list at the end, with that entry marked in yellow. “Back to where you were, Page 1” stays at the lower left; click it to return to the line you were reading.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-02-entry.jpg" width="1372" height="870" loading="lazy" alt="The reference list on page 10 with entry 2, Zhang et al. 2021, in yellow; a small button at the lower left, “Back to where you were Page 1”.">
+          <figcaption><b>Figure 2.</b> At entry 2 on page 10, with the way back at the lower left.</figcaption>
+        </figure>
+        <p>The “+” at the end of a row adds that work to the library. Click the “+” of entry 2: it turns into a spinner, and in less than a minute it is a tick. The record and the PDF of this paper on the rice root (Zhang et al., 2021) are both in the library. Click the tick to open it. Press <kbd>Esc</kbd> to close the card when you are done.</p>
+
+        <aside class="note"><b>Tip</b> The numbers are recognised on your machine, with no network and no model; the text of an entry goes to Crossref only when you click “+”. Papers that cite by author and year (<code>Zhang et al., 2024</code>) have no number to click, and neither do scans without a text layer.</aside>
+      </section>
+
+      <section id="s2">
+        <h2><i>2</i>“References”: everything the paper cites</h2>
+        <p>To see everything the paper cites at once, leave reading mode and click “References”, to the right of “Figures” in the details. The first time, the reference list has to be read, which takes a moment. The line at the top says “66 references · 2 in this library”: one is entry 2, just added, and the other is Tao et al. 2022, which was there before.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-03-references.jpg" width="1372" height="870" loading="lazy" alt="The details to the right of the paper list, with the “References” tab: “66 references · 2 in this library” at the top, then the entries one by one; entry 2 has a green tick at its right end, the others a “+”.">
+          <figcaption><b>Figure 3.</b> The “References” tab. A tick means the work is in the library, a “+” that it can be added.</figcaption>
+        </figure>
+        <p>The marks are the same as on the card: a tick opens the paper, and a “+” adds it and looks for an open full text. A paper added this way has not been screened, so it also waits in “Screening” for you to decide whether to keep it.</p>
+      </section>
+
+      <section id="s3">
+        <h2><i>3</i>Check citations: is this sentence right?</h2>
+        <p>On page 2, two sentences describe the methods of others: how SAMap [15] maps single-cell atlases across species, and how an improved method [16] gives better anchors for integrating rice and maize. Before such sentences go into a manuscript of your own, you want to know whether the cited papers say so. Select them, and the bar under the selection has a green “Check citations”. The button is not there when the selected text cites nothing.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-04-select.jpg" width="1372" height="870" loading="lazy" alt="A passage in the left column of page 2 is selected, from “To address the limitations” to “single-cell data”; the bar below it: Copy, Underline, Highlight, Add to chat, Check citations, Translate, Add to map, Keep as method, Keep as introduction, Read aloud.">
+          <figcaption><b>Figure 4.</b> Select a sentence with citations, and the bar offers “Check citations”.</figcaption>
+        </figure>
+        <p>Click it. The window turns to “Assistant”, and a card stands above the input box with the selected passage and the two works it cites. Those that are not in the library are added, and their open full texts are looked for. After about a minute both were settled:</p>
+        <ul>
+          <li>[16] Passalacqua and Gillis 2024 (Nature Plants) has a tick: its full text is here.</li>
+          <li>[15] Tarashansky et al. 2021 (eLife) says “No open full text”, with “Open web page” and “Add PDF” at the end of the row.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-05-wait.jpg" width="1372" height="870" loading="lazy" alt="The assistant page with the “Check citations” card above the input box: page 2 and the title of the paper, the selected passage, [15] Tarashansky et al. 2021 with “No open full text”, “Open web page” and “Add PDF”; [16] Passalacqua et al. 2024 with a tick; the button “Check now anyway” at the lower right.">
+          <figcaption><b>Figure 5.</b> The card waits for the missing one.</figcaption>
+        </figure>
+        <p>There are two ways on. One is to click “Open web page”, download the paper yourself and hand it over with “Add PDF”; the check starts by itself once all full texts are here, and the card stays, even after the app is closed and opened again. The other is “Check now anyway”, where a paper without its full text is judged from its abstract alone. This run took the second.</p>
+        <p>The answer took less than 20 seconds. It begins with an overall verdict and then goes through the two papers:</p>
+        <ul>
+          <li>Passalacqua 2024: <strong>support</strong>. It quotes three sentences from pages 1 and 4; one says that with co-expression proxies 36% of the cells were integrated accurately between maize and rice, and another that using only the 1–1 gene pairs gave 14%. It adds a caveat: “better anchors” is fair, but the improvement should not be read as large or general.</li>
+          <li>Tarashansky 2021: <strong>partial support (abstract only)</strong>. The abstract speaks of mapping cell atlases across species, but not of the bipartite graph or the iterative refinement, so those details “can't be judged without the full text”.</li>
+        </ul>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-06-answer.jpg" width="1372" height="870" loading="lazy" alt="The assistant’s answer: “[15] [P2] (Tarashansky et al. 2021): partial support (abstract only)” with what the sentence needs, excerpts in green and the gap; “[16] [P1] (Passalacqua &amp; Gillis 2024): support” with three excerpts from pages 1 and 4; “Suggested revision (optional)” at the end.">
+          <figcaption><b>Figure 6.</b> The verdict, the quotations and the gap for each paper. A green quotation opens the page it is on.</figcaption>
+        </figure>
+        <p>At the end is “Suggested revision”: check the full text if you want to keep those details of the mechanism, or shorten the claim to what the abstract supports. The green quotations have been found in the text of the papers; click one to see it in the PDF.</p>
+
+        <aside class="note warn"><b>Note</b> While the works are looked up, the text of their entries goes to Crossref. For the check, the selected sentences and the full texts of the cited papers go to the model provider you set up. Compare with the originals before you decide.</aside>
+      </section>
+
+      <section id="s4">
+        <h2><i>4</i>The citation graph: who cites whom</h2>
+        <p>So much for the references of one paper; now the whole set. Go back to “All papers” and click “Citation graph” above the list. A graph takes the place of the list: a paper is a dot, the years run from left to right, a line means that one paper cites another, and the larger a dot, the more papers of this set cite it.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-07-graph.jpg" width="1372" height="870" loading="lazy" alt="The citation graph: a line above it with “31 papers, 17 citations”, “Draw 105 more”, “Outside works” and “Hand it to the assistant”; seven columns from 2003 to 2026 with solid green dots and hollow circles joined by grey lines; the right column starts with “Most cited 3”, the first being Zhang et al. 2021, cited by 7, and then “Joining parts 4”.">
+          <figcaption><b>Figure 7.</b> The citation graph of the whole library. Solid dots are these papers, hollow ones are not in the library.</figcaption>
+        </figure>
+        <p>The line above the graph says “31 papers, 17 citations”. The right column begins with the graph as a whole. The first under “Most cited” is the paper on the rice root added in passing in section 1: 7 papers of this set cite it. The third is Tarashansky 2021, added by the check. The papers under “Joining parts” hold parts of the graph together; they are often reviews, or work that connects two directions.</p>
+        <p>The hollow circles are worth more attention: works that are not in the library although at least two papers of this set cite them. The right column lists them under “Cited by several, not in the library”. If they crowd the graph, click “Outside works” above it to put them away.</p>
+
+        <aside class="note"><b>Tip</b> The graph shows the papers the list shows at the moment, so search, filters and the tags of the sidebar can narrow it first. “Cited by” counts the papers of this set only, not citations worldwide.</aside>
+        <h3>Papers whose citations are unknown</h3>
+        <p>Who cites whom is read from the reference list of each paper, on your machine. That is why the first opening takes a while; afterwards it is kept in the library. A paper without a full text cannot be read and is listed at the bottom of the right column under “Citations unknown”. If it has a DOI, “Get them from Crossref” uses the list its publisher registered instead, and only then are the DOIs sent. Section 5 does that.</p>
+      </section>
+
+      <section id="s5">
+        <h2><i>5</i>Keep following the graph</h2>
+        <h3>Add the one that is missing</h3>
+        <p>Click the hollow circle “Zhang 2019” on the graph. Everything else fades, and only what is tied to it stays. The right column shows its title, “A single-cell RNA sequencing profiles the developmental landscape of Arabidopsis root”, then “cited by 10 · Not in the library”, and below that the 10 papers that cite it. When 10 papers of a plant single-cell library cite the same work and you do not have it, it belongs in the library.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-08-outside.jpg" width="1372" height="870" loading="lazy" alt="The hollow circle Zhang 2019 is picked on the citation graph, with green lines to the 10 papers that cite it and the rest faded; the right column has its title, “cited by 10 · Not in the library”, the button “Add to library” and “Cited by 10”.">
+          <figcaption><b>Figure 8.</b> Pick a work outside the library to see who cites it.</figcaption>
+        </figure>
+        <p>Click “Add to library”. The record comes in, the hollow circle turns solid, and the line above the graph now says “32 papers, 27 citations”: one paper brought 10 more lines. No open full text of it was found, so it joins the “Citations unknown”, 11 in all.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-09-unknown.jpg" width="1372" height="870" loading="lazy" alt="The citation graph with “32 papers, 27 citations” above it and Zhang 2019 as a solid green dot; the right column is scrolled to its end: “Citations unknown 11”, “For 11 papers the list the publisher registered with Crossref can be used instead; looking it up sends the DOIs.” and the button “Get them from Crossref”.">
+          <figcaption><b>Figure 9.</b> The 11 papers under “Citations unknown”; the lists of all of them can be had from Crossref.</figcaption>
+        </figure>
+        <p>Click “Get them from Crossref”. Within seconds the lists of all 11 are here, the graph is drawn anew, and it has 34 citations.</p>
+        <h3>The sentences behind a line</h3>
+        <p>Click a line, and the right column lists the sentences where the citation stands. The line between Chau 2025 and Zhang 2021 has 4: the one on page 1 with <code>[1–6]</code> is the one from section 1, while those on pages 2 and 5 say something else: the authors used its rice root data for their comparison. A citation in passing and the use of a paper’s data do not weigh the same.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-10-tie.jpg" width="1372" height="870" loading="lazy" alt="Only the green line from Zhang 2021 to Chau 2025 is lit on the citation graph; the right column says that Chau et al. 2025 cites Zhang et al. 2021, “Sentences that cite it 4”, each with its page and “Check citations” below it.">
+          <figcaption><b>Figure 10.</b> The 4 sentences of one line. The page opens it in the PDF, and “Check citations” goes on to check it.</figcaption>
+        </figure>
+        <p>Click the page to see the sentence in the PDF; click “Check citations” to do with it what section 3 did.</p>
+        <h3>Hand it to the assistant</h3>
+        <p>Click “Hand it to the assistant” above the graph. The graph, written out as text, is put into the assistant’s input box as a small chip, together with a question you can change. Nothing has been sent yet:</p>
+        <blockquote><cite>Question</cite><p>From this citation graph, tell me how these papers hang together: which directions they fall into, which papers each goes back to, which papers join them, and what worth reading is missing.</p></blockquote>
+        <p>Send it, and the answer is there within half a minute. The core it finds is a lineage of root atlases that goes back to Zhang 2019 and Zhang 2021; beside it runs a cross-species thread, from Tarashansky 2021 to Passalacqua 2024 to Chau 2025; then come the reviews and methods, and about a third of the papers are tied to no other paper of the library. Of the missing ones it puts the Arabidopsis root atlases first, among them Denyer 2019, Jean-Baptiste 2019 and Ryu 2019.</p>
+
+        <figure class="shot">
+          <img src="../../img/en/t/cited-11-asked.jpg" width="1372" height="870" loading="lazy" alt="The assistant’s answer: the chip “Pasted text · 13329 chars · 98 lines” above the question; the answer starts with a short version, that the 32 papers are held together by two root-atlas papers, Zhang 2019 and Zhang 2021, and goes on with “Directions and what each goes back to”.">
+          <figcaption><b>Figure 11.</b> How the papers hang together, as the assistant reads it from the graph.</figcaption>
+        </figure>
+        <p>This is worked out from who cites whom, not from reading every paper. Take it as a list of what to read next, go back to the graph, and click “Add to library” one by one.</p>
+      </section>
+
+      <section id="recap" class="recap">
+        <h2>Recap</h2>
+        <ul>
+          <li>Click a citation number in the text to see on the spot which works it stands for; “Go to this entry on page N” and “Back to where you were” take you there and back.</li>
+          <li>The “References” tab lists everything the paper cites: a tick is in the library, a “+” adds it and looks for an open full text.</li>
+          <li>Select a sentence with citations and click “Check citations” for a verdict and quotations for each paper. Add a missing full text yourself, or click “Check now anyway”.</li>
+          <li>“Citation graph” above the list shows who cites whom in a set of papers. A hollow circle is cited by several and missing here, which often makes it the one to add.</li>
+          <li>Click a line for the sentences behind it; “Get them from Crossref” fills in the papers whose reference list could not be read; “Hand it to the assistant” asks how it all hangs together.</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <nav class="pager" aria-label="Previous and next">
+    <a class="prev" href="compare.html"><small>Previous · 10</small><strong>Read several papers side by side</strong></a>
+    <a class="next" href="listen.html"><small>Next · 12</small><strong>Listen to a paper</strong></a>
+  </nav>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div class="refs">
+      <h2>References</h2>
+      <ol>
+        <li><a href="index.html">All tutorials</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/FEATURES.md">Features: what each page can do (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/blob/main/docs/DATA.md">Data and privacy: where files live and what leaves your machine (in Chinese)</a></li>
+        <li><a href="https://github.com/xuzhougeng/WispStudy/issues">Questions and ideas: Issues</a></li>
+      </ol>
+    </div>
+    <div class="colophon">
+      <p><b>About this tutorial.</b> The screenshots and numbers come from a real run on December 4, 2026, on macOS with v0.29.0 and the English interface, on a copy of the library “Plant single-cell transcriptomics”; the app was opened several times for the pictures. The model for the check and for the overview was <code>claude/claude-sonnet-5-5</code> through a local gateway. A model answers differently each time, and which paper has an open full text changes too, but the steps are the same. Not tried here, and written from the feature description: the check starting by itself after “Add PDF”, double-clicking a dot to open the paper, and selecting a few papers before opening the graph.</p>
+      <p><b>The assistant can be wrong.</b> Its suggestions and answers need your confirmation; check key numbers and conclusions against the original.</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
