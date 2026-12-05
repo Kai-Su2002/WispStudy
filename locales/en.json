@@ -1908,7 +1908,7 @@
   "选一个 .docx 文件，或把它拖进来": "Pick a .docx file, or drop it here",
   "照自己的一份幻灯片做汇报…": "Make slides after a deck of your own…",
   "选一个 .pptx 文件，或把它拖进来": "Pick a .pptx file, or drop it here",
-  "有个想法，或者一份稿子？直接说，/ 选择命令，@ 指文献库": "Have an idea, or a draft? Just say it; / for commands, @ for a library",
+  "有个想法，或者一份稿子？直接说，/ 选择命令，@ 指文献库，可以粘贴图片": "Have an idea, or a draft? Just say it; / for commands, @ for a library, paste images",
   "调研一个想法": "Research an idea",
   "审一份稿件": "Review a manuscript",
   "找几篇文献": "Find a few papers",
@@ -3382,7 +3382,7 @@
   "选择文件…": "Choose files…",
   "选表": "Choose tables",
   "重新选表": "Choose again",
-  "首页的助手收 Word 文件（.docx）、PDF 和 PowerPoint 文件（.pptx）。其他文件请拖进一个文献库。": "The assistant on the home page takes Word files (.docx), PDFs and PowerPoint files (.pptx). Drop other files into a library.",
+  "首页的助手收图片、Word 文件（.docx）、PDF 和 PowerPoint 文件（.pptx）。其他文件请拖进一个文献库。": "The assistant on the home page takes images, Word files (.docx), PDFs and PowerPoint files (.pptx). Drop other files into a library.",
   "图片重复": "Picture used twice",
   "图内重复": "Repeat within a panel",
   "拼接缝": "Seam",
@@ -3540,5 +3540,7 @@
   "引用处的原句": "Sentences that cite it",
   "在 PDF 里看这一句": "See this sentence in the PDF",
   "核查被引用的文献有没有说过这句话": "Check whether the works cited bear this sentence out",
-  "参考文献表里的这一条": "The entry in the reference list"
+  "参考文献表里的这一条": "The entry in the reference list",
+  "点击查看大图": "Click to view full image",
+  "图片对话": "Image conversation"
 }

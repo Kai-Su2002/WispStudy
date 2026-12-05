@@ -88,7 +88,7 @@ pub struct Immersed {
 }
 
 impl Immersed {
-    fn is_open(&self, panel: Panel) -> bool {
+    pub(crate) fn is_open(&self, panel: Panel) -> bool {
         self.open[panel as usize]
     }
 

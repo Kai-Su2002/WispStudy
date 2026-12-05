@@ -416,16 +416,33 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Read pictures in and put them with the next question. Each is made
-    /// one a model takes (`picture::prepare`) off the main thread.
-    pub(crate) fn attach_images(&mut self, talk: Talk, mut pictures: Vec<Picture>, cx: &mut Context<Self>) {
-        let Some(lib) = self.lib.as_mut() else { return };
-        let (library, selected) = (lib.info.id.clone(), lib.selected.clone());
-        let chat = lib.chat_mut(talk);
-        let room = MAX_ATTACHMENTS.saturating_sub(chat.attachments.len() + chat.attaching);
+    /// Read pictures in and put them with the next question of a conversation.
+    pub(crate) fn attach_images(&mut self, talk: Talk, pictures: Vec<Picture>, cx: &mut Context<Self>) {
+        self.attach_images_at(crate::mention::Place::Chat(talk), pictures, cx);
+    }
+
+    /// Read pictures in and put them with the next question at `place` (a conversation or the home box).
+    /// Each is made one a model takes (`picture::prepare`) off the main thread.
+    pub(crate) fn attach_images_at(&mut self, place: crate::mention::Place, mut pictures: Vec<Picture>, cx: &mut Context<Self>) {
+        let (target, room) = match place {
+            crate::mention::Place::Home => {
+                if self.lib.is_some() { return }
+                let room = MAX_ATTACHMENTS.saturating_sub(self.home.attachments.len() + self.home.attaching);
+                (None, room)
+            }
+            crate::mention::Place::Chat(talk) => {
+                let Some(lib) = self.lib.as_ref() else { return };
+                let chat = lib.chat(talk);
+                let room = MAX_ATTACHMENTS.saturating_sub(chat.attachments.len() + chat.attaching);
+                (Some((talk, lib.info.id.clone(), lib.selected.clone())), room)
+            }
+        };
         let too_many = pictures.len() > room;
         pictures.truncate(room);
-        chat.attaching += pictures.len();
+        match place {
+            crate::mention::Place::Home => self.home.attaching += pictures.len(),
+            crate::mention::Place::Chat(talk) => if let Some(lib) = self.lib.as_mut() { lib.chat_mut(talk).attaching += pictures.len() },
+        }
         if too_many { self.fail(tf!("一次提问最多带 {MAX_ATTACHMENTS} 张图片。", "A question can include at most {MAX_ATTACHMENTS} images."), cx) }
         if pictures.is_empty() { return }
         let work = cx.background_executor().spawn(async move {
@@ -438,14 +455,23 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let prepared = work.await;
             this.update(cx, |this, cx| {
-                // Another library, or another paper's conversation by now: the pictures were not meant for it.
-                let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == library && (talk != Talk::Paper || l.selected == selected)) else { return };
-                let chat = lib.chat_mut(talk);
-                chat.attaching = chat.attaching.saturating_sub(prepared.len());
+                let (attachments, attaching) = match &target {
+                    None => {
+                        if this.lib.is_some() { return }
+                        (&mut this.home.attachments, &mut this.home.attaching)
+                    }
+                    Some((talk, library, selected)) => {
+                        // Another library, or another paper's conversation by now: the pictures were not meant for it.
+                        let Some(lib) = this.lib.as_mut().filter(|l| l.info.id == *library && (*talk != Talk::Paper || l.selected == *selected)) else { return };
+                        let chat = lib.chat_mut(*talk);
+                        (&mut chat.attachments, &mut chat.attaching)
+                    }
+                };
+                *attaching = attaching.saturating_sub(prepared.len());
                 let mut failed = None;
                 for picture in prepared {
                     match picture {
-                        Ok(image) => chat.attachments.push(ChatImage { id: new_id("I"), image: Arc::new(image) }),
+                        Ok(image) => attachments.push(ChatImage { id: new_id("I"), image: Arc::new(image) }),
                         Err(err) => failed = Some(err),
                     }
                 }
@@ -455,6 +481,44 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Which assistant box is on screen right now to receive a pasted picture when the text box itself does not hold focus.
+    fn active_chat_place(&self) -> Option<crate::mention::Place> {
+        if self.lib.is_none() {
+            return (self.home.open && self.home.exploring.is_none() && self.home.refereeing.is_none()).then_some(crate::mention::Place::Home);
+        }
+        let lib = self.lib.as_ref()?;
+        if self.immersed() {
+            return (lib.immersed.is_open(crate::immersed::Panel::Talk) && lib.paper_chat.history.is_none()).then_some(crate::mention::Place::Chat(Talk::Paper));
+        }
+        let talk = lib.talk_on_show(self.settings.agent_writing)?;
+        if talk == Talk::Library && self.home.listing { return None }
+        if lib.chat(talk).history.is_some() { return None }
+        Some(crate::mention::Place::Chat(talk))
+    }
+
+    /// ⌘V / Ctrl+V outside a text field: if an assistant box is on show and the clipboard holds images,
+    /// attach them to that box and focus it. Returns false when the clipboard holds no image (so pasting
+    /// a DOI / PMID / reference list over the paper list still reaches `paste_to_add`).
+    pub(crate) fn paste_chat_image(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(place) = self.active_chat_place() else { return false };
+        let Some(item) = cx.read_from_clipboard() else { return false };
+        let pictures: Vec<Picture> = item.into_entries().filter_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some(Picture::Bytes(image.bytes)),
+            _ => None,
+        }).collect();
+        if pictures.is_empty() { return false }
+        self.attach_images_at(place, pictures, cx);
+        match place {
+            crate::mention::Place::Home => self.home.input.read(cx).focus(window),
+            crate::mention::Place::Chat(talk) => {
+                if talk == Talk::Paper { self.unfold_chat(cx) }
+                if let Some(lib) = self.lib.as_ref() { lib.chat(talk).input.read(cx).focus(window) }
+            }
+        }
+        cx.notify();
+        true
     }
 
     /// Enter in a conversation's box, or its send button. While an answer is on its way the question waits its turn
@@ -758,7 +822,8 @@ impl Workspace {
             // A Word file to restyle needs no paper of the library.
             // Nor does a conversation not yet made a library: it starts from an idea, and looks in the literature databases.
             // Nor a library with no paper yet, for the same reason (#192): only a list the filters emptied is a mistake to point out.
-            if papers.is_empty() && !lib.papers.is_empty() && talk != Talk::Write && files.is_empty() && chat.pastes.is_empty() && !draft {
+            let has_images = match &again { Some(images) => !images.is_empty(), None => !chat.attachments.is_empty() };
+            if papers.is_empty() && !lib.papers.is_empty() && talk != Talk::Write && files.is_empty() && chat.pastes.is_empty() && !has_images && !draft {
                 chat.error = t("当前列表里没有文献。清空筛选条件后再问。").into();
                 cx.notify();
                 return false;
@@ -1034,7 +1099,12 @@ impl Workspace {
         let Some(lib) = self.lib.as_mut() else { return };
         let chat = chat_of!(lib, talk);
         if chat.busy || at + 1 != chat.messages.len() { return }
-        let Some(asked) = chat.messages[..at].iter().rposition(|item| matches!(item, ChatItem::User { .. })) else { return };
+        let asked = if matches!(chat.messages.get(at), Some(ChatItem::User { .. })) {
+            at
+        } else {
+            let Some(found) = chat.messages[..at].iter().rposition(|item| matches!(item, ChatItem::User { .. })) else { return };
+            found
+        };
         let mut tail = chat.cut(asked);
         let question = tail.remove(0);
         let ChatItem::User { text, images, files, .. } = &question else { return };
@@ -1185,6 +1255,7 @@ impl Workspace {
         let library = lib.info.id.clone();
         // What was asked, and about how much: a refusal as too long says something of the model (`Settings::learn_context`).
         let (model, sent) = (profile.id.clone(), scaled(chat.sent_estimate));
+        let (has_images, model_name) = (ai::wire_has_images(&chat.wire), profile.title());
 
         let (sender, events) = async_channel::unbounded();
         let protocol = profile.protocol;
@@ -1263,7 +1334,14 @@ impl Workspace {
                             }
                             ChatEvent::Error(error) => {
                                 chat.note.clear();
-                                chat.error = error;
+                                chat.error = if has_images && ai::image_unsupported(&error) {
+                                    tf!(
+                                        "当前模型（{model_name}）不支持读图：请在输入框下方切换支持视觉的模型后点「重试」，或撤回消息移除图片。（{error}）",
+                                        "This model ({model_name}) does not support image input: switch to a vision model below the box and click Retry, or retract the message to remove the image. ({error})"
+                                    )
+                                } else {
+                                    error
+                                };
                                 chat.end_run();
                                 false
                             }

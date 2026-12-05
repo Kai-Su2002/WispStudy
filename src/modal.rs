@@ -169,6 +169,8 @@ pub enum Modal {
     Template { chosen: String, remember: bool },
     /// 归入已有文献: the papers whose files go under another, what narrows the papers offered, and the one chosen (`filing.rs`).
     FileInto { papers: Vec<String>, query: Entity<TextInput>, to: Option<String> },
+    /// Full-size preview of a picture attached to or sent in a conversation.
+    ImagePreview { image: std::sync::Arc<Image>, width: u32, height: u32 },
 }
 
 impl Workspace {
@@ -530,7 +532,7 @@ impl Workspace {
                 let cmd = cmd.clone();
                 self.run(cmd, window, cx);
             }
-            Modal::ImportReport => self.run(Cmd::CloseModal, window, cx),
+            Modal::ImportReport | Modal::ImagePreview { .. } => self.run(Cmd::CloseModal, window, cx),
             Modal::MoveTo { papers, to, copy, held } => match (to.clone(), papers.clone(), *copy, held.is_empty()) {
                 // With papers held there already, the dialog's first button (and Enter) is 覆盖; a PDF read from outside, which may
                 // be known by its file's name alone, is added to what is held.

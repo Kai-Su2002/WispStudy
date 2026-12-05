@@ -285,9 +285,21 @@ pub(crate) fn document_chip(path: &str) -> Div {
     div().flex().flex_none().items_center().gap(px(6.)).max_w(px(280.)).h(text_px(26.)).pl(px(8.)).pr(px(8.)).rounded(px(8.)).border_1().border_color(Theme::line()).bg(Theme::bg_body()).text_size(text_px(12.)).text_color(Theme::text_secondary()).child(ui::icon(icon, 13., Theme::text_tertiary())).child(div().min_w_0().truncate().child(ui::one_line(&name)))
 }
 
-/// A picture of a conversation, cropped to a square.
-fn thumbnail(picture: &ChatImage, size: f32) -> Div {
-    div().size(px(size)).flex_none().rounded(px(10.)).border_1().border_color(Theme::line()).overflow_hidden().child(img(picture.image.clone()).size_full().object_fit(ObjectFit::Cover))
+/// A picture of a conversation, cropped to a square and clickable to view full size.
+fn thumbnail(id: SharedString, picture: &ChatImage, size: f32, this: &Workspace, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(size))
+        .flex_none()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(Theme::line())
+        .overflow_hidden()
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .tooltip(ui::tip(t("点击查看大图")))
+        .on_click(this.on(Cmd::PreviewImage(picture.image.clone()), cx))
+        .child(img(picture.image.clone()).size_full().object_fit(ObjectFit::Cover))
 }
 
 /// How long an answer has been awaited: `8s`, `1m 05s`.
@@ -1759,7 +1771,7 @@ impl Workspace {
                             .flex_col()
                             .items_end()
                             .gap(px(6.))
-                            .when(!images.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(images.iter().map(|picture| thumbnail(picture, 96.)))))
+                            .when(!images.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(images.iter().enumerate().map(|(img_idx, picture)| thumbnail(SharedString::from(format!("asked-img-{side}-{i}-{img_idx}")), picture, 96., self, cx)))))
                             .when(!file_chips.is_empty(), |d| d.child(div().flex().flex_wrap().justify_end().gap(px(6.)).max_w(relative(0.85)).children(file_chips)))
                             .children(expanded_files)
                             .children(passages)
@@ -2030,7 +2042,20 @@ impl Workspace {
             );
         }
         if !chat.error.is_empty() {
-            items.push(ui::error_line(&chat.error).into_any_element());
+            if !chat.busy && matches!(chat.messages.last(), Some(ChatItem::User { .. })) {
+                let last = chat.messages.len() - 1;
+                items.push(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w_0().child(ui::error_line(&chat.error)))
+                        .child(ui::secondary_button(SharedString::from(format!("chat-retry-{side}")), t("重试")).h(text_px(28.)).px(px(10.)).flex_none().on_click(self.on(Cmd::Regenerate(talk, last), cx)))
+                        .into_any_element(),
+                );
+            } else {
+                items.push(ui::error_line(&chat.error).into_any_element());
+            }
         }
         // A review's next move comes last: it is about the answer just read. Not while an answer is arriving or a tool waits for a yes.
         if let Some(review) = review.filter(|_| !chat.busy && chat.pending.is_none()) { items.push(self.render_review_next(chat, review, cx)) }
@@ -2669,49 +2694,27 @@ impl Workspace {
                             document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("document-remove-{side}-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::RemoveDocument(talk, n), cx)))
                         })))
                     })
-                    .when(!chat.attachments.is_empty() || chat.attaching > 0, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(8.))
-                                .px(px(2.))
-                                .pt(px(2.))
-                                .children(chat.attachments.iter().enumerate().map(|(n, picture)| {
-                                    div().relative().child(thumbnail(picture, 64.)).child(
-                                        div()
-                                            .id(SharedString::from(format!("attachment-remove-{side}-{n}")))
-                                            .absolute()
-                                            .top(px(-5.))
-                                            .right(px(-5.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .size(px(18.))
-                                            .rounded(px(9.))
-                                            .bg(Theme::text())
-                                            .cursor_pointer()
-                                            .hover(|s| s.opacity(0.85))
-                                            .on_click(self.on(Cmd::RemoveAttachment(talk, n), cx))
-                                            .child(ui::icon("x", 11., Theme::bg_body())),
-                                    )
-                                }))
-                                .children((0..chat.attaching).map(|n| div().flex().flex_none().items_center().justify_center().size(px(64.)).rounded(px(10.)).bg(Theme::bg_sunken()).child(ui::spinner(SharedString::from(format!("attaching-{side}-{n}")), 16., Theme::text_tertiary())))),
-                        )
-                    })
-                    .child(
+                    .children(self.render_pending_images(Place::Chat(talk), &chat.attachments, chat.attaching, cx))
+                    .child({
+                        let attach_tip = if talk == Talk::Library && self.in_draft() {
+                            t("添加图片、Word、PowerPoint 文件或 PDF")
+                        } else if talk == Talk::Library {
+                            t("添加图片、Word 或 PowerPoint 文件")
+                        } else {
+                            t("添加图片")
+                        };
                         div()
                             .flex()
                             .items_end()
                             .gap(px(6.))
-                            .child(ui::ghost_button(SharedString::from(format!("chat-attach-{side}")), Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).on_click(self.on(Cmd::AttachImages(talk), cx)))
+                            .child(ui::ghost_button(SharedString::from(format!("chat-attach-{side}")), Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(attach_tip)).on_click(self.on(Cmd::AttachImages(talk), cx)))
                             .child(div().id(SharedString::from(format!("chat-input-{side}"))).flex().items_start().flex_1().min_w_0().my(px(5.)).max_h(px(170.)).overflow_y_scroll().track_scroll(&chat.input_scroll).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(chat.input.clone()))
                             .children(self.voice_control(SharedString::from(format!("chat-voice-{side}")), Place::Chat(talk), cx))
                             // While an answer is on its way the button stops it; with something written, sending is where it always is
                             // (the question waits its turn, `Chat::queued`) and stopping stands before it, unlit.
                             .when(chat.busy, |d| d.child(round(format!("chat-stop-{side}"), "square", !ready).tooltip(ui::tip(t("停止回答"))).on_click(self.on(Cmd::StopChat(talk), cx))))
-                            .when(!chat.busy || ready, |d| d.child(round(format!("chat-send-{side}"), "send", ready).on_click(self.on(Cmd::Ask(talk), cx)))),
-                    ),
+                            .when(!chat.busy || ready, |d| d.child(round(format!("chat-send-{side}"), "send", ready).on_click(self.on(Cmd::Ask(talk), cx))))
+                    }),
             )
             .child(div().flex().items_center().gap(px(6.)).px(px(4.)).text_size(text_px(11.)).text_color(Theme::text_tertiary()).child(div().flex_1().min_w_0().truncate().child(if chat.busy { t("Enter 排队，助手做完这一步就读到 · 回答可能有误，请对照原文") } else if talk == Talk::Paper { t("Enter 发送 · 回答可能有误，请对照原文") } else { t("Enter 发送，Shift+Enter 换行 · 回答可能有误，请对照原文") })).child(render_held(side, chat, window_room, self.on_menu(MenuKind::ChatContext(Place::Chat(talk)), cx))).child(self.model_button(SharedString::from(format!("chat-model-{side}")), model, cx)).child(self.effort_button(SharedString::from(format!("chat-effort-{side}")), Place::Chat(talk), effort, cx)))
     }
@@ -2744,6 +2747,45 @@ impl Workspace {
                 .child(ui::ghost_button(SharedString::from(format!("queued-now-{side}-{id}")), None, Some(t("立刻发送").into())).h(text_px(22.)).px(px(6.)).text_size(text_px(12.)).text_color(Theme::accent()).tooltip(ui::tip(now)).on_click(self.on(Cmd::SendNow(talk, id), cx)))
                 .child(ui::icon_action(SharedString::from(format!("queued-back-{side}-{id}")), "undo-2", Theme::text_tertiary(), t("撤回：不排了，原话回到输入框")).on_click(self.on(Cmd::Unqueue(talk, id), cx)))
         }))
+    }
+
+    /// Pending image thumbnails (and loading spinners) over a question box, shared by `render_composer`
+    /// and the home page's assistant box (`draft.rs`).
+    pub(crate) fn render_pending_images(&self, place: Place, attachments: &[ChatImage], attaching: usize, cx: &mut Context<Self>) -> Option<Div> {
+        if attachments.is_empty() && attaching == 0 { return None }
+        let key = place_key(place);
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .px(px(2.))
+                .pt(px(2.))
+                .children(attachments.iter().enumerate().map(|(n, picture)| {
+                    let remove = match place {
+                        Place::Home => Cmd::Draft(crate::draft::Do::RemoveImage(n)),
+                        Place::Chat(talk) => Cmd::RemoveAttachment(talk, n),
+                    };
+                    div().relative().child(thumbnail(SharedString::from(format!("attachment-preview-{key}-{n}")), picture, 64., self, cx)).child(
+                        div()
+                            .id(SharedString::from(format!("attachment-remove-{key}-{n}")))
+                            .absolute()
+                            .top(px(-5.))
+                            .right(px(-5.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(18.))
+                            .rounded(px(9.))
+                            .bg(Theme::text())
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.85))
+                            .on_click(self.on(remove, cx))
+                            .child(ui::icon("x", 11., Theme::bg_body())),
+                    )
+                }))
+                .children((0..attaching).map(|n| div().flex().flex_none().items_center().justify_center().size(px(64.)).rounded(px(10.)).bg(Theme::bg_sunken()).child(ui::spinner(SharedString::from(format!("attaching-{key}-{n}")), 16., Theme::text_tertiary())))),
+        )
     }
 
     /// Chips (and any open inline preview) for very long texts pasted into a question box, shared by

@@ -36,13 +36,13 @@ diff -ru $R/hayro-interpret-0.9.0/src vendor/hayro-interpret/src
 | 13 | `text_system/line.rs` | 文字与背景装饰的场景排序边界包含居中、右对齐后的字形位置及超宽文字 | 图片描述不再穿透浮动工具栏，避免工具栏看起来透明 |
 | 14 | `platform/mac/text_system.rs`、`platform/mac.rs`、`platform.rs` | `font_ids_by_postscript_name` 一个名字对应多个 FontId，CoreText 回退来的字体按字形数挑出同一份字体；新增 `check_fallback_glyphs` 供测试调用（`editor::text::tests`） | 系统回退用的苹方（PingFangUI.ttc）和下载的 PingFang.ttc 都叫 `PingFangSC-Regular`，字形表不同；原来按名字查到另一份，编辑器里的中文画成错字 |
 | 15 | `platform/windows/directx_renderer.rs` | 调试构建编译着色器时，路径按宽字符串传给 `D3DCompileFromFile`（原来 `to_str().unwrap()`） | 仓库放在含中文等非 ASCII 字符的目录下也能跑调试构建 |
-| 16 | `platform/windows/clipboard.rs` | 读剪贴板时文字、图片、复制的文件一起读（原来只取第一个认得的格式）；新增位图（`CF_DIB`，转成 PNG）；复制的图片文件读成图片，其他文件的路径按行分开（原来连成一串） | 截图工具放进剪贴板的位图能粘贴，不再贴出截图文件的路径；从资源管理器复制的图片能粘贴 |
+| 16 | `platform/windows/clipboard.rs` | 读剪贴板时文字、图片、复制的文件一起读（原来只取第一个认得的格式）；支持 `image/png` 等 MIME 格式、位图（`CF_DIBV5` 与 `CF_DIB`，修正 `BI_BITFIELDS` 偏移并转成 PNG），跳过空缓冲；复制的图片文件（含 TIFF）读成图片，其他文件的路径按行分开（原来连成一串） | 截图工具和浏览器放进剪贴板的图片能粘贴，不再贴出截图文件的路径；从资源管理器复制的图片能粘贴 |
 | 17 | `elements/div.rs` | `paint_scroll_listener`：只在一个方向上可滚动的容器，只接收偏向这个方向的滚动（横向量大于竖向量才横滚，反之才竖滚）。原来竖向滚轮在只能横滚的容器上会被转成横滚，触控板竖滑带的少量横向分量也会照单全收；原有的方向锁只在两个方向都有量时才生效，单向容器另一方向恒为 0，所以从不触发 | 竖着滚动经过宽表格时，表格不再跟着左右滑动；在表格上横向滑动仍然能横滚 |
 | 18 | `platform/linux/wayland/client.rs`、`platform/linux/x11/client.rs` | 外观变化时先复制窗口句柄，释放 client 的 RefCell 借用后再触发窗口回调 | 避免回调重新访问平台、更新菜单时触发重复借用 panic |
 | 19 | `platform/mac/metal_renderer.rs`、`platform/windows/directx_renderer.rs` | 画路径用的两张整窗纹理（中间纹理和 4× MSAA 纹理）改为某一帧有路径时才创建，后续无路径帧距最后使用超过 1 秒时释放；窗口尺寸变化时丢掉，下次用到再按新尺寸建。Apple GPU 上 MSAA 纹理用 `Memoryless`（采样只在片上 tile 内存里，渲染过程里清空、只存 resolve 结果） | 原来每个窗口常驻这两张纹理，2560×1600 时约 80MB；路径只用于连续圆角、进度波浪和提示箭头，编辑器里平时一条都不画。抗锯齿不变 |
 | 20 | `elements/img.rs`、`elements/image_cache.rs` | 图片缓存增加不触发加载的 `peek`；显式尺寸图片可选择延迟到可见区域绘制时才解码 | 卡片裁剪范围之外的图片不再预先解码；原始像素、尺寸和动图播放保持不变 |
 | 21 | `platform/mac/metal_atlas.rs` | 删除图片时立即移除 tile 索引，再递减所属纹理的引用计数 | 避免共享纹理仍被使用时残留旧索引，导致重复删除或复用失效 tile |
-| 22 | `platform/mac/platform.rs` | 读取剪贴板时同时保留文字和一种图片格式（优先 PNG），跳过空图片数据 | 截图工具同时提供文字和图片时，正文可选择图片，文本输入框仍可读取文字 |
+| 22 | `platform/mac/platform.rs` | 读取剪贴板时同时保留文字和图片，优先直接位图格式（PNG 等），其次从 `public.file-url` 读取在访达或聊天工具里复制的图片文件（含多张），无文件时再回退到 SVG/TIFF，跳过空图片数据 | 截图工具同时提供文字和图片时正文可取图片，访达复制的图片文件直接按图片粘贴且不会误取文件图标，文本输入框仍可读取文字 |
 | 23 | `elements/text.rs` | 量文字的缓存多记一项「截到多宽」，宽度变了就重新量；每次量都从完整的 runs 开始（截断会把 runs 改短）。原来不换行的文字第一次按不限宽量过后尺寸一直沿用 | `truncate()` 的文字原来从不出省略号，由外层裁掉半个字；现在截在整字上并带「…」，列宽拖动时跟着重截 |
 | 24 | `platform/mac/events.rs`、`platform/mac/window.rs` | 视图接收 `magnifyWithEvent:`，触控板双指捏合（`NSEventTypeMagnify`）转成按住 Ctrl 的滚轮事件：每放大 e 倍滚 240 px，即 `dy = 240 · ln(1 + magnification)` | PDF 里双指捏合缩放。浏览器和 Windows（精确式触摸板）也是这样把捏合交给应用的，所以应用里只有「Ctrl + 滚轮」一条缩放路径 |
 | 25 | `platform/mac/platform.rs` | 打开面板 `setCanResolveUbiquitousConflicts: NO`：不让面板处理所选文件的 iCloud 冲突版本 | 选中有未解决 iCloud 冲突的文件（如 iCloud 目录里的 `zotero.sqlite`）并确认时，面板进程 `openAndSavePanelService` 在 `_resolveUbiquitousConflictsForURLs:` 里无限递归、栈溢出崩溃，选择结果回不来（#177）。应用只读取文件的当前版本，不需要面板代为解决冲突 |

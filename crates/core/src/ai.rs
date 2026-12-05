@@ -1003,6 +1003,65 @@ pub fn user_message_with(protocol: Protocol, text: &str, images: &[ImageData]) -
     json!({"role": "user", "content": content})
 }
 
+/// Whether any message on the wire carries a picture (in any protocol's shape).
+pub fn wire_has_images(wire: &[Value]) -> bool {
+    wire.iter().any(|message| {
+        message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|blocks| blocks.iter().any(|block| matches!(block.get("type").and_then(Value::as_str), Some("image" | "image_url" | "input_image"))))
+    })
+}
+
+/// Whether a service's refusal says the chosen model does not accept pictures.
+/// Meaningful only when the request carried at least one image (`wire_has_images`).
+pub fn image_unsupported(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    const DIRECT: [&str; 38] = [
+        "chatcompletionrequestcontent",
+        "image_url is only supported",
+        "image_url is not supported",
+        "input_image is not supported",
+        "input tag 'image'",
+        "unknown variant `image_url`",
+        "unknown variant `image`",
+        "unknown variant 'image_url'",
+        "unknown variant 'image'",
+        "does not support image",
+        "does not support vision",
+        "does not support multimodal",
+        "not support image",
+        "not support vision",
+        "not support multimodal",
+        "image input is not supported",
+        "image inputs are not supported",
+        "image is not supported",
+        "images are not supported",
+        "vision is not supported",
+        "vision not supported",
+        "multimodal is not supported",
+        "not a multimodal",
+        "not a vision",
+        "cannot read image",
+        "cannot process image",
+        "no image input",
+        "only text input",
+        "text-only model",
+        "不支持图片",
+        "不支持图像",
+        "不支持视觉",
+        "不支持多模态",
+        "非视觉模型",
+        "非多模态",
+        "仅支持文本",
+        "无法识别图片",
+        "不能识别图片",
+    ];
+    if DIRECT.iter().any(|needle| lower.contains(needle)) { return true }
+    (lower.contains("image_url") || lower.contains("input_image") || lower.contains("type 'image'") || lower.contains("type \"image\""))
+        && (lower.contains("unsupported") || lower.contains("not supported") || lower.contains("invalid") || lower.contains("expected"))
+}
+
 /// Bytes as standard base64, padded: how a picture travels in a request.
 pub fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -3476,6 +3535,30 @@ mod tests {
         );
         // A picture alone: no empty text block, which Claude would refuse.
         assert_eq!(user_message_with(Protocol::Responses, " ", &[image]), json!({"role": "user", "content": [{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}));
+
+        // Detection of image blocks across protocols, and refusals from text-only models.
+        let img = ImageData { media_type: "image/png".into(), data: "AAAA".into() };
+        assert!(!wire_has_images(&[user_message("hello"), assistant_message("hi")]));
+        for protocol in [Protocol::Anthropic, Protocol::OpenAI, Protocol::Responses] {
+            assert!(wire_has_images(&[user_message_with(protocol, "look", std::slice::from_ref(&img))]));
+        }
+        for refused in [
+            "请求被拒绝（HTTP 400）：Failed to deserialize the JSON body into the target type: messages[1]: data did not match any variant of untagged enum ChatCompletionRequestContent",
+            "请求被拒绝（HTTP 400）：Invalid content type. image_url is only supported by certain models.",
+            "请求被拒绝（HTTP 400）：This model does not support image inputs.",
+            "请求被拒绝（HTTP 400）：messages.0.content.0: Input tag 'image' found using 'type' does not match any of the expected tags: 'text'",
+            "请求被拒绝（HTTP 400）：当前模型不支持图片输入",
+        ] {
+            assert!(image_unsupported(refused), "{refused}");
+        }
+        for other in [
+            "API Key 无效或没有权限（HTTP 401）：invalid x-api-key",
+            "账户余额不足（HTTP 402）：Insufficient Balance",
+            "请求被拒绝（HTTP 400）：image exceeds 5 MB maximum",
+            "请求被拒绝（HTTP 400）：maximum context length is 128000 tokens",
+        ] {
+            assert!(!image_unsupported(other), "{other}");
+        }
     }
 
     #[test]

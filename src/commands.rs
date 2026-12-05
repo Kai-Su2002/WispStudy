@@ -588,6 +588,10 @@ pub enum Cmd {
     CopyText(String),
     /// The diagram of this Mermaid source, to the clipboard as a picture on white.
     CopyDiagram(String),
+    /// Open a conversation picture at full size in a preview modal.
+    PreviewImage(std::sync::Arc<Image>),
+    /// Copy a conversation picture to the clipboard.
+    CopyImage(std::sync::Arc<Image>),
     /// 撤回: the question at this place in the conversation and all after it are taken back; its words and pictures return to the box.
     Retract(Talk, usize),
     /// 重新回答: the answer that ends at this place is asked for again, from the question before it.
@@ -2236,7 +2240,7 @@ impl Workspace {
                 // review and a PDF a paper, taken in as a drop takes them.
                 let documents = paper == Talk::Library;
                 let draft = documents && self.in_draft();
-                let extensions: Vec<SharedString> = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"].into_iter().chain(if documents { ["docx", "pptx", "potx"].as_slice() } else { [].as_slice() }.iter().copied()).chain(draft.then_some("pdf")).map(SharedString::from).collect();
+                let extensions: Vec<SharedString> = crate::picture::KINDS.into_iter().chain(if documents { ["docx", "pptx", "potx"].as_slice() } else { [].as_slice() }.iter().copied()).chain(draft.then_some("pdf")).map(SharedString::from).collect();
                 let picked = self.pick_paths(Pick::ChatFile, Choose::Files, if draft { t("添加图片、Word、PowerPoint 文件或 PDF") } else if documents { t("添加图片、Word 或 PowerPoint 文件") } else { t("添加图片") }, Some(extensions), cx);
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(paths))) = picked.await {
@@ -2391,6 +2395,16 @@ impl Workspace {
                     .ok();
                 })
                 .detach();
+            }
+            Cmd::PreviewImage(image) => {
+                self.modal_subscriptions.clear();
+                self.modal_error.clear();
+                let (width, height) = crate::picture::dimensions(&image.bytes).unwrap_or((0, 0));
+                self.modal = Some(Modal::ImagePreview { image, width, height });
+            }
+            Cmd::CopyImage(image) => {
+                cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                self.say(t("图片已复制"), cx);
             }
             Cmd::Retract(talk, at) => self.retract(talk, at, window, cx),
             Cmd::Regenerate(talk, at) => self.regenerate(talk, at, cx),
@@ -2926,6 +2940,8 @@ impl Workspace {
                 self.home.talks.find.read(cx).focus(window);
                 return cx.notify();
             }
+            // ⌘V / Ctrl+V with a picture on the clipboard attaches it to whichever assistant box is on show, even when the box itself does not hold focus.
+            "paste" if !in_settings && self.tutorials.is_none() && self.paste_chat_image(window, cx) => return,
             // The rest act on the open library, when it is the one in view.
             _ if in_settings || self.lib.is_none() => return,
             // The words are looked for in what is read (#328). A paper that has the window (reading mode, the one asked
