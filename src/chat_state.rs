@@ -76,10 +76,17 @@ pub struct PreparedCall {
 }
 
 impl PreparedCall {
-    /// Running it may change something: a tool that writes the library or a new file (`ToolDef::writes`), or a
-    /// connector's that is not read-only, which is what its `confirm` says (`outside_call`; its `writes` is always false).
+    /// Running it may change something: a tool that writes the library or a new file (`ToolDef::writes`), a
+    /// connector's that is not read-only, which is what its `confirm` says (`outside_call`; its `writes` is always
+    /// false), or a plugin's, which runs a program on this computer whatever its manifest says of asking.
     pub(crate) fn changes(&self) -> bool {
-        self.writes || (self.confirm && matches!(self.outside, Some(crate::custom::Outside::Connector(..))))
+        self.writes || (self.confirm && matches!(self.outside, Some(crate::custom::Outside::Connector(..)))) || self.every_time()
+    }
+
+    /// A plugin's tool: when it asks, it asks every time. What 这次对话里都允许 allowed was changes to the library, shown
+    /// paper by paper; a program is another matter, and what it would run is read before each yes.
+    pub(crate) fn every_time(&self) -> bool {
+        matches!(self.outside, Some(crate::custom::Outside::Plugin(_)))
     }
 
     /// What stopping says to it once it was handed to run (`execute_tools`, with the person's yes or not: `allowed`).

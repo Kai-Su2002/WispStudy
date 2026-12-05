@@ -10,6 +10,7 @@ pub mod notes;
 pub mod oauth;
 pub mod pages;
 pub mod pictured;
+pub mod plugin;
 pub mod serve;
 pub mod sight;
 

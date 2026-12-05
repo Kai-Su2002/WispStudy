@@ -145,6 +145,7 @@ pub mod pdflink;
 pub mod pdfnav;
 pub mod pdfpages;
 pub mod pdftext;
+pub mod plugin;
 pub mod provider;
 pub mod quoting;
 pub mod referee;

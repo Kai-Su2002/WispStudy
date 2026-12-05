@@ -21,6 +21,8 @@
 //! `undo_import` instead, a tool the window asks the person about first;
 //! one containing 「试试连接器」 makes it call the first tool of a connector
 //! (a name with `__`) that the request offers;
+//! one containing 「试试运行代码」 makes it call `execute_code` with a few lines of Python, when the request
+//! offers that tool (the plugin is switched on);
 //! one containing 「试试整理」 makes it call `organise_papers` for the first
 //! two papers, whose changes the window lists before it asks; one containing
 //! 「建成一个文献库」 (the home page's start 从 Word 建文献库) calls `import_docx_references`
@@ -558,6 +560,13 @@ fn answer(mut stream: TcpStream, delay: u64, window: usize) {
             events.push_str(&event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"我用连接器试一下。"}}"#));
             events.push_str(&event(&format!(r#"{{"type":"content_block_start","index":1,"content_block":{{"type":"tool_use","id":"toolu_5","name":"{tool}","input":{{}}}}}}"#)));
             events.push_str(&event(r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"text\": \"来自假模型\"}"}}"#));
+            events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
+        } else if request.contains("\"name\":\"execute_code\"") && request.rfind("试试运行代码").is_some_and(|at| request.rfind("\"role\":\"user\"").is_some_and(|user| user < at)) {
+            // The plugin that runs code, when it is switched on: the window shows the code and asks before every run.
+            events.push_str(&event(r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#));
+            events.push_str(&event(r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"我写一段代码算一下。"}}"#));
+            events.push_str(&event(r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_7","name":"execute_code","input":{}}}"#));
+            events.push_str(&event(&format!(r#"{{"type":"content_block_delta","index":1,"delta":{{"type":"input_json_delta","partial_json":{}}}}}"#, quoted(r#"{"language": "python", "code": "import statistics\n\nyears = [2019, 2021, 2021, 2024]\nfor year in sorted(set(years)):\n    print(year, years.count(year))\nprint('中位数', statistics.median(years))"}"#))));
             events.push_str(&event(r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#));
         } else if request.rfind("试试整理").is_some_and(|at| request.rfind("\"role\":\"user\"").is_some_and(|user| user < at)) {
             // A tool that changes papers the library holds: the window lists what it would change and asks first.

@@ -165,7 +165,9 @@ pub struct SettingsView {
     pub(crate) skill: Option<crate::custom::SkillView>,
     /// Whether the receiver of Wisp Bridge answers (自定义 › 插件, `plugins.rs`), and the plugin whose page is on show.
     pub(crate) bridge: crate::plugins::Asked,
-    pub(crate) plugin: Option<crate::plugins::Plugin>,
+    pub(crate) plugin: Option<crate::plugins::Page>,
+    /// A tool of the plugin on show being tried, and what it answered.
+    pub(crate) trial: Option<crate::plugins::Trial>,
     /// The shortcut waiting for its new key. While it waits, every key
     /// binding is cleared, so the keys pressed reach `record_key`.
     recording: Option<String>,
@@ -668,7 +670,7 @@ impl Workspace {
                 subscriptions.push(heard);
                 let kept = |keys: &std::collections::BTreeMap<String, String>| keys.get("deepseek").is_some_and(|key| !key.trim().is_empty());
                 let deepseek_fields = [kept(&self.settings.web_search.keys), kept(&self.settings.ocr.keys), kept(&self.settings.asr.keys)];
-                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
+                self.settings_view = Some(SettingsView { page, ai_tab: AiTab::default(), custom_tab: crate::custom::Tab::default(), scroll: ScrollHandle::new(), provider: index, protocol: shown.protocol, fields, proxy, mcp_port, contact_email, ncbi_key, reach: None, reach_asked: 0, typed: 0, search_keys, ocr_keys, asr_keys, deepseek_fields, author, styles, template: None, translation_prompt, font_search, font_names, font_picker: None, font_scroll: ScrollHandle::new(), command: None, connector: None, skill: None, bridge: Default::default(), plugin: None, trial: None, recording: None, shortcut_error: None, balance: None, trials: vec![], trial_runs: 0, find, storage: None, measuring: false, storage_run: 0, storage_open: None, purging: None, _subscriptions: subscriptions });
                 self.read_balance_shown(cx);
                 self.tend_template_fields(cx);
             }
@@ -1161,6 +1163,7 @@ impl Workspace {
         if view.custom_tab != tab { view.scroll = ScrollHandle::new() }
         view.custom_tab = tab;
         self.ask_bridge(cx);
+        self.reload_plugins(cx);
         cx.notify();
     }
 

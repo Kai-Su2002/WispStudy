@@ -132,6 +132,7 @@ const ROWS: &[Entry] = &[
     on("写作模板", Writing, "template outline 模板 大纲"),
     Entry { label: "MCP", context: None, page: Customize, within: Within::Custom(Tab::Connectors), words: "connector server 服务器 连接器 Notion OAuth" },
     Entry { label: "SKILL", context: None, page: Customize, within: Within::Custom(Tab::Skills), words: "skills 技能 SKILL.md" },
+    Entry { label: "execute_code", context: None, page: Customize, within: Within::Custom(Tab::Plugins), words: "plugin 插件 运行代码 代码执行 执行代码 code interpreter python R shell 脚本 script 工具 tool 模板 template" },
     Entry { label: "Wisp Bridge", context: None, page: Customize, within: Within::Custom(Tab::Plugins), words: "browser extension plugin 插件 扩展 浏览器 userscript Tampermonkey 油猴 机构 校园网 全文 下载" },
     on("代理地址", Network, "proxy VPN 代理 翻墙 network 网络"),
     on("连接测试", Network, "test connection reach 测试 连接"),
@@ -352,7 +353,8 @@ mod tests {
     use wisp_core::settings::Language;
 
     /// The files the pages of 设置 are drawn by.
-    const PAGES: [&str; 8] = [include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("plugins.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
+    /// And the manifest of the plugin the app brings: its row in 插件 is named by it.
+    const PAGES: [&str; 9] = [include_str!("../crates/core/plugins/execute_code/plugin.json"), include_str!("settings.rs"), include_str!("mcp_server.rs"), include_str!("plugins.rs"), include_str!("default_reader.rs"), include_str!("cite_styles.rs"), include_str!("custom.rs"), include_str!("templates.rs"), include_str!("tour.rs")];
 
     #[test]
     fn every_entry_names_a_row() {

@@ -1,6 +1,6 @@
 # 写扩展：Wisp Study 的对外约定
 
-这一页写给要给 Wisp Study 写扩展的人。扩展是 Wisp Study 之外的独立程序：比如借用浏览器里已登录的会话下载正文和补充材料的油猴脚本加本机接收端（[Wisp Bridge](https://github.com/jarxunlai/wisp-bridge)），或者把图片库里的图送到外部图库的同步工具。它不在 Wisp Study 的进程里跑，也不是插件系统里的一个模块，只通过 `wisp` 命令或 `wisp mcp` 读写文献库。
+这一页写给要给 Wisp Study 写扩展的人。扩展是 Wisp Study 之外的独立程序：比如借用浏览器里已登录的会话下载正文和补充材料的油猴脚本加本机接收端（[Wisp Bridge](https://github.com/jarxunlai/wisp-bridge)），或者把图片库里的图送到外部图库的同步工具。它不在 Wisp Study 的进程里跑，也不由 Wisp Study 启动，只通过 `wisp` 命令或 `wisp mcp` 读写文献库。（想给应用里的助手添加工具，由 Wisp Study 在助手需要时启动你的程序，那是插件，见[写插件](PLUGINS.md)。）
 
 为什么不直接链接 `wisp_core` / `wisp_net`、自己打开数据库：文献库的格式由 Wisp Study 维护，会随版本升级。直接写库的程序要是按比用户手上更新的代码编译，就会先把用户的库写成新版本，用户安装的正式版随后拒绝打开它；反过来按旧代码编译，又会漏写新版本才有的东西。`wisp` 和应用一起发布、一起升级，经它写入的永远是应用自己认得的样子。所以：
 

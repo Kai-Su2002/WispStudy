@@ -1483,7 +1483,8 @@ impl Workspace {
             prepared.push(PreparedCall { id: call.id, name: call.name, args, writes: tool.is_some_and(|t| t.writes), confirm, line, details, outside: None });
         }
         chat.scroll.scroll_to_bottom();
-        if prepared.iter().any(|call| call.confirm) && !chat.allow_changes {
+        // 这次对话里都允许 was said of changes to the library: a program a plugin runs is asked about every time.
+        if prepared.iter().any(|call| call.confirm && (!chat.allow_changes || call.every_time())) {
             chat.pending = Some(PendingTools { calls: prepared, first });
             // The question is put where the text is: the section comes up, and in its place stand what it would hold and what it holds.
             let elsewhere = proposal.as_ref().zip(about).filter(|(proposal, _)| proposal.section != lib.writing.section_id).map(|(proposal, about)| (about, proposal.section.clone()));
@@ -1665,6 +1666,8 @@ impl Workspace {
         chat.generation += 1;
         // A summary asked for by the person, with no answer awaited: the conversation is as it was.
         let idle = chat.compacting && chat.started.is_none();
+        // A program a plugin started for this answer is ended with it.
+        wisp_net::plugin::stop(&chat.running.iter().map(|(call, _)| call.clone()).collect::<Vec<_>>());
         let unanswered = unanswered(chat.pending.take(), std::mem::take(&mut chat.running));
         if let Some(protocol) = chat.protocol {
             if !unanswered.is_empty() {
@@ -1984,12 +1987,12 @@ impl Workspace {
 }
 
 /// Whether a turn's calls run one after another in the order the model gave them, not side by side: when there is
-/// one, or when one of them changes something and will run. That is a tool that writes the library, or a connector's
-/// that is not read-only: those are asked about (`outside_call`), so one runs once allowed and, refused, runs nothing.
-/// Two calls that add to the same page land as they were asked for.
+/// one, or when one of them changes something and will run. That is a tool that writes the library, a connector's
+/// that is not read-only, or a plugin's, which runs a program (`PreparedCall::changes`): those of a connector are asked
+/// about (`outside_call`), so one runs once allowed and, refused, runs nothing. Two calls that add to the same page
+/// land as they were asked for.
 fn in_order(calls: &[PreparedCall], allowed: bool) -> bool {
-    let changes = |call: &PreparedCall| call.writes || (call.confirm && matches!(call.outside, Some(crate::custom::Outside::Connector(..))));
-    calls.len() == 1 || calls.iter().any(|call| changes(call) && (allowed || !call.confirm))
+    calls.len() == 1 || calls.iter().any(|call| call.changes() && call.args.is_ok() && (allowed || !call.confirm))
 }
 
 /// Run one tool call for the assistant on a connection of its own (the
@@ -2000,13 +2003,23 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
         return (call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
     }
     if let Some(outside) = call.outside {
+        // A program's failure is its whole output, for the model; the window's line says how it ended.
+        let program = matches!(outside, crate::custom::Outside::Plugin(_));
         let result = match outside {
             crate::custom::Outside::Said(said) => said,
             crate::custom::Outside::Connector(connector, tool) => call.args.and_then(|args| wisp_net::mcp::call(&connector, &tool, &args)),
+            crate::custom::Outside::Plugin(run) => call.args.and_then(|args| {
+                // What the program may read the library with: the `wisp` beside this one, and the library the conversation is in.
+                let wisp = std::env::current_exe().ok().and_then(|exe| wisp_core::extension::wisp_beside(&exe));
+                wisp_net::plugin::run(&run, &args, &run.env((!info.draft).then_some(info.id.as_str()), wisp.as_deref()), &call.id)
+            }),
         };
         return match result {
             Ok(text) => (call.id, text, false, t("完成").into()),
-            Err(err) => (call.id, err.clone(), true, err),
+            Err(err) => {
+                let shown = if program { wisp_core::plugin::headline(&err) } else { err.clone() };
+                (call.id, err, true, shown)
+            }
         };
     }
     let result = call.args.and_then(|args| {
@@ -2058,6 +2071,22 @@ mod tests {
 
     fn skill() -> PreparedCall {
         call(false, false, Some(Outside::Said(Ok("说明".into()))))
+    }
+
+    // As `outside_call` makes them: a plugin's tool is asked about unless its manifest says it needs no asking.
+    fn plugin(confirm: bool) -> PreparedCall {
+        call(false, confirm, Some(Outside::Plugin(wisp_core::plugin::Run { plugin: "p".into(), dir: Default::default(), tool: "t".into(), command: "x".into(), timeout: 1, confirm })))
+    }
+
+    #[test]
+    fn a_turn_that_runs_a_program_runs_in_order() {
+        // Asked about or not, a program may change something: what stands beside it waits its turn.
+        assert!(in_order(&[plugin(true), connector(true)], true));
+        assert!(in_order(&[plugin(false), skill()], false));
+        // Refused, it runs nothing.
+        assert!(!in_order(&[plugin(true), connector(true)], false));
+        // Whatever was allowed earlier in the conversation, it is asked about again; a change to the library is not.
+        assert!(plugin(true).every_time() && plugin(false).every_time() && !connector(false).every_time() && !call(true, true, None).every_time());
     }
 
     #[test]
