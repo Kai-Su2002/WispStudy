@@ -88,8 +88,9 @@ pub enum Modal {
     ExportNote(Box<crate::notes::Form>),
     /// A library new or edited; one that is a conversation not yet made a library is made one (建成文献库).
     /// `proposing` while the model proposes its name and topic (the sparkle).
-    /// `hex` is where a colour of one's own is typed (`#RRGGBB`): one that reads becomes `color` as it is typed.
-    Library { editing: Option<String>, name: Entity<TextInput>, topic: Entity<TextInput>, color: String, hex: Entity<TextInput>, proposing: bool },
+    /// `hex` is where a colour of one's own is typed (`#RRGGBB`): one that reads becomes `color` as it is typed. It is in
+    /// the palette the + after the swatches opens, `picking` while that is open (`own_colors.rs`).
+    Library { editing: Option<String>, name: Entity<TextInput>, topic: Entity<TextInput>, color: String, hex: Entity<TextInput>, proposing: bool, picking: bool },
     /// Another name for a conversation of the home page.
     Rename { id: String, name: Entity<TextInput> },
     /// Another name for a conversation of a library's 历史, in that place's list.
@@ -403,7 +404,7 @@ impl Workspace {
         });
         self.modal_subscriptions.push(typed);
         name.read(cx).focus(window);
-        self.modal = Some(Modal::Library { editing, name, topic, color, hex, proposing: false });
+        self.modal = Some(Modal::Library { editing, name, topic, color, hex, proposing: false, picking: false });
     }
 
     pub(crate) fn paper_dialog(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {

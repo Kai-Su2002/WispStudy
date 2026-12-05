@@ -935,6 +935,8 @@ pub enum Cmd {
     PickColor(String),
     /// 加入调色板: the colour typed in 新建 / 编辑文献库 kept in the palette (`own_colors.rs`).
     KeepColor,
+    /// The palette behind 新建 / 编辑文献库's + opened, closed, or (`None`) turned over.
+    ColorPicker(Option<bool>),
     /// A colour of one's own taken out of the palette.
     ForgetColor(String),
     PickKind(FieldKind),
@@ -2767,6 +2769,7 @@ impl Workspace {
             }
             Cmd::PickColor(value) => self.pick_library_color(value, cx),
             Cmd::KeepColor => self.keep_typed_color(cx),
+            Cmd::ColorPicker(open) => self.color_picker(open, window, cx),
             Cmd::ForgetColor(value) => self.forget_color(&value, cx),
             Cmd::PickKind(value) => {
                 if let Some(Modal::Fields { kind, .. }) = self.modal.as_mut() { *kind = value }

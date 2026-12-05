@@ -544,7 +544,7 @@ impl Workspace {
                 .child(body().child(ui::field(name, window, cx)).child(div().text_size(text_px(12.)).line_height(text_px(18.)).text_color(Theme::text_tertiary()).child(t("留空，就用第一个问题作标题。"))).child(error))
                 .child(footer(t("改名"), false, self, cx)),
 
-            Modal::Library { editing, name, topic, color, hex, proposing } => {
+            Modal::Library { editing, name, topic, color, hex, proposing, picking } => {
                 // A conversation of the home page being made a library: it says so, and a model can name it from what was said.
                 let promoting = editing.as_ref().is_some_and(|id| self.lib.as_ref().is_some_and(|lib| lib.info.id == *id && lib.info.draft));
                 // One PDF being read, taken into a library of its own (shelve.rs).
@@ -571,16 +571,75 @@ impl Workspace {
                         .on_click(self.on(Cmd::PickColor(own.clone()), cx))
                         .on_mouse_down(MouseButton::Right, cx.listener({ let own = own.clone(); move |this, _, window, cx| this.run(Cmd::ForgetColor(own.clone()), window, cx) })));
                 }
-                // A colour of one's own typed as #RRGGBB: the dot beside the field is what it reads as, and 加入调色板 keeps it.
-                let typed = wisp_core::libraries::hex_color(hex.read(cx).text());
-                let keepable = typed.as_ref().is_some_and(|typed| !self.settings.palette.contains(typed));
-                let own_row = div().flex().items_center().gap(px(8.))
-                    .child(match &typed {
-                        Some(typed) => div().flex_none().size(px(18.)).rounded_full().bg(theme::accent_of(typed).strong()),
-                        None => div().flex_none().size(px(18.)).rounded_full().border_1().border_color(Theme::line_strong()),
-                    })
-                    .child(div().w(px(120.)).child(ui::field(hex, window, cx)))
-                    .when(keepable, |d| d.child(ui::ghost_button("keep-color", Some("plus"), Some(t("加入调色板").into())).on_click(self.on(Cmd::KeepColor, cx))));
+                // A colour of one's own chosen in the palette or typed, not kept yet: chosen, after those that are.
+                if wisp_core::libraries::hex_value(color).is_some() && !self.settings.palette.contains(color) {
+                    swatches.push(swatch("own-unkept".into(), theme::accent_of(color).strong(), true).tooltip(ui::tip(color.clone())).on_click(self.on(Cmd::ColorPicker(Some(true)), cx)));
+                }
+                // The +: the palette, with the field to type a colour in, under it. The + takes its own press before the
+                // palette hears one outside itself, so a second press closes it rather than closing and opening it again.
+                let picker = picking.then(|| {
+                    let grid = theme::picker_rows().into_iter().enumerate().map(|(row, tones)| div().flex().gap(px(4.)).children(tones.into_iter().enumerate().map(|(column, tone)| {
+                        let fill = theme::accent_of(&tone).strong();
+                        div()
+                            .id(("picker-tone", row * 16 + column))
+                            .size(px(20.))
+                            .rounded(px(5.))
+                            .cursor_pointer()
+                            .bg(fill)
+                            .border_2()
+                            .border_color(if tone == *color { Theme::text() } else { gpui::transparent_black() })
+                            .hover(|s| s.border_color(Theme::line_strong()))
+                            .tooltip(ui::tip(tone.clone()))
+                            .on_click(self.on(Cmd::PickColor(tone), cx))
+                    }).collect::<Vec<_>>())).collect::<Vec<_>>();
+                    let typed = wisp_core::libraries::hex_color(hex.read(cx).text());
+                    let keepable = typed.as_ref().is_some_and(|typed| !self.settings.palette.contains(typed));
+                    let own_row = div().flex().items_center().gap(px(8.)).pt(px(8.)).mt(px(4.)).border_t_1().border_color(Theme::line())
+                        .child(match &typed {
+                            Some(typed) => div().flex_none().size(px(18.)).rounded_full().bg(theme::accent_of(typed).strong()),
+                            None => div().flex_none().size(px(18.)).rounded_full().border_1().border_color(Theme::line_strong()),
+                        })
+                        .child(div().w(px(112.)).child(ui::field(hex, window, cx)))
+                        .when(keepable, |d| d.child(ui::ghost_button("keep-color", Some("plus"), Some(t("加入调色板").into())).on_click(self.on(Cmd::KeepColor, cx))));
+                    // Under the row of swatches, from its left edge, wherever the + has wrapped to; over what follows.
+                    deferred(
+                        ui::popover()
+                            .id("color-picker")
+                            .absolute()
+                            .top(relative(1.))
+                            .left_0()
+                            .mt(px(6.))
+                            .max_w(px(360.))
+                            .p(px(10.))
+                            .gap(px(4.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.run(Cmd::ColorPicker(Some(false)), window, cx)))
+                            .children(grid)
+                            .child(own_row),
+                    ).with_priority(1)
+                });
+                swatches.push(
+                    div()
+                        .id("color-more")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        .child(
+                            div().flex().items_center().justify_center().size(px(22.)).rounded_full().border_1().border_dashed().border_color(Theme::line_strong())
+                                .when(*picking, |d| d.bg(Theme::pressed()))
+                                .hover(|s| s.bg(Theme::hover()))
+                                .child(ui::icon("plus", 12., Theme::text_secondary())),
+                        )
+                        .cursor_pointer()
+                        .when(!*picking, |d| d.tooltip(ui::tip(t("更多颜色，或写 #RRGGBB"))))
+                        .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            if event.button != MouseButton::Left { return }
+                            cx.stop_propagation();
+                            this.run(Cmd::ColorPicker(None), window, cx);
+                        })),
+                );
                 // By the name, the sparkle that has the model propose the name and the topic; a spinner while it does. No words: the fields say what.
                 let sparkle = promoting.then(|| {
                     div()
@@ -602,7 +661,7 @@ impl Workspace {
                         body()
                             .child(if promoting { name_row } else { ui::form_row(t("名称"), ui::field(name, window, cx)) })
                             .child(ui::form_row(t("主题"), ui::field(topic, window, cx)))
-                            .child(ui::form_row(t("标识色"), div().flex().flex_col().gap(px(8.)).child(div().flex().flex_wrap().gap(px(6.)).children(swatches)).child(own_row)))
+                            .child(ui::form_row(t("标识色"), div().relative().flex().flex_wrap().gap(px(6.)).children(swatches).children(picker)))
                             .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).child(if shelving { t("这篇和它的标注、提问是其中的第一篇，收好后接着读。文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。") } else if promoting { t("对话、收进的文献和交来的稿件都留在原处，成为这个文献库的内容。文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。") } else { t("每个文献库是独立的文件夹：自己的数据库、PDF 和自定义词条，可以单独备份或拷走。") }))
                             .child(error),
                     )

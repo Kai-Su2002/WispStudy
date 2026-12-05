@@ -143,6 +143,16 @@ fn luminance(color: u32) -> f32 {
     0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
 }
 
+/// The colours 新建 / 编辑文献库's + offers (`own_colors.rs`), as `#RRGGBB`: a row per tone from pale to deep, a column
+/// per hue around the wheel and the last a grey. Taken in HSL with the saturation easing off as a tone gets paler or
+/// deeper, so no row is all neon or all mud.
+pub fn picker_rows() -> Vec<Vec<String>> {
+    const HUES: [f32; 12] = [0., 22., 38., 52., 95., 140., 170., 192., 212., 232., 262., 300.];
+    const TONES: [(f32, f32, f32); 5] = [(0.70, 0.82, 0.86), (0.66, 0.64, 0.68), (0.62, 0.48, 0.50), (0.60, 0.37, 0.34), (0.55, 0.26, 0.20)];
+    let hex = |color: Hsla| { let color: Rgba = color.into(); format!("#{:02X}{:02X}{:02X}", (color.r * 255.).round() as u8, (color.g * 255.).round() as u8, (color.b * 255.).round() as u8) };
+    TONES.iter().map(|&(saturation, lightness, grey)| HUES.iter().map(|hue| hex(hsla(hue / 360., saturation, lightness, 1.))).chain([hex(hsla(0., 0., grey, 1.))]).collect()).collect()
+}
+
 /// Same keys and order as `wisp_core::libraries::COLORS`.
 pub const ACCENTS: [Accent; 7] = [
     Accent { key: "blue", strong: 0x2F6BDE, soft: 0xE8F0FE, bright: 0x6C9BF2 },
