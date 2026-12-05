@@ -13,7 +13,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-"$root/dist/site"}
 
 mkdir -p "$out/img/t" "$out/tutorials"
-cp "$root/site/index.html" "$root/site/style.css" "$root/site/tutorial.css" "$root/site/site.js" "$out/"
+cp "$root/site/index.html" "$root/site/style.css" "$root/site/tutorial.css" "$root/site/site.js" "$root/site/ask.js" "$out/"
 cp "$root/assets/branding/app-icon.svg" "$root/assets/branding/app-icon.png" "$out/"
 cp "$root/docs/images/library.png" "$root"/docs/images/tutorial/*.jpg "$out/img/"
 # The tutorials: one page each, and their screenshots under img/t/. A file whose

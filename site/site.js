@@ -105,6 +105,12 @@
     shelfFullSearch: 'Search inside all 241 sections',
     shelfEmptyText: q => `No tutorial titles match “${q}”. Try searching inside all 241 tutorial sections instead.`,
     shelfReset: 'Reset filter',
+    // BYOK Web Assistant entry
+    askFab: 'Ask',
+    askFabBusy: 'Answering…',
+    askFabAria: 'Open documentation assistant (bring your own API)',
+    askFromSearch: q => `Ask assistant: “${q}”`,
+    askFromSearchTag: 'Web API →',
     // Default phase labels for homepage guides fallback before nav-en.json loads
     phases: [
       { num: 'I', name: 'Collect', range: [0, 5] },
@@ -186,6 +192,11 @@
     shelfFullSearch: '在 241 个小节正文里全文检索',
     shelfEmptyText: q => `27 篇教程标题和简介里没有找到「${q}」，可以到全部 241 个小节正文里检索。`,
     shelfReset: '显示全部',
+    askFab: '助手',
+    askFabBusy: '回答中…',
+    askFabAria: '打开文档助手（使用你自己的网页 API）',
+    askFromSearch: q => `向助手提问：「${q}」`,
+    askFromSearchTag: '网页 API →',
     phases: [
       { num: '一', name: '收集', range: [0, 5] },
       { num: '二', name: '阅读', range: [5, 14] },
@@ -226,6 +237,7 @@
     zoom: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7 14 14M7 5v4M5 7h4"/></svg>',
     focus: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>',
     unfocus: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5"/></svg>',
+    spark: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.6 9.6 6.4 14.4 8 9.6 9.6 8 14.4 6.4 9.6 1.6 8 6.4 6.4Z"/></svg>',
   };
 
   function esc(str) {
@@ -558,17 +570,16 @@
     });
   }
 
-  function navigateFromSearch(item, query) {
-    const dest = new URL(item.u, SITE_ROOT);
+  function navigateToSource(urlRel, query) {
+    const dest = new URL(urlRel, SITE_ROOT);
     try {
       sessionStorage.setItem('wisp-hl', JSON.stringify({
         path: dest.pathname,
         hash: dest.hash.slice(1),
-        query,
+        query: query || '',
         ts: Date.now(),
       }));
     } catch (_) {}
-    searchDialog.close();
     const samePage = dest.pathname === location.pathname || (dest.pathname.endsWith('/index.html') && location.pathname.endsWith('/'));
     if (samePage) {
       if (dest.hash) history.pushState(null, '', dest.hash);
@@ -576,6 +587,11 @@
     } else {
       location.href = dest.href;
     }
+  }
+
+  function navigateFromSearch(item, query) {
+    searchDialog.close();
+    navigateToSource(item.u, query);
   }
 
   function renderSearch() {
@@ -642,8 +658,14 @@
     searchSelected = 0;
     searchCountEl.textContent = SAY.searchCount(counts[searchFilter] || 0);
 
+    const askRowHtml = `<button type="button" class="search-ask-row"><span class="ask-row-main">${ICON.spark}<span class="ask-row-q">${esc(SAY.askFromSearch(q))}</span></span><span class="ask-row-tag">${esc(SAY.askFromSearchTag)}</span></button>`;
+
     if (!filtered.length) {
-      searchBody.innerHTML = `<div class="search-empty">${esc(SAY.searchEmptyTitle)}<small>${esc(SAY.searchEmptySub)}</small></div>`;
+      searchBody.innerHTML = `${askRowHtml}<div class="search-empty">${esc(SAY.searchEmptyTitle)}<small>${esc(SAY.searchEmptySub)}</small></div>`;
+      $('.search-ask-row', searchBody).addEventListener('click', () => {
+        searchDialog.close();
+        openAsk(q);
+      });
       return;
     }
 
@@ -661,7 +683,7 @@
         </div>
         <span class="hit-go" aria-hidden="true">↵</span>
       </a>`;
-    }).join('');
+    }).join('') + askRowHtml;
 
     $$('.search-hit', searchBody).forEach((el, idx) => {
       el.addEventListener('pointerenter', () => selectHit(idx));
@@ -671,6 +693,13 @@
         navigateFromSearch(filtered[idx].item, q);
       });
     });
+    const askBtn = $('.search-ask-row', searchBody);
+    if (askBtn) {
+      askBtn.addEventListener('click', () => {
+        searchDialog.close();
+        openAsk(q);
+      });
+    }
   }
 
   async function openSearch(initialQuery = '') {
@@ -759,7 +788,8 @@
       return;
     }
     if (!payload || Date.now() - payload.ts > 20000) return;
-    const tokens = tokenize(payload.query || '');
+    const rawPhrase = (payload.query || '').trim().toLowerCase();
+    const tokens = rawPhrase ? [...new Set([rawPhrase, ...rawPhrase.split(/[\s，。、；：！？,.;:!?]+/).filter(t => t.length >= 2)])] : [];
     const hash = payload.hash || (location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : '');
 
     // Clear previous temporary highlights
@@ -796,7 +826,9 @@
         bestEl.classList.remove('lit-block');
         void bestEl.offsetWidth;
         bestEl.classList.add('lit-block');
-        if (tokens.length) highlightTextNodes(bestEl, tokens);
+        const exactMatch = rawPhrase && (bestEl.textContent || '').toLowerCase().includes(rawPhrase);
+        const hlList = exactMatch ? [rawPhrase] : tokens;
+        if (hlList.length) highlightTextNodes(bestEl, hlList);
       }, 120);
     }
   }
@@ -1633,6 +1665,71 @@
     }
   }
 
+  // ---- Lazy-loaded BYOK Web Assistant entry (ask.js) ----
+  let askFab = null;
+  let askLoadPromise = null;
+
+  function loadAsk() {
+    if (window.__wispAsk) return Promise.resolve(window.__wispAsk);
+    if (!askLoadPromise) {
+      askLoadPromise = new Promise(resolve => {
+        const s = document.createElement('script');
+        s.src = new URL('ask.js', SITE_ROOT).href;
+        s.onload = () => resolve(window.__wispAsk || null);
+        s.onerror = () => { askLoadPromise = null; resolve(null); };
+        document.head.appendChild(s);
+      });
+    }
+    return askLoadPromise;
+  }
+
+  async function openAsk(initialQuestion) {
+    const ctrl = await loadAsk();
+    if (ctrl) ctrl.open(initialQuestion || '');
+  }
+
+  function updateAskFab({ configured, busy, open }) {
+    if (!askFab) return;
+    askFab.hidden = !!open;
+    askFab.classList.toggle('is-busy', !!busy);
+    const dot = $('.ask-fab-dot', askFab);
+    if (dot) dot.hidden = !(configured || busy);
+    const label = $('.ask-fab-label', askFab);
+    if (label) label.textContent = busy ? SAY.askFabBusy : SAY.askFab;
+  }
+
+  function initAskEntry() {
+    window.__wispSite = {
+      SITE_ROOT,
+      IS_EN,
+      getSearchIndex,
+      SYNONYMS,
+      esc,
+      copyText,
+      navigateToSource,
+      updateAskFab,
+    };
+
+    askFab = document.createElement('button');
+    askFab.type = 'button';
+    askFab.className = 'ask-fab';
+    askFab.setAttribute('aria-label', SAY.askFabAria);
+    askFab.title = SAY.askFabAria;
+    let hasKey = false;
+    try { hasKey = !!(sessionStorage.getItem('wisp-ask-key') || localStorage.getItem('wisp-ask-key')); } catch (_) {}
+    askFab.innerHTML = `${ICON.spark}<span class="ask-fab-label">${esc(SAY.askFab)}</span><span class="ask-fab-dot"${hasKey ? '' : ' hidden'}></span>`;
+    askFab.addEventListener('pointerenter', () => loadAsk(), { once: true });
+    askFab.addEventListener('click', () => openAsk(''));
+    document.body.appendChild(askFab);
+
+    // Keep the assistant drawer open seamlessly after jumping to a citation on another page
+    try {
+      if (sessionStorage.getItem('wisp-ask-open') === '1' && innerWidth >= 768) {
+        openAsk('');
+      }
+    } catch (_) {}
+  }
+
   // ---- Boot ----
   initTopBar();
   initHomePage();
@@ -1640,5 +1737,6 @@
   initTutorialPage();
   initLightbox();
   initCodeAndAnchors();
+  initAskEntry();
   runArrivalHighlight();
 })();
