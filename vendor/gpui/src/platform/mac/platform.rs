@@ -59,7 +59,6 @@ use std::{
     slice, str,
     sync::{Arc, OnceLock},
 };
-use strum::IntoEnumIterator;
 use util::ResultExt;
 
 #[allow(non_upper_case_globals)]
@@ -1163,11 +1162,32 @@ impl Platform for MacPlatform {
                 }
             }
 
-            // Read one image representation, preferring PNG over TIFF.
-            for format in ImageFormat::iter() {
-                if let Some(item) = try_clipboard_image(pasteboard, format) {
-                    entries.extend(item.entries);
-                    break;
+            // quiet.md: read direct raster image data first (screenshots, Copy Image),
+            // then copied image files from Finder/apps (`public.file-url`) before falling
+            // back to TIFF so a copied PNG file is read as itself rather than Finder's icon.
+            let direct = [
+                ImageFormat::Png,
+                ImageFormat::Jpeg,
+                ImageFormat::Webp,
+                ImageFormat::Gif,
+                ImageFormat::Bmp,
+            ]
+            .into_iter()
+            .find_map(|format| try_clipboard_image(pasteboard, format));
+            if let Some(item) = direct {
+                entries.extend(item.entries);
+            } else {
+                let files = clipboard_file_urls(pasteboard);
+                let images: Vec<_> = files.iter().map_while(|path| read_image_file(path)).collect();
+                if !files.is_empty() && images.len() == files.len() {
+                    entries.extend(images);
+                } else if files.is_empty() {
+                    for format in [ImageFormat::Svg, ImageFormat::Tiff] {
+                        if let Some(item) = try_clipboard_image(pasteboard, format) {
+                            entries.extend(item.entries);
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -1389,6 +1409,62 @@ fn try_clipboard_image(pasteboard: id, format: ImageFormat) -> Option<ClipboardI
             None
         }
     }
+}
+
+// quiet.md: resolve copied file URLs from `pasteboardItems` (including Finder's
+// `file:///.file/id=...` reference URLs) so copied image files paste as images.
+fn clipboard_file_urls(pasteboard: id) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    unsafe {
+        let items: id = msg_send![pasteboard, pasteboardItems];
+        if items == nil {
+            return paths;
+        }
+        let file_url_type: id = ns_string("public.file-url");
+        let count: usize = msg_send![items, count];
+        for i in 0..count {
+            let item: id = msg_send![items, objectAtIndex: i];
+            let url_str: id = msg_send![item, stringForType: file_url_type];
+            if url_str == nil {
+                continue;
+            }
+            let url: id = msg_send![class!(NSURL), URLWithString: url_str];
+            if url == nil {
+                continue;
+            }
+            let is_file: BOOL = msg_send![url, isFileURL];
+            if is_file == NO {
+                continue;
+            }
+            let file_url: id = msg_send![url, filePathURL];
+            let target = if file_url != nil { file_url } else { url };
+            let path: id = msg_send![target, path];
+            if path != nil {
+                paths.push(path_from_objc(path));
+            }
+        }
+    }
+    paths
+}
+
+fn read_image_file(path: &Path) -> Option<ClipboardEntry> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let format = match ext.as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "gif" => ImageFormat::Gif,
+        "webp" => ImageFormat::Webp,
+        "bmp" => ImageFormat::Bmp,
+        "svg" => ImageFormat::Svg,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        _ => return None,
+    };
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let id = hash(&bytes);
+    Some(ClipboardEntry::Image(Image { format, bytes, id }))
 }
 
 unsafe fn path_from_objc(path: id) -> PathBuf {
@@ -1771,6 +1847,80 @@ mod tests {
         platform.write_to_clipboard(text.clone());
         add_image(&platform, &Image::empty());
         assert_eq!(platform.read_from_clipboard(), Some(text));
+    }
+
+    #[test]
+    fn test_clipboard_copied_image_files_and_non_images() {
+        let dir = std::env::temp_dir().join(format!("gpui-clipboard-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_path = dir.join("shot.png");
+        let jpg_path = dir.join("photo.jpg");
+        let pdf_path = dir.join("paper.pdf");
+        std::fs::write(&png_path, [1u8, 2, 3]).unwrap();
+        std::fs::write(&jpg_path, [4u8, 5, 6]).unwrap();
+        std::fs::write(&pdf_path, [7u8, 8, 9]).unwrap();
+
+        // Copied image file + filename text + Finder TIFF icon: reads the actual image file, not the icon.
+        let platform = build_platform();
+        let text = ClipboardItem::new_string("shot.png".into());
+        platform.write_to_clipboard(text.clone());
+        add_image(&platform, &Image::from_bytes(ImageFormat::Tiff, vec![9, 9, 9]));
+        add_file_url(&platform, &png_path);
+        let read = platform.read_from_clipboard().unwrap();
+        assert_eq!(
+            read.entries,
+            vec![
+                ClipboardEntry::String(ClipboardString::new("shot.png".into())),
+                ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3])),
+            ]
+        );
+
+        // Multiple copied image files come back as multiple images.
+        let platform = build_platform();
+        set_file_urls(&platform, &[&png_path, &jpg_path]);
+        let read = platform.read_from_clipboard().unwrap();
+        assert_eq!(
+            read.entries,
+            vec![
+                ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3])),
+                ClipboardEntry::Image(Image::from_bytes(ImageFormat::Jpeg, vec![4, 5, 6])),
+            ]
+        );
+
+        // Non-image file (e.g. PDF) with a Finder TIFF icon does not paste the icon as an image.
+        let platform = build_platform();
+        let text = ClipboardItem::new_string("paper.pdf".into());
+        platform.write_to_clipboard(text.clone());
+        add_image(&platform, &Image::from_bytes(ImageFormat::Tiff, vec![9, 9, 9]));
+        add_file_url(&platform, &pdf_path);
+        assert_eq!(platform.read_from_clipboard(), Some(text));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn add_file_url(platform: &MacPlatform, path: &Path) {
+        unsafe {
+            let url = NSURL::fileURLWithPath_(nil, ns_string(path.to_str().unwrap()));
+            let url_str: id = msg_send![url, absoluteString];
+            let _: BOOL = msg_send![platform.0.lock().pasteboard, setString: url_str forType: ns_string("public.file-url")];
+        }
+    }
+
+    fn set_file_urls(platform: &MacPlatform, paths: &[&Path]) {
+        unsafe {
+            let pasteboard = platform.0.lock().pasteboard;
+            let _: NSInteger = msg_send![pasteboard, clearContents];
+            let mut items: Vec<id> = Vec::with_capacity(paths.len());
+            for path in paths {
+                let item: id = msg_send![class!(NSPasteboardItem), new];
+                let url = NSURL::fileURLWithPath_(nil, ns_string(path.to_str().unwrap()));
+                let url_str: id = msg_send![url, absoluteString];
+                let _: BOOL = msg_send![item, setString: url_str forType: ns_string("public.file-url")];
+                items.push(item);
+            }
+            let array = NSArray::arrayWithObjects(nil, &items);
+            let _: BOOL = msg_send![pasteboard, writeObjects: array];
+        }
     }
 
     fn add_image(platform: &MacPlatform, image: &Image) {

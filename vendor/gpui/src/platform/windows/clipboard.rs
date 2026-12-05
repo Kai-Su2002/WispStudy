@@ -13,7 +13,7 @@ use windows::Win32::{
             RegisterClipboardFormatW, SetClipboardData,
         },
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-        Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
+        Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
     },
     UI::Shell::{DragQueryFileW, HDROP},
 };
@@ -33,16 +33,28 @@ static CLIPBOARD_SVG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("image/svg+xml")));
 static CLIPBOARD_GIF_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GIF")));
+static CLIPBOARD_IMAGE_GIF_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("image/gif")));
 static CLIPBOARD_PNG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("PNG")));
+static CLIPBOARD_IMAGE_PNG_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("image/png")));
 static CLIPBOARD_JPG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("JFIF")));
+static CLIPBOARD_IMAGE_JPEG_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("image/jpeg")));
+static CLIPBOARD_IMAGE_WEBP_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("image/webp")));
 
 static IMAGE_FORMATS_MAP: LazyLock<FxHashMap<u32, ImageFormat>> = LazyLock::new(|| {
     let mut formats_map = FxHashMap::default();
     formats_map.insert(*CLIPBOARD_PNG_FORMAT, ImageFormat::Png);
+    formats_map.insert(*CLIPBOARD_IMAGE_PNG_FORMAT, ImageFormat::Png);
     formats_map.insert(*CLIPBOARD_GIF_FORMAT, ImageFormat::Gif);
+    formats_map.insert(*CLIPBOARD_IMAGE_GIF_FORMAT, ImageFormat::Gif);
     formats_map.insert(*CLIPBOARD_JPG_FORMAT, ImageFormat::Jpeg);
+    formats_map.insert(*CLIPBOARD_IMAGE_JPEG_FORMAT, ImageFormat::Jpeg);
+    formats_map.insert(*CLIPBOARD_IMAGE_WEBP_FORMAT, ImageFormat::Webp);
     formats_map.insert(*CLIPBOARD_SVG_FORMAT, ImageFormat::Svg);
     formats_map
 });
@@ -96,11 +108,21 @@ fn html_fragment(bytes: &[u8]) -> Option<String> {
 fn read_all_formats() -> Option<ClipboardItem> {
     let available = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
     let text = available(CF_UNICODETEXT.0 as u32).then(read_string_from_clipboard).flatten();
-    let image = [*CLIPBOARD_PNG_FORMAT, *CLIPBOARD_JPG_FORMAT, *CLIPBOARD_GIF_FORMAT, *CLIPBOARD_SVG_FORMAT]
-        .into_iter()
-        .filter(|f| available(*f))
-        .find_map(read_image_from_clipboard)
-        .or_else(|| available(CF_DIB.0 as u32).then(read_dib_from_clipboard).flatten());
+    let image = [
+        *CLIPBOARD_PNG_FORMAT,
+        *CLIPBOARD_IMAGE_PNG_FORMAT,
+        *CLIPBOARD_JPG_FORMAT,
+        *CLIPBOARD_IMAGE_JPEG_FORMAT,
+        *CLIPBOARD_IMAGE_WEBP_FORMAT,
+        *CLIPBOARD_GIF_FORMAT,
+        *CLIPBOARD_IMAGE_GIF_FORMAT,
+        *CLIPBOARD_SVG_FORMAT,
+    ]
+    .into_iter()
+    .filter(|f| available(*f))
+    .find_map(read_image_from_clipboard)
+    .or_else(|| available(CF_DIBV5.0 as u32).then(|| read_dib_from_clipboard(CF_DIBV5.0 as u32)).flatten())
+    .or_else(|| available(CF_DIB.0 as u32).then(|| read_dib_from_clipboard(CF_DIB.0 as u32)).flatten());
     let files = if available(CF_HDROP.0 as u32) { read_file_names() } else { Vec::new() };
     let mut entries = Vec::new();
     let has_text = text.is_some();
@@ -121,10 +143,10 @@ fn read_all_formats() -> Option<ClipboardItem> {
     Some(ClipboardItem { entries })
 }
 
-/// A device-independent bitmap as PNG: a BMP file header put in front, then
-/// decoded and re-encoded.
-fn read_dib_from_clipboard() -> Option<ClipboardEntry> {
-    let dib = with_clipboard_data(CF_DIB.0 as u32, |data_ptr, size| unsafe {
+/// A device-independent bitmap (`CF_DIB` or `CF_DIBV5`) as PNG: a BMP file header
+/// put in front, then decoded and re-encoded.
+fn read_dib_from_clipboard(format: u32) -> Option<ClipboardEntry> {
+    let dib = with_clipboard_data(format, |data_ptr, size| unsafe {
         std::slice::from_raw_parts(data_ptr as *const u8, size).to_vec()
     })?;
     let bmp = dib_to_bmp(&dib)?;
@@ -140,13 +162,15 @@ fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     let bits = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?);
     let compression = u32_at(16)?;
     let used = u32_at(32)?;
-    // BITMAPINFOHEADER keeps the BI_BITFIELDS masks after the header.
+    // BITMAPINFOHEADER keeps the BI_BITFIELDS masks after the header; some apps also
+    // count them in biClrUsed for 16/32bpp bitmaps, so never double-count the masks.
     let masks = match (header, compression) { (40, 3) => 12, (40, 6) => 16, _ => 0 };
-    let colors = if used > 0 { used } else if bits <= 8 { 1 << bits } else { 0 };
-    let offset = 14 + header + masks + colors * 4;
+    let colors = if bits <= 8 { if used > 0 { used } else { 1 << bits } } else if masks == 0 { used } else { 0 };
+    let offset = 14u32.checked_add(header)?.checked_add(masks)?.checked_add(colors.checked_mul(4)?)?;
+    let total = 14u32.checked_add(u32::try_from(dib.len()).ok()?)?;
     let mut bmp = Vec::with_capacity(14 + dib.len());
     bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&(14 + dib.len() as u32).to_le_bytes());
+    bmp.extend_from_slice(&total.to_le_bytes());
     bmp.extend_from_slice(&[0; 4]);
     bmp.extend_from_slice(&offset.to_le_bytes());
     bmp.extend_from_slice(dib);
@@ -172,9 +196,11 @@ fn read_image_file(path: &str) -> Option<ClipboardEntry> {
         "webp" => ImageFormat::Webp,
         "bmp" => ImageFormat::Bmp,
         "svg" => ImageFormat::Svg,
+        "tif" | "tiff" => ImageFormat::Tiff,
         _ => return None,
     };
     let bytes = std::fs::read(path).log_err()?;
+    if bytes.is_empty() { return None; }
     let id = hash(&bytes);
     Some(ClipboardEntry::Image(Image { format, bytes, id }))
 }
@@ -411,7 +437,13 @@ where
 {
     let global = HGLOBAL(unsafe { GetClipboardData(format).ok() }?.0);
     let size = unsafe { GlobalSize(global) };
+    if size == 0 {
+        return None;
+    }
     let data_ptr = unsafe { GlobalLock(global) };
+    if data_ptr.is_null() {
+        return None;
+    }
     let result = f(data_ptr, size);
     unsafe { GlobalUnlock(global).ok() };
     Some(result)

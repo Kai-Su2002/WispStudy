@@ -5,6 +5,20 @@
 
 use gpui::{Image, ImageFormat};
 use std::io::Cursor;
+use std::path::Path;
+
+/// The image file extensions accepted when picking, dropping or pasting files.
+pub const KINDS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"];
+
+/// Whether `path` is a readable picture file by its extension.
+pub fn is_picture(path: &Path) -> bool {
+    path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.iter().any(|k| e.eq_ignore_ascii_case(k)))
+}
+
+/// Pixel dimensions read from the image header without decoding every pixel.
+pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
 
 /// The longest edge a picture is sent with, in pixels: beyond this a model
 /// sees no more, and only pays for it.
@@ -70,5 +84,17 @@ mod tests {
         assert_eq!((wide.format, size.width(), size.height()), (ImageFormat::Png, MAX_EDGE, 50));
         assert!(prepare(b"not a picture".to_vec()).unwrap_err().contains("无法读取"));
         assert_eq!((format_of("image/jpeg"), format_of("image/tiff")), (Some(ImageFormat::Jpeg), None));
+        assert_eq!(super::dimensions(&small), Some((40, 30)));
+        assert_eq!(super::dimensions(b"not a picture"), None);
+    }
+
+    #[test]
+    fn picture_paths_recognise_extensions() {
+        let dir = std::env::temp_dir().join(format!("wisp-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.png", "b.JPG", "c.WebP", "d.tiff", "e.pdf", "f.txt"] { std::fs::write(dir.join(name), b"x").unwrap() }
+        assert!(super::is_picture(&dir.join("a.png")) && super::is_picture(&dir.join("b.JPG")) && super::is_picture(&dir.join("c.WebP")) && super::is_picture(&dir.join("d.tiff")));
+        assert!(!super::is_picture(&dir.join("e.pdf")) && !super::is_picture(&dir.join("f.txt")) && !super::is_picture(&dir.join("missing.png")) && !super::is_picture(&dir));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

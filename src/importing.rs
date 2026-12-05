@@ -339,8 +339,32 @@ impl Workspace {
         let (archives, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| path.is_file() && archive::is_archive_name(path));
         for path in archives { self.import_library(path, cx) }
         if paths.is_empty() { return }
-        // On the home page a Word file or a PDF goes with the first question to its assistant (`draft.rs`).
+        // On the home page a picture, a Word file, a PowerPoint file or a PDF goes with the first question to its assistant (`draft.rs`).
         if self.lib.is_none() { return self.home_attach(paths, cx) }
+        // Where a conversation is on show, dropped pictures attach to its next question instead of falling through to paper import.
+        let talk_for_pictures = self.lib.as_ref().and_then(|lib| {
+            if self.immersed() {
+                lib.immersed.is_open(crate::immersed::Panel::Talk).then_some(Talk::Paper)
+            } else {
+                lib.talk_on_show(self.settings.agent_writing)
+            }
+        });
+        let paths = if let Some(talk) = talk_for_pictures {
+            let (pictures, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::picture::is_picture(path));
+            if !pictures.is_empty() {
+                if talk == Talk::Library { self.home.listing = false }
+                if let Some(lib) = self.lib.as_mut() {
+                    lib.chat_mut(talk).history = None;
+                    lib.focus_box = Some(talk);
+                }
+                if talk == Talk::Paper { self.unfold_chat(cx) }
+                self.attach_images(talk, pictures.into_iter().map(crate::chat_state::Picture::File).collect(), cx);
+            }
+            rest
+        } else {
+            paths
+        };
+        if paths.is_empty() { return }
         // On the assistant's page a Word file goes with the next question: it was written elsewhere and stays so, its citations are what is asked about.
         // In a conversation not yet made a library it is the manuscript to review, as below. A PowerPoint file goes with the next
         // question in both: the reference slides are made after, read where it is.

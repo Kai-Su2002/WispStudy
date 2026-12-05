@@ -833,6 +833,11 @@ impl Workspace {
             // As in a conversation's box (`chat_input`): Enter on a command in the list takes it; otherwise the question goes.
             InputEvent::Submit | InputEvent::Tab if offered > 0 => return self.pick_slash(Place::Home, picked, cx),
             InputEvent::Submit => return self.draft_send(window, cx),
+            InputEvent::Images => {
+                let pictures = self.home.input.update(cx, |input, _| input.take_images()).into_iter().map(|image| crate::chat_state::Picture::Bytes(image.bytes)).collect();
+                if self.home.exploring.is_none() && self.home.refereeing.is_none() { self.attach_images_at(Place::Home, pictures, cx) }
+                return;
+            }
             InputEvent::LongPaste => {
                 let texts = self.home.input.update(cx, |input, _| input.take_long_pastes());
                 return self.attach_long_pastes(Place::Home, texts, cx);

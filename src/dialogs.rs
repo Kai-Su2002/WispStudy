@@ -49,6 +49,71 @@ impl Workspace {
             let card = self.render_credits_dialog(cx)?;
             return Some(div().absolute().top_0().left_0().size_full().occlude().flex().items_center().justify_center().bg(Theme::scrim()).child(ui::title_strip().absolute().top_0().left_0()).child(card).into_any_element());
         }
+        if let Some(Modal::ImagePreview { image, width, height }) = self.modal.as_ref() {
+            let (image, width, height) = (image.clone(), *width, *height);
+            let viewport = window.viewport_size();
+            let max_w = (f32::from(viewport.width) * 0.86 - 32.).max(260.);
+            let max_h = (f32::from(viewport.height) * 0.82 - 76.).max(200.);
+            let (fit_w, fit_h) = if width > 0 && height > 0 {
+                let (w, h) = (width as f32, height as f32);
+                let scale = (max_w / w).min(max_h / h).min(1.);
+                ((w * scale).max(120.), (h * scale).max(120.))
+            } else {
+                (max_w.min(640.), max_h.min(480.))
+            };
+            let dims = (width > 0 && height > 0).then(|| format!("{width} × {height}"));
+            let card = div()
+                .id("image-preview-card")
+                .occlude()
+                .flex()
+                .flex_col()
+                .min_w(px(240.))
+                .rounded(px(14.))
+                .bg(Theme::bg_body())
+                .shadow(theme::shadow_panel())
+                .font(theme::ui_font())
+                .text_color(Theme::text())
+                .text_size(text_px(13.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .border_b_1()
+                        .border_color(Theme::line())
+                        .child(div().text_size(text_px(12.)).text_color(Theme::text_tertiary()).children(dims))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(ui::ghost_button("image-preview-copy", Some("copy"), Some(t("复制图片").into())).h(text_px(26.)).px(px(8.)).text_size(text_px(12.)).on_click(self.on(Cmd::CopyImage(image.clone()), cx)))
+                                .child(ui::ghost_button("image-preview-close", Some("x"), None).h(text_px(26.)).min_w(px(26.)).tooltip(ui::tip(crate::i18n::tc("dialog.close", "关闭"))).on_click(self.on(Cmd::CloseModal, cx))),
+                        ),
+                )
+                .child(div().flex().items_center().justify_center().p(px(12.)).child(img(image).w(px(fit_w)).h(px(fit_h)).rounded(px(8.)).object_fit(ObjectFit::Contain)));
+            return Some(
+                div()
+                    .id("image-preview-scrim")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(Theme::scrim())
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.run(Cmd::CloseModal, window, cx)))
+                    .child(ui::title_strip().absolute().top_0().left_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+                    .child(card)
+                    .into_any_element(),
+            );
+        }
         let modal = self.modal.as_ref()?;
         let error = ui::error_line(&self.modal_error);
         let footer = |confirm: &str, danger: bool, this: &Self, cx: &mut Context<Self>| {
@@ -72,7 +137,7 @@ impl Workspace {
             Modal::ReviewText { .. } => self.render_review_text_dialog(window, cx)?,
             Modal::Figure(_) => self.render_figure_dialog(window, cx)?,
             Modal::Excerpt(_) => self.render_excerpt_dialog(window, cx)?,
-            Modal::WriteFigures | Modal::Credits(_) => return None,
+            Modal::WriteFigures | Modal::Credits(_) | Modal::ImagePreview { .. } => return None,
             Modal::Extract(_) => self.render_extract_dialog(cx)?,
             Modal::Headings(_) => self.render_headings_dialog(cx)?,
             Modal::MoveTo { .. } => self.render_move_dialog(cx)?,

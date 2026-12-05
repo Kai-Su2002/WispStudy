@@ -21,7 +21,7 @@ use wisp_core::libraries;
 use wisp_core::settings::Task;
 
 /// What the home page's box says while it is empty.
-pub(crate) const PLACEHOLDER: &str = "有个想法，或者一份稿子？直接说，/ 选择命令，@ 指文献库";
+pub(crate) const PLACEHOLDER: &str = "有个想法，或者一份稿子？直接说，/ 选择命令，@ 指文献库，可以粘贴图片";
 /// How wide a column of comments beside a manuscript under review is, and the page it needs beside the other two.
 const COMMENTS_W: f32 = 320.;
 const ROOM_FOR_COMMENTS: f32 = 1120.;
@@ -96,6 +96,10 @@ pub struct Home {
     pub files: Vec<PathBuf>,
     /// Very long texts pasted into the home box, carried into the conversation when sent.
     pub pastes: Vec<crate::chat_state::PendingPaste>,
+    /// Pictures pasted, picked or dropped into the home box, carried into the conversation when sent.
+    pub attachments: Vec<crate::chat_state::ChatImage>,
+    /// Pictures currently being read and prepared off the main thread.
+    pub attaching: usize,
     /// The box's Word files are for the works they cite (the start 从 Word 建文献库): they go with the question as files
     /// the assistant reads, not as a manuscript to review.
     pub collect: bool,
@@ -148,6 +152,7 @@ impl Home {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(PLACEHOLDER, cx).multiline(1);
             input.submit_on_enter = true;
+            input.accepts_images = true;
             input.accepts_long_paste = true;
             input.follow = Some(input_scroll.clone());
             input
@@ -160,7 +165,7 @@ impl Home {
             InputEvent::Changed => cx.notify(),
             _ => {}
         });
-        Home { input, input_scroll, files: vec![], pastes: vec![], collect: false, exploring: None, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), slash: 0, slash_closed: false, effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
+        Home { input, input_scroll, files: vec![], pastes: vec![], attachments: vec![], attaching: 0, collect: false, exploring: None, refereeing: None, journal, _heard_journal: heard_journal, waiting: None, focus: false, open: false, greeting: None, listing: false, later: None, mentions: Default::default(), slash: 0, slash_closed: false, effort: None, talks: crate::talks::Talks::new(cx), _heard: heard }
     }
 }
 
@@ -185,9 +190,10 @@ pub enum Do {
     Refereeing(bool),
     RefereeAs(wisp_core::referee::Angle),
     RefereeBy(wisp_core::referee::Mode),
-    /// Pick a Word file or a PDF for the box.
+    /// Pick pictures, a Word file, a PDF or a PowerPoint file for the box.
     Pick,
     RemoveFile(usize),
+    RemoveImage(usize),
     /// Take a conversation up again from 最近对话.
     Open(String),
     /// A row of 最近对话 that is a library's conversation, or one a search found by what was said: gone to (`talks_go`).
@@ -271,11 +277,13 @@ impl Workspace {
                 let asked = self.home.input.read(cx).text().to_string();
                 let effort = self.home.effort.take();
                 let pastes = std::mem::take(&mut self.home.pastes);
+                let attachments = std::mem::take(&mut self.home.attachments);
                 self.home.input.update(cx, |input, cx| input.set_text("", cx));
                 self.write_unbound(asked, window, cx);
                 if let Some(lib) = self.lib.as_mut() {
                     lib.library_chat.effort = effort;
                     lib.library_chat.pastes = pastes;
+                    lib.library_chat.attachments = attachments;
                 }
             }
             Do::Start(WRITE) => return self.run_draft(Do::Write, window, cx),
@@ -308,6 +316,9 @@ impl Workspace {
             Do::Pick => self.draft_pick(None, cx),
             Do::RemoveFile(at) => {
                 if at < self.home.files.len() { self.home.files.remove(at); }
+            }
+            Do::RemoveImage(at) => {
+                if at < self.home.attachments.len() { self.home.attachments.remove(at); }
             }
             Do::Open(id) => {
                 self.home.listing = false;
@@ -364,20 +375,26 @@ impl Workspace {
         }
     }
 
-    /// Files for the first question: dropped on the home page or picked. A box without words is given the
-    /// words that say what the file is for; nothing is sent by itself.
+    /// Files or pictures for the first question: dropped on the home page or picked. A box without words is given the
+    /// words that say what a document file is for; pictures stay quiet; nothing is sent by itself.
     pub(crate) fn home_attach(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = paths.into_iter().filter(|path| starts_one(path)).collect();
-        if paths.is_empty() { return self.fail(t("首页的助手收 Word 文件（.docx）、PDF 和 PowerPoint 文件（.pptx）。其他文件请拖进一个文献库。"), cx) }
-        let word = paths.iter().any(|path| crate::comments::is_word(path));
-        // A PowerPoint file alone is a reference to be looked at; with a paper, what the paper's slides are made after.
-        let (deck, paper) = (paths.iter().any(|path| crate::comments::is_deck(path)), paths.iter().chain(&self.home.files).any(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))));
-        for path in paths {
-            if !self.home.files.contains(&path) { self.home.files.push(path) }
+        let (pictures, rest): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|path| crate::picture::is_picture(path));
+        let docs: Vec<PathBuf> = rest.into_iter().filter(|path| starts_one(path)).collect();
+        if pictures.is_empty() && docs.is_empty() { return self.fail(t("首页的助手收图片、Word 文件（.docx）、PDF 和 PowerPoint 文件（.pptx）。其他文件请拖进一个文献库。"), cx) }
+        if !pictures.is_empty() {
+            self.attach_images_at(crate::mention::Place::Home, pictures.into_iter().map(crate::chat_state::Picture::File).collect(), cx);
         }
-        if self.home.input.read(cx).text().trim().is_empty() && self.home.refereeing.is_none() {
-            let words = if word { STARTS[1].2 } else if deck && paper { OPENINGS[0] } else if deck { OPENINGS[1] } else { OPENINGS[2] };
-            self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
+        if !docs.is_empty() {
+            let word = docs.iter().any(|path| crate::comments::is_word(path));
+            // A PowerPoint file alone is a reference to be looked at; with a paper, what the paper's slides are made after.
+            let (deck, paper) = (docs.iter().any(|path| crate::comments::is_deck(path)), docs.iter().chain(&self.home.files).any(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))));
+            for path in docs {
+                if !self.home.files.contains(&path) { self.home.files.push(path) }
+            }
+            if self.home.input.read(cx).text().trim().is_empty() && self.home.refereeing.is_none() {
+                let words = if word { STARTS[1].2 } else if deck && paper { OPENINGS[0] } else if deck { OPENINGS[1] } else { OPENINGS[2] };
+                self.home.input.update(cx, |input, cx| input.set_text(t(words), cx));
+            }
         }
         self.home.focus = true;
         self.show_assistant(cx);
@@ -385,11 +402,26 @@ impl Workspace {
     }
 
     fn draft_pick(&mut self, words: Option<&'static str>, cx: &mut Context<Self>) {
-        let picked = self.pick_paths(Pick::ChatFile, Choose::Files, t("选择 Word 文件、PDF 或 PowerPoint 文件"), Some(vec!["docx".into(), "pdf".into(), "pptx".into(), "potx".into()]), cx);
+        let with_pictures = words.is_none() && self.home.refereeing.is_none();
+        let extensions: Vec<SharedString> = if with_pictures {
+            crate::picture::KINDS.into_iter().chain(["docx", "pdf", "pptx", "potx"]).map(SharedString::from).collect()
+        } else {
+            ["docx", "pdf", "pptx", "potx"].into_iter().map(SharedString::from).collect()
+        };
+        let prompt = if with_pictures { t("添加图片、Word、PowerPoint 文件或 PDF") } else { t("选择 Word 文件、PDF 或 PowerPoint 文件") };
+        let picked = self.pick_paths(Pick::ChatFile, Choose::Files, prompt, Some(extensions), cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             this.update(cx, |this, cx| {
-                for path in paths.into_iter().filter(|path| starts_one(path)) {
+                let (pictures, rest): (Vec<PathBuf>, Vec<PathBuf>) = if with_pictures {
+                    paths.into_iter().partition(|path| crate::picture::is_picture(path))
+                } else {
+                    (vec![], paths)
+                };
+                if !pictures.is_empty() {
+                    this.attach_images_at(crate::mention::Place::Home, pictures.into_iter().map(crate::chat_state::Picture::File).collect(), cx);
+                }
+                for path in rest.into_iter().filter(|path| starts_one(path)) {
                     if !this.home.files.contains(&path) { this.home.files.push(path) }
                 }
                 this.home.focus = true;
@@ -418,10 +450,11 @@ impl Workspace {
         let text = self.home.input.read(cx).text().trim().to_string();
         let files = self.home.files.clone();
         let has_pastes = !self.home.pastes.is_empty();
-        if text.is_empty() && files.is_empty() && !has_pastes { return }
+        let has_images = !self.home.attachments.is_empty();
+        if text.is_empty() && files.is_empty() && !has_pastes && !has_images { return }
         // The one command this box carries out by itself, and one it never offers: 核查's column, in a conversation
         // made for it (`audit.rs`). The box's files go to it.
-        if !has_pastes && matches!(ai::read_input(&text, &self.settings.commands, &self.skills_on()), Ok(ai::Input::Audit)) {
+        if !has_pastes && !has_images && matches!(ai::read_input(&text, &self.settings.commands, &self.skills_on()), Ok(ai::Input::Audit)) {
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             self.home.files.clear();
             return self.audit_anew(files, window, cx);
@@ -432,6 +465,7 @@ impl Workspace {
             self.home.refereeing = None;
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             self.home.files.clear();
+            self.home.attachments.clear();
             let journal = self.home.journal.read(cx).text().trim().to_string();
             self.home.journal.update(cx, |input, cx| input.set_text("", cx));
             return self.referee_begin(file, setup, journal, text, window, cx);
@@ -440,6 +474,7 @@ impl Workspace {
         if let Some(setup) = self.home.exploring {
             if text.is_empty() { return }
             self.home.exploring = None;
+            self.home.attachments.clear();
             self.home.input.update(cx, |input, cx| input.set_text("", cx));
             return self.explore_begin(text, setup, window, cx);
         }
@@ -449,6 +484,7 @@ impl Workspace {
             Err(why) => return self.fail(why, cx),
             Ok(_) => {}
         }
+        if self.home.attaching > 0 { return self.fail(t("图片还在读取，稍等一下再发送。"), cx) }
         if let Some(missing) = self.settings.profile_for_or_default(Task::Chat).missing() {
             return self.fail(tf!("提问需要一个模型服务（{}）。在设置 › AI 里配置后再问。", "Asking needs a model service ({}). Set one up in Settings › AI first.", t(missing)), cx);
         }
@@ -465,6 +501,7 @@ impl Workspace {
                 let first = wisp_core::pasted::headline(&self.home.pastes[0].text, 40);
                 if first.is_empty() { t("长文本对话").to_string() } else { first }
             }
+            None if text.is_empty() && has_images => t("图片对话").to_string(),
             // The things named with @ by their names, not their tokens.
             None => self.mention_plain(crate::mention::Place::Home, &text),
         };
@@ -480,6 +517,7 @@ impl Workspace {
         lib.library_chat.input.read(cx).focus(window);
         lib.library_chat.documents = cited.into_iter().chain(decks).collect();
         lib.library_chat.pastes = std::mem::take(&mut self.home.pastes);
+        lib.library_chat.attachments = std::mem::take(&mut self.home.attachments);
         self.home.input.update(cx, |input, cx| input.set_text("", cx));
         self.home.files.clear();
         if words.is_empty() && papers.is_empty() { return self.ask_library(cx) }
@@ -622,7 +660,7 @@ impl Workspace {
         // With no list at the box, the next one opens at its top.
         if focused && mentioning.is_none() && commands.is_empty() { self.offer.rest() }
         let listed = if commands.is_empty() { mentioning } else { Some(self.render_slash(crate::mention::Place::Home, &commands, self.home.slash, 0., 4., 0., cx)) };
-        let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty();
+        let ready = !input.read(cx).text().trim().is_empty() || !self.home.files.is_empty() || !self.home.pastes.is_empty() || !self.home.attachments.is_empty();
         let profile = self.chat_profile(crate::mention::Place::Home);
         let model = profile.title();
         let journal = self.home.journal.read(cx).text().to_string();
@@ -676,12 +714,13 @@ impl Workspace {
                     crate::chat::document_chip(&path.display().to_string()).pr(px(2.)).child(ui::ghost_button(SharedString::from(format!("home-file-remove-{n}")), Some("x"), None).h(text_px(20.)).min_w(px(20.)).on_click(self.on(Cmd::Draft(Do::RemoveFile(n)), cx)))
                 })))
             })
+            .children(self.render_pending_images(crate::mention::Place::Home, &self.home.attachments, self.home.attaching, cx))
             .child(
                 div()
                     .flex()
                     .items_end()
                     .gap(px(6.))
-                    .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(t("添加 Word 文件或 PDF"))).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
+                    .child(ui::ghost_button("home-attach", Some("plus"), None).h(text_px(30.)).min_w(px(30.)).rounded(px(15.)).tooltip(ui::tip(t("添加图片、Word、PowerPoint 文件或 PDF"))).on_click(self.on(Cmd::Draft(Do::Pick), cx)))
                     .child(div().id("home-input-scroll").flex().items_start().flex_1().min_w_0().my(px(5.)).max_h(px(170.)).overflow_y_scroll().track_scroll(&self.home.input_scroll).text_size(text_px(13.)).line_height(text_px(20.)).text_color(Theme::text()).child(input.clone()))
                     .children(self.voice_control("home-voice".into(), crate::mention::Place::Home, cx))
                     .child(send),
