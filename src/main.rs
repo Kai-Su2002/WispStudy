@@ -23,6 +23,7 @@ mod modal;
 mod paper_files;
 mod places;
 mod play;
+mod plugin_runtime;
 mod plugins;
 mod screen_run;
 mod roundtrip;

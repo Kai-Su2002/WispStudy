@@ -1417,7 +1417,7 @@ impl Workspace {
         let mut proposal = None;
         for call in calls {
             if let Some((outside, confirm, line, details)) = outside.pop().flatten() {
-                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
+                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm, line, details, outside: Some(outside) });
                 continue;
             }
@@ -1426,7 +1426,7 @@ impl Workspace {
                 let group = call.args.as_ref().ok().and_then(|args| args["group"].as_str()).unwrap_or("").trim().to_string();
                 let line = format!("取用工具：{}", tools::GROUPS.iter().find(|known| known.key == group).map_or(group.as_str(), |known| known.title));
                 let said = call.args.as_ref().map_err(Clone::clone).and_then(|args| tools::bring(&kind, args)).map(|value| tools::output_text(&value));
-                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
+                chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
                 prepared.push(PreparedCall { id: call.id, name: call.name, args: call.args, writes: false, confirm: false, line, details: vec![], outside: Some(crate::custom::Outside::Said(said)) });
                 continue;
             }
@@ -1455,7 +1455,7 @@ impl Workspace {
                 let name = shelf.iter().find(|(id, name)| id == named || name.eq_ignore_ascii_case(named)).map_or(named, |(_, name)| name.as_str());
                 line = tf!("{line} · 文献库「{name}」", "{line} · in “{name}”");
             }
-            chat.messages.push(ChatItem::Tool { call: line.clone(), result: None });
+            chat.messages.push(ChatItem::Tool { call: line.clone(), result: None, images: vec![] });
             let args = args.map(|mut args| {
                 // Said of no manuscript, a call of that conversation is about its own.
                 if composes && let Some(about) = &about && args["manuscript"].as_str().is_none_or(|named| named.trim().is_empty()) && args.is_object() { args["manuscript"] = Value::String(about.clone()) }
@@ -1588,7 +1588,7 @@ impl Workspace {
         let offer = calls.iter().filter(|call| call.name == OFFER).filter_map(|call| call.args.as_ref().ok().and_then(|args| wisp_core::offer::parse(args).ok())).next_back();
         let library = info.id.clone();
         let executor = cx.background_executor().clone();
-        let tasks: Vec<gpui::Task<Vec<(String, String, bool, String)>>> = if in_order(&calls, allowed) {
+        let tasks: Vec<gpui::Task<Vec<Ran>>> = if in_order(&calls, allowed) {
             vec![executor.spawn(async move { calls.into_iter().map(|call| run_tool(&root, &info, &sources, &agent, call, allowed)).collect() })]
         } else {
             calls
@@ -1625,11 +1625,14 @@ impl Workspace {
                     if wrote && let Some(ctx) = chat_of!(lib, talk).ctx.as_mut() { ctx.add_sources(&lib.papers) }
                     let chat = lib.chat_mut(talk);
                     if chat.generation == generation {
-                        for (n, (_, _, failed, shown)) in done.iter().enumerate() {
-                            if let Some(ChatItem::Tool { result, .. }) = chat.messages.get_mut(first + n) { *result = Some((shown.clone(), *failed)) }
+                        for (n, ran) in done.iter_mut().enumerate() {
+                            if let Some(ChatItem::Tool { result, images, .. }) = chat.messages.get_mut(first + n) {
+                                *result = Some((ran.shown.clone(), ran.failed));
+                                *images = std::mem::take(&mut ran.pictures);
+                            }
                         }
                         if let Some(offer) = offer { chat.offer = Some((chat.messages.len(), offer)) }
-                        let mut results: Vec<(String, String, bool)> = done.into_iter().map(|(id, output, failed, _)| (id, output, failed)).collect();
+                        let mut results: Vec<(String, String, bool)> = done.into_iter().map(|ran| (ran.id, ran.output, ran.failed)).collect();
                         // A page that stands whole in the documents or in a result still on the wire is said to be there (`ai::without_held`).
                         if !reads.is_empty() {
                             let documents = chat.ctx.as_ref().map_or("", |ctx| ctx.documents.as_str());
@@ -1817,7 +1820,7 @@ impl Workspace {
         let mut kept = vec![];
         let result = lib.store.save_conversation(&mut conversation).and_then(|()| {
             for item in &chat.messages {
-                let ChatItem::User { images, .. } = item else { continue };
+                let (ChatItem::User { images, .. } | ChatItem::Tool { images, .. }) = item else { continue };
                 for picture in images.iter().filter(|picture| !chat.stored_images.contains(&picture.id)) {
                     lib.store.save_conversation_image(&conversation.id, &picture.id, picture.image.format.mime_type(), &picture.image.bytes)?;
                     kept.push(picture.id.clone());
@@ -1916,14 +1919,8 @@ impl Workspace {
         for item in conversation.transcript.items {
             chat.messages.push(match item {
                 ai::Said::User { text, images, prompt, files } => {
-                    let mut pictures = vec![];
-                    for image_id in images {
-                        // A picture that cannot be read back is left out; the question stays.
-                        let Ok(Some((media_type, data))) = lib.store.conversation_image(&conversation.id, &image_id) else { continue };
-                        let Some(format) = crate::picture::format_of(&media_type) else { continue };
-                        chat.stored_images.insert(image_id.clone());
-                        pictures.push(ChatImage { id: image_id, image: Arc::new(Image::from_bytes(format, data)) });
-                    }
+                    // A picture that cannot be read back is left out; the question stays.
+                    let pictures = kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images);
                     // Pre-load pasted text files once on opening the conversation so rendering never reads disk.
                     for entry in &files {
                         if !wisp_core::pasted::is_pasted_file(entry) || chat.pasted_cache.contains_key(entry) { continue }
@@ -1939,7 +1936,7 @@ impl Workspace {
                     ChatItem::User { text, images: pictures, prompt, files }
                 }
                 ai::Said::Answer { text } => ChatItem::Answer(text),
-                ai::Said::Tool { call, result, failed } => ChatItem::Tool { call, result: Some((result, failed)) },
+                ai::Said::Tool { call, result, failed, images } => ChatItem::Tool { call, result: Some((result, failed)), images: kept_pictures(&lib.store, &conversation.id, images, &mut chat.stored_images) },
             });
         }
         chat.known = conversation.transcript.sources;
@@ -1995,32 +1992,75 @@ fn in_order(calls: &[PreparedCall], allowed: bool) -> bool {
     calls.len() == 1 || calls.iter().any(|call| call.changes() && call.args.is_ok() && (allowed || !call.confirm))
 }
 
+/// The pictures of a conversation kept under these ids, as they are drawn; one that cannot be read back is left out.
+fn kept_pictures(store: &Store, conversation: &str, ids: Vec<String>, stored: &mut std::collections::HashSet<String>) -> Vec<ChatImage> {
+    let mut pictures = vec![];
+    for image_id in ids {
+        let Ok(Some((media_type, data))) = store.conversation_image(conversation, &image_id) else { continue };
+        let Some(format) = crate::picture::format_of(&media_type) else { continue };
+        stored.insert(image_id.clone());
+        pictures.push(ChatImage { id: image_id, image: Arc::new(Image::from_bytes(format, data)) });
+    }
+    pictures
+}
+
+/// A tool call that ran, as it comes back to the conversation.
+pub(crate) struct Ran {
+    pub id: String,
+    /// What the model reads.
+    pub output: String,
+    pub failed: bool,
+    /// The line for the window.
+    pub shown: String,
+    /// The pictures shown under the call: what a plugin's run drew.
+    pub pictures: Vec<ChatImage>,
+}
+
+/// The pictures a plugin's run drew, made ready to draw and keep (`picture::prepare`), with the paths of those that
+/// could be read: one that is no picture after all is left out.
+fn drawn_pictures(paths: Vec<std::path::PathBuf>) -> (Vec<ChatImage>, Vec<std::path::PathBuf>) {
+    let (mut pictures, mut shown) = (vec![], vec![]);
+    for path in paths {
+        let Ok(image) = std::fs::read(&path).map_err(|err| err.to_string()).and_then(crate::picture::prepare) else { continue };
+        pictures.push(ChatImage { id: wisp_core::model::new_id("I"), image: Arc::new(image) });
+        shown.push(path);
+    }
+    (pictures, shown)
+}
+
 /// Run one tool call for the assistant on a connection of its own (the
-/// window's stays free while a PDF's text is extracted): the call's id,
-/// what the model reads, whether it failed, and the line for the window.
-fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, call: PreparedCall, allowed: bool) -> (String, String, bool, String) {
+/// window's stays free while a PDF's text is extracted).
+fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mutex<Vec<ai::Source>>, agent: &str, call: PreparedCall, allowed: bool) -> Ran {
+    let ran = |id: String, output: String, failed: bool, shown: String| Ran { id, output, failed, shown, pictures: vec![] };
     if call.confirm && !allowed {
-        return (call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
+        return ran(call.id, "用户没有同意这次操作，它没有执行。不要重试；需要时向用户说明它会做什么，由用户决定。".into(), true, t("没有执行：未获同意").into());
     }
     if let Some(outside) = call.outside {
         // A program's failure is its whole output, for the model; the window's line says how it ended.
         let program = matches!(outside, crate::custom::Outside::Plugin(_));
+        let mut pictures = vec![];
         let result = match outside {
             crate::custom::Outside::Said(said) => said,
             crate::custom::Outside::Connector(connector, tool) => call.args.and_then(|args| wisp_net::mcp::call(&connector, &tool, &args)),
             crate::custom::Outside::Plugin(run) => call.args.and_then(|args| {
                 // What the program may read the library with: the `wisp` beside this one, and the library the conversation is in.
                 let wisp = std::env::current_exe().ok().and_then(|exe| wisp_core::extension::wisp_beside(&exe));
-                wisp_net::plugin::run(&run, &args, &run.env((!info.draft).then_some(info.id.as_str()), wisp.as_deref()), &call.id)
+                let (said, drawn) = wisp_net::plugin::drawing(&run, &args, &run.env((!info.draft).then_some(info.id.as_str()), wisp.as_deref()), &call.id);
+                // What it drew is shown under the call, and the model told so.
+                let (drawn, shown) = drawn_pictures(drawn);
+                pictures = drawn;
+                let note = wisp_core::plugin::shown_note(&shown);
+                said.map(|text| format!("{text}{note}")).map_err(|err| format!("{err}{note}"))
             }),
         };
-        return match result {
-            Ok(text) => (call.id, text, false, t("完成").into()),
+        let (output, failed, shown) = match result {
+            Ok(text) => (text, false, t("完成").to_string()),
             Err(err) => {
                 let shown = if program { wisp_core::plugin::headline(&err) } else { err.clone() };
-                (call.id, err, true, shown)
+                (err, true, shown)
             }
         };
+        return Ran { id: call.id, output, failed, shown, pictures };
     }
     let result = call.args.and_then(|args| {
         // A conversation of the home page lists the shelf, and reads a library on it (`tools::ACROSS`): nothing there is changed.
@@ -2046,8 +2086,8 @@ fn run_tool(root: &std::path::Path, info: &LibraryInfo, sources: &std::sync::Mut
     });
     let shown = tools::describe_result(&result);
     match result {
-        Ok(value) => (call.id, tools::output_text(&value), false, shown),
-        Err(err) => (call.id, err, true, shown),
+        Ok(value) => ran(call.id, tools::output_text(&value), false, shown),
+        Err(err) => ran(call.id, err, true, shown),
     }
 }
 
@@ -2075,7 +2115,7 @@ mod tests {
 
     // As `outside_call` makes them: a plugin's tool is asked about unless its manifest says it needs no asking.
     fn plugin(confirm: bool) -> PreparedCall {
-        call(false, confirm, Some(Outside::Plugin(wisp_core::plugin::Run { plugin: "p".into(), dir: Default::default(), tool: "t".into(), command: "x".into(), timeout: 1, confirm })))
+        call(false, confirm, Some(Outside::Plugin(wisp_core::plugin::Run { plugin: "p".into(), tool: "t".into(), command: "x".into(), timeout: 1, confirm, ..Default::default() })))
     }
 
     #[test]

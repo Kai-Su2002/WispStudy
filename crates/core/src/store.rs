@@ -2970,7 +2970,7 @@ mod tests {
 
     fn asked(question: &str, answer: &str, tool: &str) -> crate::ai::Transcript {
         use crate::ai::{Said, Transcript};
-        Transcript { items: vec![Said::User { text: question.into(), images: vec![], files: vec![], prompt: String::new() }, Said::Tool { call: "search".into(), result: tool.into(), failed: false }, Said::Answer { text: answer.into() }], sources: vec![], compacted: None }
+        Transcript { items: vec![Said::User { text: question.into(), images: vec![], files: vec![], prompt: String::new() }, Said::Tool { call: "search".into(), result: tool.into(), failed: false, images: vec![] }, Said::Answer { text: answer.into() }], sources: vec![], compacted: None }
     }
 
     #[test]

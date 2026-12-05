@@ -305,6 +305,26 @@ fn thumbnail(id: SharedString, picture: &ChatImage, size: f32, this: &Workspace,
         .child(img(picture.image.clone()).size_full().object_fit(ObjectFit::Cover))
 }
 
+/// A picture a tool's run drew, shown whole in a box of its own under the call, and clickable to view full size.
+fn figure(id: SharedString, picture: &ChatImage, this: &Workspace, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(360.))
+        .h(px(240.))
+        .flex_none()
+        .p(px(6.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(Theme::line())
+        .bg(Theme::bg_body())
+        .overflow_hidden()
+        .cursor_pointer()
+        .hover(|s| s.border_color(Theme::text_tertiary()))
+        .tooltip(ui::tip(t("点击查看大图")))
+        .on_click(this.on(Cmd::PreviewImage(picture.image.clone()), cx))
+        .child(img(picture.image.clone()).size_full().object_fit(ObjectFit::Contain))
+}
+
 /// How long an answer has been awaited: `8s`, `1m 05s`.
 /// What the assistant of a conversation is doing, in words where the conversation does not say so itself, and for how
 /// long: what the face on the box shows (`face_on_box`). One answer for the whole conversation, however many calls are
@@ -316,7 +336,7 @@ fn working(chat: &Chat) -> (Activity, Option<&'static str>, Option<String>) {
     if !chat.busy { return (Activity::Idle, None, None) }
     let time = Some(elapsed(chat));
     // The calls still running at the end of the conversation; the first of them is what the face is seen doing.
-    let running = chat.messages.iter().rev().map_while(|item| match item { ChatItem::Tool { call, result } => Some((call, result)), _ => None }).filter(|(_, result)| result.is_none()).last();
+    let running = chat.messages.iter().rev().map_while(|item| match item { ChatItem::Tool { call, result, .. } => Some((call, result)), _ => None }).filter(|(_, result)| result.is_none()).last();
     match (chat.messages.last(), running) {
         (_, Some((call, _))) => (Activity::from_tool_call(call), None, time),
         // The last piece, still without text: the model is reading or thinking.
@@ -1575,7 +1595,7 @@ impl Workspace {
                 }
                 ChatItem::Answer(text) => crate::memo::key((1, text, chat.sources_open.contains(&k), k + 1 == chat.messages.len(), matches!(chat.messages.get(k + 1), Some(ChatItem::User { .. }))))
                 ,
-                ChatItem::Tool { call, result } => crate::memo::key((2, call, result, chat.tools_open.contains(&k))),
+                ChatItem::Tool { call, result, images } => crate::memo::key((2, call, result, images.iter().map(|image| &image.id).collect::<Vec<_>>(), chat.tools_open.contains(&k))),
             }).collect();
             crate::memo::key((common, said))
         };
@@ -1817,9 +1837,16 @@ impl Workspace {
                 ChatItem::Tool { .. } => {
                     let first = i;
                     let mut run: Vec<(&str, &Option<(String, bool)>)> = vec![];
-                    while let Some(ChatItem::Tool { call, result }) = chat.messages.get(i) {
+                    let mut drawn: Vec<&ChatImage> = vec![];
+                    while let Some(ChatItem::Tool { call, result, images }) = chat.messages.get(i) {
                         run.push((call.as_str(), result));
+                        drawn.extend(images);
                         i += 1;
+                    }
+                    let figures = (!drawn.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(drawn.iter().enumerate().map(|(n, picture)| figure(SharedString::from(format!("drawn-{side}-{first}-{n}")), picture, self, cx))));
+                    if let Some(figures) = figures {
+                        items.push(kept(div().flex().flex_col().gap(px(8.)).child(self.render_tools(talk, chat, first, &run, cx)).child(figures).into_any_element()));
+                        continue;
                     }
                     items.push(kept(self.render_tools(talk, chat, first, &run, cx)));
                     continue;
@@ -3205,7 +3232,7 @@ mod tests {
         let said = |text: &str| ChatItem::Answer(text.into());
         let mut review = Review::default();
         // The whole answer, the piece before its tool call included; nothing while the question is the last thing said.
-        let mut messages = vec![asked("/review 根"), said("先查一下。"), ChatItem::Tool { call: "查看概况".into(), result: None }, said("要求如下。")];
+        let mut messages = vec![asked("/review 根"), said("先查一下。"), ChatItem::Tool { call: "查看概况".into(), result: None, images: vec![] }, said("要求如下。")];
         assert_eq!(super::review_offer(&messages, 0, &review).as_deref(), Some("先查一下。\n\n要求如下。"));
         assert_eq!(super::review_offer(&messages[..1], 0, &review), None);
         // Taken, it is not offered to the step after: by the mark in this session, by what the record holds in a conversation opened again.

@@ -1,10 +1,10 @@
 {
   "name": "execute_code",
-  "description": "让助手写一段代码，在这台电脑上运行，并读到它的输出：计算、统计、处理数据文件、画图。",
+  "description": "让助手写一段代码，在这台电脑上运行，并读到它的输出：计算、统计、处理数据文件、画图；缺包时安装。",
   "tools": [
     {
       "name": "execute_code",
-      "description": "在用户的电脑上运行一段代码，返回它的标准输出和标准错误。用于计算、统计、处理数据文件、画图这类光靠推理做不准、要真算一遍的事。代码在一个工作文件夹里运行（环境变量 WISP_WORK_DIR），上一次写下的文件下一次还在；要给用户看的文件写在那里，并在回答里说出完整路径。python 用的是用户自己装的 Python 3 和其中的包：缺包时说明需要装什么，不要自行安装。需要读文献库时可以调用 wisp 命令（环境变量 WISP_CLI 是它的路径，WISP_LIBRARY 是当前文献库的 ID，`wisp help` 列出用法）。每次运行前用户都会看到代码并决定是否允许：代码要短，只做这一件事，不删除、不改动工作文件夹之外的文件。",
+      "description": "在用户的电脑上运行一段代码，返回它的标准输出和标准错误。用于计算、统计、处理数据文件、画图这类光靠推理做不准、要真算一遍的事。代码在一个工作文件夹里运行（环境变量 WISP_WORK_DIR），上一次写下的文件下一次还在；要给用户看的文件写在那里，并在回答里说出完整路径。画图时把图存成 PNG 文件放在工作文件夹里（Python 用 savefig，R 用 png() 或 ggsave，不要调用 plt.show()）：这次运行写下的图会自动显示在对话里。python 和 r 用的是用户在设置里指定的 Python 和 R，以及其中已经装好的包：缺包时用 install_packages 安装，不要在代码里自己装（不要调用 pip、install.packages 或 BiocManager）。需要读文献库时可以调用 wisp 命令（环境变量 WISP_CLI 是它的路径，WISP_LIBRARY 是当前文献库的 ID，`wisp help` 列出用法）。每次运行前用户都会看到代码并决定是否允许：代码要短，只做这一件事，不删除、不改动工作文件夹之外的文件。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -20,16 +20,37 @@
         },
         "required": ["language", "code"]
       },
-      "command": {
-        "default": "python3 run.py",
-        "windows": "python run.py"
-      },
+      "command": "{python} run.py",
       "timeout": 300,
       "confirm": true,
       "example": {
         "language": "python",
         "code": "print(sum(range(101)))"
       }
+    },
+    {
+      "name": "install_packages",
+      "description": "给 execute_code 用的 Python 或 R 安装缺少的包，从用户在设置里选的镜像下载。python 用 pip 安装；r 先从 CRAN 找，CRAN 上没有的从 Bioconductor 装（如 DESeq2、limma、clusterProfiler）。只在运行代码因为缺包失败，或明知要用的包还没装时使用；一次列出要装的全部包。packages 里只写包名，Python 的包可以带版本（numpy>=1.26）和 extras（pandas[excel]），不要写网址、路径或命令行选项。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": ["python", "r"],
+            "description": "给哪个装：python（pip）或 r（CRAN 与 Bioconductor）。"
+          },
+          "packages": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "要安装的包名，如 [\"scikit-learn\", \"seaborn\"] 或 [\"DESeq2\", \"ggplot2\"]。"
+          }
+        },
+        "required": ["language", "packages"]
+      },
+      "command": "{python} run.py",
+      "timeout": 1800,
+      "confirm": true,
+      "installs": true
     }
   ]
 }
