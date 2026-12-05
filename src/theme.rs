@@ -2,9 +2,9 @@
 //! come in a light and a dark set; the accent follows the open library, so
 //! each library looks like itself.
 
-use gpui::{BoxShadow, Font, FontFallbacks, Hsla, Pixels, SharedString, hsla, point, px, rgb};
+use gpui::{BoxShadow, Font, FontFallbacks, Hsla, Pixels, Rgba, SharedString, hsla, point, px, rgb};
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wisp_core::settings::{self, DEFAULT_FONT_SIZE, ReadingAppearance};
 
 pub const UI_FONT: &str = if cfg!(target_os = "linux") { "Noto Sans" } else { ".SystemUIFont" };
@@ -99,6 +99,7 @@ fn pick(light: u32, dark_hex: u32) -> Hsla {
 /// fills, and the brighter tone that stands in for `strong` on dark surfaces.
 #[derive(Clone, Copy)]
 pub struct Accent {
+    /// A key of `ACCENTS`; empty for a colour of the person's own (`own`).
     pub key: &'static str,
     strong: u32,
     soft: u32,
@@ -113,6 +114,33 @@ impl Accent {
     pub fn soft(&self) -> Hsla {
         if dark() { c(self.bright).opacity(0.18) } else { c(self.soft) }
     }
+
+    /// A colour of the person's own (`#RRGGBB`, `libraries::hex_color`): the colour itself is the strong tone, its
+    /// soft one most of the way to white, and on dark surfaces it is made lighter, as the app's are, and more until it
+    /// reads there. Lighter in its own hue and saturation, not toward white: a deep blue stays a blue, not a grey.
+    pub fn own(hex: u32) -> Accent {
+        let Hsla { h, s, l, .. } = c(hex);
+        let lit = |up: f32| { let lifted: Rgba = hsla(h, s, (l + up).min(0.85), 1.).into(); ((lifted.r * 255.).round() as u32) << 16 | ((lifted.g * 255.).round() as u32) << 8 | (lifted.b * 255.).round() as u32 };
+        let bright = (3..=14).map(|step| lit(step as f32 * 0.05)).find(|&lifted| luminance(lifted) >= 0.22).unwrap_or_else(|| lit(0.7));
+        Accent { key: "", strong: hex, soft: mix(hex, 0xFFFFFF, 90), bright }
+    }
+
+    /// Whether text on a fill of the strong tone is dark: a pale colour of one's own carries dark text, as the dark set's bright fills do.
+    fn pale(&self) -> bool {
+        dark() || luminance(self.strong) > 0.45
+    }
+}
+
+/// `color` taken `part` hundredths of the way to `toward`.
+fn mix(color: u32, toward: u32, part: u32) -> u32 {
+    let channel = |shift: u32| { let (a, b) = ((color >> shift) & 0xFF, (toward >> shift) & 0xFF); (a * (100 - part) + b * part + 50) / 100 };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// The relative luminance of an sRGB colour (WCAG), 0 for black to 1 for white.
+fn luminance(color: u32) -> f32 {
+    let linear = |shift: u32| { let v = ((color >> shift) & 0xFF) as f32 / 255.; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+    0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
 }
 
 /// Same keys and order as `wisp_core::libraries::COLORS`.
@@ -126,15 +154,25 @@ pub const ACCENTS: [Accent; 7] = [
     Accent { key: "slate", strong: 0x4A5568, soft: 0xE9ECF0, bright: 0x9BA7BA },
 ];
 
-static ACCENT: AtomicUsize = AtomicUsize::new(0);
+/// The open library's colour: below `OWN`, the place of a key in `ACCENTS`; with `OWN` set, a colour of one's own in the low 24 bits.
+static ACCENT: AtomicU32 = AtomicU32::new(0);
+const OWN: u32 = 1 << 24;
 
+/// A key of `ACCENTS` or `#RRGGBB`; anything else is the first.
 pub fn accent_of(key: &str) -> Accent {
+    if let Some(hex) = wisp_core::libraries::hex_value(key) { return Accent::own(hex) }
     ACCENTS.iter().copied().find(|a| a.key == key).unwrap_or(ACCENTS[0])
 }
 
 /// Take the colour of the library being opened (or the default on the home page).
 pub fn set_accent(key: &str) {
-    ACCENT.store(ACCENTS.iter().position(|a| a.key == key).unwrap_or(0), Ordering::Relaxed);
+    let value = match wisp_core::libraries::hex_value(key) { Some(hex) => OWN | hex, None => ACCENTS.iter().position(|a| a.key == key).unwrap_or(0) as u32 };
+    ACCENT.store(value, Ordering::Relaxed);
+}
+
+fn accent_now() -> Accent {
+    let value = ACCENT.load(Ordering::Relaxed);
+    if value & OWN != 0 { Accent::own(value & 0xFF_FFFF) } else { ACCENTS[value as usize % ACCENTS.len()] }
 }
 
 pub struct Theme;
@@ -161,13 +199,13 @@ impl Theme {
     /// Something that still wants the reader's attention, short of an error.
     pub fn warning() -> Hsla { pick(0x9A6410, 0xE0B25A) }
     pub fn star() -> Hsla { pick(0xE0A100, 0xE8B92E) }
-    pub fn accent() -> Hsla { ACCENTS[ACCENT.load(Ordering::Relaxed)].strong() }
-    pub fn accent_soft() -> Hsla { ACCENTS[ACCENT.load(Ordering::Relaxed)].soft() }
+    pub fn accent() -> Hsla { accent_now().strong() }
+    pub fn accent_soft() -> Hsla { accent_now().soft() }
     /// Behind a link of a text field (a citation) while the pointer is on it.
     pub fn link_hover() -> Hsla { Self::accent().opacity(if dark() { 0.16 } else { 0.10 }) }
     /// Text and icons on an accent or danger fill: the dark set's fills are
-    /// bright, so they carry dark text.
-    pub fn on_accent() -> Hsla { pick(0xFFFFFF, 0x141518) }
+    /// bright, so they carry dark text, and so does a pale colour of one's own.
+    pub fn on_accent() -> Hsla { c(if accent_now().pale() { 0x141518 } else { 0xFFFFFF }) }
     /// Under the words a comment of a manuscript is about; stronger where the assistant proposes a change; the line beside a comment's quotation.
     pub fn note() -> Hsla { if dark() { hsla(0.11, 0.85, 0.6, 0.22) } else { hsla(0.11, 0.95, 0.55, 0.2) } }
     pub fn note_strong() -> Hsla { if dark() { hsla(0.11, 0.85, 0.6, 0.38) } else { hsla(0.11, 0.95, 0.55, 0.36) } }
@@ -307,4 +345,24 @@ pub fn shadow_lifted(off: f32) -> Vec<BoxShadow> {
 
 pub fn shadow_card() -> Vec<BoxShadow> {
     vec![BoxShadow { color: hsla(0., 0., 0., if dark() { 0.2 } else { 0.05 }), offset: point(px(0.), px(1.)), blur_radius: px(3.), spread_radius: px(0.) }]
+}
+
+#[cfg(test)]
+mod own_colour_tests {
+    use super::{ACCENTS, Accent, luminance, mix};
+
+    #[test]
+    fn a_colour_of_ones_own_has_its_three_tones() {
+        assert_eq!((mix(0x000000, 0xFFFFFF, 50), mix(0x123456, 0xFFFFFF, 0), mix(0x123456, 0xFFFFFF, 100)), (0x808080, 0x123456, 0xFFFFFF));
+        let navy = Accent::own(0x123456);
+        assert_eq!(navy.strong, 0x123456);
+        // Lifted on dark surfaces until it reads there, and still a blue: more blue than red.
+        assert!(luminance(navy.bright) >= 0.22 && (navy.bright & 0xFF) > (navy.bright >> 16) + 0x30, "{:06X}", navy.bright);
+        // The app's own blue made lighter by about what its bright tone is.
+        let blue = Accent::own(0x2F6BDE).bright;
+        assert!(luminance(blue) >= 0.22 && luminance(blue) < 0.5, "{blue:06X}");
+        assert!(luminance(navy.soft) > 0.8);
+        // A pale colour carries dark text; the app's own carry white.
+        assert!(luminance(0xFFE066) > 0.45 && ACCENTS.iter().all(|accent| luminance(accent.strong) <= 0.45));
+    }
 }

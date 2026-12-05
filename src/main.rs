@@ -126,6 +126,7 @@ mod written;
 mod talks;
 mod tag_form;
 mod tag_list;
+mod own_colors;
 mod tagging;
 mod templates;
 mod transfer;

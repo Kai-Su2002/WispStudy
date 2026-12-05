@@ -58,7 +58,7 @@ pub(crate) fn ink(look: &TagLook, tag: &str) -> (Hsla, Hsla) {
 }
 
 /// The name of a colour of `libraries::COLORS`.
-fn color_name(key: &str) -> &'static str {
+pub(crate) fn color_name(key: &str) -> &'static str {
     match key { "blue" => t("蓝色"), "green" => t("绿色"), "amber" => t("琥珀色"), "rose" => t("玫红色"), "violet" => t("紫色"), "teal" => t("青色"), _ => t("灰色") }
 }
 
@@ -107,7 +107,7 @@ impl Workspace {
     /// The colours in a tag's menu, as a row of swatches: a click gives the tag one, the first takes it away.
     pub(crate) fn render_tag_colors(&self, tag: &str, cx: &mut Context<Self>) -> AnyElement {
         let now = self.lib.as_ref().and_then(|lib| lib.info.tag_look.color(tag)).unwrap_or("").to_string();
-        let swatch = |key: &'static str, name: &'static str, cx: &mut Context<Self>| {
+        let swatch = |key: &str, name: String, cx: &mut Context<Self>| {
             div()
                 .id(SharedString::from(format!("tag-color-{key}")))
                 .flex()
@@ -125,12 +125,15 @@ impl Workspace {
         div()
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
             .gap(px(1.))
             .px(px(6.))
             .py(px(3.))
-            .child(swatch("", t("不用颜色"), cx).child(div().size(px(13.)).rounded_full().border_1().border_color(Theme::line_strong())))
-            .children(theme::ACCENTS.iter().map(|accent| swatch(accent.key, color_name(accent.key), cx).child(div().size(px(13.)).rounded_full().bg(accent.strong()))))
+            .child(swatch("", t("不用颜色").to_string(), cx).child(div().size(px(13.)).rounded_full().border_1().border_color(Theme::line_strong())))
+            .children(theme::ACCENTS.iter().map(|accent| swatch(accent.key, color_name(accent.key).to_string(), cx).child(div().size(px(13.)).rounded_full().bg(accent.strong()))))
+            // The person's own colours (`own_colors.rs`), after the app's; a tag already in one that left the palette keeps it, and shows it here.
+            .children(self.settings.palette.iter().map(String::as_str).chain((!now.is_empty() && now.starts_with('#') && !self.settings.palette.contains(&now)).then_some(now.as_str())).map(|own| swatch(own, own.to_string(), cx).child(div().size(px(13.)).rounded_full().bg(theme::accent_of(own).strong()))))
             .into_any_element()
     }
 
